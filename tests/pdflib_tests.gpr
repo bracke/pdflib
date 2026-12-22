@@ -11,7 +11,7 @@ project Pdflib_Tests is
 
    package Compiler is
       for Default_Switches ("Ada") use
-        ("-gnat2022", "-gnatyM120", "-gnatX", "-gnata", "-gnato", "-gnatVa", "-gnatwa", "-g");
+        ("-gnat2022", "-gnatyM120", "-gnatX", "-gnata", "-gnato", "-gnatVa", "-gnatwa", "-gnatwM", "-g");
    end Compiler;
 
    --  Bytes out as bytes in: see jpeglib/tests for why -Wb is needed.

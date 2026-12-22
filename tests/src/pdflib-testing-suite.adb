@@ -1,5 +1,6 @@
 with AUnit.Test_Cases;
 with Pdflib.Testing.Test_Foundation;
+with Pdflib.Testing.Test_Syntax;
 
 package body Pdflib.Testing.Suite is
 
@@ -12,6 +13,7 @@ package body Pdflib.Testing.Suite is
       Result : constant AUnit.Test_Suites.Access_Test_Suite := AUnit.Test_Suites.New_Suite;
    begin
       Add (Result, new Pdflib.Testing.Test_Foundation.Test);
+      Add (Result, new Pdflib.Testing.Test_Syntax.Test);
       return Result;
    end All_Tests;
 end Pdflib.Testing.Suite;

@@ -11,7 +11,7 @@ phase), **prohibited** (never), **deferred** (not V1).
 | Capability | State | Phase | Tests |
 |---|---|---|---|
 | Status, diagnostics, limits, contexts, cancellation | implemented | 1 | P01-* |
-| Random-access file/memory source, lexer, objects | not yet | 2 | |
+| Random-access file/memory source, lexer, objects, stream framing | implemented (indirect /Length via resolver in phase 4) | 2 | P02-* |
 | Filters ASCIIHex, ASCII85, RunLength, Flate, LZW, predictors | not yet | 3 | |
 | Classic/stream/hybrid xref, object streams, revisions | not yet | 4 | |
 | Encryption detection (rejection) | not yet | 4 | |
