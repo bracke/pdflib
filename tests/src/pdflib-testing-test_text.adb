@@ -23,7 +23,7 @@ package body Pdflib.Testing.Test_Text is
    overriding function Name (T : Test) return AUnit.Message_String is
       pragma Unreferenced (T);
    begin
-      return AUnit.Format ("P09 text extraction and geometry");
+      return AUnit.Format ("P09 text extraction and geometry; text parts of P11-05 and P12-02");
    end Name;
 
    ---------------------------------------------------------------------------
@@ -683,6 +683,141 @@ package body Pdflib.Testing.Test_Text is
       end;
    end Test_Appearance_Text;
 
+   ---------------------------------------------------------------------------
+   --  P11-05: font paths with groups, soft masks, patterns, image masks and
+   --  clips on one page; tiles equal the whole page.
+
+   procedure Test_Combined_Text (T : in out AUnit.Test_Cases.Test_Case'Class) is
+      pragma Unreferenced (T);
+      package R renames Pdflib.Rendering;
+      use type R.Pixel_Value;
+      use type Pdflib.Byte;
+      White : constant R.Pixel_Value := (255, 255, 255, 255);
+      Fonts : constant String := "/Resources << /Font << /F1 5 0 R >> >>";
+      --  The test font's "A" inks 0.1 .. 0.6 em by 0 .. 0.5 em: at 40 points
+      --  from (X, 50), x X+4 .. X+24 and y 50 .. 70.
+      Content : constant String :=
+        "q 10 10 180 80 re W n"
+        & " /G1 Do"                                                                --  text in a group, ca 0.5
+        & " q /Pattern cs /P1 scn BT /F1 40 Tf 60 50 Td (A) Tj ET Q"               --  pattern-filled text
+        & " q /SM gs 0 0 1 rg 100 40 50 50 re f Q"                                 --  a mask drawn by text
+        & " q BT 7 Tr /F1 40 Tf 150 50 Td (A) Tj ET 0 1 0 rg 140 40 50 50 re f Q"  --  text clip
+        & " q 1 0 1 rg 40 0 0 10 20 15 cm /Mk Do Q"                                --  image mask
+        & " Q 0 g 0 0 200 5 re f";                                                 --  past the vector clip
+      Data : constant Byte_Array :=
+        File (Content, "/F1 5 0 R",
+              TrueType_Objects
+              & Extra_List'
+                  [Str (10, "/Type /XObject /Subtype /Form /BBox [0 0 200 100] /Group << /S /Transparency >>"
+                        & " /Resources << /Font << /F1 5 0 R >> /ExtGState << /H << /ca 0.5 >> >> >>",
+                        "/H gs 1 0 0 rg BT /F1 40 Tf 10 50 Td (A) Tj ET"),
+                   Str (11, "/PatternType 1 /PaintType 1 /TilingType 1 /BBox [0 0 8 8] /XStep 8 /YStep 8 " & Fonts,
+                        "1 0 0 rg 0 0 4 8 re f 0 0 1 rg BT /F1 8 Tf 4 0 Td (B) Tj ET"),
+                   Str (12, "/Type /XObject /Subtype /Form /BBox [0 0 200 100] /Group << /S /Transparency"
+                        & " /CS /DeviceGray >> " & Fonts, "1 g BT /F1 40 Tf 110 50 Td (C) Tj ET"),
+                   Str (13, "/Type /XObject /Subtype /Image /Width 8 /Height 1 /ImageMask true",
+                        [1 => Character'Val (16#A5#)])],
+              Other_Resources =>
+                "/XObject << /G1 10 0 R /Mk 13 0 R >> /Pattern << /P1 11 0 R >>"
+                & " /ExtGState << /SM << /SMask << /S /Luminosity /G 12 0 R >> >> >>");
+      List     : DL.Display_List;
+      Messages : Diag.Diagnostic_List;
+      Result   : Status;
+      function Row (Y : Natural) return Natural is (99 - Y);
+   begin
+      Build (Data, List, Messages, Result);
+      Assert (Result = Success and then DL.Is_Complete (List), "combined text build: " & Result'Image);
+      Assert (not (for some F of Diag.Flags (Messages) => F), "no approximation flags: embedded font, RGB groups");
+
+      --  Whole page against tiles, every antialiasing grid.
+      for Samples in R.Antialiasing loop
+         declare
+            Device : constant Geometry.Matrix := R.Page_Transform (List, 97.0);
+            Opts   : constant R.Render_Options := (Samples => Samples, others => <>);
+            Whole  : R.Surface;
+            Page   : R.Pixel_Rectangle;
+            Y      : Natural := 0;
+         begin
+            R.Page_Region (List, 97.0, Page, Result);
+            R.Render_Tile (List, Device, Page, Whole, Messages, Result, Opts);
+            Assert (Result = Success, "whole: " & Result'Image);
+            while Y < Page.Height loop
+               declare
+                  H : constant Positive := Natural'Min (17, Page.Height - Y);
+                  X : Natural := 0;
+               begin
+                  while X < Page.Width loop
+                     declare
+                        W    : constant Positive := Natural'Min (29, Page.Width - X);
+                        Tile : R.Surface;
+                     begin
+                        R.Render_Tile (List, Device, (X, Y, W, H), Tile, Messages, Result, Opts);
+                        Assert (Result = Success, "tile: " & Result'Image);
+                        for TY in 0 .. H - 1 loop
+                           for TX in 0 .. W - 1 loop
+                              if R.Pixel (Tile, TX, TY) /= R.Pixel (Whole, X + TX, Y + TY) then
+                                 Assert (False, "seam at" & Natural'(X + TX)'Image & Natural'(Y + TY)'Image
+                                         & " samples " & Samples'Image);
+                              end if;
+                           end loop;
+                        end loop;
+                     end;
+                     X := X + 29;
+                  end loop;
+               end;
+               Y := Y + 17;
+            end loop;
+         end;
+      end loop;
+
+      --  Each glyph role is visible where expected.
+      declare
+         S : R.Surface;
+      begin
+         R.Render (List, 72.0, S, Messages, Result);
+         Assert (Result = Success, "render: " & Result'Image);
+         declare
+            Group_Text : constant R.Pixel_Value := R.Pixel (S, 24, Row (60));
+         begin
+            Assert (Group_Text.R = 255 and then Group_Text.G in 120 .. 136 and then Group_Text.B in 120 .. 136,
+                    "text in a group at half opacity:" & Group_Text.G'Image);
+         end;
+         Assert (R.Pixel (S, 8, Row (60)) = White, "outside the group's glyph");
+         Assert (R.Pixel (S, 74, Row (60)) /= White and then R.Pixel (S, 90, Row (60)) = White,
+                 "pattern-filled glyph");
+         Assert (R.Pixel (S, 124, Row (60)) = (0, 0, 255, 255), "glyph-shaped soft mask lets the fill through");
+         Assert (R.Pixel (S, 145, Row (80)) = White and then R.Pixel (S, 105, Row (45)) = White,
+                 "outside the mask's glyph nothing is painted");
+         Assert (R.Pixel (S, 164, Row (60)) = (0, 255, 0, 255), "inside the text clip");
+         Assert (R.Pixel (S, 185, Row (45)) = White, "outside the text clip");
+         --  Mask bits 1010 0101, a 0 bit paints: sample 0 (x 20 .. 25) is clear, sample 1 painted.
+         Assert (R.Pixel (S, 22, Row (20)) = White and then R.Pixel (S, 27, Row (20)) = (255, 0, 255, 255),
+                 "image mask samples");
+         Assert (R.Pixel (S, 100, Row (2)) = (0, 0, 0, 255), "content after the vector clip");
+         Assert (R.Pixel (S, 100, Row (95)) = White, "the vector clip");
+      end;
+
+      --  Extraction: the group, pattern-filled and clipping glyphs; never
+      --  the pattern cell's or the soft mask's text.
+      declare
+         Target : TX.Extracted_Text;
+         Letters : Natural := 0;
+      begin
+         TX.Extract (List, Target, Messages, Result, (Order => TX.Source_Order, others => <>));
+         Assert (Result = Success, "extract: " & Result'Image);
+         for C of TX.Text (Target) loop
+            if C /= ' ' then
+               Assert (C = 'A', "only the page's own glyphs: " & Image (TX.Text (Target)));
+               Letters := Letters + 1;
+            end if;
+         end loop;
+         Assert (Letters = 3 and then TX.Cluster_Count (Target) = 3, "three glyphs: " & Image (TX.Text (Target)));
+         Assert (TX.Cluster (Target, 1).Visible and then TX.Cluster (Target, 2).Visible
+                 and then not TX.Cluster (Target, 3).Visible, "the clip glyph is invisible");
+         Assert (Near (TX.Cluster (Target, 3).Baseline_Start, (150.0, 50.0)), "clip glyph placed");
+      end;
+   end Test_Combined_Text;
+
    overriding procedure Register_Tests (T : in out Test) is
       use AUnit.Test_Cases.Registration;
    begin
@@ -694,6 +829,8 @@ package body Pdflib.Testing.Test_Text is
                         "P09-03 quads under transforms and rotation, selection granularity, invisible and hidden");
       Register_Routine (T, Test_Limits'Access,
                         "P09-04 extraction cap, invalid Unicode, bounded work, cancellation, no fabrication");
+      Register_Routine (T, Test_Combined_Text'Access,
+                        "P11-05 font paths with group, pattern, soft mask, text clip, image mask; tiles equal whole");
       Register_Routine (T, Test_Appearance_Text'Access,
                         "P12-02 text in annotation appearances: drawn, extracted, placed, hidden and omitted");
    end Register_Tests;
