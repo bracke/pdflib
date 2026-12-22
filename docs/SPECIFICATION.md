@@ -126,3 +126,20 @@ during implementation that refine it.
   function's; profiles live in the display list's function store and are read once per stream there.
   Profiles that cannot be used fall back to the plan's previous behaviour (Alternate or N, flagged
   ICC_Profile_Not_Applied and Approximate_Colour), with a warning naming why.
+- D18 (after phase 16, 2026-12-22, deviates from the plan's annotation rows, "Supported static normal
+  appearances" and "No synthetic dynamic form features"): an annotation without appearance stream whose
+  look ISO 32000-2 §12.5 defines by geometry is drawn from its own entries. Pdflib.Internal.Appearances
+  turns /Rect, /L, /Vertices, /InkList, /QuadPoints, /C, /IC, /BS, /Border, /RD, /LE, /LL, /LLE, /LLO,
+  /CA and a Widget's /MK /BG and /BC into a content stream of path operators in default user space,
+  and the content compiler runs it like any appearance (every operator check, limit and the Best_Effort
+  per-annotation recovery apply). Nothing from the document is executed or interpreted beyond these
+  numbers, colour arrays and names. No text is ever synthesized: appearances that consist of text or
+  icons (Text, FreeText, Stamp, Caret, FileAttachment, Sound, Redact, Line captions), and Widgets whose
+  field would show a value, a caption, an icon, a list or a checked state stay Annotation_Appearance_Missing,
+  so form values are still never rendered from field data (the plan's "no synthetic dynamic form
+  features" holds for anything a field shows). Where the standard leaves colour open, a missing /C
+  strokes black and a Highlight is yellow; Link borders are drawn only with a non-empty /C, since a
+  link's /Border defaults to a visible width. A positive /LL puts the line on the left of its direction,
+  as Acrobat and PDFBox do (the standard's text says clockwise). QuadPoints are read in the corner order
+  viewers use (upper left, upper right, lower left, lower right). The beveled and inset border styles
+  are drawn solid, and /Border corner radii are ignored.

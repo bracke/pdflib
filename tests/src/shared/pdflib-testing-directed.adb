@@ -141,6 +141,14 @@ package body Pdflib.Testing.Directed is
       return S.Emit (M);
    end ICC_Page;
 
+   --  A page with one annotation (object 5) and no appearance stream.
+   function Annotation_Page (Dict : String) return String is
+      M : S.Model := S.Page ("", "", " /Annots [5 0 R]");
+   begin
+      S.Add (M, 5, "<< /Type /Annot /F 4 " & Dict & " >>");
+      return S.Emit (M);
+   end Annotation_Page;
+
    function Encrypted return String is
       M : S.Model := S.Page ("", "");
    begin
@@ -195,6 +203,13 @@ package body Pdflib.Testing.Directed is
                                                & " << /FunctionType 2 /Domain [0 1] /C0 [0] /C1 [1] /N 1 >>] >>",
                                                "/S cs 0 0 1 1 re f"),
             At_Build, Unsupported_Feature, D.Colour_Space_Unsupported),
+         C ("synthesized line beyond the coordinate magnitude",
+            Annotation_Page ("/Subtype /Line /Rect [0 0 10 10] /L [0 0 99999999999 0]"), At_Build,
+            Resource_Limit_Exceeded, D.Limit_Exceeded),
+         C ("InkList entry that is not a point list", Annotation_Page ("/Subtype /Ink /Rect [0 0 10 10] /InkList [7]"),
+            At_Build, Success, D.Object_Malformed),
+         C ("synthesized appearance of a FreeText", Annotation_Page ("/Subtype /FreeText /Rect [0 0 10 10]"),
+            At_Build, Unsupported_Feature, D.Annotation_Appearance_Missing),
          C ("truncated ICC profile", ICC_Page (ICC_Builder.RGB_Matrix (Fault => ICC_Builder.Truncated), 3),
             At_Build, Success, D.Resource_Invalid),
          C ("ICC device link", ICC_Page (ICC_Builder.RGB_Matrix (Fault => ICC_Builder.Device_Link), 3), At_Build,

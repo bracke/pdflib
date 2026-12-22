@@ -22,22 +22,22 @@ package body Pdflib.Testing.Corpus is
        & " from OCR.|Invoice number 4711, due on 15 January 2027.",
        +"Tesseract: a grayscale JPEG page with an invisible (Tr 3) GlyphLessFont text layer, each line at"
        & " its own skew angle: image matches the independent render; OCR text read title first."),
-      (+"technical-lualatex.pdf", 1, Incomplete_Rendering, Unsupported_Feature, Incomplete_Text,
-       +"pdf.navigation.annotation_appearance_missing",
+      (+"technical-lualatex.pdf", 1, Success, Success, Incomplete_Text,
+       +"",
        +"Technical note: bounded rendering|Contents|1 Introduction|A renderer for untrusted documents must"
        & " bound every resource.|Parsing is linear in the input size.|2 Cost model",
        +"LuaLaTeX: body text in Latin Modern OpenType (CFF) and amsmath's Computer Modern Type 1 programs"
        & " (SPECIFICATION D13) draw as in the independent render; the Type 1 math has no ToUnicode"
        & " (Incomplete_Text); ocgx2's"
-       & " 3x3 pt widget has no appearance (pdflib synthesizes none); hyperref link borders are not drawn"
-       & " because the links have no appearance stream."),
-      (+"technical-lualatex.pdf", 2, Incomplete_Rendering, Unsupported_Feature, Success,
-       +"pdf.content.operator_context_invalid pdf.navigation.annotation_appearance_missing",
+       & " 3x3 pt widget has no appearance and nothing to show (SPECIFICATION D18); hyperref's red link"
+       & " borders are drawn from /Border and /C where the independent render draws them."),
+      (+"technical-lualatex.pdf", 2, Success, Success, Success,
+       +"pdf.content.operator_context_invalid",
        +"3 Figure|Visible layer: this sentence belongs to an optional content group that is on.|Back to the"
        & " introduction.",
        +"TikZ shadings (axial, radial), 50 % fills, dashes and rounded joins match the independent render;"
        & " PGF's closing 'n' outside a path object is a warning (SPECIFICATION D11); the ON layer is drawn"
-       & " and extracted, the OFF layer neither; the page carries ocgx2's appearance-less widget as page 1."),
+       & " and extracted, the OFF layer neither; ocgx2's widget and the link border as on page 1."),
       (+"unicode-xelatex.pdf", 1, Success, Success, Success, +"",
        +"Unicode sample|English: The quick brown fox jumps over the lazy dog.|Greek: "
        & Character'Val (16#CE#) & Character'Val (16#97#) & "|Arabic: |Hebrew: |Japanese: ",

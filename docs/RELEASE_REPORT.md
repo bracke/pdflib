@@ -67,8 +67,8 @@ Six documents, seven pages, each with a reviewed status, reasons, text and a 24 
 | Page | Best_Effort / Strict / text | Why |
 |---|---|---|
 | book-pdflatex 1, office-calc 1, office-writer 1, scanned-ocr 1, unicode-xelatex 1 | Success / Success / Success | — (book-pdflatex's Computer Modern Type 1 fonts are drawn since D13) |
-| technical-lualatex 1 | Incomplete_Rendering / Unsupported_Feature / Incomplete_Text | a widget without appearance; the Type 1 math fonts have no ToUnicode |
-| technical-lualatex 2 | Incomplete_Rendering / Unsupported_Feature / Success | a widget without appearance; TikZ's page-level `n` is only a warning (D11) |
+| technical-lualatex 1 | Success / Success / Incomplete_Text | the Type 1 math fonts have no ToUnicode; link borders and the empty widget drawn from their entries (D18) |
+| technical-lualatex 2 | Success / Success / Success | TikZ's page-level `n` is only a warning (D11) |
 
 ## Measurements
 
@@ -98,7 +98,8 @@ The measurement could not be obtained.
 - JPX and JBIG2 images;
 - ICC profiles of other kinds than D17 lists (output-device, lutBtoA and multiProcessElement tags,
   non-GRAY/RGB/CMYK data), which fall back to the alternate, flagged;
-- appearance synthesis for annotations without appearance streams;
+- appearances made of text or icons for annotations without appearance streams (geometric ones are
+  drawn, D18);
 - XFA;
 - all actions and scripting (prohibited);
 - compatibility-form and Turkish case matching in search;

@@ -8,6 +8,7 @@ with Ada.Strings.Wide_Wide_Unbounded;
 with Ada.Unchecked_Deallocation;
 with Pdflib.Diagnostics;
 with Pdflib.Display_Commands;
+with Pdflib.Internal.Appearances;
 with Pdflib.Internal.Budgets;
 with Pdflib.Internal.Byte_Buffers;
 with Pdflib.Internal.Colour_Spaces;
@@ -3641,6 +3642,10 @@ package body Pdflib.Internal.Content is
          Normal  : Objects.Object;
          Raw     : Objects.Object;
          Stream  : Objects.Object;
+         --  An appearance drawn from the annotation's own entries (Appearances).
+         Synthetic           : Boolean := False;
+         Generated           : Ada.Strings.Unbounded.Unbounded_String;
+         Generated_Resources : Objects.Object;
 
          --  Actions are recognized and never run.
          procedure Note_Actions is
@@ -3756,11 +3761,35 @@ package body Pdflib.Internal.Content is
                Stream := Normal;
             end if;
          end if;
-         if Objects.Kind (Stream) /= Objects.Stream_Object or else Objects.Kind (Raw) /= Objects.Reference_Object then
-            if not Objects.Is_Name (Kind_Name, "Link") then
-               Missing_Appearance;   --  links without appearance paint nothing by definition
-            end if;
-            return;
+         Synthetic :=
+           Objects.Kind (Stream) /= Objects.Stream_Object or else Objects.Kind (Raw) /= Objects.Reference_Object;
+         if Synthetic then
+            declare
+               Kind : Appearances.Outcome;
+            begin
+               Appearances.Synthesize
+                 (Walk, Dict, (if Objects.Kind (Kind_Name) = Objects.Name_Object then Objects.Name_Text (Kind_Name)
+                               else ""),
+                  Natural (Op.Profile.Path_Segments), Magnitude, Generated, Generated_Resources, Kind, Result);
+               if Result /= Success then
+                  return;
+               end if;
+               case Kind is
+                  when Appearances.Drawn =>
+                     null;
+                  when Appearances.Nothing =>
+                     return;   --  transparent colours or no width: nothing to draw
+                  when Appearances.Unavailable =>
+                     Missing_Appearance;   --  text or icons
+                     return;
+                  when Appearances.Malformed =>
+                     Op.Note (Diag.Object_Malformed, Diag.Warning, Arguments => [1 => Long_Long_Integer (Position)]);
+                     return;
+                  when Appearances.Too_Large =>
+                     Fail (Diag.Limit_Exceeded, Resource_Limit_Exceeded);
+                     return;
+               end case;
+            end;
          end if;
          if Has_Flag (Flags, Flag_No_Zoom) or else (Rotated and then Has_Flag (Flags, Flag_No_Rotate)) then
             Later_Phase;   --  fixed-size or unrotated appearances depend on the viewer
@@ -3771,6 +3800,44 @@ package body Pdflib.Internal.Content is
             Saved_Clusters : constant Ada.Containers.Count_Type := Target.Clusters.Length;
             Saved_Spans    : constant Ada.Containers.Count_Type := Target.Spans.Length;
             Saved_Messages : constant Diagnostics.Diagnostic_List := Op.Messages.all;
+
+            --  Runs the synthesized appearance, which is in default user space.
+            procedure Paint_Generated is
+               Item    : DC.Command;
+               Builder : Byte_Buffers.Builder;
+               Buffer  : Byte_Buffers.Owned;
+               Bytes   : Sources.Source;
+               Text    : constant String := Ada.Strings.Unbounded.To_String (Generated);
+            begin
+               Builder.Start (Op.all'Unchecked_Access, Op.Profile.Total_Decoded_Bytes);
+               Builder.Append ([for Ch of Text => Byte (Character'Pos (Ch))], Result);
+               if Result /= Success then
+                  Fail (Diag.Limit_Exceeded, Resource_Limit_Exceeded);
+                  return;
+               end if;
+               Builder.Finish (Buffer, Result);
+               if Result /= Success then
+                  return;
+               end if;
+               Byte_Buffers.Give_To_Source (Buffer, Bytes);
+               C.GS := (others => <>);
+               C.GS.CTM := To_Canonical;
+               C.Resources := Objects.Null_Value;
+               C.Default_Space := To_Canonical;
+               Item := Base_Command (DC.Begin_Annotation);
+               Item.Annotation := Position;
+               Emit (Item);
+               if Result = Success then
+                  Run (Bytes, Generated_Resources,
+                       (if Objects.Kind (Value) = Objects.Reference_Object
+                        then Natural (Objects.Reference_Value (Value).Number) else 0));
+               end if;
+               if Result = Success then
+                  Item := Base_Command (DC.End_Annotation);
+                  Item.Annotation := Position;
+                  Emit (Item);
+               end if;
+            end Paint_Generated;
 
             --  Maps the appearance's transformed bounding box onto /Rect.
             procedure Paint is
@@ -3833,7 +3900,11 @@ package body Pdflib.Internal.Content is
                end;
             end Paint;
          begin
-            Paint;
+            if Synthetic then
+               Paint_Generated;
+            else
+               Paint;
+            end if;
             if Result in Unsupported_Feature | Invalid_Document and then C.Mode = Best_Effort then
                --  Only this annotation is affected: drop its commands and report it.
                Target.Commands.Set_Length (Ada.Containers.Count_Type (Saved_Length));

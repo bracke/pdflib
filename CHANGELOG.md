@@ -37,6 +37,10 @@
   (SPECIFICATION D14).
 - Embedded Type 1 fonts (FontFile) are drawn through textrender's new Type 1 reader; no PostScript is
   run (SPECIFICATION D13).
+- Annotations without an appearance stream are drawn from their own entries when their look is
+  geometric: Link borders, Square, Circle, Line, Polygon, PolyLine, Ink, Highlight, Underline,
+  StrikeOut, Squiggly, and Widget backgrounds and borders. Text and icons are never synthesized
+  (SPECIFICATION D18).
 - ICCBased colour is converted through its profile: lut8, lut16 and lutAtoB lookup tables and the
   matrix/TRC and gray TRC models, version 2 and 4, to sRGB (relative colorimetric). Profiles that cannot
   be used fall back to the alternate as before, now with a warning (SPECIFICATION D17).

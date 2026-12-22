@@ -406,7 +406,8 @@ package body Pdflib.Testing.Seeds is
            & " /OpenAction << /S /JavaScript /JS (1) >> /Dests << /Old [3 0 R /Fit] >> >>");
       Add (Item, 2, "<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 3 /MediaBox [0 0 200 200]"
            & " /Resources << /Properties << /L1 30 0 R /L2 31 0 R /M1 32 0 R >> >> >>");
-      Add (Item, 3, "<< /Type /Page /Parent 2 0 R /Contents 5 0 R /Annots [40 0 R 41 0 R 42 0 R 43 0 R 21 0 R]"
+      Add (Item, 3, "<< /Type /Page /Parent 2 0 R /Contents 5 0 R /Annots [40 0 R 41 0 R 42 0 R 43 0 R 21 0 R"
+           & " 45 0 R 46 0 R 47 0 R 48 0 R 49 0 R 60 0 R 61 0 R 62 0 R]"
            & " /CropBox [10 10 190 190] /Rotate 90 /UserUnit 2 >>");
       Add (Item, 4, "<< /Type /Pages /Parent 2 0 R /Kids [6 0 R 7 0 R] /Count 2 /Rotate 180 >>");
       Add_Stream (Item, 5, "", "/OC /L1 BDC 0 0 10 10 re f EMC /OC /L2 BDC 20 0 10 10 re f EMC"
@@ -441,6 +442,23 @@ package body Pdflib.Testing.Seeds is
       Add (Item, 43, "<< /Type /Annot /Subtype /FreeText /Rect [0 100 60 140] /DA (/Helv 12 Tf) /Contents (Hi)"
            & " /F 2 /AA << /E << /S /Launch /F (calc) >> >> >>");
       Add (Item, 44, "<< /Type /Annot /Subtype /Popup /Rect [120 120 180 180] /Parent 42 0 R >>");
+      --  Appearances drawn from the annotations' entries (SPECIFICATION D18).
+      Add (Item, 45, "<< /Type /Annot /Subtype /Link /Rect [10 40 50 60] /Dest (chap) /C [1 0 0]"
+           & " /BS << /W 2 /S /D /D [3 2] >> >>");
+      Add (Item, 46, "<< /Type /Annot /Subtype /Square /Rect [60 40 100 80] /C [0 0 1] /IC [1 1 0] /RD [2 2 2 2]"
+           & " /Border [0 0 3] /CA 0.5 /F 4 >>");
+      Add (Item, 47, "<< /Type /Annot /Subtype /Line /Rect [0 0 200 200] /L [10 90 150 120] /LE [/ClosedArrow /Diamond]"
+           & " /IC [0 1 0] /LL 10 /LLE 4 /LLO 2 /F 4 >>");
+      Add (Item, 48, "<< /Type /Annot /Subtype /Ink /Rect [0 0 200 200] /InkList [[10 10 20 30 40 10] [50 50]]"
+           & " /BS << /W 3 >> /C [0.2] /F 4 >>");
+      Add (Item, 49, "<< /Type /Annot /Subtype /Highlight /Rect [0 0 200 200] /F 4"
+           & " /QuadPoints [10 140 90 140 10 120 90 120 20 110 80 110 20 100 80 100] /C [1 1 0] >>");
+      Add (Item, 60, "<< /Type /Annot /Subtype /Squiggly /Rect [0 0 200 200] /F 4"
+           & " /QuadPoints [100 140 190 140 100 120 190 120] /C [0 0 0 1] >>");
+      Add (Item, 61, "<< /Type /Annot /Subtype /Polygon /Rect [0 0 200 200] /F 4 /Vertices [120 10 190 10 150 60]"
+           & " /IC [0.5 0.5 0.5] /LE [/Butt /Slash] >>");
+      Add (Item, 62, "<< /Type /Annot /Subtype /Widget /FT /Btn /T (box) /AS /Off /Rect [150 150 170 170] /F 4"
+           & " /MK << /BG [1 1 1] /BC [0 0 0] >> /BS << /W 1 /S /B >> >>");
       Add (Item, 50, "<< /Title (Smoke) /Author <FEFF00C5> /CreationDate (D:20240102030405+01'00') /ModDate (D:2024)"
            & " /Trapped /True >>");
       Item.Trailer_Extra := U (" /Info 50 0 R /ID [<00112233> <44556677>]");
@@ -537,7 +555,8 @@ package body Pdflib.Testing.Seeds is
      & "/Range /Size /FontFile2 /FontFile3 /Encoding /Differences /ToUnicode /DescendantFonts /W "
      & "/Annots /AP /Rect /Dest /URI /Next /First /Prev /Root /Names /Indexed /ICCBased /DeviceN "
      & "/Separation /Lab /DeviceRGB /DeviceGray /DeviceCMYK /Identity-H /Identity-V /Type3 "
-     & "/TrueType /Type0 /OC /OCMD /Luminosity /Transparency /K /I /S /N";
+     & "/TrueType /Type0 /OC /OCMD /Luminosity /Transparency /K /I /S /N /QuadPoints /InkList /Vertices "
+     & "/LE /IC /BS /Border /MK /BG /BC /LL /LLE /LLO /RD /CA";
 
    Operators : constant String :=
      "q Q cm w J j M d ri i gs m l c v y h re S s f F f* B B* b b* n W W* BT ET Tc Tw Tz TL Tf "

@@ -103,8 +103,10 @@ renders at 24 DPI, compared with a mean absolute difference of at most 0.5/255 a
 pixels differing by more than 32. They were recorded once with `PDFLIB_CORPUS_RECORD=1`, after the
 72 DPI renders of each page had been reviewed side by side with Poppler's pdftoppm 24.02.0 (an optional
 interoperability comparison outside the suite; no tool depends on it). pdflib and Poppler agreed on
-every page except where the outcome records the reason: link borders without appearance streams are
-not synthesized. The two pages with Computer Modern Type 1 programs (book-pdflatex 1, technical-lualatex
+every page except where the outcome records the reason. Link borders without appearance streams were
+not drawn until SPECIFICATION D18; the two technical-lualatex baselines were then recorded again after
+the same side-by-side review: hyperref's red borders sit where Poppler draws them (antialiased, where
+Poppler snaps them to pixels), and the other five baselines came out byte-identical. The two pages with Computer Modern Type 1 programs (book-pdflatex 1, technical-lualatex
 1) were recorded again when Type 1 drawing arrived (SPECIFICATION D13), after the same review: their
 glyphs, ligatures, accents and math match Poppler's; the other five baselines came out byte-identical. A first build of the LuaLaTeX document after two runs
 had stale ocgx2 object references (optional-content markers pointing at a font), which pdflib rightly
@@ -120,6 +122,6 @@ together.
 | corpus/baselines/office-calc-1.pgm | 4c26a84458c1b207cde0b277576fa53f01fcd6b452bbfaf82b19ea90d48757e7 |
 | corpus/baselines/office-writer-1.pgm | 542b61b3a01d2719caca8cc225367c5d47996c4dc5c6cb195b14b9d7f61bdb39 |
 | corpus/baselines/scanned-ocr-1.pgm | a0a3a33f03dc73e37b6193365dcf2355923059161a2a438a3a0a15537ac16204 |
-| corpus/baselines/technical-lualatex-1.pgm | 480119c8e263a9b255951932e0075551e6103f1ee40917abe6444a3c96a7ebdc |
-| corpus/baselines/technical-lualatex-2.pgm | dd9831f028532ffa24d492040c9e078680a359e9fe83853a55365eb102b01d07 |
+| corpus/baselines/technical-lualatex-1.pgm | 017fcd44ee951f5f3c97295d5ec0f811e60d4d0c5490c6eaf1dcfb4dd55ce99d |
+| corpus/baselines/technical-lualatex-2.pgm | a459e49fd6f7290be2ff959161b8fcff9281777b42fe0083404fb1ba6586abfe |
 | corpus/baselines/unicode-xelatex-1.pgm | 46ad97a1a3a3cdde7d521f09ab1e63d1a61c72e1c85a28420555bd6658b2d1b1 |
