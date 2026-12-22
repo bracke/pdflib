@@ -8,7 +8,7 @@ used through a `Pdflib.Internal.*` adapter that maps status and accounts resourc
 |---|---|---|---|
 | zlib | b381bd8ad764761f0469e6ec3cd80513d8e459f2 (0.1.0) | FlateDecode (phase 3) | usable through streaming API; see notes |
 | cryptolib | transitive via zlib | Adler-32/CRC32 only | pure Ada |
-| jpeglib | 9d80be43fdd5348f83acfa5433b8f545744c119b (0.1.0-dev, 2 uncommitted files) | DCTDecode (phase 10) | usable; see notes |
+| jpeglib | 55dd4db (0.1.0-dev + upstream extension for pdflib: 55dd4db, cooperative cancellation) | DCTDecode (phase 10) | usable; see notes |
 | textrender | b688ae4 (1.1.0 + upstream extensions for pdflib: d0d72bf, b688ae4) | glyph outlines (phase 8) | pinned by path (`../textrender`, all crates); used by `Pdflib.Internal.Fonts` only |
 | i18n | 7e942449656da48f208d2982eea7b31a7e1fbe73 (1.1.0) | not adopted | see notes |
 | project_tools | f52d6857c2fb7da97329105a1d34769b1e479d25 (0.1.0) | tools crate only | not a runtime dependency |
@@ -60,6 +60,11 @@ versions without paths (checked by `check_all` in the release lane, phase 16).
   against pdflib's image limits before allocating.
 - Options are fixed at `Initialize`, so the adapter reads the header, then re-opens the memory source
   and re-initializes with the chosen options.
+- Cancellation (B2, resolved upstream in 55dd4db): `Decoding.Options.Continue` is a function without
+  arguments that jpeglib calls each 4,096 input bytes and each reconstruction row. The adapter's
+  function finds the decoding task's operation through `Ada.Task_Attributes` and polls its token and
+  deadline; a False answer ends the decode with `Operation_Cancelled`, and the adapter returns the
+  operation's `Cancelled` status with its diagnostic and releases the pixel reservation.
 
 ## textrender — phase 8 font outlines
 

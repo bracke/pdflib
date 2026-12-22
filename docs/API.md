@@ -79,5 +79,6 @@ Generated reference: `alr exec -- gnatdoc -P docs/public_docs.gpr` (phase 16). I
   outline and field tree traversal. A cancelled call returns `Cancelled` with `Operation_Cancelled`
   and leaves no partial result: no display list, no surface, no cache entry. Latency is bounded by
   the work between polls plus the longest indivisible upstream call: one zlib `Translate` of a 16 KiB
-  input chunk, or one whole DCT image decode in jpeglib (bounded by `Image_Pixels`; jpeglib offers no
-  cooperative cancellation, so this is not advertised as immediate).
+  input chunk, or in a DCT decode 4,096 bytes of entropy-coded input or one MCU or pixel row of
+  reconstruction (jpeglib polls the operation through `Decoding.Options.Continue`). Text building,
+  glyph rasterization and extraction poll like any other work.

@@ -1,3 +1,4 @@
+with Ada.Task_Attributes;
 with Ada.Unchecked_Deallocation;
 with Jpeglib;
 with Jpeglib.Decoding;
@@ -17,6 +18,28 @@ package body Pdflib.Internal.DCT is
 
    procedure Free_Jpeg is new Ada.Unchecked_Deallocation
      (Jpeglib.Streams.Byte_Array, Jpeglib.Streams.Byte_Array_Access);
+
+   --  The operation a task is decoding for, polled by jpeglib through
+   --  Options.Continue (a function without arguments, so it is found per
+   --  task), and the status its poll answered.
+   type Decoding_Operation is record
+      Op      : access Budgets.Operation := null;
+      Stopped : Status := Success;
+   end record;
+
+   package Current is new Ada.Task_Attributes (Decoding_Operation, (Op => null, Stopped => Success));
+
+   function Keep_Decoding return Boolean is
+      Item : constant Current.Attribute_Handle := Current.Reference;
+   begin
+      if Item.Op = null then
+         return True;
+      end if;
+      if Item.Stopped = Success then
+         Item.Stopped := Item.Op.Poll;
+      end if;
+      return Item.Stopped = Success;
+   end Keep_Decoding;
 
    --  The Adobe APP14 transform byte: -1 when there is no Adobe marker.
    function Adobe_Transform (Input : Byte_Array) return Integer is
@@ -164,12 +187,28 @@ package body Pdflib.Internal.DCT is
                                  Stride           => Jpeglib.Row_Stride (Width * Components),
                                  Accessible_Bytes => Jpeglib.Byte_Count (Bytes)),
                   Storage    => Pixels);
+         --  Pass 2: the pixels, polling cancellation and the deadline as
+         --  jpeglib decodes (each 4,096 input bytes and reconstruction row).
+         Options.Continue := Keep_Decoding'Access;
+         Current.Set_Value ((Op => Op'Unchecked_Access, Stopped => Success));
          Jpeglib.Streams.Open (Source, Jpeglib.Streams.Const_Byte_Array_Access (Data));
          Jpeglib.Decoding.Initialize (Decoder, Source'Access, Options, Bounds);
          R := Jpeglib.Decoding.Read_Header (Decoder);
          if Jpeglib.Results.Succeeded (R) then
             R := Jpeglib.Decoding.Decode_Image (Decoder, View);
          end if;
+         declare
+            Stopped : constant Status := Current.Value.Stopped;
+         begin
+            Current.Set_Value ((Op => null, Stopped => Success));
+            if Stopped /= Success then
+               Free_Jpeg (Pixels);
+               Op.Release_Work (Bytes);
+               Clean;
+               Result := Stopped;
+               return;
+            end if;
+         end;
          if not Jpeglib.Results.Succeeded (R) then
             Free_Jpeg (Pixels);
             Op.Release_Work (Bytes);

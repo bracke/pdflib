@@ -1,5 +1,11 @@
+with Ada.Calendar;
 with Ada.Strings.Unbounded;
+with Ada.Unchecked_Deallocation;
 with AUnit.Assertions;
+with Jpeglib.Encoding;
+with Jpeglib.Images;
+with Jpeglib.Results;
+with Jpeglib.Streams;
 with Pdflib.Cancellation;
 with Pdflib.Contexts;
 with Pdflib.Diagnostics;
@@ -8,13 +14,20 @@ with Pdflib.Display_Lists;
 with Pdflib.Documents;
 with Pdflib.Geometry;
 with Pdflib.Internal.Budgets;
+with Pdflib.Internal.Byte_Buffers;
+with Pdflib.Internal.DCT;
 with Pdflib.Internal.Document_State;
 with Pdflib.Internal.Image_Cache;
+with Pdflib.Internal.Objects;
+with Pdflib.Internal.Test_Support;
 with Pdflib.Limits;
 with Pdflib.Navigation;
 with Pdflib.Pages;
 with Pdflib.Rendering;
+with Pdflib.Testing.Font_Builder;
+with Pdflib.Testing.Font_Files;
 with Pdflib.Testing.Writer;
+with Pdflib.Text;
 
 package body Pdflib.Testing.Test_Tasking is
    use AUnit.Assertions;
@@ -50,7 +63,9 @@ package body Pdflib.Testing.Test_Tasking is
    Image_Dict : constant String := "/Type /XObject /Subtype /Image /Width 64 /Height 64 /BitsPerComponent 8"
      & " /ColorSpace /DeviceRGB /Interpolate true";
 
-   --  Four pages, rotated 0/90/180/270; pages 1-3 share image A (object 20),
+   --  Four pages, rotated 0/90/180/270, with text in an embedded TrueType
+   --  font (filled, as a clip, in a group and in the annotation appearance);
+   --  pages 1-3 share image A (object 20),
    --  page 2 also uses image B (21), page 3 image C (22), page 4 only C. Each page has a
    --  transparency group, a soft mask, a tiling pattern, a radial shading,
    --  clips and an annotation appearance.
@@ -61,14 +76,16 @@ package body Pdflib.Testing.Test_Tasking is
          & " q /SM gs /Pattern cs /P1 scn 6 6 40 30 re f Q"
          & " q 40 0 0 30 30 20 cm /" & Image & " Do Q"
          & " q /Mul gs 0 0 1 rg 20 10 30 35 re f Q"
-         & " q 0.5 0 0 0.5 10 30 cm /Grp Do Q");
+         & " q 0.5 0 0 0.5 10 30 cm /Grp Do Q"
+         & " BT /F1 9 Tf 0 0 0.6 rg 6 44 Td (ABC DA) Tj ET"
+         & " q BT /F1 14 Tf 7 Tr 30 4 Td (AB) Tj ET 1 0.5 0 rg 28 2 34 14 re f Q");
       Common : constant String := Content ("ImA");
       Res : constant String :=
         "/Shading << /Sh << /ShadingType 3 /ColorSpace /DeviceRGB /Coords [36 27 0 36 27 40] /Extend [false true]"
         & " /Function << /FunctionType 2 /Domain [0 1] /C0 [1 1 0.8] /C1 [0 0.4 0.2] /N 1 >> >> >>"
         & " /Pattern << /P1 30 0 R >> /XObject << /ImA 20 0 R /ImB 21 0 R /ImC 22 0 R /Grp 31 0 R >>"
         & " /ExtGState << /SM << /SMask << /S /Luminosity /G 32 0 R >> >> /Mul << /BM /Multiply /ca 0.7 >>"
-        & " /Half << /ca 0.5 >> >>";
+        & " /Half << /ca 0.5 >> >> /Font << /F1 50 0 R >>";
    begin
       W.Header;
       W.Object (1, "<< /Type /Catalog /Pages 2 0 R >>");
@@ -88,14 +105,20 @@ package body Pdflib.Testing.Test_Tasking is
       W.Stream (30, "/PatternType 1 /PaintType 1 /TilingType 1 /BBox [0 0 6 6] /XStep 6 /YStep 6 /Resources << >>",
                 "1 0 0 rg 0 0 3 3 re f 0 0.6 0 rg 3 3 3 3 re f");
       W.Stream (31, "/Type /XObject /Subtype /Form /BBox [0 0 50 50] /Group << /S /Transparency /K true >>"
-                & " /Resources << /ExtGState << /H << /ca 0.5 >> >> >>",
-                "/H gs 0 g 0 0 30 30 re f 20 20 30 30 re f");
+                & " /Resources << /ExtGState << /H << /ca 0.5 >> >> /Font << /F1 50 0 R >> >>",
+                "/H gs 0 g 0 0 30 30 re f 20 20 30 30 re f 1 0 0 rg BT /F1 16 Tf 4 4 Td (CA) Tj ET");
       W.Stream (32, "/Type /XObject /Subtype /Form /BBox [0 0 72 54] /Group << /S /Transparency /CS /DeviceGray >>"
                 & " /Resources << /Shading << /G << /ShadingType 2 /ColorSpace /DeviceGray /Coords [0 0 72 0]"
                 & " /Function << /FunctionType 2 /Domain [0 1] /C0 [0.2] /C1 [1] /N 1 >> >> >> >>", "/G sh");
       W.Object (40, "<< /Type /Annot /Subtype /Square /Rect [50 30 70 50] /F 4 /AP << /N 41 0 R >> >>");
-      W.Stream (41, "/Type /XObject /Subtype /Form /BBox [0 0 10 10]", "1 0 1 rg 1 1 8 8 re f");
-      W.Classic_Xref ("<< /Size 42 /Root 1 0 R >>");
+      W.Stream (41, "/Type /XObject /Subtype /Form /BBox [0 0 10 10] /Resources << /Font << /F1 50 0 R >> >>",
+                "1 0 1 rg 1 1 8 8 re f 0 g BT /F1 6 Tf 2 2 Td (D) Tj ET");
+      W.Object (50, "<< /Type /Font /Subtype /TrueType /BaseFont /TestTT /FirstChar 32 /LastChar 97 /Widths "
+                & Font_Files.Widths & " /Encoding /WinAnsiEncoding /FontDescriptor 51 0 R >>");
+      W.Object (51, "<< /Type /FontDescriptor /FontName /TestTT /Flags 32" & Font_Files.Descriptor_Tail
+                & " /FontFile2 52 0 R >>");
+      W.Stream (52, "", Font_Builder.TrueType (Font_Builder.Unicode_And_Mac));
+      W.Classic_Xref ("<< /Size 53 /Root 1 0 R >>");
       return W.Bytes;
    end Rich_File;
 
@@ -140,6 +163,39 @@ package body Pdflib.Testing.Test_Tasking is
    function State_Of (Doc : Documents.Document) return Internal.Document_State.State_Access is
      (Internal.Document_State.Get (Doc));
 
+   --  The text of a page with every cluster's quad and mapping source, as
+   --  one string (empty on failure); Order as given.
+   function Text_Signature (Doc : Documents.Document; Page : Positive;
+                            Order : Pdflib.Text.Text_Order := Pdflib.Text.Reading_Order) return String
+   is
+      List     : DL.Display_List;
+      Target   : Pdflib.Text.Extracted_Text;
+      Messages : Diagnostics.Diagnostic_List;
+      Result   : Status;
+      Sig      : Unbounded_String;
+   begin
+      DL.Build (List, Doc, Page, Messages, Result);
+      if Result /= Success then
+         return "";
+      end if;
+      Pdflib.Text.Extract (List, Target, Messages, Result, (Order => Order, others => <>));
+      if Result /= Success then
+         return "";
+      end if;
+      Append (Sig, Pdflib.Text.UTF_8 (Target));
+      for K in 1 .. Pdflib.Text.Cluster_Count (Target) loop
+         declare
+            C : constant Pdflib.Text.Text_Cluster := Pdflib.Text.Cluster (Target, K);
+         begin
+            Append (Sig, "|" & C.Source'Image & C.Text_First'Image & C.Text_Last'Image);
+            for P of C.Box loop
+               Append (Sig, P.X'Image & P.Y'Image);
+            end loop;
+         end;
+      end loop;
+      return To_String (Sig);
+   end Text_Signature;
+
    ------------------------------------------------------------------
    --  P14-01 concurrent work equals serial work
 
@@ -147,24 +203,36 @@ package body Pdflib.Testing.Test_Tasking is
 
    type Reference_Set is array (1 .. 4) of Byte_Array_Access;
 
+   type String_Access is access constant String;
+   type Text_Set is array (1 .. 4) of String_Access;
+
    task type Worker (Doc : not null access constant Documents.Document; Seed : Positive) is
-      entry Start (References : Reference_Set);
+      entry Start (References : Reference_Set; Texts : Text_Set);
       entry Report (Equal : out Boolean);
    end Worker;
 
    task body Worker is
       Expected : Reference_Set;
+      Text_Of  : Text_Set;
       Same     : Boolean := True;
    begin
-      accept Start (References : Reference_Set) do
+      accept Start (References : Reference_Set; Texts : Text_Set) do
          Expected := References;
+         Text_Of := Texts;
       end Start;
       for Round in 1 .. 3 loop
          for K in 0 .. 3 loop
             declare
                Page : constant Positive := 1 + (K + Seed + Round) mod 4;
             begin
-               Same := Same and then Render_Page (Doc.all, Page) = Expected (Page).all;
+               --  Alternate render-then-extract and extract-then-render.
+               if (Round + K) mod 2 = 0 then
+                  Same := Same and then Render_Page (Doc.all, Page) = Expected (Page).all;
+                  Same := Same and then Text_Signature (Doc.all, Page) = Text_Of (Page).all;
+               else
+                  Same := Same and then Text_Signature (Doc.all, Page) = Text_Of (Page).all;
+                  Same := Same and then Render_Page (Doc.all, Page) = Expected (Page).all;
+               end if;
             end;
          end loop;
       end loop;
@@ -184,13 +252,17 @@ package body Pdflib.Testing.Test_Tasking is
       Other      : aliased Documents.Document;
       Serial     : aliased Documents.Document;
       References : Reference_Set;
+      Texts      : Text_Set;
    begin
       --  Serial references from a separate document (cold cache).
       Open (Serial);
       for Page in 1 .. 4 loop
          References (Page) := new Byte_Array'(Render_Page (Serial, Page));
          Assert (References (Page)'Length > 0, "serial render of page" & Page'Image);
+         Texts (Page) := new String'(Text_Signature (Serial, Page));
+         Assert (Texts (Page)'Length > 0, "serial extraction of page" & Page'Image);
       end loop;
+      Assert (Texts (1).all (1 .. 6) = "ABC DA", "page text extracted: " & Texts (1).all);
       Assert (References (1).all /= References (2).all, "pages differ");
       Open (Shared);
       Open (Other);
@@ -202,7 +274,7 @@ package body Pdflib.Testing.Test_Tasking is
          Equal   : Boolean;
       begin
          for W of Workers loop
-            W.Start (References);
+            W.Start (References, Texts);
          end loop;
          for K in Workers'Range loop
             select
@@ -217,6 +289,7 @@ package body Pdflib.Testing.Test_Tasking is
       --  Repeated builds reuse the decoded images of the shared document.
       Assert (Cache.Length (State_Of (Shared).Images) = 3, "three images cached");
       Assert (Render_Page (Shared, 1) = References (1).all, "warm build equals cold build");
+      Assert (Text_Signature (Shared, 1) = Texts (1).all, "warm extraction equals cold extraction");
    end Concurrent_Equals_Serial;
 
    ------------------------------------------------------------------
@@ -344,6 +417,104 @@ package body Pdflib.Testing.Test_Tasking is
       return W.Bytes;
    end Heavy_File;
 
+   --  One page of text in the test font: Lines Tj operators of Glyphs "A"s
+   --  each, at Size points (one line per Tj at the same origin when Size is
+   --  large, so every glyph covers most of the page).
+   function Text_File (Lines, Glyphs : Positive; Size : Positive) return Byte_Array is
+      W       : Writer.Writer;
+      Content : Unbounded_String;
+      Run     : constant String (1 .. Glyphs) := [others => 'A'];
+   begin
+      Append (Content, "BT /F1" & Size'Image & " Tf");
+      for K in 1 .. Lines loop
+         Append (Content, " 0 0 0." & Character'Val (Character'Pos ('0') + K mod 10) & " rg 1 0 0 1 0"
+                 & Natural'Image ((K * 7) mod 480) & " Tm (" & Run & ") Tj");
+      end loop;
+      Append (Content, " ET");
+      W.Header;
+      W.Object (1, "<< /Type /Catalog /Pages 2 0 R >>");
+      W.Object (2, "<< /Type /Pages /Kids [3 0 R] /Count 1 >>");
+      W.Object (3, "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 500 500] /Contents 4 0 R"
+                & " /Resources << /Font << /F1 50 0 R >> >> >>");
+      W.Stream (4, "", To_String (Content));
+      W.Object (50, "<< /Type /Font /Subtype /TrueType /BaseFont /TestTT /FirstChar 32 /LastChar 97 /Widths "
+                & Font_Files.Widths & " /Encoding /WinAnsiEncoding /FontDescriptor 51 0 R >>");
+      W.Object (51, "<< /Type /FontDescriptor /FontName /TestTT /Flags 32" & Font_Files.Descriptor_Tail
+                & " /FontFile2 52 0 R >>");
+      W.Stream (52, "", Font_Builder.TrueType (Font_Builder.Unicode_And_Mac));
+      W.Classic_Xref ("<< /Size 53 /Root 1 0 R >>");
+      return W.Bytes;
+   end Text_File;
+
+   --  Extracts the text of List in another task.
+   task type Extractor (List : not null access constant DL.Display_List; Token : Cancellation.Token_Access) is
+      entry Report (Result : out Status; Length : out Natural);
+   end Extractor;
+
+   task body Extractor is
+      Target   : Pdflib.Text.Extracted_Text;
+      Messages : Diagnostics.Diagnostic_List;
+      Outcome  : Status;
+   begin
+      Pdflib.Text.Extract (List.all, Target, Messages, Outcome, Cancel => Token);
+      accept Report (Result : out Status; Length : out Natural) do
+         Result := Outcome;
+         Length := Pdflib.Text.Length (Target);
+      end Report;
+   end Extractor;
+
+   --  Builds page 1 of Doc in another task.
+   task type Build_Job (Doc : not null access constant Documents.Document; Token : Cancellation.Token_Access) is
+      entry Report (Result : out Status; Built : out Boolean);
+   end Build_Job;
+
+   task body Build_Job is
+      List     : DL.Display_List;
+      Messages : Diagnostics.Diagnostic_List;
+      Outcome  : Status;
+   begin
+      DL.Build (List, Doc.all, 1, Messages, Outcome, Cancel => Token);
+      accept Report (Result : out Status; Built : out Boolean) do
+         Result := Outcome;
+         Built := List.Is_Built;
+      end Report;
+   end Build_Job;
+
+   --  A Size x Size RGB baseline JPEG of noise.
+   function Noise_JPEG (Size : Positive) return Byte_Array is
+      Input   : aliased Jpeglib.Streams.Byte_Array := [1 .. Size * Size * 3 => 0];
+      procedure Free is new Ada.Unchecked_Deallocation
+        (Jpeglib.Streams.Byte_Array, Jpeglib.Streams.Byte_Array_Access);
+      Storage : Jpeglib.Streams.Byte_Array_Access := new Jpeglib.Streams.Byte_Array (1 .. Size * Size * 4 + 65_536);
+      Target  : aliased Jpeglib.Streams.Fixed_Buffer_Destination;
+      Coder   : Jpeglib.Encoding.Encoder;
+      Outcome : Jpeglib.Results.Result;
+      Seed    : Natural := 7;
+   begin
+      for K in Input'Range loop
+         Seed := (Seed * 1_103 + 4_721) mod 65_521;
+         Input (K) := Jpeglib.Byte ((Seed + K / 3) mod 256);
+      end loop;
+      Jpeglib.Streams.Open (Target, Storage);
+      Jpeglib.Encoding.Initialize (Coder, Target'Access, (Quality => 90, others => <>));
+      Outcome := Jpeglib.Encoding.Encode_Image
+        (Coder, (Descriptor => (Width => Jpeglib.Image_Width (Size), Height => Jpeglib.Image_Height (Size),
+                                Format => Jpeglib.Images.RGB_24, Stride => Jpeglib.Row_Stride (Size * 3),
+                                Accessible_Bytes => Jpeglib.Byte_Count (Input'Length)),
+                 Storage => Input'Unchecked_Access));
+      Assert (Jpeglib.Results.Succeeded (Outcome), "noise JPEG encode");
+      declare
+         Last   : constant Natural := Natural (Jpeglib.Streams.Offset (Target));
+         Result : Byte_Array (1 .. Last);
+      begin
+         for K in 1 .. Last loop
+            Result (K) := Byte (Storage (K));
+         end loop;
+         Free (Storage);
+         return Result;
+      end;
+   end Noise_JPEG;
+
    task type Renderer (List : not null access constant DL.Display_List; Token : Cancellation.Token_Access) is
       entry Report (Result : out Status; Empty : out Boolean);
    end Renderer;
@@ -425,6 +596,150 @@ package body Pdflib.Testing.Test_Tasking is
             end select;
             Assert (Result = Cancelled and then Empty, "render cancelled mid-way, no partial surface: " & Result'Image);
          end;
+      end;
+      --  Text: glyph rasterization, glyph-heavy builds and extraction stop
+      --  mid-way.
+      declare
+         use type Ada.Calendar.Time;
+         Started : Ada.Calendar.Time;
+         Probe   : Documents.Document;
+         Empty   : Boolean;
+         Length  : Natural;
+         Built   : Boolean;
+      begin
+         --  Big glyphs at 300 dpi: rasterization is the cost.
+         Documents.Open_Memory (Probe, Text_File (Lines => 600, Glyphs => 3, Size => 400), Roomy, Result);
+         Assert (Result = Success, "big-glyph open");
+         declare
+            Glyphs : aliased DL.Display_List;
+         begin
+            DL.Build (Glyphs, Probe, 1, Messages, Result);
+            Assert (Result = Success, "big-glyph build: " & Result'Image);
+            Documents.Close (Probe);
+            Cancellation.Reset (Token);
+            declare
+               Job : Renderer (Glyphs'Access, Token'Unchecked_Access);
+            begin
+               delay 0.2;
+               Cancellation.Request (Token);
+               Started := Ada.Calendar.Clock;
+               select
+                  Job.Report (Result, Empty);
+               or
+                  delay 60.0;
+                  Assert (False, "cancelled glyph render did not stop");
+               end select;
+               Assert (Result = Cancelled and then Empty, "glyph render cancelled mid-way: " & Result'Image);
+               Assert (Ada.Calendar.Clock - Started < 5.0, "glyph rasterization polls the token");
+            end;
+         end;
+         --  Many small glyphs: placement, outline lookup and extraction.
+         declare
+            Many : aliased Documents.Document;
+         begin
+            Documents.Open_Memory (Many, Text_File (Lines => 50, Glyphs => 2_000, Size => 1), Roomy, Result);
+            Assert (Result = Success, "many-glyph open");
+            --  100,000 glyphs: the build takes about 0.15 s and the extraction
+            --  0.2 s here; each is cancelled 0.05 s after it starts.
+            declare
+               Full : aliased DL.Display_List;
+            begin
+               DL.Build (Full, Many, 1, Messages, Result);
+               Assert (Result = Success, "many-glyph build: " & Result'Image);
+               declare
+                  Target : Pdflib.Text.Extracted_Text;
+               begin
+                  Pdflib.Text.Extract (Full, Target, Messages, Result);
+                  Assert (Result = Success and then Pdflib.Text.Cluster_Count (Target) = 100_000,
+                          "many-glyph extraction: " & Result'Image);
+               end;
+               Cancellation.Reset (Token);
+               declare
+                  Job : Extractor (Full'Access, Token'Unchecked_Access);
+               begin
+                  delay 0.05;
+                  Cancellation.Request (Token);
+                  select
+                     Job.Report (Result, Length);
+                  or
+                     delay 60.0;
+                     Assert (False, "cancelled extraction did not stop");
+                  end select;
+                  Assert (Result = Cancelled and then Length = 0, "extraction cancelled mid-way: " & Result'Image);
+               end;
+               --  The list is unharmed: extraction after cancellation is complete.
+               declare
+                  Target : Pdflib.Text.Extracted_Text;
+               begin
+                  Pdflib.Text.Extract (Full, Target, Messages, Result);
+                  Assert (Result = Success and then Pdflib.Text.Length (Target) >= 100_000,
+                          "extraction after a cancelled one");
+               end;
+            end;
+            Cancellation.Reset (Token);
+            declare
+               Job : Build_Job (Many'Access, Token'Unchecked_Access);
+            begin
+               delay 0.05;
+               Cancellation.Request (Token);
+               select
+                  Job.Report (Result, Built);
+               or
+                  delay 60.0;
+                  Assert (False, "cancelled glyph build did not stop");
+               end select;
+               Assert (Result = Cancelled and then not Built, "glyph-heavy build cancelled mid-way: " & Result'Image);
+            end;
+            --  Fonts are not poisoned: a build after the cancelled one succeeds.
+            declare
+               After : DL.Display_List;
+            begin
+               DL.Build (After, Many, 1, Messages, Result);
+               Assert (Result = Success and then After.Is_Complete, "build after a cancelled build");
+            end;
+         end;
+      end;
+      --  Inside a JPEG decode: jpeglib polls the operation (Options.Continue).
+      declare
+         use type Ada.Calendar.Time;
+         Data    : constant Byte_Array := Noise_JPEG (1_200);
+         Started : Ada.Calendar.Time;
+         Full    : Duration;
+         Stopped : Duration;
+         procedure Run (Cancel : Boolean; Took : out Duration; Outcome : out Status) is
+            Env    : Internal.Test_Support.Environment;
+            Output : Internal.Byte_Buffers.Owned;
+            Width, Height, Components : Natural;
+            Before : Byte_Count;
+         begin
+            Internal.Test_Support.Start (Env, Roomy);
+            Env.Op.Finish;
+            Cancellation.Reset (Token);
+            Env.Op.Start (Env.Context.Session, Roomy, Token'Unchecked_Access, Result => Outcome);
+            Assert (Outcome = Success, "operation");
+            Before := Contexts.Live_Bytes (Env.Context);
+            if Cancel then
+               Cancellation.Request (Token);
+            end if;
+            Started := Ada.Calendar.Clock;
+            Internal.DCT.Decode (Env.Op, Data, Internal.Objects.Null_Value, Output, Width, Height, Components,
+                                 Outcome);
+            Took := Ada.Calendar.Clock - Started;
+            if Cancel then
+               Assert (Output.Is_Empty, "no pixels from a cancelled decode");
+               Assert (Contexts.Live_Bytes (Env.Context) = Before, "a cancelled decode releases its reservations");
+            else
+               Assert (Width = 1_200 and then Components = 3, "full decode");
+            end if;
+         end Run;
+      begin
+         Run (False, Full, Result);
+         Assert (Result = Success, "noise JPEG decodes: " & Result'Image);
+         Run (True, Stopped, Result);
+         Assert (Result = Cancelled, "cancelled inside the decode: " & Result'Image);
+         --  The request is seen at the first poll (4,096 input bytes), not
+         --  after the picture: here 2 ms against 120 ms.
+         Assert (Stopped < Full / 4, "the decode stops early:" & Stopped'Image & " of" & Full'Image);
       end;
    end Cancellation_Points;
 

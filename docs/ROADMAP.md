@@ -18,7 +18,7 @@ acceptance ID passes; otherwise its state and blockers are listed.
 | 11 | Colour, functions, patterns, transparency | complete (P11-01..05; P11-05 includes font paths in groups, soft masks, patterns and text clips) |
 | 12 | Navigation, annotations, forms, optional content | complete (P12-01..05; P12-02 includes text in appearances, P12-04 hidden-text extraction) |
 | 13 | Search and selection | not started |
-| 14 | Tasking, cache, tile hardening | implemented for every non-text path; P14-01..05 pass. Outstanding: the text and extraction parts (concurrent extraction in P14-01, font-loop cancellation in P14-03, text pages in P14-04) wait on tests of text pages (extraction exists since phase 9); the DCT decode is one indivisible jpeglib call (B2). Not marked complete until then |
+| 14 | Tasking, cache, tile hardening | complete (P14-01..05 on pages with embedded-font text; concurrent extraction; cancellation inside glyph builds, rasterization, extraction and DCT decodes). Search and selection (phase 13) must meet the same tests when they land |
 | 15 | Security, corpus, robustness | not started |
 | 16 | Documentation and release | not started |
 
@@ -32,10 +32,9 @@ acceptance ID passes; otherwise its state and blockers are listed.
   checked by check_all.
 - B4 (phase 8), resolved upstream: textrender's commit b688ae4 takes the charstring bounds per glyph
   (`Charstring_Bounds`), so the profile's Glyph_Operations and Glyph_Subroutine_Depth apply.
-- B2 (phase 14, minor): jpeglib decodes an image in one call with no cooperative cancellation, so
-  cancellation latency during a DCT decode is the whole decode (bounded by `Image_Pixels`). Bounding it
-  further needs a jpeglib extension (scanline callback or cancel hook), an upstream change that needs the
-  user's authorization.
+- B2 (phase 14), resolved upstream: jpeglib's commit 55dd4db adds `Decoding.Options.Continue`, polled
+  each 4,096 input bytes and each reconstruction row; pdflib polls the operation's token and deadline
+  through it, so a DCT decode stops at the next poll.
 
 ## Measurements
 
