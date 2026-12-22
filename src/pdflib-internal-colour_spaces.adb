@@ -3,11 +3,13 @@ with Pdflib.Diagnostics;
 with Pdflib.Internal.Budgets;
 with Pdflib.Internal.Byte_Buffers;
 with Pdflib.Internal.Filters;
+with Pdflib.Internal.ICC;
 
 package body Pdflib.Internal.Colour_Spaces is
 
    use type Objects.Object_Kind;
    use type DC.Colour_Space_Kind;
+   use type Functions.Profile_Id;
 
    package Math renames Ada.Numerics.Long_Elementary_Functions;
 
@@ -388,7 +390,53 @@ package body Pdflib.Internal.Colour_Spaces is
                         end if;
                      end;
                   end if;
-                  Item.ICC := True;
+                  --  The profile itself, read once per store.
+                  declare
+                     Channels  : constant Positive := Natural (Objects.Integer_Value (N));
+                     Raw       : constant Objects.Object := Objects.Element (Direct, 2);
+                     Reference : constant Objects.Reference :=
+                       (if Objects.Kind (Raw) = Objects.Reference_Object then Objects.Reference_Value (Raw)
+                        else (0, 0));
+                     Id        : Functions.Profile_Id := Functions.Find_Profile (Tints, Reference, Channels);
+                  begin
+                     if Id = Functions.No_Profile then
+                        declare
+                           Data    : Byte_Buffers.Owned;
+                           Profile : ICC.Profile;
+                           Outcome : ICC.Outcome := ICC.Malformed;
+                        begin
+                           Filters.Decode_Stream (Op.all, Walk.Owner.Source.all, Stream, Data, Result);
+                           if Result /= Success then
+                              return;
+                           end if;
+                           if not Data.Is_Empty then
+                              ICC.Parse (Byte_Buffers.Data (Data) (1 .. Byte_Buffers.Length (Data)), Channels,
+                                         Natural (Op.Profile.Function_Samples), Profile, Outcome);
+                           end if;
+                           case Outcome is
+                              when ICC.Usable =>
+                                 Functions.Add_Profile (Tints, Profile, Reference, Id);
+                              when ICC.Too_Large =>
+                                 Op.Fail (Diagnostics.Limit_Exceeded, Resource_Limit_Exceeded, Result);
+                                 return;
+                              when ICC.Unsupported =>
+                                 Op.Note (Diagnostics.Colour_Space_Unsupported, Diagnostics.Warning);
+                              when ICC.Malformed | ICC.Mismatch =>
+                                 Op.Note (Diagnostics.Resource_Invalid, Diagnostics.Warning);
+                           end case;
+                        end;
+                     end if;
+                     if Id /= Functions.No_Profile then
+                        --  Applied: the alternate is not used.
+                        Item := (others => <>);
+                        Item.Device := (case Channels is
+                                           when 1 => DC.Device_Gray, when 3 => DC.Device_RGB,
+                                           when others => DC.Device_CMYK);
+                        Item.Profile := Id;
+                     else
+                        Item.ICC := True;
+                     end if;
+                  end;
                   Result := Success;
                end;
             elsif Allow_Indexed
@@ -605,8 +653,8 @@ package body Pdflib.Internal.Colour_Spaces is
       return Clip (Value, Low, High);
    end Clamp_Component;
 
-   --  CIE XYZ relative to Item.White to sRGB components.
-   function XYZ_To_RGB (Item : Space; XYZ : Triple) return DC.Colour is
+   --  CIE XYZ relative to White (black point Black) to sRGB components.
+   function XYZ_To_RGB (White, Black, XYZ : Triple) return DC.Colour is
       --  Bradford cone response and its inverse.
       MB  : constant Matrix_Values := [0.8951, 0.2664, -0.1614, -0.7502, 1.7135, 0.0367, 0.0389, -0.0685, 1.0296];
       MBI : constant Matrix_Values :=
@@ -624,14 +672,14 @@ package body Pdflib.Internal.Colour_Spaces is
         (if V <= 0.0031308 then 12.92 * V else 1.055 * Math."**" (V, 1.0 / 2.4) - 0.055);
 
       Compensated : Triple;
-      Source_Cone : constant Triple := Apply (MB, Item.White);
+      Source_Cone : constant Triple := Apply (MB, White);
       Target_Cone : constant Triple := Apply (MB, D65);
       Cone        : Triple;
       Linear      : Triple;
       Output      : DC.Colour := (Space => DC.Device_RGB, Components => [others => 0.0], Count => 3);
    begin
       for K in 1 .. 3 loop
-         Compensated (K) := (XYZ (K) - Item.Black (K)) * Item.White (K) / (Item.White (K) - Item.Black (K));
+         Compensated (K) := (XYZ (K) - Black (K)) * White (K) / (White (K) - Black (K));
       end loop;
       Cone := Apply (MB, Compensated);
       for K in 1 .. 3 loop
@@ -644,12 +692,28 @@ package body Pdflib.Internal.Colour_Spaces is
       return Output;
    end XYZ_To_RGB;
 
+   --  CIE XYZ relative to Item.White to sRGB components.
+   function XYZ_To_RGB (Item : Space; XYZ : Triple) return DC.Colour is (XYZ_To_RGB (Item.White, Item.Black, XYZ));
+
    --  The colour of components of the space the fields describe (a tinted
    --  space's alternate).
-   function Base_Colour (Item : Space; Values : Value_Array) return DC.Colour is
+   function Base_Colour (Item : Space; Tints : Functions.Store; Values : Value_Array) return DC.Colour is
       N : constant Positive := Base_Components (Item);
       V : DC.Component_Array := [others => 0.0];
    begin
+      if Item.Profile /= Functions.No_Profile then
+         declare
+            Device : ICC.Channel_Values := [others => 0.0];
+            Mapped : ICC.XYZ;
+         begin
+            for K in 1 .. N loop
+               Device (K) := Clip (Values (K), 0.0, 1.0);
+            end loop;
+            Mapped := Functions.Profile_XYZ (Tints, Item.Profile, Device);
+            return XYZ_To_RGB ([ICC.D50 (1), ICC.D50 (2), ICC.D50 (3)], [0.0, 0.0, 0.0],
+                               [Mapped (1), Mapped (2), Mapped (3)]);
+         end;
+      end if;
       for K in 1 .. N loop
          declare
             Low, High : Long_Float;
@@ -695,7 +759,7 @@ package body Pdflib.Internal.Colour_Spaces is
    function To_Colour (Item : Space; Tints : Functions.Store; Values : Value_Array) return DC.Colour is
    begin
       if Item.Tinted = 0 then
-         return Base_Colour (Item, Values);
+         return Base_Colour (Item, Tints, Values);
       end if;
       declare
          Input  : Functions.Value_Array (1 .. Item.Tinted);
@@ -709,7 +773,7 @@ package body Pdflib.Internal.Colour_Spaces is
          for K in Output'Range loop
             Mapped (K) := Output (K);
          end loop;
-         return Base_Colour (Item, Mapped);
+         return Base_Colour (Item, Tints, Mapped);
       end;
    end To_Colour;
 
@@ -737,6 +801,10 @@ package body Pdflib.Internal.Colour_Spaces is
          return DC.Black;
       elsif Item.Tinted > 0 then
          return To_Colour (Item, Tints, [others => 1.0]);   --  every tint 1
+      elsif Item.Profile /= Functions.No_Profile then
+         --  Black: no colorant in Gray and RGB, K alone in CMYK.
+         return Base_Colour (Item, Tints, (if Item.Device = DC.Device_CMYK then [4 => 1.0, others => 0.0]
+                                          else [others => 0.0]));
       end if;
       return (case Item.Family is
                  when Device =>
@@ -744,7 +812,7 @@ package body Pdflib.Internal.Colour_Spaces is
                        when DC.Device_Gray => (DC.Device_Gray, [others => 0.0], 1),
                        when DC.Device_RGB  => (DC.Device_RGB, [others => 0.0], 3),
                        when DC.Device_CMYK => (DC.Device_CMYK, [0.0, 0.0, 0.0, 1.0], 4)),
-                 when others => Base_Colour (Item, [others => 0.0]));
+                 when others => Base_Colour (Item, Tints, [others => 0.0]));
    end Initial_Colour;
 
 end Pdflib.Internal.Colour_Spaces;

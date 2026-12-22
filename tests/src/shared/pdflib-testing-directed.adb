@@ -1,5 +1,6 @@
 with Ada.Unchecked_Deallocation;
 with Pdflib.Testing.Font_Builder;
+with Pdflib.Testing.ICC_Builder;
 with Pdflib.Testing.Seeds;
 with Pdflib.Testing.Writer;
 with Zlib;
@@ -132,6 +133,14 @@ package body Pdflib.Testing.Directed is
       return S.Emit (M);
    end Font;
 
+   --  A page filled in an ICCBased space of profile Profile.
+   function ICC_Page (Profile : String; N : Positive) return String is
+      M : S.Model := S.Page ("/ColorSpace << /CS0 [/ICCBased 5 0 R] >>", "/CS0 cs 0 0 1 1 re f");
+   begin
+      S.Add_Stream (M, 5, "/N" & N'Image, Profile, Binary => True);
+      return S.Emit (M);
+   end ICC_Page;
+
    function Encrypted return String is
       M : S.Model := S.Page ("", "");
    begin
@@ -186,6 +195,12 @@ package body Pdflib.Testing.Directed is
                                                & " << /FunctionType 2 /Domain [0 1] /C0 [0] /C1 [1] /N 1 >>] >>",
                                                "/S cs 0 0 1 1 re f"),
             At_Build, Unsupported_Feature, D.Colour_Space_Unsupported),
+         C ("truncated ICC profile", ICC_Page (ICC_Builder.RGB_Matrix (Fault => ICC_Builder.Truncated), 3),
+            At_Build, Success, D.Resource_Invalid),
+         C ("ICC device link", ICC_Page (ICC_Builder.RGB_Matrix (Fault => ICC_Builder.Device_Link), 3), At_Build,
+            Success, D.Colour_Space_Unsupported),
+         C ("ICC grid of 255 points per input", ICC_Page (ICC_Builder.CMYK_AtoB (Claimed => 255), 4), At_Build,
+            Resource_Limit_Exceeded, D.Limit_Exceeded),
          C ("corrupt TrueType glyph", Font ("/Subtype /TrueType /BaseFont /X", "FontFile2", "",
                                            Font_Builder.TrueType (Corrupt_Glyph => 1)), At_Build,
             Invalid_Document, D.Font_Invalid),

@@ -11,8 +11,11 @@ with Pdflib.Internal.Resolver;
 --  resource name and as one-element arrays, with DefaultGray, DefaultRGB and
 --  DefaultCMYK resource overrides applied when present); CalGray, CalRGB and
 --  Lab (WhitePoint, BlackPoint, Gamma, Matrix and Range validated);
---  ICCBased through /Alternate (a supported space with N components) or the
---  device space of /N (the profile is never applied: ICC flag); Indexed over
+--  ICCBased through its profile (Pdflib.Internal.ICC: matrix/TRC and lookup
+--  table profiles of GRAY, RGB and CMYK data, relative colorimetric to
+--  sRGB), kept in the caller's store; a profile that cannot be used falls
+--  back to /Alternate (a supported space with N components) or the device
+--  space of /N, with a warning and the ICC flag; Indexed over
 --  any of these (hival 0 .. 255, lookup string or stream of at least
 --  (hival + 1) * N bytes); and Pattern, with or without an underlying space
 --  for uncoloured patterns, where the caller allows it. Inline images accept
@@ -61,6 +64,7 @@ package Pdflib.Internal.Colour_Spaces is
       Tint       : Functions.Function_Id := Functions.No_Function;   --  their tint transform, in the caller's store
       No_Marks   : Boolean := False;   --  Separation /None, or DeviceN of only /None: never marks the page
       ICC        : Boolean := False;   --  an ICC profile was not applied
+      Profile    : Functions.Profile_Id := Functions.No_Profile;   --  the applied profile, in the caller's store
       Pattern    : Boolean := False;   --  the Pattern space
       Has_Base   : Boolean := False;   --  Pattern with an underlying space (described by the fields above)
       White      : Triple := [0.9505, 1.0, 1.089];

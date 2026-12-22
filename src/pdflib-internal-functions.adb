@@ -638,6 +638,33 @@ package body Pdflib.Internal.Functions is
 
    function Footprint (Source : Store) return Byte_Count is
      (Byte_Count (Source.Nodes.Length) * 512 + Byte_Count (Source.Floats.Length) * 8
-      + Byte_Count (Source.Ids.Length) * 8);
+      + Byte_Count (Source.Ids.Length) * 8 + Byte_Count (Source.Profiles.Length) * 1_024
+      + Byte_Count (Source.Profile_Floats) * 8);
+
+   function Find_Profile (Source : Store; Reference : Objects.Reference; Channels : Positive) return Profile_Id is
+      Key : constant Parsed_Key := (Reference.Number, Reference.Generation, Channels, 0);
+   begin
+      if Reference.Number /= 0 and then Source.Read.Contains (Key) then
+         return Source.Read.Element (Key);
+      end if;
+      return No_Profile;
+   end Find_Profile;
+
+   procedure Add_Profile
+     (Target : in out Store; Item : ICC.Profile; Reference : Objects.Reference; Id : out Profile_Id) is
+   begin
+      Target.Profiles.Append (Item);
+      Target.Profile_Floats := Target.Profile_Floats + ICC.Size (Item);
+      Id := Profile_Id (Target.Profiles.Length);
+      if Reference.Number /= 0 then
+         Target.Read.Include ((Reference.Number, Reference.Generation, ICC.Channels (Item), 0), Id);
+      end if;
+   end Add_Profile;
+
+   function Profile_XYZ (Source : Store; Id : Profile_Id; Values : ICC.Channel_Values) return ICC.XYZ is
+     (ICC.To_XYZ (Source.Profiles (Positive (Id)), Values));
+
+   function Profile_Cost (Source : Store; Id : Profile_Id) return Positive is
+     (ICC.Cost (Source.Profiles (Positive (Id))));
 
 end Pdflib.Internal.Functions;

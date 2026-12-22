@@ -264,13 +264,14 @@ is
    --  @enum Active_Content_Ignored Actions, scripts or PostScript XObjects were found and not run.
    --  @enum Font_Substituted A non-embedded font was drawn with a substitute font program.
    --  @enum Unmapped_Text Extracted text is incomplete, unmapped or not valid Unicode.
-   --  @enum Approximate_Colour A colour was converted approximately, for example CMYK or
-   --  ICC-based colour to RGB.
+   --  @enum Approximate_Colour A colour was converted approximately, for example DeviceCMYK,
+   --  a spot colour, or ICC-based colour whose profile was not applied, to RGB.
    --  @enum Unsupported_Visible_Content Best_Effort mode omitted visible content that is
    --  outside the subset.
    --  @enum Unavailable_Static_Appearance An annotation appearance was unavailable in Best_Effort mode.
    --  @enum Heuristic_Reading_Order Text order was computed by the reading-order layout heuristic.
-   --  @enum ICC_Profile_Not_Applied An ICC-based colour space was used without applying its profile.
+   --  @enum ICC_Profile_Not_Applied An ICC-based colour space was drawn through its alternate,
+   --  because its profile could not be used (a warning says why).
    type Quality_Flag is
      (Active_Content_Ignored,
       Font_Substituted,

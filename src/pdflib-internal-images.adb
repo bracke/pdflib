@@ -19,6 +19,7 @@ package body Pdflib.Internal.Images is
 
    package DC renames Pdflib.Display_Commands;
    package CS renames Pdflib.Internal.Colour_Spaces;
+   use type Pdflib.Internal.Functions.Profile_Id;
    use type CS.Family_Kind;
 
    procedure Free_Image is new Ada.Unchecked_Deallocation (Image, Image_Access);
@@ -505,7 +506,9 @@ package body Pdflib.Internal.Images is
          Values  : CS.Value_Array := [others => 0.0];
          Raw     : array (1 .. CS.Max_Components) of Natural;
          --  A multilinear tint transform reads 2 ** colorants samples per output.
-         Cost    : constant Byte_Count := (if H.Space.Tinted > 1 then 2 ** H.Space.Tinted else 1);
+         Cost    : constant Byte_Count := (if H.Space.Tinted > 1 then 2 ** H.Space.Tinted else 1)
+           + (if H.Space.Profile = Functions.No_Profile then 0
+              else Byte_Count (Functions.Profile_Cost (Tints, H.Space.Profile)));
       begin
          Op.Reserve_Work (Planes, Result);
          if Result /= Success then

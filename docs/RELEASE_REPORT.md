@@ -96,7 +96,8 @@ The measurement could not be obtained.
 `docs/PDF_SUBSET.md` lists them exhaustively:
 - encryption;
 - JPX and JBIG2 images;
-- ICC profiles (approximated, flagged);
+- ICC profiles of other kinds than D17 lists (output-device, lutBtoA and multiProcessElement tags,
+  non-GRAY/RGB/CMYK data), which fall back to the alternate, flagged;
 - appearance synthesis for annotations without appearance streams;
 - XFA;
 - all actions and scripting (prohibited);

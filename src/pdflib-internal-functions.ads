@@ -1,5 +1,6 @@
 with Ada.Containers.Ordered_Maps;
 with Ada.Containers.Vectors;
+with Pdflib.Internal.ICC;
 with Pdflib.Internal.Objects;
 with Pdflib.Internal.Resolver;
 
@@ -28,6 +29,10 @@ with Pdflib.Internal.Resolver;
 --
 --  A function given by an indirect reference is parsed once per store and
 --  per input and output count: parsing it again returns the same Id.
+--
+--  A store also keeps the ICC profiles of the colour spaces whose tints or
+--  values it converts (Add_Profile), so a display list holds everything its
+--  shadings need at render time.
 package Pdflib.Internal.Functions is
 
    Max_Inputs  : constant := 8;
@@ -72,6 +77,40 @@ package Pdflib.Internal.Functions is
 
    --  Bytes held by the store (for accounting).
    function Footprint (Source : Store) return Byte_Count;
+
+   --  A profile of a store, from 1; 0 for none.
+   type Profile_Id is new Natural;
+
+   No_Profile : constant Profile_Id := 0;
+
+   --  The profile already kept for an indirect profile stream, or No_Profile.
+   --  @param Source The store.
+   --  @param Reference The stream's reference.
+   --  @param Channels The components it was read for.
+   --  @return The profile, or No_Profile.
+   function Find_Profile (Source : Store; Reference : Objects.Reference; Channels : Positive) return Profile_Id;
+
+   --  Keeps a usable profile.
+   --  @param Target The store.
+   --  @param Item The profile.
+   --  @param Reference Its stream's reference, or (0, 0) for a direct stream.
+   --  @param Id The kept profile.
+   procedure Add_Profile
+     (Target : in out Store; Item : ICC.Profile; Reference : Objects.Reference; Id : out Profile_Id);
+
+   --  Converts device values with a kept profile to XYZ relative to D50.
+   --  @param Source The store.
+   --  @param Id A profile of Source.
+   --  @param Values Its channel values.
+   --  @return The connection-space colour.
+   function Profile_XYZ (Source : Store; Id : Profile_Id; Values : ICC.Channel_Values) return ICC.XYZ
+   with Pre => Id /= No_Profile;
+
+   --  @param Source The store.
+   --  @param Id A profile of Source.
+   --  @return The cost of one conversion with it, in table reads.
+   function Profile_Cost (Source : Store; Id : Profile_Id) return Positive
+   with Pre => Id /= No_Profile;
 
 private
 
@@ -134,11 +173,17 @@ private
 
    package Parsed_Maps is new Ada.Containers.Ordered_Maps (Parsed_Key, Function_Id);
 
+   package Profile_Vectors is new Ada.Containers.Vectors (Positive, ICC.Profile, ICC."=");
+   package Profile_Maps is new Ada.Containers.Ordered_Maps (Parsed_Key, Profile_Id);
+
    type Store is limited record
-      Nodes  : Node_Vectors.Vector;
-      Floats : Float_Vectors.Vector;
-      Ids    : Id_Vectors.Vector;
-      Parsed : Parsed_Maps.Map;   --  indirect functions already parsed
+      Nodes    : Node_Vectors.Vector;
+      Floats   : Float_Vectors.Vector;
+      Ids      : Id_Vectors.Vector;
+      Parsed   : Parsed_Maps.Map;          --  indirect functions already parsed
+      Profiles : Profile_Vectors.Vector;   --  ICC profiles
+      Read     : Profile_Maps.Map;         --  indirect profile streams already read
+      Profile_Floats : Natural := 0;       --  entries the profiles hold
    end record;
 
 end Pdflib.Internal.Functions;

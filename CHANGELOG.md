@@ -37,6 +37,9 @@
   (SPECIFICATION D14).
 - Embedded Type 1 fonts (FontFile) are drawn through textrender's new Type 1 reader; no PostScript is
   run (SPECIFICATION D13).
+- ICCBased colour is converted through its profile: lut8, lut16 and lutAtoB lookup tables and the
+  matrix/TRC and gray TRC models, version 2 and 4, to sRGB (relative colorimetric). Profiles that cannot
+  be used fall back to the alternate as before, now with a warning (SPECIFICATION D17).
 - Separation and DeviceN colour (up to 8 colorants) are drawn through their tint transforms (function
   types 0, 2 and 3) to the alternate space, flagged Approximate_Colour; /None makes no marks
   (SPECIFICATION D16). Type 0 functions accept up to 8 inputs and outputs.

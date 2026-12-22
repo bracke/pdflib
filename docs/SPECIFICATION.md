@@ -110,3 +110,19 @@ during implementation that refine it.
   parsed once per store and input/output count, and what parsing adds to the store is reserved from the
   page's memory budget. Transparency groups and soft masks may not use these spaces (ISO 32000-2
   §11.6.6), nor may an image's soft mask.
+- D17 (after phase 16, 2026-12-22, deviates from the plan's colour rules, "Do not execute ICC profile
+  functions or claim managed color", and from its deferral of "full ICC color management"): ICCBased
+  spaces are converted through their embedded profile. A profile is data, not a program: its curves,
+  tables and matrices are read by a bounded reader (Pdflib.Internal.ICC) that checks every offset and
+  count against the profile's declared size, and nothing in it is executed. Only the device-to-PCS
+  direction is read: A2B1 (relative colorimetric), else A2B0, as lut8, lut16 or lutAtoB, else the
+  matrix/TRC or gray TRC models. The connection-space colour is converted to sRGB with Bradford
+  adaptation from D50 to D65 and no black-point compensation, so one intent (relative colorimetric) is
+  used for every rendering intent, as before. This is a conversion to sRGB, not managed colour output:
+  no output profile, soft proofing, gamut mapping or perceptual intent tables of an output device are
+  involved, and no colour-management claim is made beyond that. Lab and XYZ PCS values are decoded with
+  the ICC.1 encodings (version 2 lut16 Lab with L* 100 at 0xFF00; version 4 and lut8 Lab; u1Fixed15
+  XYZ). Table entries count against Function_Samples, so a profile's size is bounded like a sampled
+  function's; profiles live in the display list's function store and are read once per stream there.
+  Profiles that cannot be used fall back to the plan's previous behaviour (Alternate or N, flagged
+  ICC_Profile_Not_Applied and Approximate_Colour), with a warning naming why.
