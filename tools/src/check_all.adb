@@ -258,7 +258,12 @@ procedure Check_All is
       begin
          Project_Tools.Alire_Manifests.Require_Staged_Crate_Source (Stage, "pdflib", "pdflib.gpr", Quiet => True);
          Project_Tools.Alire_Manifests.Require_Release_Dependencies
-           (Stage & "/alire.toml", [A ("zlib"), A ("jpeglib"), A ("textrender")], Quiet => True);
+           (Stage & "/alire.toml", [A ("jpeglib"), A ("textrender")], Quiet => True);
+         --  The native zlib is constrained to 0.x: the community index's `zlib` is the system C library
+         --  (1.3.x), which an unconstrained release build would resolve to (ROADMAP B7).
+         Project_Tools.Files.Require_Contains
+           (Stage & "/alire.toml", "zlib = ""^0.1.0""", "release manifest must constrain zlib to ^0.1.0",
+            Quiet => True);
       exception
          when Program_Error =>
             Valid := False;
