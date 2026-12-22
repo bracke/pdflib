@@ -1,3 +1,4 @@
+with Pdflib.Internal.Display_Data;
 with Ada.Strings.Unbounded;
 with Pdflib.Internal.Budgets;
 with Pdflib.Internal.Content;
@@ -44,7 +45,7 @@ package body Pdflib.Display_Lists is
          return;
       end if;
       Op.Messages.Append (Messages);
-      Snapshot := new DD.Snapshot;
+      Snapshot := DD.Create;
       Snapshot.Pool.Bind (State.Session, State.Settings.Document_Live_Bytes);
       declare
          Walk  : Internal.Resolver.Traversal (State.Store'Access, Op'Access);
@@ -69,34 +70,38 @@ package body Pdflib.Display_Lists is
       Snapshot.Page_Index := Page;
       Snapshot.Page_Width := Descriptor.Width;
       Snapshot.Page_Height := Descriptor.Height;
-      List.Data := Snapshot;
+      Snapshot.Session := State.Session;
+      Snapshot.Profile := State.Settings;
+      DD.Set (List, Snapshot);
       Result := (if Complete then Success else Incomplete_Rendering);
    end Build;
 
    procedure Clear (List : in out Display_List) is
    begin
-      DD.Free (List.Data);
+      DD.Clear (List);
    end Clear;
 
-   function Is_Built (List : Display_List) return Boolean is (List.Data /= null);
+   function Data (List : Display_List) return DD.Snapshot_Access is (DD.Get (List));
 
-   function Is_Complete (List : Display_List) return Boolean is (List.Data.Complete);
+   function Is_Built (List : Display_List) return Boolean is (DD.Get (List) /= null);
 
-   function Page_Index (List : Display_List) return Positive is (List.Data.Page_Index);
+   function Is_Complete (List : Display_List) return Boolean is (Data (List).Complete);
 
-   function Page_Width (List : Display_List) return Long_Float is (List.Data.Page_Width);
+   function Page_Index (List : Display_List) return Positive is (Data (List).Page_Index);
 
-   function Page_Height (List : Display_List) return Long_Float is (List.Data.Page_Height);
+   function Page_Width (List : Display_List) return Long_Float is (Data (List).Page_Width);
 
-   function Length (List : Display_List) return Natural is (Natural (List.Data.Commands.Length));
+   function Page_Height (List : Display_List) return Long_Float is (Data (List).Page_Height);
 
-   function Element (List : Display_List; Index : Positive) return DC.Command is (List.Data.Commands (Index));
+   function Length (List : Display_List) return Natural is (Natural (Data (List).Commands.Length));
+
+   function Element (List : Display_List; Index : Positive) return DC.Command is (Data (List).Commands (Index));
 
    function Segments (List : Display_List; Path : DC.Item_Range) return Segment_Array is
       Result : Segment_Array (1 .. Path.Count);
    begin
       for K in Result'Range loop
-         Result (K) := List.Data.Segments (Path.First + K - 1);
+         Result (K) := Data (List).Segments (Path.First + K - 1);
       end loop;
       return Result;
    end Segments;
@@ -105,7 +110,7 @@ package body Pdflib.Display_Lists is
       Result : Length_Array (1 .. Dash.Count);
    begin
       for K in Result'Range loop
-         Result (K) := List.Data.Dashes (Dash.First + K - 1);
+         Result (K) := Data (List).Dashes (Dash.First + K - 1);
       end loop;
       return Result;
    end Dash_Lengths;
@@ -114,18 +119,18 @@ package body Pdflib.Display_Lists is
       Result : Byte_Array (1 .. Bytes.Count);
    begin
       for K in Result'Range loop
-         Result (K) := List.Data.Bytes (Bytes.First + K - 1);
+         Result (K) := Data (List).Bytes (Bytes.First + K - 1);
       end loop;
       return Result;
    end Text_Bytes;
 
    function Name (List : Display_List; Name : DC.Name_Id) return String is
-     (if Name = DC.No_Name then "" else Ada.Strings.Unbounded.To_String (List.Data.Names (Positive (Name))));
+     (if Name = DC.No_Name then "" else Ada.Strings.Unbounded.To_String (Data (List).Names (Positive (Name))));
 
    procedure Visit (List : Display_List; Self : in out Visitor'Class) is
    begin
       for Index in 1 .. Length (List) loop
-         Self.Visit_Command (List, Index, List.Data.Commands (Index));
+         Self.Visit_Command (List, Index, Data (List).Commands (Index));
       end loop;
    end Visit;
 

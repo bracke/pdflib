@@ -14,4 +14,5 @@ Generated reference: `alr exec -- gnatdoc -P docs/public_docs.gpr` (phase 16). I
 | `Pdflib.Metadata` | `Get_Info` (text strings, dates, Trapped), `Parse_Date`, `Decode_Text`, raw `XMP`, `Effective_Version` |
 | `Pdflib.Display_Commands` | typed display commands: paths, clips, forms, text runs, marked content; colours, stroke styles |
 | `Pdflib.Display_Lists` | `Build` (Strict / Best_Effort), `Is_Complete`, `Length`, `Element`, `Segments`, `Dash_Lengths`, `Text_Bytes`, `Name`, `Visit`, `Clear`; snapshots survive `Close` |
+| `Pdflib.Rendering` | `Render` (DPI), `Render_Tile` (device matrix + pixel rectangle), `Render_Into` (caller buffer and stride), `Thumbnail`, `Page_Transform`, `Page_Region`; `Surface` with `Pixel`, `Bytes`; formats RGBA8_Premultiplied/RGB8; antialiasing grids |
 | `Pdflib.Documents` | `Document`: `Open_File`, `Open_Memory` (shared context or private limits), `Close`, version, revisions, open diagnostics, live bytes |

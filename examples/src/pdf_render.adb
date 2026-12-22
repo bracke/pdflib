@@ -1,0 +1,62 @@
+with Ada.Command_Line;
+with Ada.Streams.Stream_IO;
+with Ada.Text_IO;
+with Pdflib;
+with Pdflib.Diagnostics;
+with Pdflib.Display_Lists;
+with Pdflib.Documents;
+with Pdflib.Limits;
+with Pdflib.Rendering;
+
+--  Development example: pdf_render FILE PAGE DPI OUT.ppm renders one page
+--  with the software renderer and writes a binary PPM (P6) image.
+procedure Pdf_Render is
+   use type Pdflib.Status;
+
+   package Cl renames Ada.Command_Line;
+
+   Doc      : Pdflib.Documents.Document;
+   List     : Pdflib.Display_Lists.Display_List;
+   Surface  : Pdflib.Rendering.Surface;
+   Messages : Pdflib.Diagnostics.Diagnostic_List;
+   Result   : Pdflib.Status;
+   Options  : Pdflib.Rendering.Render_Options := Pdflib.Rendering.Default_Options;
+begin
+   if Cl.Argument_Count /= 4 then
+      Ada.Text_IO.Put_Line ("usage: pdf_render FILE PAGE DPI OUT.ppm");
+      Cl.Set_Exit_Status (Cl.Failure);
+      return;
+   end if;
+   Pdflib.Documents.Open_File (Doc, Cl.Argument (1), Pdflib.Limits.Default_Profile, Result);
+   if Result /= Pdflib.Success then
+      Ada.Text_IO.Put_Line ("open: " & Result'Image);
+      Cl.Set_Exit_Status (Cl.Failure);
+      return;
+   end if;
+   Pdflib.Display_Lists.Build
+     (List, Doc, Positive'Value (Cl.Argument (2)), Messages, Result, Pdflib.Display_Lists.Best_Effort);
+   if Result not in Pdflib.Success | Pdflib.Incomplete_Rendering then
+      Ada.Text_IO.Put_Line ("build: " & Result'Image);
+      Cl.Set_Exit_Status (Cl.Failure);
+      return;
+   end if;
+   Options.Format := Pdflib.Rendering.RGB8;
+   Pdflib.Rendering.Render (List, Long_Float'Value (Cl.Argument (3)), Surface, Messages, Result, Options);
+   if Result not in Pdflib.Success | Pdflib.Incomplete_Rendering then
+      Ada.Text_IO.Put_Line ("render: " & Result'Image);
+      Cl.Set_Exit_Status (Cl.Failure);
+      return;
+   end if;
+   declare
+      use Ada.Streams.Stream_IO;
+      File   : File_Type;
+      Header : constant String :=
+        "P6" & ASCII.LF & Natural'Image (Surface.Width) & Natural'Image (Surface.Height) & ASCII.LF & "255" & ASCII.LF;
+   begin
+      Create (File, Out_File, Cl.Argument (4));
+      String'Write (Stream (File), Header);
+      Pdflib.Byte_Array'Write (Stream (File), Surface.Bytes);
+      Close (File);
+   end;
+   Ada.Text_IO.Put_Line (Natural'Image (Surface.Width) & " x" & Natural'Image (Surface.Height) & " " & Result'Image);
+end Pdf_Render;

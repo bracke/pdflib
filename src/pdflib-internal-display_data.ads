@@ -2,6 +2,7 @@ with Ada.Containers.Vectors;
 with Ada.Strings.Unbounded;
 with Pdflib.Display_Commands;
 with Pdflib.Internal.Budgets;
+with Pdflib.Limits;
 
 --  @summary
 --  Storage of one immutable display-list snapshot.
@@ -29,7 +30,7 @@ package Pdflib.Internal.Display_Data is
    Float_Bytes   : constant := 8;
    Name_Bytes    : constant := 64;
 
-   type Snapshot is limited record
+   type Snapshot is new Pdflib.Snapshot_Core with record
       Pool        : Budgets.Pool;
       Commands    : Command_Vectors.Vector;
       Segments    : Segment_Vectors.Vector;
@@ -40,10 +41,25 @@ package Pdflib.Internal.Display_Data is
       Page_Index  : Positive := 1;
       Page_Width  : Long_Float := 0.0;
       Page_Height : Long_Float := 0.0;
+      Session     : Session_Handle;                              --  for operations after Close
+      Profile     : Limits.Limit_Profile := Limits.Default_Profile;
    end record;
 
-   type Snapshot_Access is access Snapshot;
+   type Snapshot_Access is access all Snapshot;
 
+   --  Allocates an empty snapshot.
+   function Create return Snapshot_Access;
+
+   --  Finalizes and deallocates a snapshot made by Create; sets Item null.
    procedure Free (Item : in out Snapshot_Access);
+
+   --  The snapshot of a list, or null when it is not built.
+   function Get (List : Pdflib.Display_List_Base'Class) return Snapshot_Access;
+
+   --  Installs Item as the list's snapshot (the list must not hold one).
+   procedure Set (List : in out Pdflib.Display_List_Base'Class; Item : Snapshot_Access);
+
+   --  Frees the list's snapshot, if any.
+   procedure Clear (List : in out Pdflib.Display_List_Base'Class);
 
 end Pdflib.Internal.Display_Data;

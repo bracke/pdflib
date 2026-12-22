@@ -82,6 +82,10 @@ is
    --  that state visible to clients.
    type Document_Base is abstract tagged limited private;
 
+   --  Root of Display_Lists.Display_List, so that rendering, text and
+   --  search layers reach a built snapshot without making it visible.
+   type Display_List_Base is abstract tagged limited private;
+
 private
 
    --  Shared accounting session. One exists per context (shared or
@@ -151,6 +155,15 @@ private
 
    type Document_Base is abstract new Ada.Finalization.Limited_Controlled with record
       Core : Document_Core_Access;
+   end record;
+
+   --  An immutable display-list snapshot (Pdflib.Internal.Display_Data
+   --  derives from this); null while the list is not built.
+   type Snapshot_Core is abstract tagged limited null record;
+   type Snapshot_Core_Access is access all Snapshot_Core'Class;
+
+   type Display_List_Base is abstract new Ada.Finalization.Limited_Controlled with record
+      Core : Snapshot_Core_Access;
    end record;
 
 end Pdflib;

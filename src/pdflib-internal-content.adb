@@ -231,10 +231,35 @@ package body Pdflib.Internal.Content is
 
       function Clamp (Value : Long_Float) return Long_Float is (Long_Float'Max (0.0, Long_Float'Min (1.0, Value)));
 
-      function Finite (Item : Geometry.Matrix) return Boolean is
-        (Geometry.Is_Finite (Item.A) and then Geometry.Is_Finite (Item.B) and then Geometry.Is_Finite (Item.C)
-         and then Geometry.Is_Finite (Item.D) and then Geometry.Is_Finite (Item.E)
-         and then Geometry.Is_Finite (Item.F));
+      --  Coordinates and matrix operands are bounded by the profile, and
+      --  composed matrices by Matrix_Ceiling, so no product can overflow.
+      Matrix_Ceiling : constant := 1.0E30;
+
+      function Magnitude return Long_Float is (Long_Float (Op.Profile.Page_Coordinate_Magnitude));
+
+      function Small (Value : Long_Float) return Boolean is (abs Value <= Magnitude);
+
+      function Bounded (Item : Geometry.Matrix) return Boolean is
+        (abs Item.A <= Matrix_Ceiling and then abs Item.B <= Matrix_Ceiling and then abs Item.C <= Matrix_Ceiling
+         and then abs Item.D <= Matrix_Ceiling and then abs Item.E <= Matrix_Ceiling
+         and then abs Item.F <= Matrix_Ceiling);
+
+      --  Exactly N numeric operands, all within the coordinate magnitude;
+      --  reports Bad_Operands or Resource_Limit_Exceeded otherwise.
+      function Coordinates (N : Natural) return Boolean is
+      begin
+         if not Numbers (N) then
+            Bad_Operands;
+            return False;
+         end if;
+         for K in 1 .. N loop
+            if not Small (Num (K)) then
+               Fail (Diag.Limit_Exceeded, Resource_Limit_Exceeded);
+               return False;
+            end if;
+         end loop;
+         return True;
+      end Coordinates;
 
       function Matrix_Operands return Geometry.Matrix is
         ((A => Num (1), B => Num (2), C => Num (3), D => Num (4), E => Num (5), F => Num (6)));
@@ -756,9 +781,16 @@ package body Pdflib.Internal.Content is
             if Result /= Success then
                return;
             end if;
+            if not (Small (Matrix.A) and then Small (Matrix.B) and then Small (Matrix.C) and then Small (Matrix.D)
+                    and then Small (Matrix.E) and then Small (Matrix.F) and then Small (Corners (1))
+                    and then Small (Corners (2)) and then Small (Corners (3)) and then Small (Corners (4)))
+            then
+               Fail (Diag.Limit_Exceeded, Resource_Limit_Exceeded);
+               return;
+            end if;
             C.GS.CTM := Geometry.Multiply (Matrix, C.GS.CTM);
-            if not Finite (C.GS.CTM) then
-               Fail (Diag.Operator_Operands_Invalid);
+            if not Bounded (C.GS.CTM) then
+               Fail (Diag.Limit_Exceeded, Resource_Limit_Exceeded);
                return;
             end if;
             declare
@@ -866,13 +898,12 @@ package body Pdflib.Internal.Content is
                end if;
                Pop_State;
             when Op_cm =>
-               if not Numbers (6) then
-                  Bad_Operands;
+               if not Coordinates (6) then
                   return;
                end if;
                C.GS.CTM := Geometry.Multiply (Matrix_Operands, C.GS.CTM);
-               if not Finite (C.GS.CTM) then
-                  Bad_Operands;
+               if not Bounded (C.GS.CTM) then
+                  Fail (Diag.Limit_Exceeded, Resource_Limit_Exceeded);
                end if;
             when Op_w =>
                if not Numbers (1) or else Num (1) < 0.0 then
@@ -913,8 +944,7 @@ package body Pdflib.Internal.Content is
             when Op_gs =>
                Apply_Graphics_State;
             when Op_m =>
-               if not Numbers (2) then
-                  Bad_Operands;
+               if not Coordinates (2) then
                   return;
                end if;
                C.Context := Path_Object;
@@ -923,15 +953,19 @@ package body Pdflib.Internal.Content is
                C.Has_Current := True;
                Add_Segment ((DC.Move_To, C.Current, others => <>));
             when Op_l =>
-               if not Numbers (2) or else not C.Has_Current then
+               if not C.Has_Current then
                   Bad_Operands;
+                  return;
+               elsif not Coordinates (2) then
                   return;
                end if;
                C.Current := (Num (1), Num (2));
                Add_Segment ((DC.Line_To, C.Current, others => <>));
             when Op_c | Op_v | Op_y =>
-               if not Numbers (if Code = Op_c then 6 else 4) or else not C.Has_Current then
+               if not C.Has_Current then
                   Bad_Operands;
+                  return;
+               elsif not Coordinates (if Code = Op_c then 6 else 4) then
                   return;
                end if;
                declare
@@ -964,8 +998,7 @@ package body Pdflib.Internal.Content is
                   C.Current := C.Start;
                end if;
             when Op_re =>
-               if not Numbers (4) then
-                  Bad_Operands;
+               if not Coordinates (4) then
                   return;
                end if;
                declare

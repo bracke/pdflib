@@ -8,6 +8,7 @@ with Pdflib.Documents;
 with Pdflib.Limits;
 with Pdflib.Metadata;
 with Pdflib.Pages;
+with Pdflib.Rendering;
 with Ada.Strings.Wide_Wide_Unbounded;
 
 --  An external consumer: it withs only public pdflib packages (a with of
@@ -95,6 +96,13 @@ begin
          Check (Result = Pdflib.Success and then List.Is_Complete and then List.Length = 0, "display list");
          Doc.Close;
          Check (List.Is_Built and then List.Page_Width = 792.0, "display list survives close");
+         declare
+            Thumb : Pdflib.Rendering.Surface;
+         begin
+            Pdflib.Rendering.Thumbnail (List, 64, 64, Thumb, Messages, Result);
+            Check (Result = Pdflib.Success and then Thumb.Width = 64 and then Thumb.Height = 50
+                   and then Pdflib.Rendering."=" (Thumb.Pixel (10, 10), (255, 255, 255, 255)), "thumbnail after close");
+         end;
       end;
       Check (not Doc.Is_Open and then Context.Live_Bytes = 0, "document close");
       Data (1) := 0;

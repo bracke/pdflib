@@ -43,7 +43,8 @@ package body Pdflib.Testing.Test_Pages is
    function Near (A, B : Geometry.Point) return Boolean is (Near (A.X, B.X) and then Near (A.Y, B.Y));
 
    --  A file whose objects are given as (number, body) and whose catalog is 1.
-   type Body_List is array (Positive range <>) of access constant String;
+   type String_Access is access constant String;
+   type Body_List is array (Positive range <>) of String_Access;
 
    function File (Numbers : Body_List; Bodies : Body_List; Trailer_Extra : String := "") return Byte_Array is
       W : Writer.Writer;
@@ -56,7 +57,7 @@ package body Pdflib.Testing.Test_Pages is
       return W.Bytes;
    end File;
 
-   function S (Text : String) return access constant String is (new String'(Text));
+   function S (Text : String) return String_Access is (new String'(Text));
 
    Catalog : constant String := "<< /Type /Catalog /Pages 2 0 R >>";
 

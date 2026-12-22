@@ -3,8 +3,6 @@ with Pdflib.Diagnostics;
 with Pdflib.Display_Commands;
 with Pdflib.Documents;
 with Pdflib.Geometry;
-private with Ada.Finalization;
-private with Pdflib.Internal.Display_Data;
 
 --  @summary
 --  Immutable, detached display lists of compiled page content.
@@ -32,7 +30,7 @@ package Pdflib.Display_Lists is
 
    type Build_Mode is (Strict, Best_Effort);
 
-   type Display_List is tagged limited private;
+   type Display_List is new Pdflib.Display_List_Base with private;
 
    --  Compiles a page.
    --  @param List The list; previous content is released first.
@@ -149,9 +147,7 @@ package Pdflib.Display_Lists is
 
 private
 
-   type Display_List is new Ada.Finalization.Limited_Controlled with record
-      Data : Internal.Display_Data.Snapshot_Access;
-   end record;
+   type Display_List is new Pdflib.Display_List_Base with null record;
 
    overriding procedure Finalize (List : in out Display_List);
 
