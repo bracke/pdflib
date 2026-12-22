@@ -14,7 +14,7 @@ tags = ["pdf", "render", "text", "document"]
 gnat_native = "=15.2.1"
 
 [[depends-on]]
-zlib = "*"
+zlib = "^0.1.0"
 
 [[depends-on]]
 jpeglib = "*"

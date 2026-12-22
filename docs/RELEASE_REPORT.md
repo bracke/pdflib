@@ -6,7 +6,7 @@ Linux. A release is blocked by three items that cannot be resolved in this repos
 | Blocker | What it needs |
 |---|---|
 | B5: no Windows or macOS lane (P15-05) | A Windows and a macOS host, or CI runners, running `alr test` and `check_all` with gnat_native 15.2.1 |
-| B7: native dependencies unpublished (P16-02) | jpeglib, textrender, cryptolib and the native zlib published in an index; the native zlib under a name that cannot resolve to the system C zlib; `*` constraints replaced by those versions |
+| B7: native dependencies unpublished (P16-02) | jpeglib, textrender, cryptolib and the native zlib published in an index; the native zlib's published name settled (the community `zlib` is the system external; pdflib's `^0.1.0` constraint already excludes it); the jpeglib and textrender `*` constraints replaced by those versions |
 | ada_quality measurement not obtained | ada_quality could not assess pdflib in this session (see below) |
 
 `tools/bin/check_all --release` fails while any lane is pending, so it reports these blockers instead of a
@@ -48,7 +48,7 @@ Recorded 2026-12-22 on Linux 7.0.0 x86-64.
 | P15-05 Linux lane | pass |
 | P15-05 Windows and macOS lanes | pending: B5 |
 | P16-02 release manifest staged without local pins (`obj/release/pdflib`), checked by project_tools | pass |
-| P16-02 dependencies resolve to native crates of the configured indexes | pending: B7 (`alr update` of the staged manifest chose the system zlib 1.3.0 and found no jpeglib or textrender) |
+| P16-02 dependencies resolve to native crates of the configured indexes | pending: B7 (with `zlib = "*"`, `alr update` of the staged manifest chose the system zlib 1.3.0; now `^0.1.0` excludes it; no index has jpeglib or textrender) |
 
 ## Fuzzing
 
