@@ -2362,7 +2362,15 @@ package body Pdflib.Internal.Content is
                   return;
                end if;
             when Op_S_Stroke .. Op_n =>
-               if C.Context /= Path_Object then
+               if Code = Op_n and then C.Context = Page_Level and then Count = 0 then
+                  --  'n' with no path object (PGF/TikZ ends pictures so) is
+                  --  outside ISO 32000's grammar but paints nothing and changes
+                  --  no state: accepted as a no-op with a warning (ROADMAP B6).
+                  --  Every other painting operator stays an error here.
+                  Op.Messages.Add (Diag.Operator_Context_Invalid, Diag.Warning, Long_Long_Integer (C.Offset));
+                  Result := Success;
+                  return;
+               elsif C.Context /= Path_Object then
                   Bad_Context;
                   return;
                end if;

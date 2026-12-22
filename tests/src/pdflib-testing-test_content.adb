@@ -48,6 +48,8 @@ package body Pdflib.Testing.Test_Content is
 
    function S (Text : String) return String_Access is (new String'(Text));
 
+   type String_Access_Array is array (Positive range <>) of String_Access;
+
    --  One page (MediaBox 200 x 100) with Contents streams 10, 11, ...;
    --  Extra holds additional raw object text appended verbatim.
    function Page_File
@@ -258,7 +260,7 @@ package body Pdflib.Testing.Test_Content is
          (Op_B_Star, S ("0 0 1 1 re B*"), OK, St, S ("B*"), ID),
          (Op_b_Close, S ("0 0 1 1 re b"), OK, St, S ("b"), ID),
          (Op_b_Star_Close, S ("0 0 1 1 re b*"), OK, St, S ("b*"), ID),
-         (Op_n, S ("0 0 1 1 re n"), OK, St, S ("n"), ID),
+         (Op_n, S ("0 0 1 1 re n"), OK, St, S ("BT n ET"), ID),
          (Op_W_Clip, S ("0 0 1 1 re W n"), OK, St, S ("W"), ID),
          (Op_W_Star, S ("0 0 1 1 re W* n"), OK, St, S ("W* n"), ID),
          (Op_BT, S ("BT ET"), OK, St, S ("BT"), ID),
@@ -376,6 +378,31 @@ package body Pdflib.Testing.Test_Content is
          Build (Page_File ([S ("0 0 1 1 re f")]), List, R, Profile => P);
          Assert (R = Resource_Limit_Exceeded, "segment limit");
       end;
+      --  SPECIFICATION D11: 'n' at page level (PGF/TikZ) is a no-op with a
+      --  warning in both modes; nothing else is relaxed.
+      for Mode in DL.Build_Mode loop
+         declare
+            With_N, Without : DL.Display_List;
+            Doc      : Documents.Document;
+            Messages : Diagnostics.Diagnostic_List;
+            R        : Status;
+         begin
+            Build (Page_File ([S ("0 0 1 1 re f")]), Without, R, Mode);
+            Documents.Open_Memory (Doc, Page_File ([S ("n 0 0 1 1 re f n q n Q")]), Limits.Default_Profile, R);
+            DL.Build (With_N, Doc, 1, Messages, R, Mode);
+            Assert (R = Success, "page-level n accepted in " & Mode'Image & ": " & R'Image);
+            Assert (Kinds (With_N) = Kinds (Without), "page-level n adds no command");
+            Assert (Messages.Contains (Diagnostics.Operator_Context_Invalid) and then not Messages.Has_Error,
+                    "page-level n is a warning, not an error");
+         end;
+      end loop;
+      for Content of String_Access_Array'[S ("S"), S ("f"), S ("B*"), S ("1 n"), S ("BT n ET"),
+                                          S ("BT 0 0 1 1 re n ET")]
+      loop
+         Assert (Build_Status (Content.all) = Invalid_Document, "still invalid: " & Content.all);
+         Assert (Build_Status (Content.all, DL.Best_Effort) = Invalid_Document,
+                 "still invalid in Best_Effort: " & Content.all);
+      end loop;
    end Operator_Rules;
 
    procedure Streams_And_Forms (T : in out AUnit.Test_Cases.Test_Case'Class) is

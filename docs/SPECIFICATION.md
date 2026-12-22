@@ -42,3 +42,9 @@ during implementation that refine it.
   absent components are reported by `Precision` and `Zone = Unspecified`, never filled in. UTF-16 language
   escapes are removed. XMP is returned as raw bytes bounded by `Decoded_Stream_Bytes` (which also bounds
   unfiltered streams) and is never parsed.
+- D11 (phase 15, user decision 2026-12-22, deviates from plan §6.2 "out-of-context operators are
+  malformed"): `n` with no operands at page level (no path object open) is accepted as a no-op with a
+  Warning `pdf.content.operator_context_invalid` at its offset, in Strict and Best_Effort alike, because
+  it paints nothing and changes no state. PGF/TikZ ends every picture this way, so without it such pages
+  were Invalid_Document. Only `n` is accepted, only at page level: `S s f F f* B B* b b*` outside a path
+  object, `n` inside a text object and `n` with operands stay Invalid_Document.

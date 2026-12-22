@@ -93,7 +93,7 @@ represented: no browser with a command-line PDF printer was available.
 | corpus/office-calc.pdf | LibreOffice 26.2.7.3: soffice --headless --convert-to pdf:calc_pdf_Export sheet.csv | 9d728cb23acba1144accd9fcee0139a26a3af482bc7736c3e12139d80e668fa0 |
 | corpus/office-writer.pdf | LibreOffice 26.2.7.3: soffice --headless --convert-to pdf:writer_pdf_Export office.html | 3dd3ce36ecbc2831bac585a9c6223bf0132bab7e8e8b0f3e9dd493485b6b9d88 |
 | corpus/scanned-ocr.pdf | Tesseract 5.3.4: tesseract scan200.jpg scanned pdf (ImageMagick text page, 0.6 degree skew, Gaussian noise, gray, 200 dpi) | 91bbd3c233b252916febd6844184e76e083af0bb4bf760708dae5dda52a474ae |
-| corpus/technical-lualatex.pdf | LuaHBTeX 1.18.0 (TeX Live 2024): lualatex twice (article, fontspec, amsmath, TikZ shadings and opacity, ocgx2, hyperref) | 711626c68ef58ac01e628654a86c4624691fc26b871c8dea93c6e494c3b04bb5 |
+| corpus/technical-lualatex.pdf | LuaHBTeX 1.18.0 (TeX Live 2024): lualatex three times, until ocgx2's references settled (article, fontspec, amsmath, TikZ shadings and opacity, ocgx2, hyperref) | 8156c0952c1491bb2e89c9d6c29aa0f1340309375cc4b3266af008bb210c4434 |
 | corpus/unicode-xelatex.pdf | XeTeX/xdvipdfmx 20240407 (TeX Live 2024): xelatex (polyglossia, Noto Serif, Naskh Arabic, Serif Hebrew, Sans CJK JP) | 1441236d80b645fe0f804884dd720e282fa1a1f9984882c8ac0b6faf28640ec8 |
 
 Reviewed outcomes, per page, are in `tests/src/shared/pdflib-testing-corpus.adb` (statuses of Strict
@@ -104,7 +104,9 @@ pixels differing by more than 32. They were recorded once with `PDFLIB_CORPUS_RE
 72 DPI renders of each page had been reviewed side by side with Poppler's pdftoppm 24.02.0 (an optional
 interoperability comparison outside the suite; no tool depends on it). pdflib and Poppler agreed on
 every page except where the outcome records the reason: Type 1 programs are not drawn, link borders
-without appearance streams are not synthesized, and PGF's out-of-context `n` rejects the page.
+without appearance streams are not synthesized. A first build of the LuaLaTeX document after two runs
+had stale ocgx2 object references (optional-content markers pointing at a font), which pdflib rightly
+rejected; the committed file is the settled third run.
 Corpus findings fixed in phase 15 (with tests in "P15-04 corpus regressions"): right-to-left runs
 inside left-to-right lines were read whole-line right to left; lines of a skewed scan, each at its
 own angle, were read in separate direction groups (title last); adjacent table cells 0.2 em apart ran
@@ -117,4 +119,5 @@ together.
 | corpus/baselines/office-writer-1.pgm | 542b61b3a01d2719caca8cc225367c5d47996c4dc5c6cb195b14b9d7f61bdb39 |
 | corpus/baselines/scanned-ocr-1.pgm | a0a3a33f03dc73e37b6193365dcf2355923059161a2a438a3a0a15537ac16204 |
 | corpus/baselines/technical-lualatex-1.pgm | 612f89965ffb4dc970d40c65756376c23f145eb3fbff94b4b8168f505e0d7cc6 |
+| corpus/baselines/technical-lualatex-2.pgm | dd9831f028532ffa24d492040c9e078680a359e9fe83853a55365eb102b01d07 |
 | corpus/baselines/unicode-xelatex-1.pgm | 46ad97a1a3a3cdde7d521f09ab1e63d1a61c72e1c85a28420555bd6658b2d1b1 |

@@ -19,7 +19,7 @@ acceptance ID passes; otherwise its state and blockers are listed.
 | 12 | Navigation, annotations, forms, optional content | complete (P12-01..05; P12-02 includes text in appearances, P12-04 hidden-text extraction) |
 | 13 | Search and selection | complete (P13-01..04; Unicode 17.0.0 folding/NFC from pinned UCD data; concurrent search and every-poll cancellation tested; examples pdf_render PPM/RGBA, pdf_info, pdf_text) |
 | 14 | Tasking, cache, tile hardening | complete (P14-01..05 on pages with embedded-font text; concurrent extraction; cancellation inside glyph builds, rasterization, extraction and DCT decodes). Search is covered by the same concurrency and cancellation checks in P13-03 |
-| 15 | Security, corpus, robustness | complete (P15-01..05; P15-05 verified on Linux only, release blocked on Windows and macOS lanes: B5; corpus finding B6 awaits a policy decision) |
+| 15 | Security, corpus, robustness | complete (P15-01..05; P15-05 verified on Linux only, release blocked on Windows and macOS lanes: B5; B6 resolved by D11) |
 | 16 | Documentation and release | not started |
 
 ## Known blockers
@@ -41,12 +41,9 @@ acceptance ID passes; otherwise its state and blockers are listed.
   Windows and macOS lanes as pending, which fails `check_all --release`. Nothing is claimed for the
   other platforms. Needed: a Windows and a macOS host (or CI runners) running `alr test` and
   `check_all`.
-- B6 (phase 15), open, policy decision: PGF/TikZ (and other producers) end pictures with a
-  path-painting `n` outside a path object. ISO 32000 does not allow it and §6.2 of the plan treats
-  out-of-context operators as malformed, so such pages are Invalid_Document even in Best_Effort
-  (corpus: technical-lualatex.pdf page 2). Every common viewer accepts it. Accepting a painting
-  operator with no current path as a no-op (it changes no state) with a warning would make these
-  pages render; this changes the plan's rule and needs the user's decision.
+- B6 (phase 15), resolved by user decision (SPECIFICATION D11): PGF/TikZ ends pictures with `n` outside a
+  path object; it is now accepted at page level as a no-op with a warning, so TikZ pages render (corpus:
+  technical-lualatex.pdf page 2). Every other out-of-context painting operator stays malformed.
 
 ## Measurements
 

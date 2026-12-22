@@ -30,12 +30,13 @@ package body Pdflib.Testing.Corpus is
        & " programs, not drawn (Font_Unsupported) and without ToUnicode (Incomplete_Text); ocgx2's"
        & " 3x3 pt widget has no appearance (pdflib synthesizes none); hyperref link borders are not drawn"
        & " because the links have no appearance stream."),
-      (+"technical-lualatex.pdf", 2, Invalid_Document, Invalid_Document, Success,
-       +"pdf.content.operator_context_invalid",
-       +"",
-       +"PGF (TikZ) ends the picture with 'n' outside a path object, which ISO 32000 does not allow and"
-       & " pdflib rejects (plan 6.2: out-of-context operators are malformed, not repaired) even in"
-       & " Best_Effort. Logged as a corpus finding pending a policy decision."),
+      (+"technical-lualatex.pdf", 2, Incomplete_Rendering, Unsupported_Feature, Success,
+       +"pdf.content.operator_context_invalid pdf.navigation.annotation_appearance_missing",
+       +"3 Figure|Visible layer: this sentence belongs to an optional content group that is on.|Back to the"
+       & " introduction.",
+       +"TikZ shadings (axial, radial), 50 % fills, dashes and rounded joins match the independent render;"
+       & " PGF's closing 'n' outside a path object is a warning (SPECIFICATION D11); the ON layer is drawn"
+       & " and extracted, the OFF layer neither; the page carries ocgx2's appearance-less widget as page 1."),
       (+"unicode-xelatex.pdf", 1, Success, Success, Success, +"",
        +"Unicode sample|English: The quick brown fox jumps over the lazy dog.|Greek: "
        & Character'Val (16#CE#) & Character'Val (16#97#) & "|Arabic: |Hebrew: |Japanese: ",
