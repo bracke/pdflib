@@ -1001,7 +1001,8 @@ package body Pdflib.Internal.Render_Engine is
                      end;
                   when DC.End_Group =>
                      Pop_Layer;
-                  when DC.Begin_Form | DC.End_Form | DC.Text_Run | DC.Begin_Marked_Content | DC.End_Marked_Content
+                  when DC.Begin_Form | DC.End_Form | DC.Begin_Annotation | DC.End_Annotation | DC.Text_Run
+                     | DC.Begin_Marked_Content | DC.End_Marked_Content
                      | DC.Marked_Point =>
                      null;   --  structure only; text runs are not drawable before phase 8
                end case;

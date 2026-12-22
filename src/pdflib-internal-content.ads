@@ -1,6 +1,7 @@
 with Pdflib.Geometry;
 with Pdflib.Internal.Display_Data;
 with Pdflib.Internal.Objects;
+with Pdflib.Internal.Optional_Content;
 with Pdflib.Internal.Resolver;
 
 --  @summary
@@ -17,9 +18,15 @@ with Pdflib.Internal.Resolver;
 --  path object, text object, compatibility section). Nothing in a stream can
 --  call a function, start a process, read a file or run code.
 --
---  Operators of later phases (text glyph placement, images, shadings,
---  patterns, non-device colour spaces, advanced ExtGState entries, optional
---  content, transparency groups) are Unsupported_Feature in Strict mode. In
+--  Optional content (marked content /OC, XObject and annotation /OC) is
+--  evaluated with the document's default configuration for the build's
+--  intent: hidden content still changes the graphics state (q/Q, cm,
+--  clips) but paints nothing. After the page content, the normal
+--  appearances of the page's annotations are appended (§15), each in its
+--  own default graphics state, mapped onto the annotation rectangle.
+--
+--  Features that are not supported (text glyph placement, ExtGState /Font,
+--  visibility expressions) are Unsupported_Feature in Strict mode. In
 --  Best_Effort mode an operator whose omission leaves the graphics state
 --  known is recorded (text runs) or omitted, a warning is issued and the
 --  list is marked incomplete; others still fail.
@@ -33,6 +40,10 @@ package Pdflib.Internal.Content is
    --  @param Resources The page's effective (inherited) /Resources.
    --  @param To_Canonical Default user space to canonical page space.
    --  @param Mode Strict or Best_Effort.
+   --  @param Catalog The document catalog (optional content, AcroForm).
+   --  @param Intent View or Print: selects optional content and annotations.
+   --  @param Annotations Whether annotation appearances are appended.
+   --  @param Rotated Whether the page has a non-zero /Rotate.
    --  @param Target An empty snapshot whose pool is bound.
    --  @param Complete Whether every operator was fully represented.
    --  @param Result Success, Invalid_Document, Unsupported_Feature,
@@ -43,6 +54,10 @@ package Pdflib.Internal.Content is
       Resources       : Objects.Object;
       To_Canonical    : Geometry.Matrix;
       Mode            : Build_Mode;
+      Catalog         : Objects.Object;
+      Intent          : Optional_Content.Intent_Kind;
+      Annotations     : Boolean;
+      Rotated         : Boolean;
       Target          : in out Display_Data.Snapshot;
       Complete        : out Boolean;
       Result          : out Status);

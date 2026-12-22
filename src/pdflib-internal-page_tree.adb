@@ -13,7 +13,7 @@ package body Pdflib.Internal.Page_Tree is
    package Number_Sets is new Ada.Containers.Ordered_Sets (Objects.Object_Number, Objects."<", Objects."=");
 
    --  Accounted bytes per recorded page, besides its dictionary's footprint.
-   Entry_Bytes : constant := 160;
+   Entry_Bytes : constant := 224;   --  entry plus its position-map node
 
    type Frame is record
       Ref        : Objects.Reference;
@@ -32,6 +32,15 @@ package body Pdflib.Internal.Page_Tree is
    function Count (Index : Page_Index) return Natural is (Natural (Index.Pages.Length));
 
    function Element (Index : Page_Index; Position : Positive) return Page_Entry is (Index.Pages (Position));
+
+   function Find (Index : Page_Index; Ref : Objects.Reference) return Natural is
+      Cursor : constant Position_Maps.Cursor := Index.Positions.Find (Ref.Number);
+   begin
+      if not Position_Maps.Has_Element (Cursor) or else Index.Pages (Position_Maps.Element (Cursor)).Ref /= Ref then
+         return 0;   --  absent, or the same number with another generation
+      end if;
+      return Position_Maps.Element (Cursor);
+   end Find;
 
    --  The node's own value for Key when present, else the inherited one.
    function Inherit (Node : Objects.Object; Key : String; Inherited : Objects.Object) return Objects.Object is
@@ -198,6 +207,7 @@ package body Pdflib.Internal.Page_Tree is
                          Media_Box  => Inherit (Node, "MediaBox", Top.Media_Box),
                          Crop_Box   => Inherit (Node, "CropBox", Top.Crop_Box),
                          Rotate     => Inherit (Node, "Rotate", Top.Rotate)));
+                     Index.Positions.Insert (Objects.Reference_Value (Kid).Number, Natural (Index.Pages.Length));
                      Total := Total + Entry_Bytes + Objects.Footprint (Node);
                   end if;
                end;

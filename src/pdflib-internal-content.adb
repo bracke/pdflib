@@ -21,6 +21,7 @@ package body Pdflib.Internal.Content is
    use type Objects.Object_Kind;
    use type Interfaces.Unsigned_8;
    use type Lexer.Token_Kind;
+   use type Optional_Content.Intent_Kind;
    use type Display_Commands.Colour_Space_Kind;
    use type Ada.Containers.Count_Type;
 
@@ -127,6 +128,8 @@ package body Pdflib.Internal.Content is
       Matrix_Known : Boolean := True;
       Base         : Natural := 0;   --  stack depth at the start of the current content
       Marked       : Natural := 0;
+      Hidden_At    : Natural := 0;     --  marked-content level that hid content, 0: visible
+      Visibility   : Optional_Content.Configuration;
       Compat       : Natural := 0;
       Form         : Natural := 0;
       Active_Forms : Number_Sets.Set;
@@ -148,6 +151,10 @@ package body Pdflib.Internal.Content is
       Resources       : Objects.Object;
       To_Canonical    : Geometry.Matrix;
       Mode            : Build_Mode;
+      Catalog         : Objects.Object;
+      Intent          : Optional_Content.Intent_Kind;
+      Annotations     : Boolean;
+      Rotated         : Boolean;
       Target          : in out Display_Data.Snapshot;
       Complete        : out Boolean;
       Result          : out Status)
@@ -202,6 +209,12 @@ package body Pdflib.Internal.Content is
 
       procedure Emit (Item : DC.Command) is
       begin
+         if C.Hidden_At > 0 and then Item.Kind in DC.Fill_Path | DC.Stroke_Path | DC.Fill_And_Stroke_Path
+           | DC.Draw_Image | DC.Paint_Shading | DC.Text_Run
+         then
+            Result := Success;   --  hidden optional content paints nothing
+            return;
+         end if;
          Reserve (DD.Command_Bytes);
          if Result = Success then
             if C.Sub.Is_Empty then
@@ -622,6 +635,10 @@ package body Pdflib.Internal.Content is
          Item    : DC.Command := Base_Command (DC.Draw_Image);
          Stencil : constant Boolean := Target.Images (Id).Stencil;
       begin
+         if C.Hidden_At > 0 then
+            Result := Success;
+            return;
+         end if;
          if not Stencil and then C.Uncoloured > 0 then
             Fail (Diag.Pattern_Invalid);   --  only stencil masks in uncoloured cells
             return;
@@ -933,6 +950,10 @@ package body Pdflib.Internal.Content is
             Fail (Diag.Feature_Unsupported, Unsupported_Feature);
             return;
          end if;
+         if C.Hidden_At > 0 then
+            Result := Success;   --  hidden: nothing is painted
+            return;
+         end if;
          Later_Phase;   --  glyph placement arrives with fonts (phase 8)
          if Result /= Success then
             return;
@@ -1078,6 +1099,8 @@ package body Pdflib.Internal.Content is
          Saved_Known : constant Boolean := C.Matrix_Known;
          Saved_Space : constant Geometry.Matrix := C.Default_Space;
          Saved_Off   : constant Byte_Count := C.Offset;
+         Saved_Hidden : constant Natural := C.Hidden_At;
+         Saved_Marked : constant Natural := C.Marked;
       begin
          Program := (First => 1, Count => 0);
          if C.Programs.Contains (Number) then
@@ -1114,6 +1137,8 @@ package body Pdflib.Internal.Content is
          C.Line_Matrix := Geometry.Identity;
          C.Matrix_Known := True;
          C.Default_Space := Initial;
+         C.Hidden_At := 0;   --  a program is drawn wherever it is used
+         C.Marked := 0;
          Begin_Program;
          if BBox_Clip then
             declare
@@ -1154,6 +1179,8 @@ package body Pdflib.Internal.Content is
          C.Matrix_Known := Saved_Known;
          C.Default_Space := Saved_Space;
          C.Offset := Saved_Off;
+         C.Hidden_At := Saved_Hidden;
+         C.Marked := Saved_Marked;
          Result := Success;
       end Compile_Program;
 
@@ -1459,25 +1486,28 @@ package body Pdflib.Internal.Content is
          Emit (Item);
       end Paint_Shading;
 
-      procedure Draw_XObject is
-         Raw    : Objects.Object;
-         Stream : Objects.Object;
-         Dict   : Objects.Object;
+      --  Paints XObject Stream (reference Raw) in the current state. An
+      --  annotation appearance (Appearance) is a form whatever its Subtype.
+      procedure Draw_Stream (Raw : Objects.Object; Stream : Objects.Object; Appearance : Boolean := False) is
+         Dict : constant Objects.Object := Objects.Stream_Dictionary (Stream);
       begin
-         if Count /= 1 or else Objects.Kind (Arg (1)) /= Objects.Name_Object then
-            Bad_Operands;
-            return;
+         if Objects.Has_Key (Dict, "OC") then
+            declare
+               Visible : Boolean;
+            begin
+               Optional_Content.Is_Visible (Walk, C.Visibility, Objects.Get (Dict, "OC"), Visible, Result);
+               if Result /= Success then
+                  if Result = Unsupported_Feature and then C.Mode = Best_Effort then
+                     Later_Phase (Diag.Optional_Content_Unsupported);
+                  end if;
+                  return;
+               end if;
+               if not Visible then
+                  return;
+               end if;
+            end;
          end if;
-         Resource ("XObject", Arg (1), Stream, Raw);
-         if Result /= Success then
-            return;
-         end if;
-         if Objects.Kind (Raw) /= Objects.Reference_Object or else Objects.Kind (Stream) /= Objects.Stream_Object then
-            Fail (Diag.Resource_Invalid);
-            return;
-         end if;
-         Dict := Objects.Stream_Dictionary (Stream);
-         if Objects.Is_Name (Objects.Get (Dict, "Subtype"), "Image") then
+         if not Appearance and then Objects.Is_Name (Objects.Get (Dict, "Subtype"), "Image") then
             declare
                Number : constant Objects.Object_Number := Objects.Reference_Value (Raw).Number;
                Image  : Images.Image_Access;
@@ -1510,7 +1540,7 @@ package body Pdflib.Internal.Content is
             Op.Messages.Flag (Diag.Active_Content_Ignored);
             Result := Success;
             return;
-         elsif not Objects.Is_Name (Objects.Get (Dict, "Subtype"), "Form") then
+         elsif not Appearance and then not Objects.Is_Name (Objects.Get (Dict, "Subtype"), "Form") then
             Fail (Diag.Resource_Invalid);
             return;
          end if;
@@ -1535,12 +1565,6 @@ package body Pdflib.Internal.Content is
             if Natural (C.Active_Forms.Length) >= Natural (Op.Profile.Nested_Forms) then
                Fail (Diag.Limit_Exceeded, Resource_Limit_Exceeded);
                return;
-            end if;
-            if Objects.Has_Key (Dict, "OC") then
-               Later_Phase;   --  optional content (phase 12)
-               if Result /= Success then
-                  return;
-               end if;
             end if;
             --  Transparency group attributes.
             if Objects.Has_Key (Dict, "Group") then
@@ -1744,6 +1768,29 @@ package body Pdflib.Internal.Content is
             end;
             C.Context := Saved_Context;
          end;
+      end Draw_Stream;
+
+      procedure Draw_XObject is
+         Raw    : Objects.Object;
+         Stream : Objects.Object;
+      begin
+         if Count /= 1 or else Objects.Kind (Arg (1)) /= Objects.Name_Object then
+            Bad_Operands;
+            return;
+         end if;
+         if C.Hidden_At > 0 then
+            Result := Success;   --  hidden optional content: nothing is drawn
+            return;
+         end if;
+         Resource ("XObject", Arg (1), Stream, Raw);
+         if Result /= Success then
+            return;
+         end if;
+         if Objects.Kind (Raw) /= Objects.Reference_Object or else Objects.Kind (Stream) /= Objects.Stream_Object then
+            Fail (Diag.Resource_Invalid);
+            return;
+         end if;
+         Draw_Stream (Raw, Stream);
       end Draw_XObject;
 
       procedure Execute (Code : Operator) is
@@ -2123,29 +2170,40 @@ package body Pdflib.Internal.Content is
                   Bad_Operands;
                   return;
                end if;
-               if Objects.Kind (Arg (2)) = Objects.Name_Object then
-                  declare
-                     Properties, Raw : Objects.Object;
-                  begin
+               declare
+                  Properties : Objects.Object := Arg (2);
+                  Raw        : Objects.Object := Arg (2);
+                  Visible    : Boolean := True;
+               begin
+                  if Objects.Kind (Arg (2)) = Objects.Name_Object then
                      Resource ("Properties", Arg (2), Properties, Raw);
                      if Result /= Success then
                         return;
                      end if;
-                  end;
-               end if;
-               if Objects.Is_Name (Arg (1), "OC") then
-                  Later_Phase;   --  optional content visibility: phase 12
-                  if Result /= Success then
-                     return;
                   end if;
-               end if;
-               if Code = Op_BDC then
-                  if C.Marked >= Natural (Op.Profile.Marked_Content_Depth) then
-                     Fail (Diag.Limit_Exceeded, Resource_Limit_Exceeded);
-                     return;
+                  if Objects.Is_Name (Arg (1), "OC") and then Code = Op_BDC and then C.Hidden_At = 0 then
+                     Optional_Content.Is_Visible (Walk, C.Visibility, Raw, Visible, Result);
+                     if Result /= Success then
+                        if Result = Unsupported_Feature and then C.Mode = Best_Effort then
+                           --  Undecidable visibility: the content is omitted, never shown by default.
+                           Later_Phase (Diag.Optional_Content_Unsupported);
+                           Visible := False;
+                        else
+                           return;
+                        end if;
+                     end if;
                   end if;
-                  C.Marked := C.Marked + 1;
-               end if;
+                  if Code = Op_BDC then
+                     if C.Marked >= Natural (Op.Profile.Marked_Content_Depth) then
+                        Fail (Diag.Limit_Exceeded, Resource_Limit_Exceeded);
+                        return;
+                     end if;
+                     C.Marked := C.Marked + 1;
+                     if not Visible then
+                        C.Hidden_At := C.Marked;
+                     end if;
+                  end if;
+               end;
                declare
                   Item : DC.Command :=
                     Base_Command (if Code = Op_BDC then DC.Begin_Marked_Content else DC.Marked_Point);
@@ -2161,6 +2219,9 @@ package body Pdflib.Internal.Content is
                if C.Marked = 0 then
                   Fail (Diag.Graphics_State_Unbalanced);
                   return;
+               end if;
+               if C.Hidden_At = C.Marked then
+                  C.Hidden_At := 0;
                end if;
                C.Marked := C.Marked - 1;
                Emit (Base_Command (DC.End_Marked_Content));
@@ -2552,12 +2613,294 @@ package body Pdflib.Internal.Content is
          Builder.Finish (Data, Result);
       end Page_Content;
 
+      --  Annotation flags (ISO 32000-2 12.5.3).
+      Flag_Invisible : constant := 1;
+      Flag_Hidden    : constant := 2;
+      Flag_Print     : constant := 4;
+      Flag_No_Zoom   : constant := 8;
+      Flag_No_Rotate : constant := 16;
+      Flag_No_View   : constant := 32;
+
+      function Has_Flag (Flags : Long_Long_Integer; Bit : Long_Long_Integer) return Boolean is
+        ((Flags / Bit) mod 2 = 1);
+
+      --  Standard annotation subtypes (Invisible applies to the others only).
+      function Is_Standard (Name : String) return Boolean is
+        (Name in "Text" | "Link" | "FreeText" | "Line" | "Square" | "Circle" | "Polygon" | "PolyLine"
+           | "Highlight" | "Underline" | "Squiggly" | "StrikeOut" | "Caret" | "Stamp" | "Ink" | "Popup"
+           | "FileAttachment" | "Sound" | "Movie" | "Screen" | "Widget" | "PrinterMark" | "TrapNet"
+           | "Watermark" | "3D" | "Redact" | "Projection" | "RichMedia");
+
+      --  An annotation whose visible appearance is unavailable.
+      procedure Missing_Appearance is
+      begin
+         if C.Mode = Strict then
+            Fail (Diag.Annotation_Appearance_Missing, Unsupported_Feature);
+         else
+            Op.Messages.Add (Diag.Annotation_Appearance_Missing, Diag.Warning, Long_Long_Integer (C.Offset));
+            Op.Messages.Flag (Diag.Unavailable_Static_Appearance);
+            C.Complete := False;
+            Result := Success;
+         end if;
+      end Missing_Appearance;
+
+      --  Appends the normal appearance of annotation Position (Value).
+      procedure Annotation (Position : Positive; Value : Objects.Object) is
+         Dict    : Objects.Object;
+         Kind_Name : Objects.Object;
+         Flags   : Long_Long_Integer := 0;
+         AP      : Objects.Object;
+         Normal  : Objects.Object;
+         Raw     : Objects.Object;
+         Stream  : Objects.Object;
+
+         --  Actions are recognized and never run.
+         procedure Note_Actions is
+            Action : Objects.Object;
+            Kind   : Objects.Object;
+         begin
+            if Objects.Has_Key (Dict, "AA") then
+               Op.Messages.Add (Diag.Active_Content_Present, Diag.Warning, Long_Long_Integer (Position));
+               Op.Messages.Flag (Diag.Active_Content_Ignored);
+            end if;
+            Walk.Direct (Objects.Get (Dict, "A"), Action, Result);
+            if Result /= Success then
+               return;
+            end if;
+            if Objects.Kind (Action) = Objects.Dictionary_Object then
+               Walk.Direct (Objects.Get (Action, "S"), Kind, Result);
+               if Result = Success and then not (Objects.Is_Name (Kind, "GoTo") or else Objects.Is_Name (Kind, "URI"))
+               then
+                  Op.Messages.Add (Diag.Active_Content_Present, Diag.Warning, Long_Long_Integer (Position));
+                  Op.Messages.Flag (Diag.Active_Content_Ignored);
+               end if;
+            end if;
+         end Note_Actions;
+      begin
+         Walk.Direct (Value, Dict, Result);
+         if Result /= Success then
+            return;
+         end if;
+         if Objects.Kind (Dict) /= Objects.Dictionary_Object then
+            Op.Messages.Add (Diag.Object_Malformed, Diag.Warning, Long_Long_Integer (Position));
+            return;
+         end if;
+         Walk.Direct (Objects.Get (Dict, "Subtype"), Kind_Name, Result);
+         if Result /= Success then
+            return;
+         end if;
+         declare
+            F : Objects.Object;
+         begin
+            Walk.Direct (Objects.Get (Dict, "F"), F, Result);
+            if Result /= Success then
+               return;
+            end if;
+            if Objects.Kind (F) = Objects.Integer_Object and then Objects.Integer_Value (F) >= 0 then
+               Flags := Objects.Integer_Value (F) mod 2 ** 32;
+            elsif not Objects.Is_Null (F) then
+               Op.Messages.Add (Diag.Object_Malformed, Diag.Warning, Long_Long_Integer (Position));
+            end if;
+         end;
+         Note_Actions;
+         if Result /= Success then
+            return;
+         end if;
+         --  Visibility for the intent.
+         if Objects.Is_Name (Kind_Name, "Popup") or else Has_Flag (Flags, Flag_Hidden)
+           or else (Intent = Optional_Content.View and then Has_Flag (Flags, Flag_No_View))
+           or else (Intent = Optional_Content.Print and then not Has_Flag (Flags, Flag_Print))
+           or else (Has_Flag (Flags, Flag_Invisible)
+                    and then not (Objects.Kind (Kind_Name) = Objects.Name_Object
+                                  and then Is_Standard (Objects.Name_Text (Kind_Name))))
+         then
+            return;
+         end if;
+         if Objects.Has_Key (Dict, "OC") then
+            declare
+               Visible : Boolean;
+            begin
+               Optional_Content.Is_Visible (Walk, C.Visibility, Objects.Get (Dict, "OC"), Visible, Result);
+               if Result /= Success then
+                  if Result = Unsupported_Feature and then C.Mode = Best_Effort then
+                     Later_Phase (Diag.Optional_Content_Unsupported);
+                  end if;
+                  return;
+               end if;
+               if not Visible then
+                  return;
+               end if;
+            end;
+         end if;
+         --  The normal appearance, selected by /AS when it is a state dictionary.
+         Walk.Direct (Objects.Get (Dict, "AP"), AP, Result);
+         if Result /= Success then
+            return;
+         end if;
+         if Objects.Kind (AP) = Objects.Dictionary_Object then
+            Raw := Objects.Get (AP, "N");
+            Walk.Direct (Raw, Normal, Result);
+            if Result /= Success then
+               return;
+            end if;
+            if Objects.Kind (Normal) = Objects.Dictionary_Object then
+               declare
+                  State : Objects.Object;
+               begin
+                  Walk.Direct (Objects.Get (Dict, "AS"), State, Result);
+                  if Result /= Success then
+                     return;
+                  end if;
+                  if Objects.Kind (State) /= Objects.Name_Object then
+                     Missing_Appearance;   --  a state dictionary needs /AS
+                     return;
+                  end if;
+                  if not Objects.Has_Key (Normal, Objects.Name_Text (State)) then
+                     return;   --  no appearance for this state: nothing is drawn
+                  end if;
+                  Raw := Objects.Get (Normal, Objects.Name_Text (State));
+                  Walk.Direct (Raw, Stream, Result);
+                  if Result /= Success then
+                     return;
+                  end if;
+               end;
+            else
+               Stream := Normal;
+            end if;
+         end if;
+         if Objects.Kind (Stream) /= Objects.Stream_Object or else Objects.Kind (Raw) /= Objects.Reference_Object then
+            if not Objects.Is_Name (Kind_Name, "Link") then
+               Missing_Appearance;   --  links without appearance paint nothing by definition
+            end if;
+            return;
+         end if;
+         if Has_Flag (Flags, Flag_No_Zoom) or else (Rotated and then Has_Flag (Flags, Flag_No_Rotate)) then
+            Later_Phase;   --  fixed-size or unrotated appearances depend on the viewer
+            return;
+         end if;
+         declare
+            Saved_Length   : constant Natural := Natural (Target.Commands.Length);
+            Saved_Messages : constant Diagnostics.Diagnostic_List := Op.Messages.all;
+
+            --  Maps the appearance's transformed bounding box onto /Rect.
+            procedure Paint is
+               Rect, Box : DD.Box_Values;
+               Matrix    : Geometry.Matrix;
+               Form_Dict : constant Objects.Object := Objects.Stream_Dictionary (Stream);
+               Corners   : array (1 .. 4) of Geometry.Point;
+               Low, High : Geometry.Point;
+            begin
+               if not Box_Entry (Dict, "Rect", Rect) or else not Box_Entry (Form_Dict, "BBox", Box)
+                 or else not Matrix_Entry (Form_Dict, "Matrix", Matrix)
+               then
+                  return;
+               end if;
+               Corners := [Geometry.Apply (Matrix, (Box (1), Box (2))), Geometry.Apply (Matrix, (Box (3), Box (2))),
+                           Geometry.Apply (Matrix, (Box (3), Box (4))), Geometry.Apply (Matrix, (Box (1), Box (4)))];
+               Low := Corners (1);
+               High := Corners (1);
+               for P of Corners loop
+                  Low := (Long_Float'Min (Low.X, P.X), Long_Float'Min (Low.Y, P.Y));
+                  High := (Long_Float'Max (High.X, P.X), Long_Float'Max (High.Y, P.Y));
+               end loop;
+               declare
+                  R  : constant Geometry.Rectangle := Geometry.Normalize (Rect (1), Rect (2), Rect (3), Rect (4));
+                  BW : constant Long_Float := High.X - Low.X;
+                  BH : constant Long_Float := High.Y - Low.Y;
+               begin
+                  if BW <= 0.0 or else BH <= 0.0 or else R.Upper_Right.X <= R.Lower_Left.X
+                    or else R.Upper_Right.Y <= R.Lower_Left.Y
+                  then
+                     return;   --  empty appearance or rectangle: nothing to draw
+                  end if;
+                  declare
+                     SX : constant Long_Float := (R.Upper_Right.X - R.Lower_Left.X) / BW;
+                     SY : constant Long_Float := (R.Upper_Right.Y - R.Lower_Left.Y) / BH;
+                     A  : constant Geometry.Matrix :=
+                       (A => SX, B => 0.0, C => 0.0, D => SY,
+                        E => R.Lower_Left.X - SX * Low.X, F => R.Lower_Left.Y - SY * Low.Y);
+                     Item : DC.Command;
+                  begin
+                     C.GS := (others => <>);
+                     C.GS.CTM := Geometry.Multiply (A, To_Canonical);
+                     if not Bounded (C.GS.CTM) then
+                        Fail (Diag.Limit_Exceeded, Resource_Limit_Exceeded);
+                        return;
+                     end if;
+                     C.Resources := Objects.Null_Value;
+                     C.Default_Space := To_Canonical;
+                     Item := Base_Command (DC.Begin_Annotation);
+                     Item.Annotation := Position;
+                     Emit (Item);
+                     if Result = Success then
+                        Draw_Stream (Raw, Stream, Appearance => True);
+                     end if;
+                     if Result = Success then
+                        Item.Kind := DC.End_Annotation;
+                        Emit (Item);
+                     end if;
+                  end;
+               end;
+            end Paint;
+         begin
+            Paint;
+            if Result in Unsupported_Feature | Invalid_Document and then C.Mode = Best_Effort then
+               --  Only this annotation is affected: drop its commands and report it.
+               Target.Commands.Set_Length (Ada.Containers.Count_Type (Saved_Length));
+               declare
+                  Failure : constant Diagnostics.Diagnostic := Op.Messages.Primary_Failure;
+               begin
+                  Op.Messages.all := Saved_Messages;
+                  Op.Messages.Add (Failure.Id, Diag.Warning, Long_Long_Integer (Position));
+               end;
+               Op.Messages.Flag (Diag.Unsupported_Visible_Content);
+               C.Complete := False;
+               C.Stack.Clear;
+               C.Operands.Clear;
+               C.Context := Page_Level;
+               C.Path.Clear;
+               C.Has_Current := False;
+               C.Pending := No_Clip;
+               C.Base := 0;
+               C.Marked := 0;
+               C.Hidden_At := 0;
+               C.Compat := 0;
+               C.Form := 0;
+               C.Active_Forms.Clear;
+               C.Sub.Clear;
+               C.Uncoloured := 0;
+               Result := Success;
+            end if;
+         end;
+      end Annotation;
+
+      procedure Compile_Annotations is
+         Annots : Objects.Object;
+      begin
+         Walk.Direct (Objects.Get (Page_Dictionary, "Annots"), Annots, Result);
+         if Result /= Success or else Objects.Is_Null (Annots) then
+            return;
+         end if;
+         if Objects.Kind (Annots) /= Objects.Array_Object then
+            Op.Messages.Add (Diag.Object_Malformed, Diag.Warning);
+            return;
+         end if;
+         for K in 1 .. Objects.Length (Annots) loop
+            Annotation (K, Objects.Element (Annots, K));
+            exit when Result /= Success;
+         end loop;
+      end Compile_Annotations;
+
       Data   : Byte_Buffers.Owned;
       Source : Sources.Source;
       Page_Resources : Objects.Object;
    begin
       Complete := False;
       C.Mode := Mode;
+      Optional_Content.Load (Walk, Catalog, Intent, C.Visibility, Result);
+      if Result /= Success then
+         return;
+      end if;
       C.GS.CTM := To_Canonical;
       C.Default_Space := To_Canonical;
       Walk.Direct (Resources, Page_Resources, Result);
@@ -2570,6 +2913,9 @@ package body Pdflib.Internal.Content is
       end if;
       Byte_Buffers.Give_To_Source (Data, Source);
       Run (Source, Page_Resources, 0);
+      if Result = Success and then Annotations then
+         Compile_Annotations;
+      end if;
       if Result = Success then
          Complete := C.Complete;
       end if;

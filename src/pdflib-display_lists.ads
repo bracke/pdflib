@@ -30,6 +30,12 @@ package Pdflib.Display_Lists is
 
    type Build_Mode is (Strict, Best_Effort);
 
+   --  @value View Interactive display: optional content for the View event,
+   --  annotations without NoView.
+   --  @value Print Printing: optional content for the Print event,
+   --  annotations with the Print flag only.
+   type Render_Intent is (View, Print);
+
    type Display_List is new Pdflib.Display_List_Base with private;
 
    --  Compiles a page.
@@ -43,6 +49,9 @@ package Pdflib.Display_Lists is
    --  Cancelled; Invalid_State.
    --  @param Mode Strict or Best_Effort.
    --  @param Cancel Optional cancellation token.
+   --  @param Intent View or Print (optional content and annotation visibility).
+   --  @param Annotations Whether the normal appearances of the page's
+   --  annotations are appended after the page content (§15).
    procedure Build
      (List     : in out Display_List;
       Doc      : Documents.Document;
@@ -50,7 +59,9 @@ package Pdflib.Display_Lists is
       Messages : out Diagnostics.Diagnostic_List;
       Result   : out Status;
       Mode     : Build_Mode := Strict;
-      Cancel   : Cancellation.Token_Access := null)
+      Cancel   : Cancellation.Token_Access := null;
+      Intent   : Render_Intent := View;
+      Annotations : Boolean := True)
    with Pre => Doc.Is_Open;
 
    --  Releases the snapshot. Idempotent.

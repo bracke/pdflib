@@ -98,9 +98,14 @@ is
    --  the group is composited at End_Group with Fill_Alpha, Blend and
    --  Soft_Mask of this command.
    --  @value End_Group End of the innermost open group.
+   --  @value Begin_Annotation Start of the appearance of annotation
+   --  Annotation (its position in the page's /Annots, from 1); the
+   --  appearance follows as a form.
+   --  @value End_Annotation End of that appearance.
    type Command_Kind is
      (Fill_Path, Stroke_Path, Fill_And_Stroke_Path, Push_Clip, Pop_Clip, Begin_Form, End_Form, Text_Run,
-      Begin_Marked_Content, End_Marked_Content, Marked_Point, Draw_Image, Paint_Shading, Begin_Group, End_Group);
+      Begin_Marked_Content, End_Marked_Content, Marked_Point, Draw_Image, Paint_Shading, Begin_Group, End_Group,
+      Begin_Annotation, End_Annotation);
 
    --  Separable blend modes (ISO 32000-2 11.3.5.2); Compatible is Normal.
    --  The nonseparable modes are not supported in V1.
@@ -165,6 +170,7 @@ is
    --  @field Shading Shading identifier (Paint_Shading).
    --  @field Isolated Whether the group is isolated (Begin_Group).
    --  @field Knockout Whether the group is a knockout group (Begin_Group).
+   --  @field Annotation Annotation position in /Annots (Begin/End_Annotation).
    type Command is record
       Kind          : Command_Kind := Fill_Path;
       Offset        : Byte_Count := 0;
@@ -189,6 +195,7 @@ is
       Shading       : Natural := 0;
       Isolated      : Boolean := False;
       Knockout      : Boolean := False;
+      Annotation    : Natural := 0;
    end record;
 
 end Pdflib.Display_Commands;

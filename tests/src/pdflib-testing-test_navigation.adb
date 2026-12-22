@@ -1,0 +1,653 @@
+with Ada.Strings.Unbounded;
+with Ada.Strings.Wide_Wide_Unbounded;
+with AUnit.Assertions;
+with Interfaces;
+with Pdflib.Annotations;
+with Pdflib.Diagnostics;
+with Pdflib.Display_Lists;
+with Pdflib.Documents;
+with Pdflib.Forms;
+with Pdflib.Limits;
+with Pdflib.Navigation;
+with Pdflib.Rendering;
+with Pdflib.Testing.Writer;
+
+package body Pdflib.Testing.Test_Navigation is
+   use AUnit.Assertions;
+   use Ada.Strings.Unbounded;
+   use Ada.Strings.Wide_Wide_Unbounded;
+   use type Interfaces.Unsigned_8;
+   use type Pdflib.Navigation.Target_Kind;
+   use type Pdflib.Navigation.Fit_Mode;
+   use type Pdflib.Annotations.Annotation_Kind;
+   use type Pdflib.Forms.Field_Kind;
+   use type Pdflib.Forms.Value_Kind;
+
+   package DL renames Pdflib.Display_Lists;
+   package R renames Pdflib.Rendering;
+   package Nav renames Pdflib.Navigation;
+
+   overriding function Name (T : Test) return AUnit.Message_String is
+      pragma Unreferenced (T);
+   begin
+      return AUnit.Format ("P12 navigation, annotations, forms and optional content");
+   end Name;
+
+   ------------------------------------------------------------------
+   --  Helpers
+
+   --  Object N of a document (numbered from 1); an empty Dict is not written.
+   type Item is record
+      Dict   : Unbounded_String;
+      Data   : Unbounded_String;
+      Stream : Boolean := False;
+   end record;
+
+   type Item_List is array (Positive range <>) of Item;
+
+   function O (Dict : String) return Item is ((To_Unbounded_String (Dict), Null_Unbounded_String, False));
+
+   function S (Dict, Data : String) return Item is ((To_Unbounded_String (Dict), To_Unbounded_String (Data), True));
+
+   Missing : constant Item := (Null_Unbounded_String, Null_Unbounded_String, False);
+
+   function File (Objects : Item_List) return Byte_Array is
+      W : Writer.Writer;
+   begin
+      W.Header;
+      for K in Objects'Range loop
+         if Objects (K).Stream then
+            W.Stream (K, To_String (Objects (K).Dict), To_String (Objects (K).Data));
+         elsif Length (Objects (K).Dict) > 0 then
+            W.Object (K, To_String (Objects (K).Dict));
+         end if;
+      end loop;
+      W.Classic_Xref ("<< /Size" & Natural'Image (Objects'Length + 1) & " /Root 1 0 R >>");
+      return W.Bytes;
+   end File;
+
+   procedure Open (Data : Byte_Array; Doc : in out Documents.Document) is
+      Result : Status;
+   begin
+      Documents.Open_Memory (Doc, Data, Limits.Default_Profile, Result);
+      Assert (Result = Success, "open: " & Result'Image & " "
+              & Documents.Open_Diagnostics (Doc).Primary_Failure.Id'Image);
+   end Open;
+
+   function Text (Value : Unbounded_Wide_Wide_String) return Wide_Wide_String renames To_Wide_Wide_String;
+
+   function Near (A, B : Long_Float) return Boolean is (abs (A - B) < 1.0E-9);
+
+   procedure Build
+     (Data     : Byte_Array;
+      List     : in out DL.Display_List;
+      Messages : in out Diagnostics.Diagnostic_List;
+      Result   : out Status;
+      Page     : Positive := 1;
+      Mode     : DL.Build_Mode := DL.Strict;
+      Intent   : DL.Render_Intent := DL.View)
+   is
+      Doc : Documents.Document;
+   begin
+      Open (Data, Doc);
+      DL.Build (List, Doc, Page, Messages, Result, Mode, Intent => Intent);
+   end Build;
+
+   procedure Draw
+     (Data   : Byte_Array;
+      Target : in out R.Surface;
+      Label  : String;
+      Page   : Positive := 1;
+      Intent : DL.Render_Intent := DL.View)
+   is
+      List     : DL.Display_List;
+      Messages : Diagnostics.Diagnostic_List;
+      Result   : Status;
+   begin
+      Build (Data, List, Messages, Result, Page, Intent => Intent);
+      Assert (Result = Success, Label & " build: " & Result'Image & " " & Messages.Primary_Failure.Id'Image);
+      R.Render (List, 72.0, Target, Messages, Result);
+      Assert (Result = Success, Label & " render: " & Result'Image);
+   end Draw;
+
+   procedure Expect_Build
+     (Data     : Byte_Array;
+      Expected : Status;
+      Id       : Diagnostics.Code;
+      Label    : String;
+      Mode     : DL.Build_Mode := DL.Strict;
+      Page     : Positive := 1)
+   is
+      List     : DL.Display_List;
+      Messages : Diagnostics.Diagnostic_List;
+      Result   : Status;
+   begin
+      Build (Data, List, Messages, Result, Page, Mode);
+      Assert (Result = Expected, Label & ": " & Result'Image & " " & Messages.Primary_Failure.Id'Image);
+      Assert (Messages.Contains (Id), Label & ": diagnostic " & Id'Image);
+   end Expect_Build;
+
+   --  Colour of a pixel as "rgb" letters: w white, r red, g green, b blue, k black.
+   function Colour_At (Target : R.Surface; X, Y : Natural) return Character is
+      P : constant R.Pixel_Value := R.Pixel (Target, X, Y);
+   begin
+      if P.R = 255 and then P.G = 255 and then P.B = 255 then
+         return 'w';
+      elsif P.R = 255 and then P.G = 0 and then P.B = 0 then
+         return 'r';
+      elsif P.R = 0 and then P.G = 255 and then P.B = 0 then
+         return 'g';
+      elsif P.R = 0 and then P.G = 0 and then P.B = 255 then
+         return 'b';
+      elsif P.R = 0 and then P.G = 0 and then P.B = 0 then
+         return 'k';
+      end if;
+      return '?';
+   end Colour_At;
+
+   --  Pixel at canonical point (X, Y) of a page of height H at 72 dpi.
+   function At_Point (Target : R.Surface; X, Y : Natural; H : Positive := 100) return Character is
+     (Colour_At (Target, X, H - 1 - Y));
+
+   ------------------------------------------------------------------
+   --  P12-01 destinations, labels, outlines, links
+
+   procedure Navigation_Values (T : in out AUnit.Test_Cases.Test_Case'Class) is
+      pragma Unreferenced (T);
+      Data : constant Byte_Array := File
+        ([1 => O ("<< /Type /Catalog /Pages 2 0 R /Outlines 6 0 R /Dests << /Chap1 [3 0 R /XYZ 10 20 2] >>"
+                  & " /Names << /Dests 13 0 R >> /PageLabels << /Nums [0 << /S /r >> 1 << /S /D /P (A-) /St 5 >>"
+                  & " 2 << /S /A /St 28 >>] >> >>"),
+          2 => O ("<< /Type /Pages /Kids [3 0 R 4 0 R 5 0 R] /Count 3 /MediaBox [0 0 200 100] >>"),
+          3 => O ("<< /Type /Page /Parent 2 0 R >>"),
+          4 => O ("<< /Type /Page /Parent 2 0 R /Rotate 90 /Annots [16 0 R 17 0 R 18 0 R] >>"),
+          5 => O ("<< /Type /Page /Parent 2 0 R >>"),
+          --  Outline: A (Fit, page 1) > [A1 (GoTo alpha), A2 (Next loops to A1)], B (URI), missing 99.
+          6 => O ("<< /Type /Outlines /First 7 0 R /Last 8 0 R /Count 3 >>"),
+          7 => O ("<< /Title (A) /Parent 6 0 R /Next 8 0 R /First 9 0 R /Last 10 0 R /Count 2 /Dest [3 0 R /Fit] >>"),
+          8 => O ("<< /Title <FEFF00420021> /Parent 6 0 R /Prev 7 0 R /Next 11 0 R /F 3 /Count -1"
+                  & " /A << /S /URI /URI (https://example.invalid/x) >> >>"),
+          9 => O ("<< /Title (A1) /Parent 7 0 R /Next 10 0 R /A << /S /GoTo /D (alpha) >> >>"),
+          10 => O ("<< /Title (A2) /Parent 7 0 R /Prev 9 0 R /Next 9 0 R /A << /S /JavaScript /JS (x) >> >>"),
+          11 => O ("<< /Title (C) /Parent 6 0 R /Prev 8 0 R /Next 12 0 R /Dest /Chap1 >>"),
+          12 => Missing,
+          --  Name tree: a root with two kids; the second has wrong Limits.
+          13 => O ("<< /Kids [14 0 R 15 0 R] >>"),
+          14 => O ("<< /Limits [(alpha) (beta)] /Names [(alpha) [4 0 R /FitR 10 10 50 40]"
+                   & " (beta) << /D [5 0 R /FitH 30] >>] >>"),
+          15 => O ("<< /Limits [(a) (b)] /Names [(zeta) [3 0 R /FitBV null] (bad) [99 0 R /Fit]"
+                   & " (badmode) [3 0 R /Zoom]] >>"),
+          --  Links on the rotated page.
+          16 => O ("<< /Type /Annot /Subtype /Link /Rect [10 10 50 30] /QuadPoints [10 10 50 10 50 30 10 30]"
+                   & " /Dest [5 0 R /XYZ null 80 0] >>"),
+          17 => O ("<< /Type /Annot /Subtype /Link /Rect [60 10 90 30] /QuadPoints [1 2 3]"
+                   & " /A << /S /URI /URI <68747470733A2F2F01> >> >>"),
+          18 => O ("<< /Type /Annot /Subtype /Square /Rect [0 0 1 1] >>")]);
+      Doc      : Documents.Document;
+      Messages : Diagnostics.Diagnostic_List;
+      Result   : Status;
+      Target   : Nav.Destination;
+
+      function Bytes (Text : String) return Byte_Array is
+        ([for C of Text => Byte (Character'Pos (C))]);
+   begin
+      Open (Data, Doc);
+      --  Named destinations: legacy /Dests by name, then the name tree.
+      Nav.Find_Destination (Doc, Bytes ("Chap1"), Target, Messages, Result);
+      Assert (Result = Success and then Target.Valid and then Target.Page = 1 and then Target.Mode = Nav.XYZ,
+              "Chap1 via /Dests");
+      Assert (Target.Left.Present and then Near (Target.Left.Value, 10.0) and then Near (Target.Zoom.Value, 2.0)
+              and then Target.Has_Point and then Near (Target.Point.Y, 20.0), "XYZ values");
+      Nav.Find_Destination (Doc, Bytes ("alpha"), Target, Messages, Result);
+      Assert (Target.Valid and then Target.Page = 2 and then Target.Mode = Nav.Fit_R and then Target.Has_Box,
+              "alpha FitR on page 2");
+      --  Page 2 is rotated 90: (x, y) -> (y, 200 - x).
+      Assert (Near (Target.Box.Lower_Left.X, 10.0) and then Near (Target.Box.Lower_Left.Y, 150.0)
+              and then Near (Target.Box.Upper_Right.X, 40.0) and then Near (Target.Box.Upper_Right.Y, 190.0),
+              "FitR in canonical space of a rotated page");
+      Nav.Find_Destination (Doc, Bytes ("beta"), Target, Messages, Result);
+      Assert (Target.Valid and then Target.Page = 3 and then Target.Mode = Nav.Fit_H
+              and then Near (Target.Top.Value, 30.0), "dictionary value with /D");
+      Nav.Find_Destination (Doc, Bytes ("zeta"), Target, Messages, Result);
+      Assert (Target.Valid and then Target.Mode = Nav.Fit_BV and then not Target.Left.Present,
+              "a kid with wrong Limits is still searched; null operand");
+      Nav.Find_Destination (Doc, Bytes ("bad"), Target, Messages, Result);
+      Assert (Result = Success and then not Target.Valid and then Messages.Contains (Diagnostics.Destination_Invalid),
+              "missing page");
+      Nav.Find_Destination (Doc, Bytes ("badmode"), Target, Messages, Result);
+      Assert (not Target.Valid, "unknown fit mode");
+      Nav.Find_Destination (Doc, Bytes ("nothing"), Target, Messages, Result);
+      Assert (Result = Success and then not Target.Valid, "absent name");
+
+      --  Page labels from the number tree.
+      declare
+         Label     : Unbounded_Wide_Wide_String;
+         Has_Label : Boolean;
+      begin
+         Nav.Get_Page_Label (Doc, 1, Label, Has_Label, Messages, Result);
+         Assert (Has_Label and then Text (Label) = "i", "lower roman");
+         Nav.Get_Page_Label (Doc, 2, Label, Has_Label, Messages, Result);
+         Assert (Text (Label) = "A-5", "prefix and start");
+         Nav.Get_Page_Label (Doc, 3, Label, Has_Label, Messages, Result);
+         Assert (Text (Label) = "BB", "letters past Z repeat the letter");
+         Nav.Get_Page_Label (Doc, 4, Label, Has_Label, Messages, Result);
+         Assert (Result = Invalid_Argument, "page out of range");
+      end;
+
+      --  Outline.
+      declare
+         Items : Nav.Outline_List;
+      begin
+         Nav.Get_Outline (Doc, Items, Messages, Result);
+         Assert (Result = Success and then Items.Length = 5, "outline items:" & Items.Length'Image);
+         Assert (Text (Items.Element (1).Title.Text) = "A" and then Items.Element (1).Level = 1
+                 and then Items.Element (1).Children = 2 and then Items.Element (1).Open, "A");
+         Assert (Items.Element (1).Target.Destination.Page = 1
+                 and then Items.Element (1).Target.Destination.Mode = Nav.Fit, "A target");
+         Assert (Text (Items.Element (2).Title.Text) = "A1" and then Items.Element (2).Level = 2
+                 and then Items.Element (2).Target.Destination.Page = 2, "A1 named GoTo");
+         Assert (Items.Element (3).Target.Kind = Nav.Ignored_Action
+                 and then To_String (Items.Element (3).Target.Action) = "JavaScript", "A2 JavaScript ignored");
+         Assert (Text (Items.Element (4).Title.Text) = "B!" and then not Items.Element (4).Open
+                 and then Items.Element (4).Bold and then Items.Element (4).Italic, "B (UTF-16, closed, style)");
+         Assert (Items.Element (4).Target.Kind = Nav.External_URI
+                 and then To_String (Items.Element (4).Target.URI) = "https://example.invalid/x", "inert URI");
+         Assert (Items.Element (5).Target.Destination.Page = 1 and then Items.Element (5).Target.Destination.Named,
+                 "C by name");
+         Assert (Messages.Contains (Diagnostics.Object_Cycle), "Next cycle reported");
+         Assert (Messages.Contains (Diagnostics.Object_Missing), "missing item reported");
+         Assert (Messages.Flags (Diagnostics.Active_Content_Ignored), "JavaScript flagged");
+      end;
+
+      --  Links on the rotated page.
+      declare
+         Links : Nav.Link_List;
+      begin
+         Nav.Get_Links (Doc, 2, Links, Messages, Result);
+         Assert (Result = Success and then Links.Length = 2, "two links");
+         declare
+            L : constant Nav.Link := Links.Element (1);
+            Q : constant Nav.Quad := Links.Element_Quad (1, 1);
+         begin
+            Assert (L.Annotation = 1 and then Near (L.Rect.Lower_Left.X, 10.0)
+                    and then Near (L.Rect.Lower_Left.Y, 150.0) and then Near (L.Rect.Upper_Right.X, 30.0)
+                    and then Near (L.Rect.Upper_Right.Y, 190.0), "rect in canonical space");
+            Assert (L.Quad_Count = 1 and then Near (Q (1).X, 10.0) and then Near (Q (1).Y, 190.0)
+                    and then Near (Q (3).X, 30.0) and then Near (Q (3).Y, 150.0), "quad in canonical space");
+            Assert (L.Target.Destination.Page = 3 and then not L.Target.Destination.Left.Present
+                    and then not L.Target.Destination.Has_Point, "XYZ with null left");
+         end;
+         Assert (Links.Element (2).Quad_Count = 0 and then Messages.Contains (Diagnostics.Object_Malformed),
+                 "malformed QuadPoints ignored");
+         Assert (Links.Element (2).Target.Kind = Nav.External_URI and then not Links.Element (2).Target.URI_Is_ASCII,
+                 "non-ASCII URI bytes kept inert and flagged");
+      end;
+   end Navigation_Values;
+
+   ------------------------------------------------------------------
+   --  P12-02 annotation appearances
+
+   function Annotated_Page (Annots : String; Objects : Item_List; Extra_Catalog : String := "") return Byte_Array is
+     (File (Item_List'[1 => O ("<< /Type /Catalog /Pages 2 0 R " & Extra_Catalog & " >>"),
+             2 => O ("<< /Type /Pages /Kids [3 0 R] /Count 1 >>"),
+             3 => O ("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /Annots [" & Annots & "] >>")]
+            & Objects));
+
+   Red_Square : constant String := "/Type /XObject /Subtype /Form /BBox [0 0 10 10]";
+
+   procedure Appearances (T : in out AUnit.Test_Cases.Test_Case'Class) is
+      pragma Unreferenced (T);
+      Data : constant Byte_Array := Annotated_Page
+        ("4 0 R 5 0 R 6 0 R 7 0 R 8 0 R",
+         [4 => O ("<< /Type /Annot /Subtype /Square /Rect [10 10 30 30] /F 4 /AP << /N 9 0 R >> /Contents (Box)"
+                  & " /NM (n1) /M (D:20240102) >>"),
+          5 => O ("<< /Type /Annot /Subtype /Widget /Rect [40 10 60 30] /F 4 /AS /On"
+                  & " /AP << /N << /On 10 0 R /Off 11 0 R >> >> >>"),
+          6 => O ("<< /Type /Annot /Subtype /Square /Rect [70 10 90 30] /F 6 /AP << /N 12 0 R >> >>"),
+          7 => O ("<< /Type /Annot /Subtype /Square /Rect [10 50 30 70] /F 36 /AP << /N 9 0 R >> >>"),
+          8 => O ("<< /Type /Annot /Subtype /Stamp /Rect [40 50 60 70] /F 4 /AP << /N 13 0 R >> >>"),
+          9 => S (Red_Square, "1 0 0 rg 0 0 10 10 re f"),
+          10 => S (Red_Square, "0 1 0 rg 0 0 10 10 re f"),
+          11 => S (Red_Square, "0 0 1 rg 0 0 10 10 re f"),
+          12 => S (Red_Square, "0 0 1 rg 0 0 10 10 re f"),
+          13 => S ("/Type /XObject /Subtype /Form /BBox [0 0 20 10] /Matrix [0 1 -1 0 0 0]",
+                   "0 g 0 0 10 10 re f")]);
+      Surface : R.Surface;
+   begin
+      Draw (Data, Surface, "view");
+      Assert (At_Point (Surface, 20, 20) = 'r', "appearance mapped onto Rect");
+      Assert (At_Point (Surface, 9, 20) = 'w' and then At_Point (Surface, 31, 20) = 'w', "only inside Rect");
+      Assert (At_Point (Surface, 50, 20) = 'g', "state /On selected by /AS");
+      Assert (At_Point (Surface, 80, 20) = 'w', "Hidden flag");
+      Assert (At_Point (Surface, 20, 60) = 'w', "NoView in view intent");
+      Assert (At_Point (Surface, 50, 55) = 'k' and then At_Point (Surface, 50, 65) = 'w',
+              "Matrix-transformed BBox mapped onto Rect");
+      Draw (Data, Surface, "print", Intent => DL.Print);
+      Assert (At_Point (Surface, 20, 60) = 'r', "NoView annotation printed");
+      --  Without the Print flag nothing is printed.
+      Draw (Annotated_Page ("4 0 R", [4 => O ("<< /Type /Annot /Subtype /Square /Rect [10 10 30 30]"
+                                              & " /AP << /N 5 0 R >> >>"),
+                                      5 => S (Red_Square, "1 0 0 rg 0 0 10 10 re f")]),
+            Surface, "noprint", Intent => DL.Print);
+      Assert (At_Point (Surface, 20, 20) = 'w', "not printed without the Print flag");
+      --  Annotations can be left out.
+      declare
+         List     : DL.Display_List;
+         Messages : Diagnostics.Diagnostic_List;
+         Result   : Status;
+         Doc      : Documents.Document;
+      begin
+         Open (Data, Doc);
+         DL.Build (List, Doc, 1, Messages, Result, Annotations => False);
+         R.Render (List, 72.0, Surface, Messages, Result);
+         Assert (At_Point (Surface, 20, 20) = 'w', "annotations omitted on request");
+      end;
+      --  Rotated page: the appearance rotates with the page.
+      Draw (File ([1 => O ("<< /Type /Catalog /Pages 2 0 R >>"),
+                   2 => O ("<< /Type /Pages /Kids [3 0 R] /Count 1 >>"),
+                   3 => O ("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /Rotate 90 /Annots [4 0 R] >>"),
+                   4 => O ("<< /Type /Annot /Subtype /Square /Rect [10 10 30 20] /F 4 /AP << /N 5 0 R >> >>"),
+                   5 => S (Red_Square, "1 0 0 rg 0 0 10 10 re f")]), Surface, "rotated");
+      Assert (At_Point (Surface, 15, 80) = 'r' and then At_Point (Surface, 25, 80) = 'w', "rotated with the page");
+      --  Description of the annotations.
+      declare
+         Doc      : Documents.Document;
+         Items    : Pdflib.Annotations.Annotation_List;
+         Messages : Diagnostics.Diagnostic_List;
+         Result   : Status;
+      begin
+         Open (Data, Doc);
+         Pdflib.Annotations.Get_Annotations (Doc, 1, Items, Messages, Result);
+         Assert (Result = Success and then Items.Length = 5, "five annotations");
+         Assert (Items.Element (1).Kind = Pdflib.Annotations.Square
+                 and then Text (Items.Element (1).Contents.Text) = "Box"
+                 and then Text (Items.Element (1).Name.Text) = "n1" and then Items.Element (1).Modified.Valid
+                 and then Items.Element (1).Has_Appearance and then Items.Element (1).Flags.Print,
+                 "square described");
+         Assert (Items.Element (2).Kind = Pdflib.Annotations.Widget
+                 and then To_String (Items.Element (2).Appearance_State) = "On"
+                 and then Items.Element (2).Has_Appearance,
+                 "widget state");
+         Assert (Items.Element (3).Flags.Hidden and then Items.Element (4).Flags.No_View, "flags");
+      end;
+      --  A visible annotation without appearance: explicit.
+      declare
+         Missing_AP : constant Byte_Array :=
+           Annotated_Page ("4 0 R 5 0 R", [4 => O ("<< /Type /Annot /Subtype /Text /Rect [10 10 30 30] /F 4 >>"),
+                                           5 => O ("<< /Type /Annot /Subtype /Link /Rect [40 10 60 30] >>")]);
+         List     : DL.Display_List;
+         Messages : Diagnostics.Diagnostic_List;
+         Result   : Status;
+      begin
+         Expect_Build (Missing_AP, Unsupported_Feature, Diagnostics.Annotation_Appearance_Missing, "strict missing AP");
+         Build (Missing_AP, List, Messages, Result, Mode => DL.Best_Effort);
+         Assert (Result = Incomplete_Rendering and then Messages.Flags (Diagnostics.Unavailable_Static_Appearance),
+                 "best effort: incomplete with flag");
+      end;
+      --  A broken appearance affects only its annotation (Best_Effort).
+      declare
+         Broken : constant Byte_Array :=
+           Annotated_Page ("4 0 R 5 0 R", [4 => O ("<< /Type /Annot /Subtype /Square /Rect [10 10 30 30] /F 4"
+                                                   & " /AP << /N 6 0 R >> >>"),
+                                           5 => O ("<< /Type /Annot /Subtype /Square /Rect [40 10 60 30] /F 4"
+                                                   & " /AP << /N 7 0 R >> >>"),
+                                           6 => S (Red_Square, "1 0 0 rg 0 0 10 10 re f /Unknown_Op_X"),
+                                           7 => S (Red_Square, "0 1 0 rg 0 0 10 10 re f")]);
+         List     : DL.Display_List;
+         Messages : Diagnostics.Diagnostic_List;
+         Result   : Status;
+      begin
+         Build (Broken, List, Messages, Result, Mode => DL.Best_Effort);
+         Assert (Result = Incomplete_Rendering, "broken appearance: " & Result'Image);
+         R.Render (List, 72.0, Surface, Messages, Result);
+         Assert (At_Point (Surface, 20, 20) = 'w' and then At_Point (Surface, 50, 20) = 'g',
+                 "only the broken annotation is dropped");
+      end;
+      --  NoZoom appearances depend on the viewer: explicit.
+      Expect_Build (Annotated_Page ("4 0 R", [4 => O ("<< /Type /Annot /Subtype /Square /Rect [10 10 30 30] /F 12"
+                                                      & " /AP << /N 5 0 R >> >>"),
+                                              5 => S (Red_Square, "1 0 0 rg 0 0 10 10 re f")]),
+                    Unsupported_Feature, Diagnostics.Feature_Unsupported, "NoZoom");
+   end Appearances;
+
+   ------------------------------------------------------------------
+   --  P12-03 forms
+
+   procedure Form_Fields (T : in out AUnit.Test_Cases.Test_Case'Class) is
+      pragma Unreferenced (T);
+      Data : constant Byte_Array := File
+        ([1 => O ("<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [4 0 R 9 0 R 10 0 R 13 0 R]"
+                  & " /NeedAppearances true /SigFlags 3 /XFA 14 0 R >> >>"),
+          2 => O ("<< /Type /Pages /Kids [3 0 R] /Count 1 >>"),
+          3 => O ("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /Annots [11 0 R 12 0 R] >>"),
+          4 => O ("<< /T (person) /Kids [5 0 R 6 0 R 4 0 R] >>"),
+          5 => O ("<< /T (name) /Parent 4 0 R /FT /Tx /V (Ann) /DV (none) /Ff 2 >>"),
+          6 => O ("<< /T (pin) /Parent 4 0 R /FT /Tx /Ff 8192 /V (1234) >>"),
+          7 => Missing,
+          8 => Missing,
+          9 => O ("<< /T (agree) /FT /Btn /V /Yes /Kids [11 0 R 12 0 R] /AA << /K << /S /JavaScript /JS (x) >> >> >>"),
+          10 => O ("<< /T (colours) /FT /Ch /Ff 2097152 /V [(red) (blue)] /Subtype /Widget /Rect [0 0 1 1] >>"),
+          11 => O ("<< /Type /Annot /Subtype /Widget /Parent 9 0 R /Rect [10 10 20 20] /F 4 /AS /Yes"
+                   & " /AP << /N << /Yes 15 0 R >> >> >>"),
+          12 => O ("<< /Type /Annot /Subtype /Widget /Parent 9 0 R /Rect [30 10 40 20] /F 4 >>"),
+          13 => O ("<< /T (sig) /FT /Sig /V << /Type /Sig /Contents <00> >> >>"),
+          14 => S ("", "<xdp/>"),
+          15 => S (Red_Square, "1 0 0 rg 0 0 10 10 re f")]);
+      Doc      : Documents.Document;
+      Form     : Pdflib.Forms.Form_Info;
+      Fields   : Pdflib.Forms.Field_List;
+      Messages : Diagnostics.Diagnostic_List;
+      Result   : Status;
+   begin
+      Open (Data, Doc);
+      Pdflib.Forms.Get_Fields (Doc, Form, Fields, Messages, Result);
+      Assert (Result = Success, "fields: " & Result'Image);
+      Assert (Form.Present and then Form.Need_Appearances and then Form.XFA and then Form.Signature_Flags = 3,
+              "form information");
+      Assert (Messages.Flags (Diagnostics.Active_Content_Ignored), "XFA and field actions flagged, never run");
+      Assert (Fields.Length = 6, "field count:" & Fields.Length'Image);
+      Assert (Text (Fields.Element (1).Full_Name) = "person" and then Fields.Element (1).Kind = Pdflib.Forms.No_Type,
+              "container");
+      Assert (Text (Fields.Element (2).Full_Name) = "person.name" and then Fields.Element (2).Parent = 1
+              and then Fields.Element (2).Level = 2 and then Fields.Element (2).Required
+              and then Fields.Element (2).Value.Kind = Pdflib.Forms.Text_Value
+              and then Text (Fields.Element (2).Value.Text) = "Ann"
+              and then Text (Fields.Element (2).Default_Value.Text) = "none", "text field value");
+      Assert (Fields.Element (3).Password and then Fields.Element (3).Value.Kind = Pdflib.Forms.Withheld
+              and then Length (Fields.Element (3).Value.Text) = 0, "password withheld");
+      Assert (Messages.Contains (Diagnostics.Object_Cycle), "kid cycle reported");
+      Assert (Fields.Element (4).Kind = Pdflib.Forms.Button and then Fields.Element (4).Widgets = 2
+              and then Fields.Element (4).Value.Kind = Pdflib.Forms.Name_Value
+              and then Text (Fields.Element (4).Value.Text) = "Yes", "button with two widgets");
+      Assert (Fields.Element (5).Value.Kind = Pdflib.Forms.List_Value and then Fields.Element (5).Value.Items = 2
+              and then Text (Fields.Value_Item (5, 2)) = "blue" and then Fields.Element (5).Widgets = 1,
+              "multi-select choice merged with its widget");
+      Assert (Fields.Element (6).Kind = Pdflib.Forms.Signature and then Fields.Element (6).Signed
+              and then Fields.Element (6).Value.Kind = Pdflib.Forms.Other_Value, "signature present, not verified");
+      --  The widget without appearance (NeedAppearances) is reported, not generated.
+      Expect_Build (Data, Unsupported_Feature, Diagnostics.Annotation_Appearance_Missing, "missing widget appearance");
+      declare
+         List    : DL.Display_List;
+         Surface : R.Surface;
+      begin
+         Build (Data, List, Messages, Result, Mode => DL.Best_Effort);
+         Assert (Result = Incomplete_Rendering, "best effort widget");
+         R.Render (List, 72.0, Surface, Messages, Result);
+         Assert (At_Point (Surface, 15, 15) = 'r' and then At_Point (Surface, 35, 15) = 'w',
+                 "stored appearance painted, missing one not synthesized");
+      end;
+   end Form_Fields;
+
+   ------------------------------------------------------------------
+   --  P12-04 optional content
+
+   function OC_Page
+     (Content    : String;
+      Default    : String := "/BaseState /ON /OFF [6 0 R]";
+      Usage      : String := "/AS [<< /Event /Print /Category [/Print] /OCGs [7 0 R] >>]";
+      Extra_Res  : String := "";
+      More       : Item_List := [1 .. 0 => Missing]) return Byte_Array
+   is (File (Item_List'[1 => O ("<< /Type /Catalog /Pages 2 0 R /OCProperties << /OCGs [5 0 R 6 0 R 7 0 R]"
+                                & " /D << " & Default & " " & Usage & " >> >> >>"),
+              2 => O ("<< /Type /Pages /Kids [3 0 R] /Count 1 >>"),
+              3 => O ("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /Resources << /Properties << /On 5 0 R"
+                      & " /Off 6 0 R /Pr 7 0 R /AnyOn 8 0 R /AllOn 9 0 R /AnyOff 10 0 R /AllOff 11 0 R /VE 12 0 R"
+                      & " /Zoom 13 0 R >> " & Extra_Res & " >> /Contents 4 0 R >>"),
+              4 => S ("", Content),
+              5 => O ("<< /Type /OCG /Name (on) >>"),
+              6 => O ("<< /Type /OCG /Name (off) >>"),
+              7 => O ("<< /Type /OCG /Name (screen only) /Usage << /Print << /PrintState /OFF >> >> >>"),
+              8 => O ("<< /Type /OCMD /OCGs [5 0 R 6 0 R] >>"),
+              9 => O ("<< /Type /OCMD /OCGs [5 0 R 6 0 R] /P /AllOn >>"),
+              10 => O ("<< /Type /OCMD /OCGs [5 0 R 6 0 R] /P /AnyOff >>"),
+              11 => O ("<< /Type /OCMD /OCGs [5 0 R 6 0 R] /P /AllOff >>"),
+              12 => O ("<< /Type /OCMD /VE [/And 5 0 R 6 0 R] >>"),
+              13 => O ("<< /Type /OCG /Name (zoom) /Usage << /Zoom << /min 2 >> >> >>")]
+             & More));
+
+   function Square (Tag : String; X : Natural) return String is
+     ("/OC /" & Tag & " BDC 1 0 0 rg" & X'Image & " 10 10 10 re f EMC ");
+
+   procedure Optional_Content (T : in out AUnit.Test_Cases.Test_Case'Class) is
+      pragma Unreferenced (T);
+      Surface : R.Surface;
+      Content : constant String :=
+        Square ("On", 0) & Square ("Off", 10) & Square ("Pr", 20) & Square ("AnyOn", 30) & Square ("AllOn", 40)
+        & Square ("AnyOff", 50) & Square ("AllOff", 60);
+   begin
+      Draw (OC_Page (Content), Surface, "view");
+      Assert (At_Point (Surface, 5, 15) = 'r', "ON group shown");
+      Assert (At_Point (Surface, 15, 15) = 'w', "OFF group hidden");
+      Assert (At_Point (Surface, 25, 15) = 'r', "print-only state does not apply to viewing");
+      Assert (At_Point (Surface, 35, 15) = 'r', "AnyOn");
+      Assert (At_Point (Surface, 45, 15) = 'w', "AllOn");
+      Assert (At_Point (Surface, 55, 15) = 'r', "AnyOff");
+      Assert (At_Point (Surface, 65, 15) = 'w', "AllOff");
+      Draw (OC_Page (Content), Surface, "print", Intent => DL.Print);
+      Assert (At_Point (Surface, 25, 15) = 'w', "Print usage application");
+      Draw (OC_Page (Content, "/BaseState /OFF /ON [6 0 R]"), Surface, "base off");
+      Assert (At_Point (Surface, 5, 15) = 'w' and then At_Point (Surface, 15, 15) = 'r', "BaseState OFF and ON");
+      Draw (OC_Page (Content, "/BaseState /ON /ON [6 0 R] /OFF [6 0 R]"), Surface, "both");
+      Assert (At_Point (Surface, 15, 15) = 'w', "OFF wins over ON");
+      --  Hidden content still changes the graphics state: its clip applies.
+      Draw (OC_Page ("/OC /Off BDC 0 0 50 100 re W n 0 0 1 rg 0 0 100 100 re f EMC 1 0 0 rg 0 0 100 100 re f"),
+            Surface, "hidden clip");
+      Assert (At_Point (Surface, 25, 50) = 'r' and then At_Point (Surface, 75, 50) = 'w',
+              "clip set in hidden content applies afterwards");
+      --  Nested: hidden outer hides visible inner.
+      Draw (OC_Page ("/OC /Off BDC /OC /On BDC 1 0 0 rg 0 0 10 10 re f EMC EMC"), Surface, "nested");
+      Assert (At_Point (Surface, 5, 5) = 'w', "nested visible content inside hidden content");
+      --  Forms, images and annotations with /OC.
+      Draw (OC_Page ("/Fm Do /Im Do", Extra_Res => "/XObject << /Fm 14 0 R /Im 15 0 R >>",
+                     More => [14 => S ("/Type /XObject /Subtype /Form /BBox [0 0 100 100] /OC 6 0 R",
+                                       "1 0 0 rg 0 0 100 100 re f"),
+                              15 => S ("/Type /XObject /Subtype /Image /Width 1 /Height 1 /BitsPerComponent 8"
+                                       & " /ColorSpace /DeviceGray /OC 6 0 R", [1 => Character'Val (0)])]),
+            Surface, "xobjects");
+      Assert (At_Point (Surface, 50, 50) = 'w' and then At_Point (Surface, 0, 0) = 'w', "hidden form and image");
+      --  Undecidable visibility is explicit and never shown by default.
+      Expect_Build (OC_Page (Square ("VE", 0)), Unsupported_Feature, Diagnostics.Optional_Content_Unsupported, "VE");
+      Expect_Build (OC_Page (Square ("Zoom", 0), "/BaseState /ON", "/AS [<< /Event /View /Category [/Zoom]"
+                             & " /OCGs [13 0 R] >>]"),
+                    Unsupported_Feature, Diagnostics.Optional_Content_Unsupported, "zoom usage");
+      declare
+         List     : DL.Display_List;
+         Messages : Diagnostics.Diagnostic_List;
+         Result   : Status;
+      begin
+         Build (OC_Page (Square ("VE", 0) & "0 0 1 rg 50 50 10 10 re f"), List, Messages, Result,
+                Mode => DL.Best_Effort);
+         Assert (Result = Incomplete_Rendering, "VE best effort");
+         R.Render (List, 72.0, Surface, Messages, Result);
+         Assert (At_Point (Surface, 5, 15) = 'w' and then At_Point (Surface, 55, 55) = 'b',
+                 "undecidable content omitted, the rest drawn");
+      end;
+      Expect_Build (OC_Page ("/OC /Nope BDC EMC"), Invalid_Document, Diagnostics.Resource_Missing, "unknown name");
+   end Optional_Content;
+
+   ------------------------------------------------------------------
+   --  P12-05 active content stays inert
+
+   procedure Active_Content (T : in out AUnit.Test_Cases.Test_Case'Class) is
+      pragma Unreferenced (T);
+      Data : constant Byte_Array := File
+        ([1 => O ("<< /Type /Catalog /Pages 2 0 R /OpenAction << /S /JavaScript /JS (app.launchURL('x')) >>"
+                  & " /AA << /WC << /S /JavaScript /JS (x) >> >> /Names << /JavaScript << /Names [(a) 6 0 R] >>"
+                  & " /EmbeddedFiles << /Names [(f.exe) 7 0 R] >> >> /AcroForm << /Fields [] /XFA (x) >> >>"),
+          2 => O ("<< /Type /Pages /Kids [3 0 R] /Count 1 >>"),
+          3 => O ("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /Contents 4 0 R /Annots [8 0 R 9 0 R 10 0 R"
+                  & " 11 0 R] /AA << /O << /S /Launch /F (calc.exe) >> >> >>"),
+          4 => S ("", "1 0 0 rg 10 10 20 20 re f"),
+          5 => Missing,
+          6 => O ("<< /S /JavaScript /JS (app.alert(1)) >>"),
+          7 => O ("<< /Type /Filespec /F (f.exe) /EF << /F 12 0 R >> >>"),
+          8 => O ("<< /Type /Annot /Subtype /Link /Rect [0 0 10 10] /A << /S /Launch /F (calc.exe) >> >>"),
+          9 => O ("<< /Type /Annot /Subtype /Link /Rect [10 0 20 10] /A << /S /GoToR /F (other.pdf) /D [0 /Fit] >> >>"),
+          10 => O ("<< /Type /Annot /Subtype /Link /Rect [20 0 30 10] /A << /S /URI /URI (file:///etc/passwd) >> >>"),
+          11 => O ("<< /Type /Annot /Subtype /FileAttachment /Rect [30 0 40 10] /FS 7 0 R >>"),
+          12 => S ("/Type /EmbeddedFile", "MZ")]);
+      Doc      : Documents.Document;
+      Features : Nav.Document_Features;
+      Messages : Diagnostics.Diagnostic_List;
+      Result   : Status;
+      Links    : Nav.Link_List;
+   begin
+      Open (Data, Doc);
+      Nav.Get_Features (Doc, Features, Messages, Result);
+      Assert (Result = Success, "features");
+      Assert (Features.Open_Action.Kind = Nav.Ignored_Action
+              and then To_String (Features.Open_Action.Action) = "JavaScript"
+              and then Features.Document_Actions and then Features.JavaScript and then Features.Embedded_Files
+              and then Features.XFA, "features recognized");
+      Assert (Messages.Contains (Diagnostics.Active_Content_Present)
+              and then Messages.Contains (Diagnostics.Attachment_Present)
+              and then Messages.Flags (Diagnostics.Active_Content_Ignored), "inert diagnostics");
+      Nav.Get_Links (Doc, 1, Links, Messages, Result);
+      Assert (Links.Length = 3 and then Links.Element (1).Target.Kind = Nav.Ignored_Action
+              and then To_String (Links.Element (1).Target.Action) = "Launch"
+              and then To_String (Links.Element (2).Target.Action) = "GoToR"
+              and then Links.Element (3).Target.Kind = Nav.External_URI
+              and then To_String (Links.Element (3).Target.URI) = "file:///etc/passwd", "link actions inert");
+      --  The static content renders completely; attachments and actions are not touched.
+      declare
+         List    : DL.Display_List;
+         Surface : R.Surface;
+      begin
+         Build (Data, List, Messages, Result, Mode => DL.Best_Effort);
+         Assert (Messages.Flags (Diagnostics.Active_Content_Ignored), "page actions flagged");
+         Assert (Result = Incomplete_Rendering, "the attachment icon has no appearance: " & Result'Image);
+         R.Render (List, 72.0, Surface, Messages, Result);
+         Assert (At_Point (Surface, 20, 20) = 'r', "static content correct");
+      end;
+      --  Without the attachment annotation the page is complete in Strict mode.
+      declare
+         List : DL.Display_List;
+      begin
+         Build (File ([1 => O ("<< /Type /Catalog /Pages 2 0 R /OpenAction << /S /Launch /F (x) >> >>"),
+                       2 => O ("<< /Type /Pages /Kids [3 0 R] /Count 1 >>"),
+                       3 => O ("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /Contents 4 0 R /Annots [5 0 R]"
+                               & " >>"),
+                       4 => S ("", "1 0 0 rg 10 10 20 20 re f"),
+                       5 => O ("<< /Type /Annot /Subtype /Link /Rect [0 0 10 10] /A << /S /JavaScript /JS (x) >> >>")]),
+                List, Messages, Result);
+         Assert (Result = Success and then DL.Is_Complete (List), "strict render with inert actions");
+         Assert (Messages.Flags (Diagnostics.Active_Content_Ignored), "link JavaScript flagged");
+      end;
+   end Active_Content;
+
+   overriding procedure Register_Tests (T : in out Test) is
+      use AUnit.Test_Cases.Registration;
+   begin
+      Register_Routine (T, Navigation_Values'Access,
+                        "P12-01 named/explicit destinations, rotated link quads, page labels, outline cycles");
+      Register_Routine (T, Appearances'Access,
+                        "P12-02 normal appearances, AS, Matrix/BBox to Rect, Hidden/NoView/Print, missing AP");
+      Register_Routine (T, Form_Fields'Access,
+                        "P12-03 field hierarchy and values, password withheld, signatures unverified, no synthesis");
+      Register_Routine (T, Optional_Content'Access,
+                        "P12-04 BaseState/ON/OFF, usage, four OCMD policies, hidden state, VE/zoom explicit");
+      Register_Routine (T, Active_Content'Access,
+                        "P12-05 JavaScript/OpenAction/Launch/URI/GoToR/XFA/attachments inert, static content correct");
+   end Register_Tests;
+
+end Pdflib.Testing.Test_Navigation;

@@ -16,7 +16,7 @@ acceptance ID passes; otherwise its state and blockers are listed.
 | 9 | Text extraction | not started (depends on 8) |
 | 10 | Raster images | complete (P10-01..05; JPX and JBIG2 deferred, reported as Unsupported_Feature) |
 | 11 | Colour, functions, patterns, transparency | implemented; P11-01..05 pass, except the font-path part of P11-05 (text inside groups, masks and patterns), which waits on phase 8 (B1). Not marked complete until then |
-| 12 | Navigation, annotations, forms, optional content | not started |
+| 12 | Navigation, annotations, forms, optional content | implemented; P12-01..05 pass. Outstanding: text in appearances and hidden-text extraction (P12-04) need phases 8 and 9 (B1). Not marked complete until then |
 | 13 | Search and selection | not started |
 | 14 | Tasking, cache, tile hardening | not started |
 | 15 | Security, corpus, robustness | not started |
@@ -25,4 +25,4 @@ acceptance ID passes; otherwise its state and blockers are listed.
 ## Known blockers
 
 - B1 (phase 8): textrender lacks memory loading, raw CFF, CID mapping and completion-aware outlines.
-  It also holds back the font-path element of P11-05.
+  It also holds back the font-path element of P11-05 and, through phase 9, the extraction part of P12-04.

@@ -5,6 +5,7 @@ with Pdflib.Internal.Content;
 with Pdflib.Internal.Document_State;
 with Pdflib.Internal.Images;
 with Pdflib.Internal.Objects;
+with Pdflib.Internal.Optional_Content;
 with Pdflib.Internal.Page_Tree;
 with Pdflib.Internal.Resolver;
 with Pdflib.Pages;
@@ -23,7 +24,9 @@ package body Pdflib.Display_Lists is
       Messages : out Diagnostics.Diagnostic_List;
       Result   : out Status;
       Mode     : Build_Mode := Strict;
-      Cancel   : Cancellation.Token_Access := null)
+      Cancel   : Cancellation.Token_Access := null;
+      Intent   : Render_Intent := View;
+      Annotations : Boolean := True)
    is
       State      : constant Internal.Document_State.State_Access := Internal.Document_State.Get (Doc);
       Descriptor : Pages.Page_Descriptor;
@@ -60,7 +63,9 @@ package body Pdflib.Display_Lists is
          Internal.Content.Compile_Page
            (Walk, Entry_Value.Dictionary, Entry_Value.Resources, Descriptor.To_Canonical,
             (if Mode = Strict then Internal.Content.Strict else Internal.Content.Best_Effort),
-            Snapshot.all, Complete, Result);
+            State.Catalog,
+            (if Intent = View then Internal.Optional_Content.View else Internal.Optional_Content.Print),
+            Annotations, Descriptor.Rotation /= 0, Snapshot.all, Complete, Result);
       end;
       Messages := Op.Messages.all;
       if Result /= Success then

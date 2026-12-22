@@ -1,3 +1,4 @@
+private with Ada.Containers.Ordered_Maps;
 private with Ada.Containers.Vectors;
 with Pdflib.Internal.Objects;
 with Pdflib.Internal.Resolver;
@@ -54,12 +55,18 @@ package Pdflib.Internal.Page_Tree is
    function Element (Index : Page_Index; Position : Positive) return Page_Entry
    with Pre => Position <= Count (Index);
 
+   --  The page whose object is Ref (generation included), or 0.
+   function Find (Index : Page_Index; Ref : Objects.Reference) return Natural;
+
 private
 
    package Page_Vectors is new Ada.Containers.Vectors (Positive, Page_Entry);
 
+   package Position_Maps is new Ada.Containers.Ordered_Maps (Objects.Object_Number, Positive, Objects."<");
+
    type Page_Index is tagged limited record
-      Pages : Page_Vectors.Vector;
+      Pages     : Page_Vectors.Vector;
+      Positions : Position_Maps.Map;   --  page object number to position
    end record;
 
 end Pdflib.Internal.Page_Tree;
