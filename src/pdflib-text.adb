@@ -22,11 +22,14 @@ package body Pdflib.Text is
    Item_Bytes      : constant := 256;
 
    --  Heuristic thresholds, in ems of the larger of two glyphs' sizes.
-   Space_Gap      : constant := 0.2;    --  a gap wider than this is a space
+   Space_Gap      : constant := 0.15;   --  a gap wider than this is a space
    Segment_Gap    : constant := 1.5;    --  a gap wider than this splits a line
    Baseline_Slack : constant := 0.4;    --  baselines closer than this share a line
    Line_Break_Shift : constant := 0.5;  --  source order: a baseline moved further starts a line
    Block_Distance : constant := 2.0;    --  segments within this stack into one block
+   --  Writing directions within this many degrees form one group (lines of a
+   --  slightly skewed scan, each with its own angle, are read together).
+   Direction_Tolerance : constant := 3;
 
    overriding procedure Finalize (Item : in out Extracted_Text) is
    begin
@@ -412,6 +415,52 @@ package body Pdflib.Text is
                end if;
             end;
          end loop;
+         --  Direction groups: each whole-degree direction joins the most
+         --  frequent direction within Direction_Tolerance of it (taken in order
+         --  of frequency, ties by the smaller angle), and the group's direction
+         --  is the frame of all its items.
+         declare
+            Counts : array (0 .. 359) of Natural := [others => 0];
+            Group  : array (0 .. 359) of Integer := [others => -1];
+
+            function Distance (A, B : Natural) return Natural is
+              (Natural'Min (abs (A - B), 360 - abs (A - B)));
+         begin
+            for It of Items loop
+               if It.Geometric then
+                  Counts (It.Key) := Counts (It.Key) + 1;
+               end if;
+            end loop;
+            loop
+               declare
+                  Best : Integer := -1;
+               begin
+                  for K in Counts'Range loop
+                     if Group (K) < 0 and then Counts (K) > 0
+                       and then (Best < 0 or else Counts (K) > Counts (Best))
+                     then
+                        Best := K;
+                     end if;
+                  end loop;
+                  exit when Best < 0;
+                  for K in Counts'Range loop
+                     if Group (K) < 0 and then Counts (K) > 0 and then Distance (K, Best) <= Direction_Tolerance then
+                        Group (K) := Best;
+                     end if;
+                  end loop;
+               end;
+            end loop;
+            for It of Items loop
+               if It.Geometric and then Group (It.Key) /= It.Key then
+                  declare
+                     Radians : constant Long_Float := Long_Float (Group (It.Key)) * Ada.Numerics.Pi / 180.0;
+                  begin
+                     It.Key := Group (It.Key);
+                     It.Dir := (Math.Cos (Radians), Math.Sin (Radians));
+                  end;
+               end if;
+            end loop;
+         end;
          --  Frame coordinates and direction counts.
          for It of Items loop
             if It.Geometric then
@@ -632,6 +681,19 @@ package body Pdflib.Text is
                declare
                   Block_Order : Index_Array (1 .. Natural (Blocks.Length));
                   First_Out   : Boolean := True;
+
+                  --  More strong right-to-left than left-to-right characters on the page.
+                  function Dominant_Right_To_Left return Boolean is
+                     Lefts, Rights : Natural := 0;
+                  begin
+                     for It of Items loop
+                        Lefts := Lefts + It.Left;
+                        Rights := Rights + It.Right;
+                     end loop;
+                     return Rights > Lefts;
+                  end Dominant_Right_To_Left;
+
+                  Page_Right_To_Left : constant Boolean := Dominant_Right_To_Left;
                begin
                   for B in Block_Order'Range loop
                      Block_Order (B) := B;
@@ -664,7 +726,10 @@ package body Pdflib.Text is
                                     end;
                                  end if;
                               end loop;
-                              if Rights > Lefts then
+                              --  A segment of one direction reads in it; a mixed
+                              --  segment in the page's dominant direction
+                              --  (UAX #9 P2 cannot be applied to visual order).
+                              if Rights > 0 and then (Lefts = 0 or else Page_Right_To_Left) then
                                  declare
                                     Pos : Natural := F;
                                     J   : Integer := L;
@@ -696,9 +761,63 @@ package body Pdflib.Text is
                                     end loop;
                                  end;
                               else
-                                 for J in F .. L loop
-                                    Out_Seq (J) := J;
-                                 end loop;
+                                 --  Left to right: each embedded right-to-left run
+                                 --  (from a right-to-left item to the last one
+                                 --  before a left-to-right item, neutrals and
+                                 --  numbers included) is reversed in place,
+                                 --  number runs inside it kept in order.
+                                 declare
+                                    Pos : Natural := F;
+                                    J   : Natural := F;
+
+                                    function Is_Number (X : Positive) return Boolean is
+                                      (Items (Visual (X)).Right = 0 and then Items (Visual (X)).Left = 0
+                                       and then Items (Visual (X)).Text_Count > 0
+                                       and then Class_Of (Texts (Items (Visual (X)).Text_First)) = Number);
+                                 begin
+                                    while J <= L loop
+                                       if Items (Visual (J)).Right > 0 then
+                                          declare
+                                             Run_End : Natural := J;
+                                             R       : Integer;
+                                          begin
+                                             for K in J + 1 .. L loop
+                                                exit when Items (Visual (K)).Left > 0;
+                                                if Items (Visual (K)).Right > 0 then
+                                                   Run_End := K;
+                                                end if;
+                                             end loop;
+                                             R := Run_End;
+                                             while R >= J loop
+                                                if Is_Number (R) then
+                                                   declare
+                                                      Number_End : constant Natural := R;
+                                                   begin
+                                                      while R - 1 >= J and then Is_Number (R - 1) loop
+                                                         R := R - 1;
+                                                      end loop;
+                                                      for X in R .. Number_End loop
+                                                         Out_Seq (Pos) := X;
+                                                         Pos := Pos + 1;
+                                                      end loop;
+                                                      R := R - 1;
+                                                   end;
+                                                else
+                                                   Out_Seq (Pos) := R;
+                                                   Items.Reference (Visual (R)).Reversed := True;
+                                                   Pos := Pos + 1;
+                                                   R := R - 1;
+                                                end if;
+                                             end loop;
+                                             J := Run_End + 1;
+                                          end;
+                                       else
+                                          Out_Seq (Pos) := J;
+                                          Pos := Pos + 1;
+                                          J := J + 1;
+                                       end if;
+                                    end loop;
+                                 end;
                               end if;
                               for P in Out_Seq'Range loop
                                  Order.Append (Visual (Out_Seq (P)));

@@ -76,12 +76,13 @@ package body Pdflib.Testing.Test_Pages is
       return R;
    end Open_Status;
 
-   function Page_Status (Data : Byte_Array; Index : Positive := 1) return Status is
+   function Page_Status (Data : Byte_Array; Index : Positive := 1;
+                         Profile : Limits.Limit_Profile := Limits.Default_Profile) return Status is
       Doc  : Documents.Document;
       Page : Pages.Page_Descriptor;
       R    : Status;
    begin
-      Documents.Open_Memory (Doc, Data, Limits.Default_Profile, R);
+      Documents.Open_Memory (Doc, Data, Profile, R);
       Assert (R = Success, "open for page query: " & R'Image);
       Pages.Get (Doc, Index, Page, R);
       return R;
@@ -221,8 +222,15 @@ package body Pdflib.Testing.Test_Pages is
       Assert (Page_Status (One_Page ("/MediaBox [0 0 612]")) = Invalid_Document, "3-element MediaBox accepted");
       Assert (Page_Status (One_Page ("/MediaBox [0 0 0 792]")) = Invalid_Document, "zero-width MediaBox accepted");
       Assert (Page_Status (One_Page ("/MediaBox [0 0 /A 792]")) = Invalid_Document, "non-number box accepted");
-      Assert (Page_Status (One_Page ("/MediaBox [0 0 1000000000 792]")) = Invalid_Document,
+      --  A finite coordinate beyond Page_Coordinate_Magnitude is a limit
+      --  (the caller may raise it), not a malformed box.
+      Assert (Page_Status (One_Page ("/MediaBox [0 0 1000000000 792]")) = Resource_Limit_Exceeded,
               "oversized coordinate accepted");
+      Assert (Page_Status (One_Page ("/MediaBox [0 0 1000000000 792]"),
+                           Profile => (Limits.Default_Profile with delta Page_Coordinate_Magnitude => 1_000_000_000))
+              = Success, "the same page within a raised limit");
+      Assert (Page_Status (One_Page ("/MediaBox [0 0 5000000 792] /UserUnit 10")) = Resource_Limit_Exceeded,
+              "a scaled page beyond the limit");
       Assert (Page_Status (One_Page ("/CropBox [700 800 900 900]")) = Invalid_Document,
               "CropBox outside MediaBox accepted");
       Assert (Page_Status (One_Page ("/Rotate 45")) = Invalid_Document, "Rotate 45 accepted");

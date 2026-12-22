@@ -1,7 +1,7 @@
 name = "pdflib_tools"
 description = "Development tools and quality gate for pdflib"
 version = "0.1.0-dev"
-executables = ["check_all", "generate_fixtures", "import_assets"]
+executables = ["check_all", "generate_fixtures", "import_assets", "fuzz_pdf", "check_coverage", "check_subset"]
 project-files = ["tools.gpr"]
 authors = ["Bent Bracke"]
 maintainers = ["Bent Bracke <bent@bracke.dk>"]
@@ -22,6 +22,9 @@ cryptolib = "*"
 
 [[depends-on]]
 zlib = "*"
+
+[[depends-on]]
+jpeglib = "*"
 
 [[pins]]
 pdflib = { path = ".." }

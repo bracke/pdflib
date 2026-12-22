@@ -632,7 +632,7 @@ package body Pdflib.Testing.Test_Fonts is
    begin
       --  A malformed glyph is never drawn in part.
       Assert (Build_Status ("BT /F1 10 Tf (A) Tj ET", TrueType_Objects (Corrupt => 1), Expect => Diag.Font_Invalid)
-              = Unsupported_Feature, "malformed glyph: strict");
+              = Invalid_Document, "malformed glyph: strict (malformed data, not unsupported)");
       declare
          List     : DL.Display_List;
          Messages : Diag.Diagnostic_List;

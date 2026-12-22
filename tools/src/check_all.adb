@@ -1,4 +1,5 @@
 with Ada.Command_Line;
+with Ada.Environment_Variables;
 with Ada.Directories;
 with Ada.Strings.Fixed;
 with Ada.Strings.Unbounded;
@@ -79,7 +80,7 @@ procedure Check_All is
                      new String'("--version")],
               Status => Status'Access);
       begin
-         Report ("toolchain gnat_native 15.2.1 (GNATLS 15.2)",
+         Report ("P01-01 toolchain gnat_native 15.2.1 (GNATLS 15.2)",
                  Status = 0 and then Ada.Strings.Fixed.Index (Output, "GNATLS 15.2.") > 0);
       end;
    end Check_Toolchain;
@@ -104,7 +105,7 @@ procedure Check_All is
             Found := Found + Hits'Length;
          end;
       end loop;
-      Report ("Ada-only source policy", Found = 0);
+      Report ("P01-01 Ada-only source policy", Found = 0);
    end Check_Languages;
 
    --  Lane: no foreign bindings, process launch or OS-specific calls in the library (§1.1, §5).
@@ -144,7 +145,7 @@ procedure Check_All is
             end loop;
          end;
       end loop;
-      Report ("library forbidden-token policy", Found = 0);
+      Report ("P01-01 library forbidden-token policy", Found = 0);
    end Check_Library_Tokens;
 
    --  Lane: the public API smoke crate withs no internal package.
@@ -160,7 +161,7 @@ procedure Check_All is
             Found := Found + 1;
          end if;
       end loop;
-      Report ("public API smoke uses public packages only", Found = 0 and then Sources'Length > 0);
+      Report ("P01-04 public API smoke uses public packages only", Found = 0 and then Sources'Length > 0);
    end Check_Smoke_Boundary;
 
    --  Lane (P03-05, §4): the linked dependency closure is native Ada. Every
@@ -200,7 +201,7 @@ procedure Check_All is
       end Allowed_Unit;
    begin
       if not Ada.Directories.Exists (Binder) then
-         Report ("dependency link closure (binder file missing; run after alr test)", False);
+         Report ("P01-05 dependency link closure (binder file missing; run after alr test)", False);
          return;
       end if;
       declare
@@ -265,7 +266,7 @@ procedure Check_All is
             end;
          end loop;
       end loop;
-      Report ("dependency link closure is native Ada (OS file primitives allowlisted)", Bad = 0);
+      Report ("P01-05 dependency link closure is native Ada (OS file primitives allowlisted)", Bad = 0);
    end Check_Link_Closure;
 
 begin
@@ -279,16 +280,23 @@ begin
    Check_Languages;
    Check_Library_Tokens;
    Check_Smoke_Boundary;
-   Command ("root build (validation)", Root, [A ("-n"), A ("build"), A ("--validation")]);
-   Command ("alr test (AUnit suite, exit status propagated)", Root, [A ("-n"), A ("test")]);
+   Command ("P01-01 root build (validation)", Root, [A ("-n"), A ("build"), A ("--validation")]);
+   Command ("alr test (AUnit suite)", Root, [A ("-n"), A ("test")]);
+   --  P01-02: with the demonstration variable set the suite registers one
+   --  failing test; alr test must then exit nonzero.
+   Ada.Environment_Variables.Set ("PDFLIB_TESTS_DEMONSTRATE_FAILURE", "P01-02");
+   Report ("P01-02 a failing AUnit assertion makes alr test exit nonzero",
+           Processes.Run_Status ("alr test (failure demonstration)", Root, Alr,
+                                 Processes.Arguments ([A ("-n"), A ("test")]), Quiet => True) /= 0);
+   Ada.Environment_Variables.Clear ("PDFLIB_TESTS_DEMONSTRATE_FAILURE");
    Report ("structural fixtures match generate_fixtures (no drift)",
            Processes.Run_Status ("generate_fixtures --check", Root, Root & "/tools/bin/generate_fixtures",
                                  Processes.Arguments ([A ("--check")]), Quiet => True) = 0);
-   Report ("share/ checksums match share/ASSETS.md; data units match import_assets (no drift)",
+   Report ("P01-05 share/ checksums match share/ASSETS.md; data units match import_assets (no drift)",
            Processes.Run_Status ("import_assets --check", Root, Root & "/tools/bin/import_assets",
                                  Processes.Arguments ([A ("--check")]), Quiet => True) = 0);
    Check_Link_Closure;
-   Command ("public API smoke build", Root & "/public_api_smoke", [A ("-n"), A ("build")]);
+   Command ("P01-04 public API smoke build", Root & "/public_api_smoke", [A ("-n"), A ("build")]);
    Command ("public API smoke run", Root & "/public_api_smoke",
             [A ("-n"), A ("exec"), A ("--"), A ("./bin/pdflib_public_api_smoke")]);
    Command ("examples build", Root & "/examples", [A ("-n"), A ("build")]);
@@ -305,11 +313,24 @@ begin
                 A ("--level=2"), A ("-j2"), A ("--checks-as-errors=on"), A ("--warnings=error"),
                 A ("-u"), Unit]);
    end loop;
-   Report_Pending ("90% line coverage", "phase 15");
-   Report_Pending ("feature matrix to test mapping (check_subset)", "phase 15");
-   Report_Pending ("deterministic fuzz, 10,000 inputs", "phase 15");
+   Report ("P15-01 feature matrix and completed acceptance IDs map to tests (check_subset)",
+           Processes.Run_Status ("check_subset", Root, Root & "/tools/bin/check_subset", Processes.No_Arguments,
+                                 Quiet => True) = 0);
+   Report ("P15-02 deterministic fuzz, 10,000 inputs, fixed seed (fuzz_pdf)",
+           Processes.Run_Status ("fuzz_pdf", Root, Root & "/tools/bin/fuzz_pdf",
+                                 Processes.Arguments ([A ("--count"), A ("10000"), A ("--seed"), A ("1502")]),
+                                 Quiet => True) = 0);
+   --  Rebuilds the suite instrumented and then normally again; last, so the
+   --  link-closure lane above reads the development binder file.
+   Report ("P15-03 90% line coverage of src/, no exclusions (check_coverage)",
+           Processes.Run_Status ("check_coverage", Root, Root & "/tools/bin/check_coverage", Processes.No_Arguments,
+                                 Quiet => True) = 0);
    Report_Pending ("GNATdoc public documentation", "phase 16");
-   Report_Pending ("Windows and macOS lanes", "phase 15");
+   Report ("P15-05 Linux lane: every lane above passed on this POSIX host",
+           Failures = 0 and then GNAT.OS_Lib.Directory_Separator = '/');
+   --  P15-05: this gate is the Linux lane. No Windows or macOS host is available (ROADMAP B5): the
+   --  release stays blocked, so --release fails here instead of inferring success.
+   Report_Pending ("P15-05 Windows and macOS lanes (release blocked, ROADMAP B5)", "no host");
    Report_Pending ("release manifest staging without local pins", "phase 16");
 
    Ada.Text_IO.Put_Line

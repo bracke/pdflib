@@ -41,6 +41,11 @@ versions without paths (checked by `check_all` in the release lane, phase 16).
   the adapter maps them to `Invalid_Document` with `Filter_Data_Corrupt`. `Filter_Type` is not
   controlled, so the adapter closes it on every path.
 - Upstream improvement worth proposing (not required): a public status code on `Zlib_Error`.
+- **Finding (phase 15), upstream defect, not fixed here:** `Zlib.Deflate` at level 9 is very slow on
+  repetitive input (10 KB in 2.9 s, 100 KB in 8.8 s, 400 KB in 26 s, against 0.05 s at level 6), and its
+  output is larger than level 6's. pdflib only inflates at run time, so the library is unaffected; the
+  fuzz seeds and directed bombs compress at level 6. `tools/import_assets` uses level 9 on its data
+  (still acceptable there). To be reported to the zlib project.
 
 ## jpeglib
 
@@ -115,6 +120,14 @@ License v3; checksums in `share/ASSETS.md`). They are byte-identical to the copi
 
 Used only by the tools crate (`Project_Tools.Processes`, `Files`, `Ada_Source`, `Tree_Checks`, `Gcov`,
 `AUnit_Checks`, `Alire_Manifests`). Not a runtime dependency.
+**Finding (phase 15), upstream defect, worked around here:** `Project_Tools.Gcov.Parse_Lines_Executed_Output`
+credits gcov's closing overall "Lines executed" line, which follows no "File" line, to the last file
+read; with a source prefix that file can be a library unit, inflating its total (34.56 % instead of
+90.30 % was reported). `tools/check_coverage` passes only File/Lines pairs to it. To be reported to
+the project_tools project.
+
+The tools crate also names `jpeglib` (pdflib's own dependency) because `fuzz_pdf` links the shared test
+sources, which build JPEG seeds.
 
 ## messages, hostkit, ada_quality, cryptolib, guikit
 

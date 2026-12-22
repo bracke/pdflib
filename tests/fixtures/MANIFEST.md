@@ -50,3 +50,71 @@ NFC on every line (c2 = NFC(c1) = NFC(c2) = NFC(c3), c4 = NFC(c4) = NFC(c5)).
 | File | Content | SHA-256 |
 |---|---|---|
 | unicode/NormalizationTest.txt | Unicode 17.0.0 normalization conformance cases | 5019ffd530751a741900c849c0e010332f142a3612234639bd200b82138a87db |
+
+## fuzz/ (phase 15)
+
+Original, MIT. Regression inputs saved by `tools/bin/fuzz_pdf` (seed 1502, input index in the name):
+structure-aware mutants of the seven seeds of `tests/src/shared/pdflib-testing-seeds.adb`. The first
+10,000-input run failed on these 11 inputs. They found two library defects, both fixed in phase 15.
+In the first, a resource or named colour space lookup through a non-dictionary /Resources failed a
+precondition instead of returning Invalid_Document. In the second, an outline item with a malformed
+explicit destination returned Success while carrying an error diagnostic. "P15-02 stored fuzz
+regressions replay cleanly" replays every file in this directory through `Harness.Exercise` (no
+escaped exception, status/diagnostic agreement, no leak). A new failing input is added here with its
+checksum once its fix is in.
+
+| File | Content | SHA-256 |
+|---|---|---|
+| fuzz/seed-1502-242.pdf | fuzz_pdf mutant, seed 1502 | b2512511714f3ead144249ecb3758b1ca5260c6d4f588afab7ecf11d93b6dfe3 |
+| fuzz/seed-1502-1008.pdf | fuzz_pdf mutant, seed 1502 | 3ca843ae8586a8fed1745a9e3e12d3f212d263aa4774550515d949b3f0117f52 |
+| fuzz/seed-1502-2972.pdf | fuzz_pdf mutant, seed 1502 | 0329120960121f4a9710577ce95a997e37b66d87a48da198c39751bc5e57aca2 |
+| fuzz/seed-1502-3681.pdf | fuzz_pdf mutant, seed 1502 | 1ad3a1ee10ce07d9da4f4f0aee247bf3c986d3dc3e9e1585f9e27d903ce33342 |
+| fuzz/seed-1502-4441.pdf | fuzz_pdf mutant, seed 1502 | 30caf8c49f06d3939558d5cd5432a459bda8ecd8e1763fa53d4c90ecd27cccc3 |
+| fuzz/seed-1502-5338.pdf | fuzz_pdf mutant, seed 1502 | ab8f4c7dc2fcc081dc97252c1a84e22eabe6113df0b1ba898b512153e3f7e148 |
+| fuzz/seed-1502-5484.pdf | fuzz_pdf mutant, seed 1502 | 300fee211975847f1ff7b019fdd50c0f7a820e47c3129a2fb101eaf44d752de3 |
+| fuzz/seed-1502-7570.pdf | fuzz_pdf mutant, seed 1502 | b7d4291139e13e683b24bb4f3cdbd815159f2a736f878faafa24bcf4dfb8fa4b |
+| fuzz/seed-1502-8622.pdf | fuzz_pdf mutant, seed 1502 | a98dc673bd8e06f2048104482d1950a4b97ab80115577b566a4f5c1a501f1990 |
+| fuzz/seed-1502-9225.pdf | fuzz_pdf mutant, seed 1502 | 88606af42ccb5da0914ff17ac40b49857fcb69964dc7309919207828ca92ab45 |
+| fuzz/seed-1502-9471.pdf | fuzz_pdf mutant, seed 1502 | 4ef982775d7aa2d15bbad2fc5b6899bfb0f7677e5286b45ae35a4cb99acfff32 |
+
+## corpus/ (phase 15, P15-04)
+
+Ordinary documents made for this project on 2026-12-22 with common producers. The content is
+original and MIT licensed. The sources (LaTeX, HTML, CSV and a generated image) are not committed:
+they are programs or inputs of tools outside Ada, kept outside the repository like the LZW encoder
+above. Embedded fonts are subsets under their own licenses, all of which permit embedding:
+Liberation (SIL OFL 1.1), Latin Modern (GUST Font License), Computer Modern Type 1 (SIL OFL 1.1,
+AMS), Noto (SIL OFL 1.1) and Tesseract's GlyphLessFont (Apache 2.0). Browser output is not
+represented: no browser with a command-line PDF printer was available.
+
+| File | Producer and command | SHA-256 |
+|---|---|---|
+| corpus/book-pdflatex.pdf | pdfTeX 1.40.26 (TeX Live 2024): pdflatex book.tex (book class, A5, T1 Computer Modern) | fa3b2c1e65676351c2160f95814c6d54e0460bff67b140aac4fde5d0bf715ea8 |
+| corpus/office-calc.pdf | LibreOffice 26.2.7.3: soffice --headless --convert-to pdf:calc_pdf_Export sheet.csv | 9d728cb23acba1144accd9fcee0139a26a3af482bc7736c3e12139d80e668fa0 |
+| corpus/office-writer.pdf | LibreOffice 26.2.7.3: soffice --headless --convert-to pdf:writer_pdf_Export office.html | 3dd3ce36ecbc2831bac585a9c6223bf0132bab7e8e8b0f3e9dd493485b6b9d88 |
+| corpus/scanned-ocr.pdf | Tesseract 5.3.4: tesseract scan200.jpg scanned pdf (ImageMagick text page, 0.6 degree skew, Gaussian noise, gray, 200 dpi) | 91bbd3c233b252916febd6844184e76e083af0bb4bf760708dae5dda52a474ae |
+| corpus/technical-lualatex.pdf | LuaHBTeX 1.18.0 (TeX Live 2024): lualatex twice (article, fontspec, amsmath, TikZ shadings and opacity, ocgx2, hyperref) | 711626c68ef58ac01e628654a86c4624691fc26b871c8dea93c6e494c3b04bb5 |
+| corpus/unicode-xelatex.pdf | XeTeX/xdvipdfmx 20240407 (TeX Live 2024): xelatex (polyglossia, Noto Serif, Naskh Arabic, Serif Hebrew, Sans CJK JP) | 1441236d80b645fe0f804884dd720e282fa1a1f9984882c8ac0b6faf28640ec8 |
+
+Reviewed outcomes, per page, are in `tests/src/shared/pdflib-testing-corpus.adb` (statuses of Strict
+and Best_Effort builds, the distinct warning and error identifiers, text in reading order, and the
+reason). Every page of every file must have one ("P15-04 corpus"). Pixel baselines are grayscale PGM
+renders at 24 DPI, compared with a mean absolute difference of at most 0.5/255 and at most 0.2 % of
+pixels differing by more than 32. They were recorded once with `PDFLIB_CORPUS_RECORD=1`, after the
+72 DPI renders of each page had been reviewed side by side with Poppler's pdftoppm 24.02.0 (an optional
+interoperability comparison outside the suite; no tool depends on it). pdflib and Poppler agreed on
+every page except where the outcome records the reason: Type 1 programs are not drawn, link borders
+without appearance streams are not synthesized, and PGF's out-of-context `n` rejects the page.
+Corpus findings fixed in phase 15 (with tests in "P15-04 corpus regressions"): right-to-left runs
+inside left-to-right lines were read whole-line right to left; lines of a skewed scan, each at its
+own angle, were read in separate direction groups (title last); adjacent table cells 0.2 em apart ran
+together.
+
+| File | SHA-256 |
+|---|---|
+| corpus/baselines/book-pdflatex-1.pgm | e7dd2a410020a6f9490bbe40646869361ce0a9992c28a82427619c8616e5801b |
+| corpus/baselines/office-calc-1.pgm | 4c26a84458c1b207cde0b277576fa53f01fcd6b452bbfaf82b19ea90d48757e7 |
+| corpus/baselines/office-writer-1.pgm | 542b61b3a01d2719caca8cc225367c5d47996c4dc5c6cb195b14b9d7f61bdb39 |
+| corpus/baselines/scanned-ocr-1.pgm | a0a3a33f03dc73e37b6193365dcf2355923059161a2a438a3a0a15537ac16204 |
+| corpus/baselines/technical-lualatex-1.pgm | 612f89965ffb4dc970d40c65756376c23f145eb3fbff94b4b8168f505e0d7cc6 |
+| corpus/baselines/unicode-xelatex-1.pgm | 46ad97a1a3a3cdde7d521f09ab1e63d1a61c72e1c85a28420555bd6658b2d1b1 |

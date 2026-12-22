@@ -36,17 +36,22 @@ private with Pdflib.Internal.Budgets;
 --
 --  Order. Source_Order keeps the order the page shows its glyphs. Heuristic
 --  reading order (the default; the result carries Heuristic_Reading_Order,
---  never a claim of exact semantics) groups glyphs by writing direction,
---  then into lines by baseline, splits lines at gaps wider than 1.5 em into
+--  never a claim of exact semantics) groups glyphs by writing direction
+--  (directions within 3 degrees form one group, so the lines of a slightly
+--  skewed scan are read together), then into lines by baseline, splits lines at gaps wider than 1.5 em into
 --  segments, stacks segments that overlap along the line and lie within 2
 --  em of each other into blocks (columns), and emits blocks by the line on
 --  which they begin, left to right within a line. Vertical text forms
---  columns read right to left. A line segment with more right-to-left
---  strong characters (Hebrew, Arabic and related scripts) than left-to-right
---  ones is read right to left, keeping embedded left-to-right and digit runs
---  in their order. Spaces are inserted between glyphs further apart than
---  0.2 em along the line (unless a mapped space is already there) and line
---  breaks between lines; inserted characters belong to no cluster.
+--  columns read right to left. A line segment whose strong characters are
+--  all right-to-left (Hebrew, Arabic and related scripts), or that mixes
+--  both directions on a page with more right-to-left than left-to-right
+--  strong characters, is read right to left, keeping embedded left-to-right
+--  and digit runs in their order; in a left-to-right segment each embedded
+--  right-to-left run (with the neutrals between its letters) is reversed in
+--  place, digit runs inside it kept in order. Spaces are inserted between
+--  glyphs further apart than 0.15 em along the line (unless a mapped space
+--  is already there) and line breaks between lines; inserted characters
+--  belong to no cluster.
 --
 --  Coordinates are canonical page coordinates (points, origin lower left,
 --  y up, page rotation and crop applied), as everywhere in pdflib.

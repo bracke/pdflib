@@ -271,6 +271,10 @@ package body Pdflib.Internal.Colour_Spaces is
                declare
                   Group : Objects.Object;
                begin
+                  if Objects.Kind (Resources) not in Objects.Dictionary_Object | Objects.Stream_Object then
+                     Fail;   --  a named colour space without resources
+                     return;
+                  end if;
                   Walk.Direct (Objects.Get (Resources, "ColorSpace"), Group, Result);
                   if Result /= Success then
                      return;

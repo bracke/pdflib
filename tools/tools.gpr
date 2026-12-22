@@ -2,11 +2,12 @@ with "../pdflib.gpr";
 with "project_tools";
 with "cryptolib";
 with "zlib";
+with "jpeglib";
 
 project Tools is
    for Languages use ("Ada");
    for Source_Dirs use ("src", "../tests/src/shared");
-   for Main use ("check_all.adb", "generate_fixtures.adb", "import_assets.adb");
+   for Main use ("check_all.adb", "generate_fixtures.adb", "import_assets.adb", "fuzz_pdf.adb", "check_coverage.adb", "check_subset.adb");
    for Object_Dir use "obj";
    for Exec_Dir use "bin";
    for Create_Missing_Dirs use "True";

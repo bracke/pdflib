@@ -2,8 +2,8 @@
 
 - Suite: `tests/` crate `pdflib_tests`, AUnit. `alr test` at the root builds it and runs
   `tests/bin/pdflib_tests`; the runner sets a failure exit status when any assertion fails, and alr
-  propagates it (P01-02 demonstrated: a deliberately failing assertion produced
-  `Test action exited with error code 1`; the assertion was then corrected).
+  propagates it. P01-02 is checked on every gate: with `PDFLIB_TESTS_DEMONSTRATE_FAILURE=P01-02` the
+  suite registers one always-failing test, and `check_all` requires `alr test` to exit nonzero.
 - Test routine names carry the acceptance ID they cover (for example `P01-03 concurrent reserve race`),
   so `tools/check_subset` can map `docs/PDF_SUBSET.md` rows to tests.
 - Test packages are `Pdflib.Testing.*`: public children of `Pdflib`, which lets their bodies use the
@@ -18,3 +18,53 @@
   that the next run equals the first. A JPEG decode must poll at least once per eight pixel rows,
   which shows jpeglib polls inside the decode. One test keeps a real cross-task request, with a wide
   margin: a render that takes minutes, cancelled from another task after 0.2 s.
+
+## Phase 15 gates
+
+All run by `tools/bin/check_all` (lane names carry the acceptance ID):
+
+- **P15-01 `tools/bin/check_subset`** reads the AUnit routine names under `tests/src` and the lane labels
+  of `check_all`. It fails when a row of `docs/PDF_SUBSET.md` names an ID that no test or lane has, when
+  a row whose state is not prohibited, deferred, not yet or not supported names none, or when an
+  acceptance ID of a phase that `docs/ROADMAP.md` calls complete has no test or lane.
+- **P15-02 robustness.** `Pdflib.Testing.Harness.Exercise` opens a document and runs every query, both
+  build modes, thumbnail, extraction, selection and search on the first pages and the last. It checks
+  for:
+  - no escaped exception;
+  - no Success with an error diagnostic, and no failure without one;
+  - Success equals complete;
+  - a failed open leaves the document closed;
+  - zero live bytes and operations after close.
+
+  The fuzz sources are:
+  - seven structural seeds (`Pdflib.Testing.Seeds`) covering graphics, shadings and patterns,
+    transparency, images and all filters, fonts, document features, and unsupported features, mutated
+    at token, object and byte level;
+  - `tools/bin/fuzz_pdf --count N --seed S`, which reruns every hundredth input for determinism, stops
+    a hang after 60 s and saves failing inputs as `tests/fixtures/fuzz/seed-S-I.pdf`. The gate runs
+    10,000 inputs with seed 1502. About 66 % open, 19 % build a page and 4 % reach text; the slowest
+    input takes 0.17 s, and the whole run about 30 s.
+
+  The suite also includes:
+  - a 1,000-input sample;
+  - every stored regression;
+  - directed cycle, bomb, overflow, limit, invalid-font, invalid-image and unsupported cases with exact
+    status and diagnostic (`Pdflib.Testing.Directed`);
+  - cancellation before and during work;
+  - the file audit: `Pdflib.Internal.File_Audit` records every path `Sources.Open_File` is given.
+- **P15-03 `tools/bin/check_coverage`** builds the suite with `PDFLIB_BUILD_MODE=coverage`, runs it,
+  runs gcov over the library objects and requires 90 % of the executable lines of `src/`, with no
+  exclusions. It reports the ten files with the most uncovered lines and rebuilds the development
+  suite. The coverage tests (`Pdflib.Testing.Test_Boundaries`) assert outcomes, not just execution:
+  - the PDFDocEncoding table against Annex D;
+  - text-string decoding;
+  - every malformed function form;
+  - colour spaces and shadings, checked by rendered values;
+  - optional-content intents;
+  - name and number trees;
+  - banded renders against tiles.
+- **P15-04 corpus** (`Pdflib.Testing.Corpus`, fixtures in `tests/fixtures/corpus`): every page of six
+  ordinary documents has a reviewed outcome. It records the Strict and Best_Effort status, the
+  distinct warning and error identifiers, text in reading order, and a 24 DPI grayscale pixel baseline.
+  Baselines are recorded only with `PDFLIB_CORPUS_RECORD=1`, and that run fails on purpose, after the
+  renders were reviewed.

@@ -1,0 +1,184 @@
+with Ada.Unchecked_Deallocation;
+with Pdflib.Testing.Font_Builder;
+with Pdflib.Testing.Seeds;
+with Pdflib.Testing.Writer;
+with Zlib;
+
+package body Pdflib.Testing.Directed is
+
+   use Ada.Strings.Unbounded;
+   package D renames Pdflib.Diagnostics;
+   package S renames Pdflib.Testing.Seeds;
+
+   function C (Name : String; Data : String; Where : Stage; Expected : Status; Id : D.Code := D.No_Code)
+               return Case_Item is
+     ((To_Unbounded_String (Name), To_Unbounded_String (Data), Where, Expected, Id));
+
+   function Page (Resources, Content : String; Page_Extra : String := "") return String is
+     (S.Emit (S.Page (Resources, Content, Page_Extra)));
+
+   --  A trailer /Prev pointing at its own table.
+   function Prev_Cycle return String is
+      W : Writer.Writer;
+   begin
+      W.Header;
+      W.Object (1, "<< /Type /Catalog /Pages 2 0 R >>");
+      W.Object (2, "<< /Type /Pages /Kids [] /Count 0 >>");
+      declare
+         Here : constant Natural := W.Position;
+      begin
+         W.Classic_Xref ("<< /Size 3 /Root 1 0 R /Prev" & Here'Image & " >>");
+      end;
+      return W.Text;
+   end Prev_Cycle;
+
+   function Page_Tree_Cycle return String is
+      M : S.Model;
+   begin
+      S.Add (M, 1, "<< /Type /Catalog /Pages 2 0 R >>");
+      S.Add (M, 2, "<< /Type /Pages /Kids [3 0 R] /Count 1 >>");
+      S.Add (M, 3, "<< /Type /Pages /Parent 2 0 R /Kids [2 0 R] /Count 1 >>");
+      return S.Emit (M);
+   end Page_Tree_Cycle;
+
+   function Reference_Cycle return String is
+      M : S.Model;
+   begin
+      S.Add (M, 1, "<< /Type /Catalog /Pages 2 0 R >>");
+      S.Add (M, 2, "<< /Type /Pages /Kids [3 0 R] /Count 1 /MediaBox [0 0 100 100] >>");
+      S.Add (M, 3, "<< /Type /Page /Parent 2 0 R /Contents 5 0 R >>");
+      S.Add (M, 5, "6 0 R");
+      S.Add (M, 6, "5 0 R");
+      return S.Emit (M);
+   end Reference_Cycle;
+
+   function Form_Recursion return String is
+      M : S.Model := S.Page ("/XObject << /A 5 0 R >>", "/A Do");
+   begin
+      S.Add_Stream (M, 5, "/Type /XObject /Subtype /Form /BBox [0 0 10 10] /Resources << /XObject << /A 5 0 R >> >>",
+                    "/A Do");
+      return S.Emit (M);
+   end Form_Recursion;
+
+   --  Count spaces, deflated (the input is built on the heap).
+   function Spaces_Deflated (Count : Positive) return String is
+      use type Zlib.Status_Code;
+      type Bytes_Access is access Zlib.Byte_Array;
+      procedure Free is new Ada.Unchecked_Deallocation (Zlib.Byte_Array, Bytes_Access);
+      Input  : Bytes_Access := new Zlib.Byte_Array'(0 .. Count - 1 => 32);
+      Status : Zlib.Status_Code;
+   begin
+      declare
+         Output : constant Zlib.Byte_Array := Zlib.Deflate (Input.all, Zlib.Compression_Level'(6), Status);
+         Text   : String (1 .. Output'Length);
+      begin
+         Free (Input);
+         if Status /= Zlib.Ok then
+            raise Program_Error with "bomb deflate";
+         end if;
+         for K in Output'Range loop
+            Text (K - Output'First + 1) := Character'Val (Natural (Output (K)));
+         end loop;
+         return Text;
+      end;
+   end Spaces_Deflated;
+
+   function Flate_Bomb return String is
+      M : S.Model := S.Page ("", "");
+      O : S.Object_Item := M.Objects (4);
+   begin
+      O.Dict := To_Unbounded_String ("/Filter /FlateDecode");
+      O.Data := To_Unbounded_String (Spaces_Deflated (8_000_000));
+      O.Binary := True;
+      M.Objects.Replace_Element (4, O);
+      return S.Emit (M);
+   end Flate_Bomb;
+
+   function Repeat (Text : String; Times : Positive) return String is
+      Result : Unbounded_String;
+   begin
+      for K in 1 .. Times loop
+         Append (Result, Text);
+      end loop;
+      return To_String (Result);
+   end Repeat;
+
+   function Image (Dict : String; Data : String) return String is
+      M : S.Model := S.Page ("/XObject << /I 5 0 R >>", "q 10 0 0 10 0 0 cm /I Do Q");
+   begin
+      S.Add_Stream (M, 5, "/Type /XObject /Subtype /Image " & Dict, Data, Binary => True);
+      return S.Emit (M);
+   end Image;
+
+   function Font (Dict_Tail : String; Key : String; Kind : String; Program : String) return String is
+      M : S.Model := S.Page ("/Font << /F 5 0 R >>", "BT /F 10 Tf 10 10 Td (AB) Tj ET");
+   begin
+      S.Add (M, 5, "<< /Type /Font " & Dict_Tail & " /FirstChar 65 /LastChar 66 /Widths [700 600]"
+             & " /FontDescriptor 6 0 R >>");
+      S.Add (M, 6, "<< /Type /FontDescriptor /FontName /X /Flags 32 /FontBBox [0 0 1000 1000] /ItalicAngle 0"
+             & " /Ascent 800 /Descent -200 /CapHeight 500 /StemV 80 /" & Key & " 7 0 R >>");
+      S.Add_Stream (M, 7, Kind, Program, Binary => True);
+      return S.Emit (M);
+   end Font;
+
+   function Encrypted return String is
+      M : S.Model := S.Page ("", "");
+   begin
+      S.Add (M, 9, "<< /Filter /Standard /V 1 /R 2 /O <00> /U <00> /P -4 >>");
+      M.Trailer_Extra := To_Unbounded_String (" /Encrypt 9 0 R /ID [<00> <00>]");
+      return S.Emit (M);
+   end Encrypted;
+
+   function Cases return Case_List is
+      CFF : constant String := Font_Builder.Name_Keyed_CFF;
+   begin
+      return
+        [C ("xref /Prev cycle", Prev_Cycle, At_Open, Invalid_Document, D.Xref_Cycle),
+         C ("page tree cycle", Page_Tree_Cycle, At_Open, Invalid_Document, D.Page_Tree_Invalid),
+         C ("contents through a reference chain", Reference_Cycle, At_Build, Invalid_Document, D.Page_Tree_Invalid),
+         C ("form XObject recursion", Form_Recursion, At_Build, Invalid_Document, D.Object_Cycle),
+         C ("flate bomb (8 MB from 8 KB)", Flate_Bomb, At_Build, Resource_Limit_Exceeded, D.Limit_Exceeded),
+         C ("array nesting bomb", Page ("", Repeat ("[", 5_000) & " Tj"), At_Build, Resource_Limit_Exceeded,
+            D.Limit_Exceeded),
+         C ("graphics state depth bomb", Page ("", Repeat ("q ", 50_000)), At_Build, Resource_Limit_Exceeded,
+            D.Limit_Exceeded),
+         C ("operator count bomb", Page ("", Repeat ("0 0 m ", 30_000)), At_Build, Resource_Limit_Exceeded,
+            D.Limit_Exceeded),
+         C ("integer overflow", Page ("", "99999999999999999999 0 0 1 0 0 cm 0 0 1 1 re f"), At_Build,
+            Invalid_Document, D.Number_Out_Of_Range),
+         C ("exponent syntax is not a number", Page ("", "1e9 0 0 1 0 0 cm"), At_Build, Invalid_Document,
+            D.Token_Malformed),
+         C ("coordinate beyond the magnitude limit", Page ("", "0 0 m 900000000 0 l S"), At_Build,
+            Resource_Limit_Exceeded, D.Limit_Exceeded),
+         C ("singular matrix paints nothing", Page ("", "0 0 0 0 0 0 cm 0 0 1 1 re f"), At_Build, Success),
+         C ("page box magnitude", Page ("", "", " /MediaBox [0 0 99999999999 99999999999]"), At_Build,
+            Resource_Limit_Exceeded, D.Limit_Exceeded),
+         C ("image dimensions bomb", Image ("/Width 2147483647 /Height 2147483647 /ColorSpace /DeviceGray"
+                                            & " /BitsPerComponent 8", "x"), At_Build, Resource_Limit_Exceeded,
+            D.Limit_Exceeded),
+         C ("image data short", Image ("/Width 8 /Height 8 /ColorSpace /DeviceRGB /BitsPerComponent 8", "abc"),
+            At_Build, Invalid_Document, D.Image_Invalid),
+         C ("image bits invalid", Image ("/Width 2 /Height 2 /ColorSpace /DeviceRGB /BitsPerComponent 7",
+                                         [1 .. 12 => 'x']), At_Build, Invalid_Document, D.Image_Invalid),
+         C ("corrupt JPEG", Image ("/Width 8 /Height 8 /ColorSpace /DeviceRGB /BitsPerComponent 8"
+                                   & " /Filter /DCTDecode", S.JPEG (8) (1 .. 40) & [1 .. 40 => 'z']), At_Build,
+            Invalid_Document, D.Filter_Data_Corrupt),
+         C ("JPX image", Image ("/Width 8 /Height 8 /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /JPXDecode",
+                                "jp2"), At_Build, Unsupported_Feature, D.Filter_Unsupported),
+         C ("unknown filter", Image ("/Width 1 /Height 1 /ColorSpace /DeviceGray /BitsPerComponent 8 /Filter /Zip",
+                                     "x"), At_Build, Unsupported_Feature, D.Filter_Unknown),
+         C ("Separation colour", Page ("/ColorSpace << /S [/Separation /X /DeviceGray << /FunctionType 2 /Domain"
+                                       & " [0 1] /C0 [0] /C1 [1] /N 1 >>] >>", "/S cs 1 scn 0 0 1 1 re f"),
+            At_Build, Unsupported_Feature, D.Colour_Space_Unsupported),
+         C ("corrupt TrueType glyph", Font ("/Subtype /TrueType /BaseFont /X", "FontFile2", "",
+                                           Font_Builder.TrueType (Corrupt_Glyph => 1)), At_Build,
+            Invalid_Document, D.Font_Invalid),
+         C ("truncated CFF", Font ("/Subtype /Type1 /BaseFont /X", "FontFile3", "/Subtype /Type1C",
+                                  CFF (CFF'First .. CFF'First + CFF'Length / 3)), At_Build, Invalid_Document,
+            D.Font_Invalid),
+         C ("Type3 glyphs drawn", S.Emit (S.Seed (5)), At_Build, Unsupported_Feature, D.Font_Unsupported),
+         C ("encrypted document", Encrypted, At_Open, Encrypted_Document, D.Encryption_Present),
+         C ("not a PDF", "GIF89a" & [1 .. 100 => ASCII.NUL], At_Open, Invalid_Document, D.Header_Missing)];
+   end Cases;
+
+end Pdflib.Testing.Directed;

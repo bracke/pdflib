@@ -7,7 +7,11 @@ pdflib treats every document as hostile input.
   plugin callbacks exist in the code base; `tools/check_all` scans the library for forbidden tokens
   (imports, process launch, sockets, file creation, environment access).
 - **No document-originated I/O.** Only the caller opens a file. External stream references, file
-  specifications, URIs and attachments are reported as inert data.
+  specifications, URIs and attachments are reported as inert data. The only files pdflib opens are the
+  caller's document and, from the caller's standard-font directory, the 14 fixed substitute names; the
+  test "P15-02 file audit" records every open while hostile documents (external /F streams, Launch,
+  GoToR, URI, embedded files, path-like font and CMap names, every fuzz seed and regression) are
+  processed beside decoy files, and fails on any other path.
 - **Bounded resources.** Every byte the library holds is reserved first against a per-owner ceiling and
   the context total (`Pdflib.Limits`, `Pdflib.Contexts`). Failures release reservations through
   finalization. Limits cannot be disabled.
@@ -42,6 +46,13 @@ Memory owned by an open document is charged to its document pool (`Document_Live
 source copy, 96 bytes per index entry, and the object cache (`Cache_Bytes`), which holds validated objects
 (their `Footprint`) and decoded object-stream indexes (data plus 16 bytes per member). When the cache is
 full, objects are still returned but not cached. A file source holds no copy of the file.
+
+A render reserves, as operation work, its output (width × height × bytes per pixel) and one band of
+32-bit float RGBA working memory of at most 1,048,576 pixels (16 MiB); larger outputs are composed
+band by band in whole rows (each band is exactly a tile, so the pixels do not depend on the band
+height), plus clip and group layers of the band. A 300 DPI A4 page (8.7 million pixels) therefore fits
+the default `Operation_Work_Bytes` of 256 MiB; the default `Output_Pixels` (32 million) refuses 600 DPI
+A4. Larger outputs are rendered as caller tiles (`Render_Tile`, `Render_Into`).
 
 Subsystems are added to this table as they are implemented; a subsystem is not enabled without its row.
 

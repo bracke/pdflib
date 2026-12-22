@@ -2,6 +2,7 @@ with Ada.Directories;
 with Ada.IO_Exceptions;
 with Ada.Unchecked_Deallocation;
 with Pdflib.Internal.Checked_Arithmetic;
+with Pdflib.Internal.File_Audit;
 
 package body Pdflib.Internal.Sources is
 
@@ -27,6 +28,7 @@ package body Pdflib.Internal.Sources is
    procedure Open_File (Item : in out Source; Path : String; Max_Bytes : Byte_Count; Result : out Status) is
       Size : Stream_IO.Count;
    begin
+      File_Audit.Record_Open (Path);
       begin
          --  encoding=utf8: the name is UTF-8 on every platform (Windows wide API).
          Stream_IO.Open (Item.File, Stream_IO.In_File, Path, Form => "shared=no,encoding=utf8");

@@ -165,10 +165,16 @@ package body Pdflib.Internal.Destinations is
       --  The target page's geometry.
       declare
          Descriptor : Pages.Page_Descriptor;
+         Before     : constant Diag.Diagnostic_List := Walk.Op.Messages.all;
       begin
          Page_Geometry.Describe (Walk, Page_Tree.Element (View.State.Pages, Page), Page, Descriptor, Result);
          if Result = Invalid_Document then
-            Result := Success;   --  the page itself is broken: the link is not usable
+            --  The page itself is broken: the destination is not usable, and
+            --  the query goes on. Its errors become one warning, so a
+            --  successful query never carries an error.
+            Walk.Op.Messages.all := Before;
+            Walk.Op.Messages.Add (Diag.Page_Box_Invalid, Diag.Warning);
+            Result := Success;
             Invalid (Walk, Target);
             return;
          elsif Result /= Success then

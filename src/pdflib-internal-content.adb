@@ -399,6 +399,11 @@ package body Pdflib.Internal.Content is
       begin
          Value := Objects.Null_Value;
          Raw := Objects.Null_Value;
+         --  No resource dictionary at all (absent or not a dictionary).
+         if Objects.Kind (C.Resources) /= Objects.Dictionary_Object then
+            Fail (Diag.Resource_Missing);
+            return;
+         end if;
          Walk.Direct (Objects.Get (C.Resources, Category), Group, Result);
          if Result /= Success then
             return;
@@ -1438,6 +1443,11 @@ package body Pdflib.Internal.Content is
                         when Fonts.Missing | Fonts.Malformed =>
                            --  Never show part of a glyph as if it were whole.
                            Glyph_Path.Set_Length (Mark);
+                           if Outcome = Fonts.Malformed and then C.Mode = Strict then
+                              --  Malformed data, not an unsupported feature.
+                              Fail (Diag.Font_Invalid);
+                              return;
+                           end if;
                            Later_Phase (if Outcome = Fonts.Missing then Diag.Glyph_Missing else Diag.Font_Invalid);
                            if Result /= Success then
                               return;

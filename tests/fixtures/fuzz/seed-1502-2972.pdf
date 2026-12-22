@@ -1,0 +1,50 @@
+%PDF-1.7
+%‚„œ”
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [3 0 R] /Count 1 /MediaBox [0 0 200 200] >>
+endobj
+3 0 obj
+<< /Type /Page /Parent 2 0 R /3 << /XObject << /Fm1 5 0 R /Fm2 7 0 R >> /ExtGState << /GS2 << /SMask << /S /Luminosity /G 6 0 R /BC [0] /TR /Identity >> >> /GS3 << /SMask << /S /Alpha /G 6 0 R >> /BM /Screen >> /GS4 << /SMask /None /BM [/Overlay /Normal] /AIS true /TK false >> >> >> /Contents 4 0 R >>
+endobj
+4 0 obj
+<<  /Length 116 >>
+stream
+q /GS2 gs /Fm1 Do Q q /GS3 gs /Fm1 Do Q q /GS4 gs 1 0 0 1 50 50 cm /Fm2 Do Q q /GS3 gs 0 1 0 rg 10 10 180 180 re f Q
+endstream
+endobj
+5 0 obj
+<< /Type /XObject /Subtype /Form /BBox [0 0 100 100] /Group << /S /Transparency /I true /K false /CS /DeviceRGB >> /Resources << /ExtGState << /G << /ca 0.5 /BM /Darken >> >> >> /Length 57 >>
+stream
+/G gs 1 0 0 rg 10 10 60 60 re f 0 0 1 rg 30 30 60 60 re f
+endstream
+endobj
+6 0 obj
+<< /Type /XObject /Subtype /Form /BBox [0 0 200 200] /Group << /S /Transparency /CS /[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[DeviceGray >> /Length 47 >>
+stream
+0.8 g 0 0 100 200 re f 0.2 g 100 0 100 200 re f
+endstream
+endobj
+7 0 obj
+<< /Type /XObject /Subtype /Form /BBox [0 0 50 50] /Matrix [1 0 0 1 0 0] /Group << /S /Transparency /K true >> /Resources << /XObject << /Inner 5 0 R >> >> /Length 39 >>
+stream
+/Inner Do 0.5 0.5 0.5 rg 0 0 25 25 re f
+endstream
+endobj
+xref
+0 8
+0000000000 65535 f
+0000000015 00000 n
+0000000064 00000 n
+0000000145 00000 n
+0000000463 00000 n
+0000000631 00000 n
+0000000913 00000 n
+0000001283 00000 n
+trailer
+<< /Size 8 /Root 1 0 R >>
+startxref
+1525
+%%EOF

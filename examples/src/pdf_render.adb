@@ -1,3 +1,4 @@
+with Ada.Strings.Fixed;
 with Ada.Command_Line;
 with Ada.Streams.Stream_IO;
 with Ada.Text_IO;
@@ -25,6 +26,21 @@ procedure Pdf_Render is
    Result   : Pdflib.Status;
    Options  : Pdflib.Rendering.Render_Options := Pdflib.Rendering.Default_Options;
    Raw      : Boolean;
+   --  One line per diagnostic: level, stable identifier, object, operator.
+   procedure Report (Stage : String) is
+   begin
+      for K in 1 .. Messages.Length loop
+         declare
+            Item : constant Pdflib.Diagnostics.Diagnostic := Messages.Element (K);
+         begin
+            Ada.Text_IO.Put_Line
+              ("  " & Stage & ": " & Item.Level'Image & " " & Pdflib.Diagnostics.Identifier (Item.Id)
+               & (if Item.Object_Number >= 0 then " object" & Item.Object_Number'Image else "")
+               & (if Item.Operator /= Pdflib.Diagnostics.No_Operator
+                  then " operator " & Ada.Strings.Fixed.Trim (String (Item.Operator), Ada.Strings.Both) else ""));
+         end;
+      end loop;
+   end Report;
 begin
    if Cl.Argument_Count /= 4 then
       Ada.Text_IO.Put_Line ("usage: pdf_render FILE PAGE DPI OUT.ppm|OUT.rgba");
@@ -39,6 +55,7 @@ begin
    end if;
    Pdflib.Display_Lists.Build
      (List, Doc, Positive'Value (Cl.Argument (2)), Messages, Result, Pdflib.Display_Lists.Best_Effort);
+   Report ("build");
    if Result not in Pdflib.Success | Pdflib.Incomplete_Rendering then
       Ada.Text_IO.Put_Line ("build: " & Result'Image);
       Cl.Set_Exit_Status (Cl.Failure);
@@ -51,6 +68,7 @@ begin
    end;
    Options.Format := (if Raw then Pdflib.Rendering.RGBA8_Premultiplied else Pdflib.Rendering.RGB8);
    Pdflib.Rendering.Render (List, Long_Float'Value (Cl.Argument (3)), Surface, Messages, Result, Options);
+   Report ("render");
    if Result not in Pdflib.Success | Pdflib.Incomplete_Rendering then
       Ada.Text_IO.Put_Line ("render: " & Result'Image);
       Cl.Set_Exit_Status (Cl.Failure);

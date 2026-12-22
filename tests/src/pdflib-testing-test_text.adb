@@ -818,6 +818,46 @@ package body Pdflib.Testing.Test_Text is
       end;
    end Test_Combined_Text;
 
+   --  P15-04: reading-order faults found by the corpus, each reduced to a page.
+   procedure Corpus_Regressions (T : in out AUnit.Test_Cases.Test_Case'Class) is
+      pragma Unreferenced (T);
+      Map    : constant String := "1 beginbfrange <41> <45> <05D0> endbfrange";
+      Hebrew : constant Wide_Wide_String := W (16#05D0#) & W (16#05D1#) & W (16#05D2#);
+      Five   : constant Wide_Wide_String := Hebrew & W (16#05D3#) & W (16#05D4#);
+   begin
+      --  A right-to-left run inside a left-to-right line (XeLaTeX
+      --  "Arabic: ..."): reversed in place, the line stays left to right
+      --  although it has more right-to-left than left-to-right letters.
+      Check_Text (Text_Of ("BT 3 Tr /F1 10 Tf 20 62 Td (Plain words) Tj 0 -12 Td (Hi: CBA) Tj ET", Helvetica (Map)),
+                  "Plain words" & LF & "Hi: " & Hebrew, "right-to-left run in a left-to-right line");
+      --  Alone on a page the same line is right-to-left dominant: read so.
+      Check_Text (Text_Of ("BT 3 Tr /F1 10 Tf 20 50 Td (Hi: CBA) Tj ET", Helvetica (Map)), Hebrew & " :Hi",
+                  "a mixed line alone takes the page's dominant direction");
+      Check_Text (Text_Of ("BT 3 Tr /F1 10 Tf 20 50 Td (Label: CBA end) Tj ET", Helvetica (Map)),
+                  "Label: " & Hebrew & " end", "right-to-left run between left-to-right words");
+      --  On a right-to-left page a mixed line reads right to left even when
+      --  its left-to-right letters are more.
+      Check_Text (Text_Of ("BT 3 Tr /F1 10 Tf 20 80 Td (EDCBA) Tj 0 -12 Td (EDCBA) Tj 0 -12 Td (wxyz CBA) Tj ET",
+                           Helvetica (Map)),
+                  Five & LF & Five & LF & Hebrew & " wxyz", "left-to-right run on a right-to-left page");
+      --  A title 2 degrees off the body (Tesseract gives each line of a
+      --  skewed scan its own angle) is read first, with its column.
+      Check_Text (Text_Of ("BT 3 Tr /F1 10 Tf 0.99939 0.03490 -0.03490 0.99939 20 90 Tm (Title) Tj ET"
+                           & " BT 3 Tr /F1 10 Tf 20 70 Td (one) Tj 0 -12 Td (two) Tj 0 -12 Td (three) Tj ET",
+                           Helvetica),
+                  "Title" & LF & "one" & LF & "two" & LF & "three", "slightly skewed lines share a direction");
+      --  A label at 45 degrees stays a separate direction group.
+      Check_Text (Text_Of ("BT 3 Tr /F1 10 Tf 20 70 Td (one) Tj 0 -12 Td (two) Tj ET"
+                           & " BT 3 Tr /F1 10 Tf 0.7071 0.7071 -0.7071 0.7071 60 20 Tm (diag) Tj ET", Helvetica),
+                  "one" & LF & "two" & LF & "diag", "a rotated label is not merged");
+      --  Two cells 0.17 em apart (LibreOffice Calc right-aligned columns):
+      --  a space; 0.1 em apart: none. "ab" is 11.12 points at 10 points.
+      Check_Text (Text_Of ("BT 3 Tr /F1 10 Tf 20 50 Td (ab) Tj ET BT 3 Tr /F1 10 Tf 32.82 50 Td (cd) Tj ET",
+                           Helvetica), "ab cd", "a gap of 0.17 em is a space");
+      Check_Text (Text_Of ("BT 3 Tr /F1 10 Tf 20 50 Td (ab) Tj ET BT 3 Tr /F1 10 Tf 32.12 50 Td (cd) Tj ET",
+                           Helvetica), "abcd", "a gap of 0.1 em is not");
+   end Corpus_Regressions;
+
    overriding procedure Register_Tests (T : in out Test) is
       use AUnit.Test_Cases.Registration;
    begin
@@ -831,6 +871,8 @@ package body Pdflib.Testing.Test_Text is
                         "P09-04 extraction cap, invalid Unicode, bounded work, cancellation, no fabrication");
       Register_Routine (T, Test_Combined_Text'Access,
                         "P11-05 font paths with group, pattern, soft mask, text clip, image mask; tiles equal whole");
+      Register_Routine (T, Corpus_Regressions'Access,
+                        "P15-04 corpus regressions: embedded and page bidi direction, skewed scan lines, cell gaps");
       Register_Routine (T, Test_Appearance_Text'Access,
                         "P12-02 text in annotation appearances: drawn, extracted, placed, hidden and omitted");
    end Register_Tests;

@@ -124,7 +124,14 @@ package body Pdflib.Rendering is
       return Success;
    end Check;
 
-   --  Renders Region into Output (Height rows of Width * bpp bytes, packed).
+   --  Most cells of one band: the float working buffer of a render is at
+   --  most Band_Cells * 16 bytes (16 MiB), whatever the output size.
+   Band_Cells : constant := 1_048_576;
+
+   --  Renders Region into Output (Height rows of Width * bpp bytes, packed),
+   --  in horizontal bands of whole rows. A band is exactly a Render_Tile
+   --  region, and tiles equal the whole render (P07-05, P14-04), so the
+   --  output does not depend on the band height.
    procedure Compose
      (Data     : DD.Snapshot;
       Device   : Geometry.Matrix;
@@ -163,34 +170,50 @@ package body Pdflib.Rendering is
                   when Opaque_Colour =>
                     (Float (Options.Background_Red), Float (Options.Background_Green),
                      Float (Options.Background_Blue), 1.0));
-      Op.Reserve_Work (Byte_Count (Cells) * (16 + Byte_Count (Bpp)), Result);
-      if Result /= Success then
-         Op.Fail (Diagnostics.Limit_Exceeded, Resource_Limit_Exceeded, Result);
-         Messages := Op.Messages.all;
-         return;
-      end if;
-      Floats := new Engine.Float_Array (0 .. Natural (Cells) * 4 - 1);
-      Engine.Execute
-        (Data, Device,
-         (X0 => Region.X, Y0 => Region.Y, Width => Region.Width, Height => Region.Height),
-         Grid_Of (Options.Samples), Back, Floats.all, Op, Result);
-      if Result = Success then
+      declare
+         Band_Rows  : constant Positive :=
+           Positive'Max (1, Natural'Min (Region.Height, Band_Cells / Natural'Max (1, Region.Width)));
+         Band_Bytes : constant Byte_Count := Byte_Count (Region.Width) * Byte_Count (Band_Rows) * 16;
+
+         function Quantize (V : Float) return Byte is
+           (Byte (Float'Rounding (Float'Max (0.0, Float'Min (1.0, V)) * 255.0)));
+
+         Row : Natural := 0;
+      begin
+         Op.Reserve_Work (Byte_Count (Cells) * Byte_Count (Bpp) + Band_Bytes, Result);
+         if Result /= Success then
+            Op.Fail (Diagnostics.Limit_Exceeded, Resource_Limit_Exceeded, Result);
+            Messages := Op.Messages.all;
+            return;
+         end if;
          Output := new Byte_Array (1 .. Natural (Cells) * Bpp);
-         declare
-            function Quantize (V : Float) return Byte is
-              (Byte (Float'Rounding (Float'Max (0.0, Float'Min (1.0, V)) * 255.0)));
-         begin
-            for K in 0 .. Natural (Cells) - 1 loop
-               for C in 0 .. Bpp - 1 loop
-                  Output (1 + K * Bpp + C) := Quantize (Floats (4 * K + C));
+         Floats := new Engine.Float_Array (0 .. Region.Width * Band_Rows * 4 - 1);
+         while Row < Region.Height loop
+            declare
+               Rows : constant Positive := Natural'Min (Band_Rows, Region.Height - Row);
+               Band : Engine.Float_Array renames Floats (0 .. Region.Width * Rows * 4 - 1);
+            begin
+               Engine.Execute
+                 (Data, Device,
+                  (X0 => Region.X, Y0 => Region.Y + Row, Width => Region.Width, Height => Rows),
+                  Grid_Of (Options.Samples), Back, Band, Op, Result);
+               exit when Result /= Success;
+               for K in 0 .. Region.Width * Rows - 1 loop
+                  for C in 0 .. Bpp - 1 loop
+                     Output (1 + (Row * Region.Width + K) * Bpp + C) := Quantize (Band (4 * K + C));
+                  end loop;
                end loop;
-            end loop;
-         end;
-         if not Data.Complete then
+               Row := Row + Rows;
+            end;
+         end loop;
+         if Result = Success and then not Data.Complete then
             Op.Messages.Flag (Diagnostics.Unsupported_Visible_Content);
             Result := Incomplete_Rendering;
          end if;
-      end if;
+         if Result not in Success | Incomplete_Rendering then
+            Free_Bytes (Output);
+         end if;
+      end;
       Engine.Free (Floats);
       Messages := Op.Messages.all;
    end Compose;

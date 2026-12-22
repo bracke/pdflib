@@ -12,7 +12,9 @@ package body Pdflib.Internal.Page_Geometry is
    Max_User_Unit : constant := 75_000.0;
 
    --  Reads a rectangle; Valid is False (with no diagnostic) when it is not
-   --  a 4-number array of finite, bounded values with positive area.
+   --  a 4-number array of finite values with positive area. A finite value
+   --  beyond the profile's Page_Coordinate_Magnitude is a limit, not a
+   --  malformed box: Result is then Resource_Limit_Exceeded.
    procedure Read_Box
      (Walk   : in out Resolver.Traversal;
       Item   : Objects.Object;
@@ -40,7 +42,10 @@ package body Pdflib.Internal.Page_Geometry is
                return;
             end if;
             Numbers (K) := Objects.Number_Value (Element);
-            if not Geometry.Is_Finite (Numbers (K)) or else abs Numbers (K) > Magnitude then
+            if not Geometry.Is_Finite (Numbers (K)) then
+               return;
+            elsif abs Numbers (K) > Magnitude then
+               Walk.Op.Fail (Diag.Limit_Exceeded, Resource_Limit_Exceeded, Result);
                return;
             end if;
          end;
@@ -165,8 +170,12 @@ package body Pdflib.Internal.Page_Geometry is
          H   : constant Long_Float := U * Geometry.Height (Crop);
          Max : constant Long_Float := Long_Float (Walk.Op.Profile.Page_Coordinate_Magnitude);
       begin
-         if not Geometry.Is_Finite (W) or else not Geometry.Is_Finite (H) or else W > Max or else H > Max then
+         if not Geometry.Is_Finite (W) or else not Geometry.Is_Finite (H) then
             Fail (Diag.Page_User_Unit_Invalid);
+            return;
+         elsif W > Max or else H > Max then
+            --  A valid page larger than the profile allows.
+            Walk.Op.Fail (Diag.Limit_Exceeded, Resource_Limit_Exceeded, Result);
             return;
          end if;
          Page.To_Canonical :=

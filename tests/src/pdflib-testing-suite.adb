@@ -1,8 +1,12 @@
+with Ada.Environment_Variables;
 with AUnit.Test_Cases;
 with Pdflib.Testing.Test_Foundation;
 with Pdflib.Testing.Test_Syntax;
 with Pdflib.Testing.Test_Filters;
 with Pdflib.Testing.Test_Fonts;
+with Pdflib.Testing.Test_Boundaries;
+with Pdflib.Testing.Test_Corpus;
+with Pdflib.Testing.Test_Robustness;
 with Pdflib.Testing.Test_Search;
 with Pdflib.Testing.Test_Text;
 with Pdflib.Testing.Test_Structure;
@@ -34,10 +38,18 @@ package body Pdflib.Testing.Suite is
       Add (Result, new Pdflib.Testing.Test_Fonts.Test);
       Add (Result, new Pdflib.Testing.Test_Text.Test);
       Add (Result, new Pdflib.Testing.Test_Search.Test);
+      Add (Result, new Pdflib.Testing.Test_Robustness.Test);
+      Add (Result, new Pdflib.Testing.Test_Boundaries.Test);
+      Add (Result, new Pdflib.Testing.Test_Corpus.Test);
       Add (Result, new Pdflib.Testing.Test_Images.Test);
       Add (Result, new Pdflib.Testing.Test_Transparency.Test);
       Add (Result, new Pdflib.Testing.Test_Navigation.Test);
       Add (Result, new Pdflib.Testing.Test_Tasking.Test);
+      if Ada.Environment_Variables.Value (Test_Foundation.Demonstration_Variable, "")
+        = Test_Foundation.Demonstration_Value
+      then
+         Add (Result, new Pdflib.Testing.Test_Foundation.Failure_Demonstration);
+      end if;
       return Result;
    end All_Tests;
 end Pdflib.Testing.Suite;

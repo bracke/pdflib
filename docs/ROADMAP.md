@@ -19,7 +19,7 @@ acceptance ID passes; otherwise its state and blockers are listed.
 | 12 | Navigation, annotations, forms, optional content | complete (P12-01..05; P12-02 includes text in appearances, P12-04 hidden-text extraction) |
 | 13 | Search and selection | complete (P13-01..04; Unicode 17.0.0 folding/NFC from pinned UCD data; concurrent search and every-poll cancellation tested; examples pdf_render PPM/RGBA, pdf_info, pdf_text) |
 | 14 | Tasking, cache, tile hardening | complete (P14-01..05 on pages with embedded-font text; concurrent extraction; cancellation inside glyph builds, rasterization, extraction and DCT decodes). Search is covered by the same concurrency and cancellation checks in P13-03 |
-| 15 | Security, corpus, robustness | not started |
+| 15 | Security, corpus, robustness | complete (P15-01..05; P15-05 verified on Linux only, release blocked on Windows and macOS lanes: B5; corpus finding B6 awaits a policy decision) |
 | 16 | Documentation and release | not started |
 
 ## Known blockers
@@ -36,8 +36,38 @@ acceptance ID passes; otherwise its state and blockers are listed.
   each 4,096 input bytes and each reconstruction row; pdflib polls the operation's token and deadline
   through it, so a DCT decode stops at the next poll.
 
+- B5 (phase 15), open, blocks release: P15-05 requires Linux, Windows and macOS lanes with GNAT 15.2.1.
+  Only Linux (x86-64, gnat_native 15.2.1) is available; `check_all` is the Linux lane and reports the
+  Windows and macOS lanes as pending, which fails `check_all --release`. Nothing is claimed for the
+  other platforms. Needed: a Windows and a macOS host (or CI runners) running `alr test` and
+  `check_all`.
+- B6 (phase 15), open, policy decision: PGF/TikZ (and other producers) end pictures with a
+  path-painting `n` outside a path object. ISO 32000 does not allow it and §6.2 of the plan treats
+  out-of-context operators as malformed, so such pages are Invalid_Document even in Best_Effort
+  (corpus: technical-lualatex.pdf page 2). Every common viewer accepts it. Accepting a painting
+  operator with no current path as a no-op (it changes no state) with a warning would make these
+  pages render; this changes the plan's rule and needs the user's decision.
+
 ## Measurements
 
 Phase 14 baseline (`examples/bin/pdf_bench FILE 72 TASKS 1`, synthetic 16-page file with 200 curve fills
 and a radial shading per page, one shared document, 16-core x86-64, gnat_native 15.2.1 validation build):
 serial 14.6 s; 1 task 14.5 s; 4 tasks 4.1 s (3.5x); 8 tasks 2.7 s (5.4x). No optimisation was made.
+
+Phase 15 (gnat_native 15.2.1 validation build, x86-64, default profile, `examples/bin/pdf_render`,
+time and peak resident memory of the whole process including opening and building):
+
+| Page | 72 DPI | 150 DPI | 300 DPI |
+|---|---|---|---|
+| office-writer (A4, before banding) | 0.18 s, 32 MB | 0.49 s, 97 MB | Resource_Limit_Exceeded (about 280 MB of float working memory over Operation_Work_Bytes) |
+| office-writer (A4, banded) | 0.13 s, 32 MB | 0.45 s, 56 MB | 1.72 s, 74 MB |
+| other corpus pages (banded or not at 72 DPI) | 0.11–0.42 s, 25–32 MB | 0.38–0.84 s, 52–96 MB before banding | — |
+
+Budget evaluation: the default profile opened, built and rendered every corpus page at 72–300 DPI
+after banding; no corpus page came within an order of magnitude of a count limit. The one default that
+failed an ordinary use (a 300 DPI A4 render) was fixed by composing whole renders in bands of at most
+1,048,576 pixels instead of raising Operation_Work_Bytes; 600 DPI A4 (34.8 million pixels) stays over
+Output_Pixels and must be rendered as tiles. Cancellation granularity (P14-03 counts): a 1200 × 1200
+DCT decode polls 1,593 times (about every 80 µs), a 100,000-glyph page build 26 times, a big-glyph
+render 62 times; the work ceiling polls at least every 4,096 units. Fuzzing: 10,000 inputs in about
+30 s, slowest 0.17 s, so the default Work_Units ceiling is far from reached by hostile small inputs.

@@ -22,6 +22,11 @@ private with Pdflib.Internal.Budgets;
 --  background. Rows are Stride bytes apart; padding bytes are never written.
 --  Floating-point results are quantized once, as Round (V * 255).
 --
+--  Pixels are composed in 32-bit float RGBA working memory of at most
+--  1,048,576 pixels: a larger region is rendered in bands of whole rows,
+--  each exactly the tile of those rows, so the result does not depend on
+--  the band height (memory: SECURITY.md).
+--
 --  Rendering is transactional: pixels are composed in accounted scratch
 --  memory and copied to the output only on success, so a failed, cancelled
 --  or limit-exceeded render leaves a caller buffer unmodified and an owned

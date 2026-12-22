@@ -21,3 +21,23 @@ once released. Diagnostics carry offsets, object numbers, page indices, operator
 integer arguments, never document strings, paths or URIs. Quality flags: Active_Content_Ignored,
 Font_Substituted, Unmapped_Text, Approximate_Colour, Unsupported_Visible_Content,
 Unavailable_Static_Appearance, Heuristic_Reading_Order, ICC_Profile_Not_Applied.
+
+## Classification
+
+One rule decides between the failure statuses; "P15-02 directed" asserts the exact status and
+diagnostic of each case below, and the fuzz harness checks that every failure carries an error
+diagnostic and that Success never does.
+
+| Cause | Status | Examples (diagnostic) |
+|---|---|---|
+| The bytes break ISO 32000 | Invalid_Document | xref or page-tree cycle (`xref_cycle`, `page_tree_invalid`), form recursion (`object_cycle`), number overflow (`number_out_of_range`), short image data (`image_invalid`), corrupt JPEG (`filter_data_corrupt`), a malformed glyph program in a Strict build (`font_invalid`), an operator outside its context (`operator_context_invalid`) |
+| Valid PDF that pdflib does not implement | Unsupported_Feature | JPX (`filter_unsupported`), unknown filter (`filter_unknown`), Separation/DeviceN (`colour_space_unsupported`), drawing Type3 glyphs (`font_unsupported`), Type 4 functions (`function_invalid`) |
+| A configured limit, however valid the document | Resource_Limit_Exceeded | decompression bomb, nesting, graphics-state depth, operator count, image dimensions, a finite page box or coordinate beyond `Page_Coordinate_Magnitude` (`limit_exceeded`) |
+| The caller's token or deadline | Cancelled | `operation_cancelled` |
+| /Encrypt in the effective trailer | Encrypted_Document | `encryption_present` |
+
+Changed in phase 15: a finite page box value (or a box scaled by UserUnit) beyond
+`Page_Coordinate_Magnitude` is Resource_Limit_Exceeded, as the limit is configurable (a non-finite value
+stays Invalid_Document); a glyph whose program is malformed is Invalid_Document in a Strict build
+(Best_Effort omits the glyph with Incomplete_Rendering, as before); an explicit destination that cannot
+be read inside an outline is an invalid destination with a warning, not a failed outline.

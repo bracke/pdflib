@@ -384,4 +384,22 @@ package body Pdflib.Testing.Test_Foundation is
       Register_Routine (T, Decoded_Budget'Access, "P01 cumulative decoded budget");
    end Register_Tests;
 
+   overriding function Name (T : Failure_Demonstration) return AUnit.Message_String is
+      pragma Unreferenced (T);
+   begin
+      return AUnit.Format ("P01-02 failure demonstration");
+   end Name;
+
+   procedure Fail_On_Purpose (T : in out AUnit.Test_Cases.Test_Case'Class) is
+      pragma Unreferenced (T);
+   begin
+      Assert (False, "deliberate failure: the runner must exit nonzero");
+   end Fail_On_Purpose;
+
+   overriding procedure Register_Tests (T : in out Failure_Demonstration) is
+      use AUnit.Test_Cases.Registration;
+   begin
+      Register_Routine (T, Fail_On_Purpose'Access, "P01-02 a failing assertion makes alr test exit nonzero");
+   end Register_Tests;
+
 end Pdflib.Testing.Test_Foundation;
