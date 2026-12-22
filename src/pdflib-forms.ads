@@ -4,38 +4,42 @@ with Pdflib.Diagnostics;
 with Pdflib.Documents;
 private with Ada.Containers.Vectors;
 
---  @summary
---  The interactive form's field hierarchy and stored values (read only).
---
---  @description
---  Fields are read as inert data: nothing is filled, calculated, formatted,
---  validated, submitted or reset, XFA is never interpreted, and widget
---  appearances are only those stored in the file (painted by
---  Display_Lists.Build). Values of password text fields are withheld.
---  Signature fields report whether a signature value is present; pdflib
---  never verifies signatures, so no field is ever reported as validly
---  signed. The tree is bounded by Outline_Depth and Navigation_Entries and
---  a field reached twice is skipped with an Object_Cycle warning.
 package Pdflib.Forms is
 
    use Ada.Strings.Wide_Wide_Unbounded;
 
-   --  @value No_Type No /FT (a pure container field).
-   --  @value Button Check boxes, radio buttons and push buttons (/Btn).
-   --  @value Text Text fields (/Tx).
-   --  @value Choice List and combo boxes (/Ch).
-   --  @value Signature Signature fields (/Sig).
+   --  @summary
+   --  The interactive form's field hierarchy and stored values (read only).
+   --
+   --  @description
+   --  Fields are read as inert data: nothing is filled, calculated, formatted,
+   --  validated, submitted or reset, XFA is never interpreted, and widget
+   --  appearances are only those stored in the file (painted by
+   --  Display_Lists.Build). Values of password text fields are withheld.
+   --  Signature fields report whether a signature value is present; pdflib
+   --  never verifies signatures, so no field is ever reported as validly
+   --  signed. The tree is bounded by Outline_Depth and Navigation_Entries and
+   --  a field reached twice is skipped with an Object_Cycle warning.
+
+   --  The field type (/FT).
+   --  @enum No_Type No /FT (a pure container field).
+   --  @enum Button Check boxes, radio buttons and push buttons (/Btn).
+   --  @enum Text Text fields (/Tx).
+   --  @enum Choice List and combo boxes (/Ch).
+   --  @enum Signature Signature fields (/Sig).
    type Field_Kind is (No_Type, Button, Text, Choice, Signature);
 
-   --  @value No_Value Absent.
-   --  @value Text_Value A text string.
-   --  @value Name_Value A name (button states), as Latin-1 text.
-   --  @value List_Value An array of strings (multiple selection).
-   --  @value Withheld Present but not disclosed (password field).
-   --  @value Other_Value Another object (for example a signature dictionary
+   --  What a field value (/V or /DV) holds.
+   --  @enum No_Value Absent.
+   --  @enum Text_Value A text string.
+   --  @enum Name_Value A name (button states), as Latin-1 text.
+   --  @enum List_Value An array of strings (multiple selection).
+   --  @enum Withheld Present but not disclosed (password field).
+   --  @enum Other_Value Another object (for example a signature dictionary
    --  or a rich-text stream), not returned.
    type Value_Kind is (No_Value, Text_Value, Name_Value, List_Value, Withheld, Other_Value);
 
+   --  A stored field value, as inert data.
    --  @field Kind The kind of value.
    --  @field Text The text (Text_Value, Name_Value).
    --  @field Items Number of list items (List_Value; read with Value_Item).
@@ -45,6 +49,7 @@ package Pdflib.Forms is
       Items : Natural := 0;
    end record;
 
+   --  One field of the hierarchy.
    --  @field Full_Name Fully qualified name (partial names joined by '.').
    --  @field Partial_Name The field's own /T.
    --  @field Parent Position of the parent field in the list, 0 for roots.
@@ -76,6 +81,7 @@ package Pdflib.Forms is
       Signed        : Boolean := False;
    end record;
 
+   --  Form-level entries of the catalog's /AcroForm.
    --  @field Present Whether the catalog has /AcroForm.
    --  @field Need_Appearances /NeedAppearances is true: stored appearances
    --  may be out of date; missing ones are reported, never generated.
@@ -93,16 +99,19 @@ package Pdflib.Forms is
    --  The fields in depth-first order.
    type Field_List is tagged private;
 
+   --  The number of fields.
    --  @param List The fields.
    --  @return Number of fields.
    function Length (List : Field_List) return Natural;
 
+   --  One field of the list.
    --  @param List The fields.
    --  @param Index 1-based position.
    --  @return The field.
    function Element (List : Field_List; Index : Positive) return Field_Info
    with Pre => Index <= Length (List);
 
+   --  One item of a field's list value (List_Value).
    --  @param List The fields.
    --  @param Index 1-based field position.
    --  @param Item 1-based list item of its value.

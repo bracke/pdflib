@@ -1,6 +1,46 @@
 # Guide for coding agents
 
-Read `../AGENTS.md` first. Key facts: library is read-only and script-free; all sizes go through
-`Internal.Checked_Arithmetic`; every allocation is reserved through `Internal.Budgets`; failures are
-`Status` + `Diagnostics`, never swallowed exceptions; tests are `Pdflib.Testing.*` with acceptance IDs in
-routine names; run `tools/bin/check_all` before claiming a phase.
+Read `../AGENTS.md` first: it holds the permanent rules and the exact commands. This page adds the facts
+that are easy to get wrong.
+
+## Rules that are easy to break
+
+- Ada 2022 only, for every committed program, generator and fixture. Scratch Python or shell is never
+  committed. `check_all` fails on a file of another language anywhere in the tree.
+- No foreign engines, no subprocesses from the library, no scripting. Never add a Type 4 function, TrueType
+  bytecode or action. Documents never choose a path: only the caller's `Open_File` path and the fixed
+  substitute-font names are opened, and the P15-02 file audit checks that.
+- Nothing is advertised in `docs/PDF_SUBSET.md` without code and a test whose routine name carries the
+  acceptance ID. `tools/bin/check_subset` enforces it.
+- Changes to `zlib`, `jpeglib`, `textrender` or `i18n` are made in those projects with the user's
+  authorization, never by vendoring.
+- GNATprove: never `-j0`. Run it in the memory-capped scope from `AGENTS.md`.
+
+## How the code is put together
+
+- All sizes and counts go through `Internal.Checked_Arithmetic`. Every allocation is reserved through
+  `Internal.Budgets` before it is made, and every operation is an `Internal.Budgets.Operation`. That object
+  holds the work ceiling, cancellation polls and diagnostics.
+- Failures are `Status` plus `Diagnostics`. The classification rules are in `docs/ERRORS.md`:
+  - malformed bytes are `Invalid_Document`;
+  - valid but unimplemented is `Unsupported_Feature`;
+  - a configured bound is `Resource_Limit_Exceeded`.
+
+  Programming errors may raise. Never catch them to report success.
+- Best_Effort may omit content only with a warning, a quality flag and an incomplete status. It never
+  repairs malformed syntax. The single tolerance is SPECIFICATION D11 (page-level `n`).
+- Public specs are documented in GNATdoc's leading style (comments before declarations). They use
+  `@summary`, `@description`, `@param`, `@return`, `@field` and `@enum`; GNATdoc 25 ignores `@value`.
+  `check_all` lane P16-01 requires zero GNATdoc warnings in public specs.
+
+## Tests
+
+- AUnit packages are `Pdflib.Testing.*`, so their bodies can use `Pdflib.Internal.*`. Routine names start
+  with the acceptance ID (`P13-02 ...`).
+- Fixtures are built by Ada code (`Pdflib.Testing.Writer`, `Seeds`, `Font_Builder`) or listed with their
+  provenance and SHA-256 in `tests/fixtures/MANIFEST.md`.
+- Cancellation is tested at exact poll counts (`Internal.Cancellation_Hooks`), never with delays.
+- Corpus baselines change only with `PDFLIB_CORPUS_RECORD=1` and a visual review. Recording rewrites all
+  baselines; check that only the intended files changed.
+- Before claiming a phase, run `tools/bin/check_all` from the repository root. It takes about 20 minutes,
+  including 10,000 fuzz inputs, the coverage rebuild and GNATprove.

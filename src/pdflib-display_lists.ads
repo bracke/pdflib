@@ -4,38 +4,46 @@ with Pdflib.Display_Commands;
 with Pdflib.Documents;
 with Pdflib.Geometry;
 
---  @summary
---  Immutable, detached display lists of compiled page content.
---
---  @description
---  Build compiles one page's content into typed commands (see
---  Pdflib.Display_Commands) in paint order. The result is a self-contained
---  snapshot: it keeps no reference to the document, so it stays valid after
---  Documents.Close, and its memory is accounted to the document's context
---  until the Display_List is cleared or finalized. A failed build leaves
---  the list empty and releases everything it reserved.
---
---  In Strict mode (the default) a page that uses a feature not implemented
---  yet fails with Unsupported_Feature. Best_Effort records or omits such
---  operations only when the graphics state stays known, returns
---  Incomplete_Rendering and leaves Is_Complete False; it is never reported
---  as complete.
---
---  Task safety: a built list is immutable; any number of tasks may read or
---  visit it concurrently. Build and Clear must not run concurrently with
---  other calls on the same list.
 package Pdflib.Display_Lists is
 
+   --  @summary
+   --  Immutable, detached display lists of compiled page content.
+   --
+   --  @description
+   --  Build compiles one page's content into typed commands (see
+   --  Pdflib.Display_Commands) in paint order. The result is a self-contained
+   --  snapshot: it keeps no reference to the document, so it stays valid after
+   --  Documents.Close, and its memory is accounted to the document's context
+   --  until the Display_List is cleared or finalized. A failed build leaves
+   --  the list empty and releases everything it reserved.
+   --
+   --  In Strict mode (the default) a page that uses a feature not implemented
+   --  yet fails with Unsupported_Feature. Best_Effort records or omits such
+   --  operations only when the graphics state stays known, returns
+   --  Incomplete_Rendering and leaves Is_Complete False; it is never reported
+   --  as complete.
+   --
+   --  Task safety: a built list is immutable; any number of tasks may read or
+   --  visit it concurrently. Build and Clear must not run concurrently with
+   --  other calls on the same list.
+
+   --  Short name for the command value types.
    package DC renames Pdflib.Display_Commands;
 
+   --  How Build treats content that uses a feature not implemented yet.
+   --  @enum Strict The build fails with Unsupported_Feature.
+   --  @enum Best_Effort Such operations are recorded or omitted when the graphics state stays known;
+   --  the build returns Incomplete_Rendering and the list is not complete.
    type Build_Mode is (Strict, Best_Effort);
 
-   --  @value View Interactive display: optional content for the View event,
+   --  Purpose of the build, which selects optional content and annotations.
+   --  @enum View Interactive display: optional content for the View event,
    --  annotations without NoView.
-   --  @value Print Printing: optional content for the Print event,
+   --  @enum Print Printing: optional content for the Print event,
    --  annotations with the Print flag only.
    type Render_Intent is (View, Print);
 
+   --  A display list: empty, or a built snapshot of one page.
    type Display_List is new Pdflib.Display_List_Base with private;
 
    --  Compiles a page.
@@ -68,69 +76,83 @@ package Pdflib.Display_Lists is
    --  @param List The list.
    procedure Clear (List : in out Display_List);
 
+   --  Whether the list holds a snapshot.
    --  @param List The list.
    --  @return Whether it holds a built snapshot.
    function Is_Built (List : Display_List) return Boolean;
 
+   --  Whether the build represented the whole page.
    --  @param List A built list.
    --  @return Whether every operation was represented (Strict builds always).
    function Is_Complete (List : Display_List) return Boolean
    with Pre => Is_Built (List);
 
+   --  The page the list was built from.
    --  @param List A built list.
    --  @return The page number it was built from.
    function Page_Index (List : Display_List) return Positive
    with Pre => Is_Built (List);
 
+   --  Width of the page in canonical page space.
    --  @param List A built list.
    --  @return Canonical page width in points.
    function Page_Width (List : Display_List) return Long_Float
    with Pre => Is_Built (List);
 
+   --  Height of the page in canonical page space.
    --  @param List A built list.
    --  @return Canonical page height in points.
    function Page_Height (List : Display_List) return Long_Float
    with Pre => Is_Built (List);
 
+   --  Number of commands in the list.
    --  @param List A built list.
    --  @return Number of commands.
    function Length (List : Display_List) return Natural
    with Pre => Is_Built (List);
 
+   --  One command, by its position in paint order.
    --  @param List A built list.
    --  @param Index 1 .. Length.
    --  @return The command.
    function Element (List : Display_List; Index : Positive) return DC.Command
    with Pre => Is_Built (List) and then Index <= Length (List);
 
+   --  Segments of a stored path.
    type Segment_Array is array (Positive range <>) of DC.Segment;
 
+   --  The segments of a stored path, in the user space of its command.
    --  @param List A built list.
    --  @param Path A command's Path range.
    --  @return The path's segments in order.
    function Segments (List : Display_List; Path : DC.Item_Range) return Segment_Array
    with Pre => Is_Built (List);
 
+   --  Stored dash lengths.
    type Length_Array is array (Positive range <>) of Long_Float;
 
+   --  The dash lengths of a stroke style, in the user space of its command.
    --  @param List A built list.
    --  @param Dash A Stroke_Style's Dash range.
    --  @return The dash lengths.
    function Dash_Lengths (List : Display_List; Dash : DC.Item_Range) return Length_Array
    with Pre => Is_Built (List);
 
+   --  The bytes of a text run's string.
    --  @param List A built list.
    --  @param Bytes A text run's Bytes range.
    --  @return The raw string bytes.
    function Text_Bytes (List : Display_List; Bytes : DC.Item_Range) return Byte_Array
    with Pre => Is_Built (List);
 
+   --  The text of a stored name.
    --  @param List A built list.
    --  @param Name A stored name identifier.
    --  @return The name's text ("" for No_Name).
    function Name (List : Display_List; Name : DC.Name_Id) return String
    with Pre => Is_Built (List);
 
+   --  Number of images the list references.
    --  @param List A built list.
    --  @return Number of distinct decoded images (Draw_Image identifiers 1 .. Image_Count).
    function Image_Count (List : Display_List) return Natural
@@ -150,6 +172,7 @@ package Pdflib.Display_Lists is
       Interpolate : Boolean := False;
    end record;
 
+   --  Size and kind of one decoded image of the list.
    --  @param List A built list.
    --  @param Image A Draw_Image command's Image identifier.
    --  @return The image's description.
@@ -185,6 +208,8 @@ private
 
    type Display_List is new Pdflib.Display_List_Base with null record;
 
+   --  Releases the snapshot, as Clear.
+   --  @param List The list.
    overriding procedure Finalize (List : in out Display_List);
 
 end Pdflib.Display_Lists;

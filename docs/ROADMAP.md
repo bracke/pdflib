@@ -20,7 +20,7 @@ acceptance ID passes; otherwise its state and blockers are listed.
 | 13 | Search and selection | complete (P13-01..04; Unicode 17.0.0 folding/NFC from pinned UCD data; concurrent search and every-poll cancellation tested; examples pdf_render PPM/RGBA, pdf_info, pdf_text) |
 | 14 | Tasking, cache, tile hardening | complete (P14-01..05 on pages with embedded-font text; concurrent extraction; cancellation inside glyph builds, rasterization, extraction and DCT decodes). Search is covered by the same concurrency and cancellation checks in P13-03 |
 | 15 | Security, corpus, robustness | complete (P15-01..05; P15-05 verified on Linux only, release blocked on Windows and macOS lanes: B5; B6 resolved by D11) |
-| 16 | Documentation and release | not started |
+| 16 | Documentation and release | blocked: documentation, GNATdoc (P16-01), staged release manifest, notices and quickstart lane (P16-03) done and passing; release report written (P16-04) and states not release-ready (P16-05). Open: B5, B7, ada_quality measurement (B8) |
 
 ## Known blockers
 
@@ -44,6 +44,23 @@ acceptance ID passes; otherwise its state and blockers are listed.
 - B6 (phase 15), resolved by user decision (SPECIFICATION D11): PGF/TikZ ends pictures with `n` outside a
   path object; it is now accepted at page level as a no-op with a warning, so TikZ pages render (corpus:
   technical-lualatex.pdf page 2). Every other out-of-context painting operator stays malformed.
+
+- B7 (phase 16), open, blocks release: the release manifest is the root manifest without its local pins
+  (`check_all` stages it in `obj/release/pdflib` and validates it with project_tools). Without the pins the
+  native dependencies do not resolve. `jpeglib` and `textrender` are in no configured Alire index. The
+  community index knows `zlib` only as an external, the system C library (`zlib1g-dev`), which §4 forbids:
+  an `alr update` of the staged manifest chose `zlib 1.3.0 (system package)` and reported jpeglib and
+  textrender missing. Needed, in the dependency projects and with the user's authorization:
+  - publish `jpeglib`, `textrender`, `cryptolib` and the native zlib in an index pdflib's users configure;
+  - give the native zlib a crate name that cannot resolve to the system library;
+  - release versions that contain the commits pdflib needs: jpeglib `Decoding.Options.Continue` (55dd4db)
+    and textrender caller-supplied CFF bounds (b688ae4).
+
+  Then replace the `*` constraints in `alire.toml` with those versions.
+- B8 (phase 16), open: ada_quality measurement not obtained. The user's ada_quality database is reported
+  unsupported by the current binary. An assessment in a fresh scratch database stopped at once with
+  "assessment interrupted: s-intman.adb:136 explicit raise", before any indicator
+  (`docs/RELEASE_REPORT.md`). Needs the user's normal measurement setup.
 
 ## Measurements
 

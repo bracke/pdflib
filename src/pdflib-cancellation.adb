@@ -1,29 +1,15 @@
 package body Pdflib.Cancellation is
 
-   protected body Flag is
-      procedure Set is
-      begin
-         Value := True;
-      end Set;
-
-      procedure Clear is
-      begin
-         Value := False;
-      end Clear;
-
-      function Get return Boolean is (Value);
-   end Flag;
-
    procedure Request (Item : in out Token) is
    begin
-      Item.State.Set;
+      Item.State := True;
    end Request;
 
-   function Is_Requested (Item : Token) return Boolean is (Item.State.Get);
+   function Is_Requested (Item : Token) return Boolean is (Item.State);
 
    procedure Reset (Item : in out Token) is
    begin
-      Item.State.Clear;
+      Item.State := False;
    end Reset;
 
 end Pdflib.Cancellation;

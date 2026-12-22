@@ -1,7 +1,7 @@
 name = "pdflib_examples"
 description = "Development examples for pdflib"
 version = "0.1.0-dev"
-executables = ["pdf_info"]
+executables = ["pdf_info", "pdf_render", "pdf_text", "pdf_bench", "pdf_quickstart"]
 project-files = ["examples.gpr"]
 authors = ["Bent Bracke"]
 maintainers = ["Bent Bracke <bent@bracke.dk>"]

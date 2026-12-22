@@ -41,6 +41,10 @@ versions without paths (checked by `check_all` in the release lane, phase 16).
   the adapter maps them to `Invalid_Document` with `Filter_Data_Corrupt`. `Filter_Type` is not
   controlled, so the adapter closes it on every path.
 - Upstream improvement worth proposing (not required): a public status code on `Zlib_Error`.
+- **Finding (phase 16), blocks release (ROADMAP B7):** the crate name `zlib` collides with the community
+  index's external definition of the same name. Without pdflib's local pin it resolves to the system C
+  library (`zlib1g-dev`, Msys2 `mingw-w64-x86_64-zlib`, ...), a forbidden foreign codec. The native crate
+  needs a distinct published name before pdflib can be released.
 - **Finding (phase 15), upstream defect, not fixed here:** `Zlib.Deflate` at level 9 is very slow on
   repetitive input (10 KB in 2.9 s, 100 KB in 8.8 s, 400 KB in 26 s, against 0.05 s at level 6), and its
   output is larger than level 6's. pdflib only inflates at run time, so the library is unaffected; the

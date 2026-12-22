@@ -7,34 +7,44 @@ with Pdflib.Geometry;
 with Pdflib.Metadata;
 private with Ada.Containers.Vectors;
 
---  @summary
---  Destinations, outlines, page labels, links and the document's active
---  content, as inert values.
---
---  @description
---  Nothing here performs an action. Internal GoTo destinations are
---  resolved to a page and typed view; URI actions are returned as their
---  raw, inert bytes (never normalized, resolved or opened); every other
---  action (JavaScript, Launch, GoToR, GoToE, SubmitForm, ImportData,
---  Rendition, Sound, Movie, ResetForm, Named and others) is reported by its
---  name as Ignored_Action, and /Next chains are never followed. A
---  malformed destination yields an invalid value with a Destination_Invalid
---  warning; it never affects page rendering.
---
---  Geometry is in canonical page space (Pdflib.Pages). A destination keeps
---  its raw coordinates (default user space of the target page) and the
---  target page's To_Canonical matrix, and gives canonical values where they
---  are fully determined. Every query reads at most Navigation_Entries
---  entries (tree nodes, items, links); trees deeper than Outline_Depth and
---  cycles are rejected.
 package Pdflib.Navigation is
 
    use Ada.Strings.Unbounded;
    use Ada.Strings.Wide_Wide_Unbounded;
 
+   --  @summary
+   --  Destinations, outlines, page labels, links and the document's active
+   --  content, as inert values.
+   --
+   --  @description
+   --  Nothing here performs an action. Internal GoTo destinations are
+   --  resolved to a page and typed view; URI actions are returned as their
+   --  raw, inert bytes (never normalized, resolved or opened); every other
+   --  action (JavaScript, Launch, GoToR, GoToE, SubmitForm, ImportData,
+   --  Rendition, Sound, Movie, ResetForm, Named and others) is reported by its
+   --  name as Ignored_Action, and /Next chains are never followed. A
+   --  malformed destination yields an invalid value with a Destination_Invalid
+   --  warning; it never affects page rendering.
+   --
+   --  Geometry is in canonical page space (Pdflib.Pages). A destination keeps
+   --  its raw coordinates (default user space of the target page) and the
+   --  target page's To_Canonical matrix, and gives canonical values where they
+   --  are fully determined. Every query reads at most Navigation_Entries
+   --  entries (tree nodes, items, links); trees deeper than Outline_Depth and
+   --  cycles are rejected.
+
    --  Destination view modes (ISO 32000-2 12.3.2.2).
+   --  @enum XYZ /XYZ: position Left, Top with Zoom.
+   --  @enum Fit /Fit: the whole page.
+   --  @enum Fit_H /FitH: the page's width, Top at the window's top.
+   --  @enum Fit_V /FitV: the page's height, Left at the window's left.
+   --  @enum Fit_R /FitR: the rectangle Left, Bottom, Right, Top.
+   --  @enum Fit_B /FitB: the page content's bounding box.
+   --  @enum Fit_BH /FitBH: the bounding box's width, Top at the window's top.
+   --  @enum Fit_BV /FitBV: the bounding box's height, Left at the window's left.
    type Fit_Mode is (XYZ, Fit, Fit_H, Fit_V, Fit_R, Fit_B, Fit_BH, Fit_BV);
 
+   --  A destination parameter that may be null.
    --  @field Present Whether the value is given (not null).
    --  @field Value The value.
    type Optional_Number is record
@@ -42,6 +52,7 @@ package Pdflib.Navigation is
       Value   : Long_Float := 0.0;
    end record;
 
+   --  A resolved destination: target page and view.
    --  @field Valid Whether the destination is well formed and its page exists.
    --  @field Page Target page, 1-based (0 when not Valid).
    --  @field Mode The view mode.
@@ -75,12 +86,14 @@ package Pdflib.Navigation is
       Name         : Unbounded_String;
    end record;
 
-   --  @value No_Target Nothing to go to.
-   --  @value Internal_Destination A destination in this document.
-   --  @value External_URI A URI action: inert bytes in URI.
-   --  @value Ignored_Action Any other action, named in Action; never run.
+   --  What a link or outline item leads to.
+   --  @enum No_Target Nothing to go to.
+   --  @enum Internal_Destination A destination in this document.
+   --  @enum External_URI A URI action: inert bytes in URI.
+   --  @enum Ignored_Action Any other action, named in Action; never run.
    type Target_Kind is (No_Target, Internal_Destination, External_URI, Ignored_Action);
 
+   --  The target of a link or outline item, as inert data.
    --  @field Kind The kind of target.
    --  @field Destination The destination (Internal_Destination).
    --  @field URI Raw URI bytes as Latin-1 characters (External_URI), at most
@@ -113,6 +126,7 @@ package Pdflib.Navigation is
       Cancel   : Cancellation.Token_Access := null)
    with Pre => Doc.Is_Open;
 
+   --  One item of the document outline.
    --  @field Level Depth in the outline, 1 for top-level items.
    --  @field Title The item's title (untrusted text).
    --  @field Open Whether the item is shown open (positive /Count).
@@ -134,10 +148,12 @@ package Pdflib.Navigation is
    --  Navigation_Entries items.
    type Outline_List is tagged private;
 
+   --  The number of outline items.
    --  @param List The outline.
    --  @return Number of items.
    function Length (List : Outline_List) return Natural;
 
+   --  One outline item.
    --  @param List The outline.
    --  @param Index 1-based item position.
    --  @return The item.
@@ -186,6 +202,7 @@ package Pdflib.Navigation is
    --  A quadrilateral in canonical page space (QuadPoints order).
    type Quad is array (1 .. 4) of Geometry.Point;
 
+   --  One Link annotation of a page.
    --  @field Annotation Position of the Link annotation in the page's /Annots.
    --  @field Rect The link rectangle in canonical page space.
    --  @field Quad_Count Number of valid quadrilaterals (0: use Rect).
@@ -200,16 +217,19 @@ package Pdflib.Navigation is
    --  The links of a page in /Annots order.
    type Link_List is tagged private;
 
+   --  The number of links.
    --  @param List The links.
    --  @return Number of links.
    function Length (List : Link_List) return Natural;
 
+   --  One link of the list.
    --  @param List The links.
    --  @param Index 1-based link position.
    --  @return The link.
    function Element (List : Link_List; Index : Positive) return Link
    with Pre => Index <= Length (List);
 
+   --  One /QuadPoints quadrilateral of a link.
    --  @param List The links.
    --  @param Index 1-based link position.
    --  @param Position 1-based quadrilateral of that link.
@@ -283,11 +303,11 @@ private
       Items : Outline_Vectors.Vector;
    end record;
 
+   package Index_Vectors is new Ada.Containers.Vectors (Positive, Positive);
+
    --  @field Links The links.
    --  @field Quads Quadrilaterals of all links, in link order.
    --  @field First Position in Quads of each link's first quadrilateral.
-   package Index_Vectors is new Ada.Containers.Vectors (Positive, Positive);
-
    type Link_List is tagged record
       Links : Link_Vectors.Vector;
       Quads : Quad_Vectors.Vector;

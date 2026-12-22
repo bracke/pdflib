@@ -12,8 +12,11 @@ package Pdflib.Limits
   with Preelaborate
 is
 
+   --  One kibibyte, 1_024 bytes; used to write the byte limits below.
    KiB : constant := 1_024;
+   --  One mebibyte, 1_024 KiB.
    MiB : constant := 1_024 * KiB;
+   --  One gibibyte, 1_024 MiB.
    GiB : constant := 1_024 * MiB;
 
    --  A count limit. Every count limit is at least 1.

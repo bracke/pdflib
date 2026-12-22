@@ -13,7 +13,8 @@ specification is `pdflib_implementation_plan.md` (§ numbers below refer to it);
 - No scripting of any kind (§5). Fixed operator set only; no Type 4 functions, no TrueType bytecode,
   no actions, no document-originated I/O. No option or backend may change this.
 - Correctness and security before performance. Never remove assertion, range, validity or overflow checks.
-- Public specs carry GNATdoc comments (`@summary`, `@description`, `@param`, `@return`, `@field`, `@value`).
+- Public specs carry GNATdoc comments in the leading style (`@summary`, `@description`, `@param`, `@return`,
+  `@field`, `@enum`; GNATdoc 25 ignores `@value`). `check_all` requires zero GNATdoc warnings in public specs.
   Conventional Ada naming, no reserved-word identifiers, lines at most 120 characters (`-gnatyM120`).
 - Every failure is a `Pdflib.Status` plus bounded diagnostics. Programming errors may raise; they are
   never converted into apparent success.
@@ -46,6 +47,7 @@ alr --chdir public_api_smoke exec -- ./bin/pdflib_public_api_smoke
 alr --chdir examples build
 alr --chdir tools build
 alr --chdir tools exec -- ./bin/check_all  # the full gate; run from the repository root
+alr exec -- gnatdoc -P docs/public_docs.gpr --style leading --generate public --backend html --warnings -O obj/docs/html
 ```
 
 GNATprove: never `-j0` on this machine. Run it in a memory-capped scope:

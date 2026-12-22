@@ -3,7 +3,7 @@ with "../pdflib.gpr";
 project Examples is
    for Languages use ("Ada");
    for Source_Dirs use ("src");
-   for Main use ("pdf_info.adb", "pdf_render.adb", "pdf_text.adb", "pdf_bench.adb");
+   for Main use ("pdf_info.adb", "pdf_render.adb", "pdf_text.adb", "pdf_bench.adb", "pdf_quickstart.adb");
    for Object_Dir use "obj";
    for Exec_Dir use "bin";
    for Create_Missing_Dirs use "True";

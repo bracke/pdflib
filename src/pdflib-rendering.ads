@@ -5,52 +5,64 @@ with Pdflib.Geometry;
 private with Ada.Finalization;
 private with Pdflib.Internal.Budgets;
 
---  @summary
---  CPU software rendering of display lists into pixel surfaces.
---
---  @description
---  Rendering maps the canonical page space of a display list to a device
---  pixel grid through a device matrix (Page_Transform for a resolution, or
---  any caller matrix). Pixel (X, Y) covers device coordinates [X, X + 1) x
---  [Y, Y + 1); Y grows downward for Page_Transform. Coverage is sampled on a
---  fixed Grid x Grid lattice of global sample positions, so a region or tile
---  rendered with the same matrix is bit-identical to the same pixels of a
---  whole render.
---
---  Formats: RGBA8_Premultiplied stores R, G, B, A bytes per pixel with
---  colour premultiplied by alpha; RGB8 stores R, G, B and requires an opaque
---  background. Rows are Stride bytes apart; padding bytes are never written.
---  Floating-point results are quantized once, as Round (V * 255).
---
---  Pixels are composed in 32-bit float RGBA working memory of at most
---  1,048,576 pixels: a larger region is rendered in bands of whole rows,
---  each exactly the tile of those rows, so the result does not depend on
---  the band height (memory: SECURITY.md).
---
---  Rendering is transactional: pixels are composed in accounted scratch
---  memory and copied to the output only on success, so a failed, cancelled
---  or limit-exceeded render leaves a caller buffer unmodified and an owned
---  surface empty. A list built in Best_Effort mode renders with result
---  Incomplete_Rendering. Rendering works after the document was closed.
 package Pdflib.Rendering is
 
+   --  @summary
+   --  CPU software rendering of display lists into pixel surfaces.
+   --
+   --  @description
+   --  Rendering maps the canonical page space of a display list to a device
+   --  pixel grid through a device matrix (Page_Transform for a resolution, or
+   --  any caller matrix). Pixel (X, Y) covers device coordinates [X, X + 1) x
+   --  [Y, Y + 1); Y grows downward for Page_Transform. Coverage is sampled on a
+   --  fixed Grid x Grid lattice of global sample positions, so a region or tile
+   --  rendered with the same matrix is bit-identical to the same pixels of a
+   --  whole render.
+   --
+   --  Formats: RGBA8_Premultiplied stores R, G, B, A bytes per pixel with
+   --  colour premultiplied by alpha; RGB8 stores R, G, B and requires an opaque
+   --  background. Rows are Stride bytes apart; padding bytes are never written.
+   --  Floating-point results are quantized once, as Round (V * 255).
+   --
+   --  Pixels are composed in 32-bit float RGBA working memory of at most
+   --  1,048,576 pixels: a larger region is rendered in bands of whole rows,
+   --  each exactly the tile of those rows, so the result does not depend on
+   --  the band height (memory: SECURITY.md).
+   --
+   --  Rendering is transactional: pixels are composed in accounted scratch
+   --  memory and copied to the output only on success, so a failed, cancelled
+   --  or limit-exceeded render leaves a caller buffer unmodified and an owned
+   --  surface empty. A list built in Best_Effort mode renders with result
+   --  Incomplete_Rendering. Rendering works after the document was closed.
+
+   --  Byte layout of output pixels.
+   --  @enum RGBA8_Premultiplied Four bytes R, G, B, A; colour premultiplied by alpha.
+   --  @enum RGB8 Three bytes R, G, B; requires an opaque background.
    type Pixel_Format is (RGBA8_Premultiplied, RGB8);
 
+   --  Size of one pixel of a format.
    --  @param Format A pixel format.
    --  @return Bytes per pixel (4 or 3).
    function Bytes_Per_Pixel (Format : Pixel_Format) return Positive is
      (case Format is when RGBA8_Premultiplied => 4, when RGB8 => 3);
 
-   --  @value Opaque_White The default page background.
-   --  @value Transparent Fully transparent (RGBA8_Premultiplied only).
-   --  @value Opaque_Colour Background_Red/Green/Blue of the options.
+   --  What the page is painted onto before its content.
+   --  @enum Opaque_White The default page background.
+   --  @enum Transparent Fully transparent (RGBA8_Premultiplied only).
+   --  @enum Opaque_Colour Background_Red/Green/Blue of the options.
    type Background_Kind is (Opaque_White, Transparent, Opaque_Colour);
 
    --  Samples per pixel axis: 1, 2, 4 or 8 (1, 4, 16 or 64 samples).
+   --  @enum Aliased_1x1 One sample per pixel (no antialiasing).
+   --  @enum Grid_2x2 2 x 2 samples per pixel.
+   --  @enum Grid_4x4 4 x 4 samples per pixel (the default).
+   --  @enum Grid_8x8 8 x 8 samples per pixel.
    type Antialiasing is (Aliased_1x1, Grid_2x2, Grid_4x4, Grid_8x8);
 
+   --  A colour component in [0, 1].
    subtype Unit_Interval is Long_Float range 0.0 .. 1.0;
 
+   --  Output format, background and antialiasing of a render.
    --  @field Format Output pixel format.
    --  @field Background Background kind.
    --  @field Background_Red Red of an Opaque_Colour background.
@@ -66,6 +78,7 @@ package Pdflib.Rendering is
       Samples          : Antialiasing := Grid_4x4;
    end record;
 
+   --  RGBA8_Premultiplied on opaque white with Grid_4x4 antialiasing.
    Default_Options : constant Render_Options := (others => <>);
 
    --  An integer pixel rectangle of the device grid.
@@ -81,37 +94,48 @@ package Pdflib.Rendering is
    --  An owned pixel surface.
    type Surface is tagged limited private;
 
+   --  Whether the surface holds no pixels.
    --  @param Item A surface.
-   --  @return Whether it holds pixels.
+   --  @return True when it holds no pixels.
    function Is_Empty (Item : Surface) return Boolean;
 
+   --  Width of the surface.
    --  @param Item A surface.
    --  @return Width in pixels (0 when empty).
    function Width (Item : Surface) return Natural;
 
+   --  Height of the surface.
    --  @param Item A surface.
    --  @return Height in pixels (0 when empty).
    function Height (Item : Surface) return Natural;
 
+   --  Distance between rows of the surface; owned surfaces have no row padding.
    --  @param Item A surface.
    --  @return Bytes per row (Width * Bytes_Per_Pixel; 0 when empty).
    function Stride (Item : Surface) return Natural;
 
+   --  Pixel format of the surface.
    --  @param Item A non-empty surface.
    --  @return Its pixel format.
    function Format (Item : Surface) return Pixel_Format
    with Pre => not Item.Is_Empty;
 
+   --  Device pixel rectangle the surface was rendered for.
    --  @param Item A non-empty surface.
    --  @return The device rectangle the surface covers.
    function Area (Item : Surface) return Pixel_Rectangle
    with Pre => not Item.Is_Empty;
 
    --  One pixel's bytes; A is 255 for RGB8.
+   --  @field R Red byte (premultiplied by alpha in RGBA8_Premultiplied).
+   --  @field G Green byte (premultiplied by alpha in RGBA8_Premultiplied).
+   --  @field B Blue byte (premultiplied by alpha in RGBA8_Premultiplied).
+   --  @field A Alpha byte (255 is opaque).
    type Pixel_Value is record
       R, G, B, A : Byte := 0;
    end record;
 
+   --  Reads one pixel of the surface.
    --  @param Item A non-empty surface.
    --  @param X Column, 0-based within the surface.
    --  @param Y Row, 0-based within the surface.
@@ -119,8 +143,9 @@ package Pdflib.Rendering is
    function Pixel (Item : Surface; X, Y : Natural) return Pixel_Value
    with Pre => not Item.Is_Empty and then X < Item.Width and then Y < Item.Height;
 
+   --  Copies the pixel bytes of the surface, rows in order of increasing device Y.
    --  @param Item A surface.
-   --  @return A copy of all bytes, Height * Stride.
+   --  @return A copy of all bytes, Height * Stride (empty when the surface is empty).
    function Bytes (Item : Surface) return Byte_Array;
 
    --  Releases the pixels. Idempotent.
@@ -244,6 +269,8 @@ private
       Format   : Pixel_Format := RGBA8_Premultiplied;
    end record;
 
+   --  Releases the pixels, as Clear.
+   --  @param Item The surface.
    overriding procedure Finalize (Item : in out Surface);
 
 end Pdflib.Rendering;

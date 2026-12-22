@@ -1,14 +1,15 @@
-with Ada.Real_Time;
-
 --  @summary
 --  Task-safe cooperative cancellation tokens and deadlines.
 --
 --  @description
---  A Token is a protected flag that any task may set with Request. Long
+--  A Token is an atomic flag that any task may set with Request. Long
 --  operations poll it at least once per 4096 charged work units and at major
 --  allocations and stream blocks. An optional monotonic deadline is checked
 --  at the same points; it is cooperative, not a hard real-time guarantee.
 --  pdflib never calls back into caller code from a token.
+
+with Ada.Real_Time;
+
 package Pdflib.Cancellation is
 
    --  A cancellation flag shared between a requester and running operations.
@@ -23,10 +24,12 @@ package Pdflib.Cancellation is
 
    --  Whether cancellation was requested.
    --  @param Item The token.
+   --  @return True once Request was called and until Reset.
    function Is_Requested (Item : Token) return Boolean;
 
    --  Clears a request so the token can be reused for a new operation.
    --  Must not be called while an operation using the token is in flight.
+   --  @param Item The token.
    procedure Reset (Item : in out Token);
 
    --  Optional monotonic deadline; No_Deadline means none.
@@ -34,16 +37,13 @@ package Pdflib.Cancellation is
 
 private
 
-   protected type Flag is
-      procedure Set;
-      procedure Clear;
-      function Get return Boolean;
-   private
-      Value : Boolean := False;
-   end Flag;
-
+   --  The flag is one atomic Boolean: Request, Is_Requested and Reset are a
+   --  single store or load, so any task may use them without a lock. The
+   --  explicitly limited record is a by-reference type, so every operation
+   --  sees the caller's object.
+   --  @field State True while cancellation is requested.
    type Token is limited record
-      State : Flag;
+      State : Boolean := False with Atomic;
    end record;
 
 end Pdflib.Cancellation;

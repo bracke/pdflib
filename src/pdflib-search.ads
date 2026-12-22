@@ -1,13 +1,3 @@
-with Pdflib.Cancellation;
-with Pdflib.Diagnostics;
-with Pdflib.Display_Lists;
-with Pdflib.Documents;
-with Pdflib.Text;
-
-private with Ada.Containers.Vectors;
-private with Ada.Finalization;
-private with Pdflib.Internal.Budgets;
-
 --  @summary
 --  Unicode text search over pages, with the quads of every match.
 --
@@ -41,11 +31,23 @@ private with Pdflib.Internal.Budgets;
 --  Truncated and Next is a cursor from which a new Find continues exactly
 --  where it stopped: text extraction is deterministic, so the same document
 --  and options give the same continuation.
+
+with Pdflib.Cancellation;
+with Pdflib.Diagnostics;
+with Pdflib.Display_Lists;
+with Pdflib.Documents;
+with Pdflib.Text;
+
+private with Ada.Containers.Vectors;
+private with Ada.Finalization;
+private with Pdflib.Internal.Budgets;
+
 package Pdflib.Search is
 
    --  The longest query accepted, in characters.
    Max_Query_Length : constant := 1_024;
 
+   --  How Find compares, orders and bounds; every comparison option is off by default.
    --  @field Case_Fold Compare under full Unicode case folding.
    --  @field Normalize_NFC Compare canonically equivalent text as equal.
    --  @field Normalize_Whitespace Compare every white-space run as one space.
@@ -67,6 +69,8 @@ package Pdflib.Search is
       Mode                 : Display_Lists.Build_Mode := Display_Lists.Best_Effort;
    end record;
 
+   --  Literal, case-sensitive comparison in reading order, invisible text
+   --  included, the profile's match bound, Best_Effort builds.
    Default_Options : constant Search_Options := (others => <>);
 
    --  Where a search continues: page and the character position (in that
@@ -144,28 +148,33 @@ package Pdflib.Search is
       Cancel   : Cancellation.Token_Access := null)
    with Pre => List.Is_Built;
 
+   --  The number of matches found.
    --  @param Item A result.
    --  @return Its number of matches.
    function Match_Count (Item : Search_Result) return Natural;
 
+   --  One match, in the order found (by page, then text position).
    --  @param Item A result.
    --  @param Index 1 .. Match_Count.
    --  @return The match.
    function Get (Item : Search_Result; Index : Positive) return Match
    with Pre => Index <= Match_Count (Item);
 
+   --  The text a match covers.
    --  @param Item A result.
    --  @param Index 1 .. Match_Count.
    --  @return The original text the match covers.
    function Matched_Text (Item : Search_Result; Index : Positive) return Wide_Wide_String
    with Pre => Index <= Match_Count (Item);
 
+   --  The number of quads of a match.
    --  @param Item A result.
    --  @param Index 1 .. Match_Count.
    --  @return The number of clusters (and quads) the match covers.
    function Quad_Count (Item : Search_Result; Index : Positive) return Natural
    with Pre => Index <= Match_Count (Item);
 
+   --  One quad of a match, in canonical page coordinates.
    --  @param Item A result.
    --  @param Index 1 .. Match_Count.
    --  @param Part 1 .. Quad_Count, in text order.
@@ -173,6 +182,7 @@ package Pdflib.Search is
    function Quad (Item : Search_Result; Index, Part : Positive) return Text.Quad
    with Pre => Index <= Match_Count (Item) and then Part <= Quad_Count (Item, Index);
 
+   --  The cluster behind one quad of a match.
    --  @param Item A result.
    --  @param Index 1 .. Match_Count.
    --  @param Part 1 .. Quad_Count.
@@ -180,15 +190,18 @@ package Pdflib.Search is
    function Cluster_Index (Item : Search_Result; Index, Part : Positive) return Positive
    with Pre => Index <= Match_Count (Item) and then Part <= Quad_Count (Item, Index);
 
+   --  Whether the result was cut off by the match bound.
    --  @param Item A result.
    --  @return Whether the match bound stopped the search before its range ended.
    function Truncated (Item : Search_Result) return Boolean;
 
+   --  Where a truncated search continues.
    --  @param Item A truncated result.
    --  @return The cursor to continue from.
    function Next (Item : Search_Result) return Search_Cursor
    with Pre => Truncated (Item);
 
+   --  Whether the searched text was complete.
    --  @param Item A result.
    --  @return Whether all searched text was mapped and none was lost.
    function Is_Complete (Item : Search_Result) return Boolean;
@@ -223,6 +236,8 @@ private
       Pool       : Internal.Budgets.Pool;
    end record;
 
+   --  Releases the result's storage, as Clear.
+   --  @param Item The result being finalized.
    overriding procedure Finalize (Item : in out Search_Result);
 
 end Pdflib.Search;

@@ -1005,7 +1005,7 @@ package body Pdflib.Internal.Render_Engine is
                   when DC.Begin_Form | DC.End_Form | DC.Begin_Annotation | DC.End_Annotation | DC.Text_Run
                      | DC.Begin_Marked_Content | DC.End_Marked_Content
                      | DC.Marked_Point =>
-                     null;   --  structure only; text runs are not drawable before phase 8
+                     null;   --  structure only; a text run's glyphs follow it as path commands
                end case;
             end;
             exit when Result /= Success;

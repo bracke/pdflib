@@ -6,20 +6,42 @@ with Pdflib.Geometry;
 with Pdflib.Metadata;
 private with Ada.Containers.Vectors;
 
---  @summary
---  The annotations of a page as inert, bounded values.
---
---  @description
---  Annotation text (Contents, NM, T) is untrusted and returned decoded but
---  uninterpreted. Actions and additional actions are reported, never run.
---  Appearances are painted by Display_Lists.Build (normal appearance only,
---  selected by /AS); this package describes them. A page reads at most
---  Navigation_Entries annotations.
 package Pdflib.Annotations is
 
    use Ada.Strings.Unbounded;
 
+   --  @summary
+   --  The annotations of a page as inert, bounded values.
+   --
+   --  @description
+   --  Annotation text (Contents, NM, T) is untrusted and returned decoded but
+   --  uninterpreted. Actions and additional actions are reported, never run.
+   --  Appearances are painted by Display_Lists.Build (normal appearance only,
+   --  selected by /AS); this package describes them. A page reads at most
+   --  Navigation_Entries annotations.
+
+   --  The annotation subtype (/Subtype).
    --  Subtypes recognized by name; others are Other_Kind with Subtype_Name.
+   --  @enum Text /Text.
+   --  @enum Link /Link.
+   --  @enum Free_Text /FreeText.
+   --  @enum Line /Line.
+   --  @enum Square /Square.
+   --  @enum Circle /Circle.
+   --  @enum Polygon /Polygon.
+   --  @enum Poly_Line /PolyLine.
+   --  @enum Highlight /Highlight.
+   --  @enum Underline /Underline.
+   --  @enum Squiggly /Squiggly.
+   --  @enum Strike_Out /StrikeOut.
+   --  @enum Caret /Caret.
+   --  @enum Stamp /Stamp.
+   --  @enum Ink /Ink.
+   --  @enum Popup /Popup.
+   --  @enum File_Attachment /FileAttachment.
+   --  @enum Widget /Widget.
+   --  @enum Redact /Redact.
+   --  @enum Other_Kind Any other or missing subtype; see Subtype_Name.
    type Annotation_Kind is
      (Text, Link, Free_Text, Line, Square, Circle, Polygon, Poly_Line, Highlight, Underline, Squiggly,
       Strike_Out, Caret, Stamp, Ink, Popup, File_Attachment, Widget, Redact, Other_Kind);
@@ -48,6 +70,7 @@ package Pdflib.Annotations is
       Locked_Contents : Boolean := False;
    end record;
 
+   --  One annotation of a page, as inert data.
    --  @field Position Position in the page's /Annots, from 1.
    --  @field Kind The subtype.
    --  @field Subtype_Name The /Subtype name (Latin-1 bytes).
@@ -81,10 +104,12 @@ package Pdflib.Annotations is
    --  The annotations of a page in /Annots order.
    type Annotation_List is tagged private;
 
+   --  The number of annotations.
    --  @param List The annotations.
    --  @return Number of annotations.
    function Length (List : Annotation_List) return Natural;
 
+   --  One annotation of the list.
    --  @param List The annotations.
    --  @param Index 1-based position in the list.
    --  @return The annotation.

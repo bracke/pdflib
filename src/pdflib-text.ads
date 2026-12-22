@@ -1,13 +1,3 @@
-with Ada.Strings.UTF_Encoding;
-with Interfaces;
-with Pdflib.Cancellation;
-with Pdflib.Diagnostics;
-with Pdflib.Display_Lists;
-with Pdflib.Geometry;
-private with Ada.Containers.Vectors;
-private with Ada.Finalization;
-private with Pdflib.Internal.Budgets;
-
 --  @summary
 --  Unicode text extraction from a built display list.
 --
@@ -60,30 +50,42 @@ private with Pdflib.Internal.Budgets;
 --  bounded by Extracted_Characters and the work ceiling, and fails rather
 --  than returning partial text. A result is owned and accounted to the
 --  context; it stays valid after the document is closed.
+
+with Ada.Strings.UTF_Encoding;
+with Interfaces;
+with Pdflib.Cancellation;
+with Pdflib.Diagnostics;
+with Pdflib.Display_Lists;
+with Pdflib.Geometry;
+private with Ada.Containers.Vectors;
+private with Ada.Finalization;
+private with Pdflib.Internal.Budgets;
+
 package Pdflib.Text is
 
    --  Order of the extracted text.
-   --  @value Source_Order The order in which the page shows its glyphs.
-   --  @value Reading_Order The heuristic reading order described above.
+   --  @enum Source_Order The order in which the page shows its glyphs.
+   --  @enum Reading_Order The heuristic reading order described above.
    type Text_Order is (Source_Order, Reading_Order);
 
    --  Which clusters a region selects.
-   --  @value Intersecting Clusters whose quad intersects the region.
-   --  @value Center_Inside Clusters whose quad's center lies in the region.
+   --  @enum Intersecting Clusters whose quad intersects the region.
+   --  @enum Center_Inside Clusters whose quad's center lies in the region.
    type Selection_Mode is (Intersecting, Center_Inside);
 
    --  Where a cluster's text comes from.
-   --  @value Actual_Text An ActualText span replacing the text of its glyphs.
-   --  @value To_Unicode The font's /ToUnicode map.
-   --  @value Unicode_Encoding A predefined Uni... encoding whose codes are UTF-16.
-   --  @value Collection_Map The bundled CID-to-Unicode map of the font's Adobe collection.
-   --  @value Glyph_Name The glyph name of a simple font's code (encoding, Differences, built-in).
-   --  @value Font_Cmap The font program's Unicode cmap, where exactly one scalar maps to the glyph.
-   --  @value Unmapped Nothing maps it: its text is U+FFFD.
-   --  @value Invalid_Mapping Its map gives invalid UTF-16: its text is U+FFFD.
+   --  @enum Actual_Text An ActualText span replacing the text of its glyphs.
+   --  @enum To_Unicode The font's /ToUnicode map.
+   --  @enum Unicode_Encoding A predefined Uni... encoding whose codes are UTF-16.
+   --  @enum Collection_Map The bundled CID-to-Unicode map of the font's Adobe collection.
+   --  @enum Glyph_Name The glyph name of a simple font's code (encoding, Differences, built-in).
+   --  @enum Font_Cmap The font program's Unicode cmap, where exactly one scalar maps to the glyph.
+   --  @enum Unmapped Nothing maps it: its text is U+FFFD.
+   --  @enum Invalid_Mapping Its map gives invalid UTF-16: its text is U+FFFD.
    type Mapping_Source is
      (Actual_Text, To_Unicode, Unicode_Encoding, Collection_Map, Glyph_Name, Font_Cmap, Unmapped, Invalid_Mapping);
 
+   --  How Extract and Extract_Region build the text.
    --  @field Order Source or heuristic reading order.
    --  @field Include_Invisible Whether text that paints nothing is extracted.
    --  @field Insert_Spaces Whether spaces are inserted at gaps.
@@ -99,6 +101,8 @@ package Pdflib.Text is
       Max_Characters     : Natural := 0;
    end record;
 
+   --  Reading order, invisible text included, spaces and line breaks
+   --  inserted, the profile's character bound.
    Default_Options : constant Extraction_Options := (others => <>);
 
    --  An oriented quadrilateral: the glyph box's corners in canonical space,
@@ -216,18 +220,22 @@ package Pdflib.Text is
       Cancel   : Cancellation.Token_Access := null)
    with Pre => List.Is_Built;
 
+   --  The extracted text.
    --  @param Item A result.
    --  @return Its text.
    function Text (Item : Extracted_Text) return Wide_Wide_String;
 
+   --  The extracted text encoded as UTF-8.
    --  @param Item A result.
    --  @return Its text in UTF-8.
    function UTF_8 (Item : Extracted_Text) return Ada.Strings.UTF_Encoding.UTF_8_String;
 
+   --  The length of the text.
    --  @param Item A result.
    --  @return Its number of characters.
    function Length (Item : Extracted_Text) return Natural;
 
+   --  The cluster that carries a character of the text.
    --  @param Item A result.
    --  @param Index A character index, 1 .. Length.
    --  @return The first cluster (in Cluster order) whose text holds the
@@ -236,42 +244,50 @@ package Pdflib.Text is
    function Cluster_Of (Item : Extracted_Text; Index : Positive) return Natural
    with Pre => Index <= Length (Item);
 
+   --  Whether a character was inserted rather than taken from a glyph.
    --  @param Item A result.
    --  @param Index A character index, 1 .. Length.
    --  @return Whether the spacing heuristics inserted the character.
    function Is_Inserted (Item : Extracted_Text; Index : Positive) return Boolean
    with Pre => Index <= Length (Item);
 
+   --  The number of clusters (one per extracted glyph).
    --  @param Item A result.
    --  @return Its number of clusters, in output order.
    function Cluster_Count (Item : Extracted_Text) return Natural;
 
+   --  One cluster of the result.
    --  @param Item A result.
    --  @param Index 1 .. Cluster_Count.
    --  @return The cluster.
    function Cluster (Item : Extracted_Text; Index : Positive) return Text_Cluster
    with Pre => Index <= Cluster_Count (Item);
 
+   --  The number of lines (or line segments).
    --  @param Item A result.
    --  @return Its number of lines.
    function Line_Count (Item : Extracted_Text) return Natural;
 
+   --  One line of the result.
    --  @param Item A result.
    --  @param Index 1 .. Line_Count.
    --  @return The line.
    function Line (Item : Extracted_Text; Index : Positive) return Text_Line
    with Pre => Index <= Line_Count (Item);
 
+   --  The number of words.
    --  @param Item A result.
    --  @return Its number of words.
    function Word_Count (Item : Extracted_Text) return Natural;
 
+   --  One word of the result.
    --  @param Item A result.
    --  @param Index 1 .. Word_Count.
    --  @return The word.
    function Word (Item : Extracted_Text; Index : Positive) return Text_Word
    with Pre => Index <= Word_Count (Item);
 
+   --  Whether the extraction was complete.
    --  @param Item A result.
    --  @return Whether every glyph's text is mapped and none was lost.
    function Is_Complete (Item : Extracted_Text) return Boolean;
@@ -299,6 +315,8 @@ private
       Pool       : Internal.Budgets.Pool;
    end record;
 
+   --  Releases the result's storage, as Clear.
+   --  @param Item The result being finalized.
    overriding procedure Finalize (Item : in out Extracted_Text);
 
 end Pdflib.Text;

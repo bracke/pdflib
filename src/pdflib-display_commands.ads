@@ -1,30 +1,47 @@
 with Pdflib.Geometry;
 
---  @summary
---  Value types of display-list commands.
---
---  @description
---  A display list is a sequence of Command records in paint order. Paths,
---  dash arrays, text bytes and names are stored in the list and referenced
---  by ranges or identifiers; Pdflib.Display_Lists gives access to them.
---  Every coordinate is in the user space of the command, and Transform maps
---  that user space to canonical page space (Pdflib.Pages), so a command can
---  be replayed without any other state.
 package Pdflib.Display_Commands
   with Preelaborate
 is
 
+   --  @summary
+   --  Value types of display-list commands.
+   --
+   --  @description
+   --  A display list is a sequence of Command records in paint order. Paths,
+   --  dash arrays, text bytes and names are stored in the list and referenced
+   --  by ranges or identifiers; Pdflib.Display_Lists gives access to them.
+   --  Every coordinate is in the user space of the command, and Transform maps
+   --  that user space to canonical page space (Pdflib.Pages), so a command can
+   --  be replayed without any other state.
+
+   --  Rule that decides which points are inside a path (fill or clip).
+   --  @enum Nonzero Nonzero winding number rule (f, W).
+   --  @enum Even_Odd Even-odd rule (f*, W*).
    type Fill_Rule is (Nonzero, Even_Odd);
 
+   --  Shape of the ends of open subpaths and dashes (PDF line cap style).
+   --  @enum Butt_Cap Square end at the end point (style 0).
+   --  @enum Round_Cap Semicircular end around the end point (style 1).
+   --  @enum Projecting_Square_Cap Square end extending half the line width beyond the end point (style 2).
    type Line_Cap is (Butt_Cap, Round_Cap, Projecting_Square_Cap);
 
+   --  Shape of the corners where stroked segments meet (PDF line join style).
+   --  @enum Miter_Join Mitered corner, beveled beyond the miter limit (style 0).
+   --  @enum Round_Join Rounded corner (style 1).
+   --  @enum Bevel_Join Beveled corner (style 2).
    type Line_Join is (Miter_Join, Round_Join, Bevel_Join);
 
    --  Output colour spaces of display colours (calibrated colours arrive as DeviceRGB).
+   --  @enum Device_Gray One component, gray level (0 black, 1 white).
+   --  @enum Device_RGB Three components: red, green, blue.
+   --  @enum Device_CMYK Four components: cyan, magenta, yellow, black; the renderer approximates them in RGB.
    type Colour_Space_Kind is (Device_Gray, Device_RGB, Device_CMYK);
 
+   --  Colour components; Colour.Count says how many are used.
    type Component_Array is array (1 .. 4) of Long_Float;
 
+   --  A colour in one of the device colour spaces.
    --  @field Space The colour space.
    --  @field Components Components in [0, 1]; only the first Count are used.
    --  @field Count 1, 3 or 4.
@@ -37,8 +54,14 @@ is
    --  Opaque black in DeviceGray: the initial colour.
    Black : constant Colour := (Space => Device_Gray, Components => [others => 0.0], Count => 1);
 
+   --  Kind of a path segment.
+   --  @enum Move_To Starts a new subpath at P1 (m).
+   --  @enum Line_To Straight line from the current point to P1 (l).
+   --  @enum Curve_To Cubic Bezier curve from the current point through controls P1, P2 to P3 (c, v, y).
+   --  @enum Close_Path Closes the current subpath with a line to its start (h); no points are used.
    type Segment_Kind is (Move_To, Line_To, Curve_To, Close_Path);
 
+   --  One path segment; points are in the user space of the command that holds the path.
    --  @field Kind Segment kind.
    --  @field P1 End point (Move_To, Line_To) or first control point.
    --  @field P2 Second control point (Curve_To).
@@ -58,6 +81,7 @@ is
       Count : Natural := 0;
    end record;
 
+   --  Stroke parameters of the graphics state, in the user space of the command.
    --  @field Width Line width in user space (0 is the thinnest line).
    --  @field Cap Line cap.
    --  @field Join Line join.
@@ -76,32 +100,36 @@ is
    --  Identifier of a stored name (resource or tag name); 0 is none.
    type Name_Id is new Natural;
 
+   --  The absent name.
    No_Name : constant Name_Id := 0;
 
-   --  @value Fill_Path Fill Path with Rule and Fill_Colour.
-   --  @value Stroke_Path Stroke Path with Stroke and Stroke_Colour.
-   --  @value Fill_And_Stroke_Path Fill, then stroke, the same path.
-   --  @value Push_Clip Intersect the clip with Path under Rule.
-   --  @value Pop_Clip Restore the clip saved before the matching Push_Clip
+   --  What a command does. Structure-only kinds (forms, annotations, marked
+   --  content and text runs) paint nothing; visible text is painted by the
+   --  glyph-outline path commands emitted after its Text_Run.
+   --  @enum Fill_Path Fill Path with Rule and Fill_Colour.
+   --  @enum Stroke_Path Stroke Path with Stroke and Stroke_Colour.
+   --  @enum Fill_And_Stroke_Path Fill, then stroke, the same path.
+   --  @enum Push_Clip Intersect the clip with Path under Rule.
+   --  @enum Pop_Clip Restore the clip saved before the matching Push_Clip
    --  commands (Count of them).
-   --  @value Begin_Form Start of a Form XObject (Form is its object number).
-   --  @value End_Form End of that form.
-   --  @value Text_Run A text-showing string (glyph placement in phase 8).
-   --  @value Begin_Marked_Content BMC/BDC with Tag.
-   --  @value End_Marked_Content EMC.
-   --  @value Marked_Point MP/DP with Tag.
-   --  @value Draw_Image Paint image Image over the unit square of user
+   --  @enum Begin_Form Start of a Form XObject (Form is its object number).
+   --  @enum End_Form End of that form.
+   --  @enum Text_Run A text-showing string, kept raw for text extraction (Text).
+   --  @enum Begin_Marked_Content BMC/BDC with Tag.
+   --  @enum End_Marked_Content EMC.
+   --  @enum Marked_Point MP/DP with Tag.
+   --  @enum Draw_Image Paint image Image over the unit square of user
    --  space (stencil masks in Fill_Colour), with Fill_Alpha.
-   --  @value Paint_Shading Paint shading Shading (in user space) over the
+   --  @enum Paint_Shading Paint shading Shading (in user space) over the
    --  current clip (operator sh), with Fill_Alpha.
-   --  @value Begin_Group Start of a transparency group (Isolated, Knockout);
+   --  @enum Begin_Group Start of a transparency group (Isolated, Knockout);
    --  the group is composited at End_Group with Fill_Alpha, Blend and
    --  Soft_Mask of this command.
-   --  @value End_Group End of the innermost open group.
-   --  @value Begin_Annotation Start of the appearance of annotation
+   --  @enum End_Group End of the innermost open group.
+   --  @enum Begin_Annotation Start of the appearance of annotation
    --  Annotation (its position in the page's /Annots, from 1); the
    --  appearance follows as a form.
-   --  @value End_Annotation End of that appearance.
+   --  @enum End_Annotation End of that appearance.
    type Command_Kind is
      (Fill_Path, Stroke_Path, Fill_And_Stroke_Path, Push_Clip, Pop_Clip, Begin_Form, End_Form, Text_Run,
       Begin_Marked_Content, End_Marked_Content, Marked_Point, Draw_Image, Paint_Shading, Begin_Group, End_Group,
@@ -109,11 +137,23 @@ is
 
    --  Separable blend modes (ISO 32000-2 11.3.5.2); Compatible is Normal.
    --  The nonseparable modes are not supported in V1.
+   --  @enum Normal Source colour (B = Cs).
+   --  @enum Multiply Product of backdrop and source.
+   --  @enum Screen Complement of the product of the complements.
+   --  @enum Overlay Hard_Light with backdrop and source exchanged.
+   --  @enum Darken Smaller of backdrop and source.
+   --  @enum Lighten Larger of backdrop and source.
+   --  @enum Color_Dodge Backdrop brightened to reflect the source.
+   --  @enum Color_Burn Backdrop darkened to reflect the source.
+   --  @enum Hard_Light Multiply or Screen, chosen by the source.
+   --  @enum Soft_Light Darkens or lightens, chosen by the source.
+   --  @enum Difference Absolute difference of backdrop and source.
+   --  @enum Exclusion Like Difference with lower contrast (Cb + Cs - 2 Cb Cs).
    type Blend_Mode is
      (Normal, Multiply, Screen, Overlay, Darken, Lighten, Color_Dodge, Color_Burn, Hard_Light, Soft_Light,
       Difference, Exclusion);
 
-   --  Text-showing parameters of a Text_Run (raw; glyphs in phase 8).
+   --  Text-showing parameters of a Text_Run (raw operands of the text state).
    --  @field Font Font resource name.
    --  @field Size Font size (Tf).
    --  @field Text_Matrix Text matrix at the start of the run when Matrix_Known.

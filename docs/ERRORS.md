@@ -17,8 +17,24 @@ Every public operation returns a `Pdflib.Status`; diagnostics give the cause.
 | Output_Too_Small / Truncated_Results | Caller buffer or result cap |
 
 Diagnostic identifiers are `pdf.<group>.<code>` (see `Pdflib.Diagnostics.Identifier`); they never change
-once released. Diagnostics carry offsets, object numbers, page indices, operator names and up to four
-integer arguments, never document strings, paths or URIs. Quality flags: Active_Content_Ignored,
+once released. Diagnostics never carry document strings, paths or URIs.
+
+What a diagnostic holds today: its code (`Id`), its severity (`Level`) and one integer location
+(`Offset`). Depending on the code, the location is:
+- a byte offset in the file (syntax, cross-reference and stream codes);
+- an offset in the decoded content stream (content operators);
+- an object number or entry position (`Object_Missing`, `Page_Tree_Invalid`, `Page_Count_Mismatch`,
+  `Page_Box_Invalid`, `Resource_Missing`, and the annotation `Active_Content_Present` /
+  `Attachment_Present`);
+- `No_Value`.
+
+The record's other location fields (`Object_Number`, `Generation`, `Page`, `Operator`, `Argument_Count`,
+`Arguments`) exist in the API but are not filled yet; they keep their defaults. Six codes are reserved and
+never emitted: `Invalid_Call_State`, `Source_Short_Read`, `Source_Length_Changed`,
+`Colour_Approximated`, `Transparency_Unsupported`, `Signature_Present`. The `Pdflib.Diagnostics`
+specification describes when each code is emitted.
+
+Quality flags: Active_Content_Ignored,
 Font_Substituted, Unmapped_Text, Approximate_Colour, Unsupported_Visible_Content,
 Unavailable_Static_Appearance, Heuristic_Reading_Order, ICC_Profile_Not_Applied.
 

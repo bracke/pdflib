@@ -1,6 +1,28 @@
 # Changelog
 
-## 0.1.0-dev (unreleased)
+## 0.1.0-dev (unreleased; not release-ready, see docs/ROADMAP.md B5 and B7)
 
 - Phase 1: repository foundation, status/diagnostics/limits types, contexts, cancellation, checked
   arithmetic and reservation accounting.
+- Phase 2: caller-authorized file and memory sources, lexer and typed object parser.
+- Phase 3: byte-stream filters (Flate through native zlib, LZW, ASCIIHex, ASCII85, RunLength, TIFF/PNG
+  predictors, chains), bounded and cancellable.
+- Phase 4: classic and stream cross references, hybrid files, incremental revisions, no repair of damaged
+  files; encrypted documents reported as Encrypted_Document.
+- Phase 5: catalog, page tree, page geometry, Info metadata and dates, raw XMP.
+- Phase 6: content compiler and immutable display lists for every ISO 32000 content operator.
+- Phase 7: software path renderer with supersampled antialiasing, tiles bit-identical to whole renders.
+- Phase 8: fonts (TrueType, CFF, OpenType CFF; Type 0/CID with predefined CMaps), encodings, the standard 14
+  fonts through caller-supplied URW base35 substitutes, glyph rasterization with caller-bounded programs.
+- Phase 9: text extraction with Unicode mapping, clusters, quads and heuristic reading order.
+- Phase 10: raster images and inline images (DCT through native jpeglib, native CCITTFax, masks, decode
+  arrays); JPX and JBIG2 reported as unsupported.
+- Phase 11: colour spaces, functions (no Type 4), shadings, patterns, transparency groups, soft masks.
+- Phase 12: destinations, outlines, page labels, links, annotations, form fields, optional content; all
+  actions inert.
+- Phase 13: search (case folding, NFC, white space, whole words) and selection (hit test, ranges).
+- Phase 14: concurrent use from Ada tasks, shared image cache, exact cancellation points, tiles.
+- Phase 15: fuzzing, directed robustness cases, 90 % coverage gate, file audit, reviewed corpus, banded
+  whole-page rendering; TikZ's page-level `n` accepted with a warning (SPECIFICATION D11).
+- Phase 16: public documentation complete (GNATdoc warning-free in public specs), quickstart example,
+  third-party notices, release-manifest staging, release report.

@@ -1,6 +1,3 @@
-with Pdflib.Geometry;
-with Pdflib.Text;
-
 --  @summary
 --  Hit-testing and contiguous selection over extracted text.
 --
@@ -25,11 +22,15 @@ with Pdflib.Text;
 --  right-to-left and vertical text it follows the text, not the page's x
 --  axis. A range is widened to whole cluster groups: a ligature or an
 --  ActualText span is selected entirely or not at all.
+
+with Pdflib.Geometry;
+with Pdflib.Text;
+
 package Pdflib.Selection is
 
    --  Which half of a glyph a point falls on, in text order.
-   --  @value Leading The half where the glyph's text begins.
-   --  @value Trailing The half where it ends.
+   --  @enum Leading The half where the glyph's text begins.
+   --  @enum Trailing The half where it ends.
    type Edge is (Leading, Trailing);
 
    --  The result of a hit test.
@@ -49,15 +50,18 @@ package Pdflib.Selection is
       Position : Positive := 1;
    end record;
 
+   --  Finds the cluster nearest a point, as described above.
    --  @param Item Extracted text.
    --  @param Point A canonical point.
-   --  @param Max_Distance The farthest cluster accepted.
+   --  @param Max_Distance The farthest cluster accepted, in canonical units (points).
    --  @return The nearest cluster's hit, or Found = False.
    function Hit_Test (Item : Text.Extracted_Text; Point : Geometry.Point; Max_Distance : Long_Float := Long_Float'Last)
                       return Hit
    with Pre => Geometry.Is_Finite (Point.X) and then Geometry.Is_Finite (Point.Y);
 
+   --  Oriented quads of clusters, in canonical page coordinates.
    type Quad_List is array (Positive range <>) of Text.Quad;
+   --  Cluster indices into an extracted text (1-based).
    type Cluster_List is array (Positive range <>) of Positive;
 
    --  The characters of a range, after widening to whole groups.
@@ -69,6 +73,7 @@ package Pdflib.Selection is
    procedure Bounds (Item : Text.Extracted_Text; From, To : Positive; First : out Positive; Last : out Natural)
    with Pre => From <= Text.Length (Item) + 1 and then To <= Text.Length (Item) + 1;
 
+   --  The text of a contiguous range.
    --  @param Item Extracted text.
    --  @param From A caret position.
    --  @param To Another caret position.
@@ -76,6 +81,7 @@ package Pdflib.Selection is
    function Range_Text (Item : Text.Extracted_Text; From, To : Positive) return Wide_Wide_String
    with Pre => From <= Text.Length (Item) + 1 and then To <= Text.Length (Item) + 1;
 
+   --  The clusters of a contiguous range.
    --  @param Item Extracted text.
    --  @param From A caret position.
    --  @param To Another caret position.
@@ -83,6 +89,7 @@ package Pdflib.Selection is
    function Range_Clusters (Item : Text.Extracted_Text; From, To : Positive) return Cluster_List
    with Pre => From <= Text.Length (Item) + 1 and then To <= Text.Length (Item) + 1;
 
+   --  The quads of a contiguous range, for highlighting it.
    --  @param Item Extracted text.
    --  @param From A caret position.
    --  @param To Another caret position.

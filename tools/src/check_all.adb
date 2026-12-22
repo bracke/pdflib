@@ -5,6 +5,7 @@ with Ada.Strings.Fixed;
 with Ada.Strings.Unbounded;
 with Ada.Text_IO;
 with GNAT.OS_Lib;
+with Project_Tools.Alire_Manifests;
 with Project_Tools.Files;
 with Project_Tools.Processes;
 
@@ -84,6 +85,207 @@ procedure Check_All is
                  Status = 0 and then Ada.Strings.Fixed.Index (Output, "GNATLS 15.2.") > 0);
       end;
    end Check_Toolchain;
+
+   --  Whether Name is a public specification: pdflib.ads or pdflib-*.ads outside Pdflib.Internal, the units
+   --  whose GNATdoc pages are published.
+   function Is_Public_Spec (Name : String) return Boolean is
+     (Name = "pdflib.ads"
+      or else (Name'Length > 11 and then Name (Name'First .. Name'First + 6) = "pdflib-"
+               and then Name (Name'Last - 3 .. Name'Last) = ".ads"
+               and then Ada.Strings.Fixed.Index (Name, "pdflib-internal") /= Name'First));
+
+   --  Lane P16-01, second part: GNATdoc takes a package's description from one of several places, and a
+   --  misplaced block is silently replaced by the first declaration's comment without any warning. So the
+   --  first words of every public package's @summary line must appear in the generated HTML.
+   procedure Check_Package_Summaries is
+      Pages   : Unbounded_String;
+      Missing : Natural := 0;
+      Specs   : constant Project_Tools.Files.Path_List := Project_Tools.Files.List_Tree (Root & "/src", "pdflib*.ads");
+   begin
+      for Page of Project_Tools.Files.List_Tree (Root & "/obj/docs/html", "*.html") loop
+         Append (Pages, Project_Tools.Files.Read_Raw_File (To_String (Page)));
+      end loop;
+      for Spec of Specs loop
+         if Is_Public_Spec (Ada.Directories.Simple_Name (To_String (Spec))) then
+            declare
+               Text : constant String := Project_Tools.Files.Read_Raw_File (To_String (Spec));
+               Tag  : constant Natural := Ada.Strings.Fixed.Index (Text, "--  @summary" & ASCII.LF);
+               From : Natural;
+               Stop : Natural;
+            begin
+               if Tag = 0 then
+                  Missing := Missing + 1;
+                  Ada.Text_IO.Put_Line ("  no @summary: " & To_String (Spec));
+               else
+                  --  The summary line: skip indentation and "--  ", then at most 40 characters up to the
+                  --  first one that HTML escapes.
+                  From := Ada.Strings.Fixed.Index (Text (Tag + 13 .. Text'Last), "--  ") + 4;
+                  Stop := From;
+                  while Stop <= Text'Last and then Stop - From < 40
+                    and then Text (Stop) not in ASCII.LF | '&' | '<' | '>' | '"' | '''
+                  loop
+                     Stop := Stop + 1;
+                  end loop;
+                  if Stop - From < 8 or else Index (Pages, Text (From .. Stop - 1)) = 0 then
+                     Missing := Missing + 1;
+                     Ada.Text_IO.Put_Line ("  package description not published: " & To_String (Spec) & ": "
+                                           & Text (From .. Stop - 1));
+                  end if;
+               end if;
+            end;
+         end if;
+      end loop;
+      Report ("P16-01 GNATdoc publishes every public package's own description" & Missing'Image & " missing",
+              Missing = 0 and then Length (Pages) > 0);
+   end Check_Package_Summaries;
+
+   --  Lane P16-01: GNATdoc generates the public documentation (obj/docs/html) with no warning, error or
+   --  unimplemented-construct report in a public specification. GNATdoc's leading style matches the
+   --  sources (comments precede declarations). Units of the private Pdflib.Internal hierarchy are not
+   --  published, so messages about them are not counted.
+   procedure Check_GNATdoc is
+      Status : aliased Integer := -1;
+      Bad    : Natural := 0;
+   begin
+      Project_Tools.Files.Delete_Tree (Root & "/obj/docs/html");
+      Ada.Directories.Create_Path (Root & "/obj/docs");
+      Ada.Directories.Set_Directory (Root);
+      declare
+         Output : constant String :=
+           Processes.Command_Output
+             (Alr, GNAT.OS_Lib.Argument_List'
+                [new String'("-n"), new String'("exec"), new String'("--"), new String'("gnatdoc"),
+                 new String'("-P"), new String'("docs/public_docs.gpr"), new String'("--style"),
+                 new String'("leading"), new String'("--generate"), new String'("public"),
+                 new String'("--backend"), new String'("html"), new String'("--warnings"),
+                 new String'("-O"), new String'("obj/docs/html")],
+              Status => Status'Access, Err_To_Out => True);
+         First : Positive := Output'First;
+      begin
+         --  Warnings and errors name their file first ("file:line:col: ..."), so the first public-spec name
+         --  in a line decides. Lines that start with "<" are gnatdoc's debug dumps of a construct (it prints
+         --  one for every package renaming); they report nothing, and a real failure comes as its own
+         --  "file:line:col: internal error" line.
+         while First <= Output'Last loop
+            declare
+               Last : Natural := Ada.Strings.Fixed.Index (Output (First .. Output'Last), [ASCII.LF]);
+            begin
+               if Last = 0 then
+                  Last := Output'Last + 1;
+               end if;
+               declare
+                  Line  : constant String := Output (First .. Last - 1);
+                  Start : constant Natural := Ada.Strings.Fixed.Index (Line, "pdflib");
+                  Stop  : Natural;
+               begin
+                  if Start > 0 and then not (Line'Length > 0 and then Line (Line'First) = '<') then
+                     Stop := Ada.Strings.Fixed.Index (Line (Start .. Line'Last), ":");
+                     if Stop > Start and then Is_Public_Spec (Line (Start .. Stop - 1)) then
+                        Bad := Bad + 1;
+                        if Bad <= 20 then
+                           Ada.Text_IO.Put_Line ("  gnatdoc: " & Line);
+                        end if;
+                     end if;
+                  end if;
+               end;
+               First := Last + 1;
+            end;
+         end loop;
+      end;
+      Report ("P16-01 GNATdoc public documentation: no warning or error in a public specification" & Bad'Image
+              & " found",
+              Status = 0 and then Bad = 0 and then Ada.Directories.Exists (Root & "/obj/docs/html/index.html"));
+      Check_Package_Summaries;
+   end Check_GNATdoc;
+
+   --  Lane P16-02: the release manifest is the root manifest without its local sibling pins. It is staged
+   --  with the release sources in obj/release/pdflib, checked by project_tools, and each native dependency
+   --  must then be a crate the configured Alire indexes provide. Checked read-only with alr show: nothing is
+   --  resolved, fetched or installed. A name the indexes know only as an external (for zlib, the system C
+   --  library, which §4 forbids) does not count.
+   procedure Check_Release_Manifest is
+      Stage    : constant String := Root & "/obj/release/pdflib";
+      Manifest : constant String := Project_Tools.Files.Read_Raw_File (Root & "/alire.toml");
+      Staged   : Unbounded_String;
+      Missing  : Unbounded_String;
+      Valid    : Boolean := True;
+      First    : Positive := Manifest'First;
+      In_Pin   : Boolean := False;
+      Crates   : constant array (Positive range <>) of Unbounded_String :=
+        [A ("zlib"), A ("jpeglib"), A ("textrender")];
+   begin
+      Project_Tools.Files.Delete_Tree (Stage);
+      Ada.Directories.Create_Path (Stage);
+      Project_Tools.Files.Copy_Filtered_Tree (Root & "/src", Stage & "/src", [1 .. 0 => <>], [1 .. 0 => <>]);
+      Project_Tools.Files.Copy_Filtered_Tree (Root & "/share", Stage & "/share", [1 .. 0 => <>], [1 .. 0 => <>]);
+      for Name of Project_Tools.Files.Name_List'
+        [A ("pdflib.gpr"), A ("LICENSE"), A ("NOTICE.md"), A ("README.md"), A ("CHANGELOG.md")]
+      loop
+         Project_Tools.Files.Copy_File (Root & "/" & To_String (Name), Stage & "/" & To_String (Name));
+      end loop;
+      --  Drop each [[pins]] table (header to the next blank line) and the comment lines about the pins.
+      while First <= Manifest'Last loop
+         declare
+            Last : Natural := Ada.Strings.Fixed.Index (Manifest (First .. Manifest'Last), [ASCII.LF]);
+         begin
+            if Last = 0 then
+               Last := Manifest'Last + 1;
+            end if;
+            declare
+               Line : constant String := Manifest (First .. Last - 1);
+            begin
+               if Line = "[[pins]]" then
+                  In_Pin := True;
+               elsif In_Pin and then Line = "" then
+                  In_Pin := False;
+               elsif not In_Pin
+                 and then not (Line'Length > 0 and then Line (Line'First) = '#'
+                               and then Ada.Strings.Fixed.Index (Line, "pin") > 0)
+               then
+                  Append (Staged, Line & ASCII.LF);
+               end if;
+            end;
+            First := Last + 1;
+         end;
+      end loop;
+      declare
+         File : Ada.Text_IO.File_Type;
+      begin
+         Ada.Text_IO.Create (File, Ada.Text_IO.Out_File, Stage & "/alire.toml");
+         Ada.Text_IO.Put (File, To_String (Staged));
+         Ada.Text_IO.Close (File);
+      end;
+      begin
+         Project_Tools.Alire_Manifests.Require_Staged_Crate_Source (Stage, "pdflib", "pdflib.gpr", Quiet => True);
+         Project_Tools.Alire_Manifests.Require_Release_Dependencies
+           (Stage & "/alire.toml", [A ("zlib"), A ("jpeglib"), A ("textrender")], Quiet => True);
+      exception
+         when Program_Error =>
+            Valid := False;
+      end;
+      Report ("P16-02 release manifest staged without local pins (obj/release/pdflib)", Valid);
+      for Name of Crates loop
+         declare
+            Status : aliased Integer := -1;
+            Output : constant String :=
+              Processes.Command_Output
+                (Alr, GNAT.OS_Lib.Argument_List'[new String'("-n"), new String'("show"),
+                                                 new String'(To_String (Name))],
+                 Status => Status'Access, Err_To_Out => True);
+         begin
+            if Status /= 0 or else Ada.Strings.Fixed.Index (Output, "Not found") > 0 then
+               Append (Missing, " " & Name);
+            end if;
+         end;
+      end loop;
+      if Length (Missing) = 0 then
+         Report ("P16-02 release dependencies resolve to native crates of the configured indexes", True);
+      else
+         Report_Pending ("P16-02 release dependencies resolve to native crates of the configured indexes;"
+                         & " not in any index:" & To_String (Missing) & " (release blocked, ROADMAP B7)",
+                         "not published");
+      end if;
+   end Check_Release_Manifest;
 
    --  Lane: Ada-only sources (§1.1). No committed program or script in another language.
    procedure Check_Languages is
@@ -300,6 +502,21 @@ begin
    Command ("public API smoke run", Root & "/public_api_smoke",
             [A ("-n"), A ("exec"), A ("--"), A ("./bin/pdflib_public_api_smoke")]);
    Command ("examples build", Root & "/examples", [A ("-n"), A ("build")]);
+   --  P16-03: the program docs/QUICKSTART.md quotes, as an external caller, renders and extracts an
+   --  ordinary document (a corpus file whose every step succeeds; reviewed in tests/fixtures/MANIFEST.md).
+   declare
+      Status : aliased Integer := -1;
+      Output : constant String :=
+        Processes.Command_Output
+          (Root & "/examples/bin/pdf_quickstart",
+           GNAT.OS_Lib.Argument_List'[new String'(Root & "/tests/fixtures/corpus/office-writer.pdf"),
+                                      new String'(Root & "/share/fonts/urw-base35")],
+           Status => Status'Access, Err_To_Out => True);
+   begin
+      Report ("P16-03 quickstart example renders and extracts a document through public packages only",
+              Status = 0 and then Ada.Strings.Fixed.Index (Output, "render: SUCCESS") > 0
+              and then Ada.Strings.Fixed.Index (Output, "extract: SUCCESS") > 0);
+   end;
    --  pdflib's own units only: dependency crates are audited by their own
    --  projects (jpeglib has SPARK_Mode units outside the SPARK subset).
    Command ("GNATprove check mode", Root,
@@ -325,13 +542,13 @@ begin
    Report ("P15-03 90% line coverage of src/, no exclusions (check_coverage)",
            Processes.Run_Status ("check_coverage", Root, Root & "/tools/bin/check_coverage", Processes.No_Arguments,
                                  Quiet => True) = 0);
-   Report_Pending ("GNATdoc public documentation", "phase 16");
+   Check_GNATdoc;
    Report ("P15-05 Linux lane: every lane above passed on this POSIX host",
            Failures = 0 and then GNAT.OS_Lib.Directory_Separator = '/');
    --  P15-05: this gate is the Linux lane. No Windows or macOS host is available (ROADMAP B5): the
    --  release stays blocked, so --release fails here instead of inferring success.
    Report_Pending ("P15-05 Windows and macOS lanes (release blocked, ROADMAP B5)", "no host");
-   Report_Pending ("release manifest staging without local pins", "phase 16");
+   Check_Release_Manifest;
 
    Ada.Text_IO.Put_Line
      ("check_all:" & Failures'Image & " failed," & Pending'Image & " pending"

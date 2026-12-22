@@ -714,7 +714,7 @@ package body Pdflib.Internal.CMaps is
             return;
          end if;
          if Output.Length /= PCD.Maps (Index).Length then
-            Op.Fail (Diag.Internal_Consistency, Invalid_Document, Result);
+            Op.Fail (Diag.Internal_Consistency, Internal_Error, Result);   --  built-in data, not the document
             return;
          end if;
          Parse (Op, Output.Data.all, Item, Result, Depth);

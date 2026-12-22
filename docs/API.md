@@ -1,6 +1,8 @@
 # Public API
 
-Generated reference: `alr exec -- gnatdoc -P docs/public_docs.gpr` (phase 16). Implemented public packages:
+Generated reference (HTML in `obj/docs/html`, checked warning-free in public specs by `check_all` lane P16-01):
+`alr exec -- gnatdoc -P docs/public_docs.gpr --style leading --generate public --backend html -O obj/docs/html`.
+A compiled walkthrough is `docs/QUICKSTART.md`. Public packages:
 
 | Package | Purpose |
 |---|---|

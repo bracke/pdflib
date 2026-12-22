@@ -2,27 +2,30 @@ with Ada.Strings.Wide_Wide_Unbounded;
 with Pdflib.Diagnostics;
 with Pdflib.Documents;
 
---  @summary
---  Document information dictionary, dates, raw XMP bytes and version.
---
---  @description
---  Metadata is untrusted text: callers that display it must escape it for
---  their medium. Text strings are decoded to Unicode (PDFDocEncoding,
---  UTF-16BE with BOM, or UTF-8 with BOM); a value with undecodable bytes is
---  returned with replacement characters and Valid set to False. Dates are
---  parsed into fields; components that are absent are reported as absent
---  (Precision, Zone), never invented. The XMP packet is returned as raw,
---  bounded bytes; it is never parsed as XML, so no entity, DTD or external
---  reference is ever processed. None of these queries parses page content.
 package Pdflib.Metadata is
 
    use Ada.Strings.Wide_Wide_Unbounded;
 
-   --  @value PDF_Doc PDFDocEncoding.
-   --  @value UTF_16BE UTF-16BE with byte-order mark.
-   --  @value UTF_8 UTF-8 with byte-order mark (PDF 2.0).
+   --  @summary
+   --  Document information dictionary, dates, raw XMP bytes and version.
+   --
+   --  @description
+   --  Metadata is untrusted text: callers that display it must escape it for
+   --  their medium. Text strings are decoded to Unicode (PDFDocEncoding,
+   --  UTF-16BE with BOM, or UTF-8 with BOM); a value with undecodable bytes is
+   --  returned with replacement characters and Valid set to False. Dates are
+   --  parsed into fields; components that are absent are reported as absent
+   --  (Precision, Zone), never invented. The XMP packet is returned as raw,
+   --  bounded bytes; it is never parsed as XML, so no entity, DTD or external
+   --  reference is ever processed. None of these queries parses page content.
+
+   --  The encoding a text string was decoded from.
+   --  @enum PDF_Doc PDFDocEncoding.
+   --  @enum UTF_16BE UTF-16BE with byte-order mark.
+   --  @enum UTF_8 UTF-8 with byte-order mark (PDF 2.0).
    type Text_Encoding is (PDF_Doc, UTF_16BE, UTF_8);
 
+   --  A decoded PDF text string.
    --  @field Present Whether the entry exists and is a string.
    --  @field Valid Whether every byte decoded without replacement.
    --  @field Encoding The detected encoding.
@@ -40,13 +43,21 @@ package Pdflib.Metadata is
    function Decode_Text (Raw : Byte_Array) return Text_Value;
 
    --  Most precise component present in a date.
+   --  @enum Years Only the year.
+   --  @enum Months Year and month.
+   --  @enum Days Down to the day.
+   --  @enum Hours Down to the hour.
+   --  @enum Minutes Down to the minute.
+   --  @enum Seconds Down to the second.
    type Date_Precision is (Years, Months, Days, Hours, Minutes, Seconds);
 
-   --  @value Unspecified No time-zone information (local time unknown).
-   --  @value Universal "Z": UT.
-   --  @value Offset Signed offset from UT in Offset_Minutes.
+   --  The time-zone information of a date.
+   --  @enum Unspecified No time-zone information (local time unknown).
+   --  @enum Universal "Z": UT.
+   --  @enum Offset Signed offset from UT in Offset_Minutes.
    type Zone_Kind is (Unspecified, Universal, Offset);
 
+   --  A parsed PDF date; absent components keep their defaults.
    --  @field Present Whether the entry exists.
    --  @field Valid Whether it follows the PDF date syntax with valid ranges.
    --  @field Raw The decoded text of the entry.
@@ -82,12 +93,26 @@ package Pdflib.Metadata is
    function Parse_Date (Text : Wide_Wide_String) return Date_Value;
 
    --  /Trapped: absent, the names True/False/Unknown, or another value.
+   --  @enum Absent No /Trapped entry.
+   --  @enum Trapped The name True (or the boolean true).
+   --  @enum Not_Trapped The name False (or the boolean false).
+   --  @enum Unknown The name Unknown.
+   --  @enum Invalid Any other value.
    type Trapped_Value is (Absent, Trapped, Not_Trapped, Unknown, Invalid);
 
+   --  The text entries of the document information dictionary.
+   --  @enum Title /Title.
+   --  @enum Author /Author.
+   --  @enum Subject /Subject.
+   --  @enum Keywords /Keywords.
+   --  @enum Creator /Creator (the application that made the original).
+   --  @enum Producer /Producer (the application that wrote the PDF).
    type Info_Key is (Title, Author, Subject, Keywords, Creator, Producer);
 
+   --  The text entries, one value per key (Present is False when absent or not a string).
    type Info_Texts is array (Info_Key) of Text_Value;
 
+   --  The values of the document information dictionary.
    --  @field Texts The text entries.
    --  @field Creation_Date /CreationDate.
    --  @field Modification_Date /ModDate.
@@ -123,6 +148,7 @@ package Pdflib.Metadata is
    function XMP (Doc : Documents.Document; Present : out Boolean; Result : out Status) return Byte_Array
    with Pre => Doc.Is_Open;
 
+   --  A PDF version number, such as 1.7 or 2.0.
    --  @field Major Major version.
    --  @field Minor Minor version.
    type Pdf_Version is record

@@ -1,9 +1,22 @@
---  GNATdoc project covering public packages only.
+--  GNATdoc project for the public API. It sees all of src/ so that private
+--  parts resolve; gnatdoc --generate public publishes only the public
+--  packages (the private Pdflib.Internal hierarchy is not documented), and
+--  the dependency projects are withed for resolution but not documented.
+with "zlib.gpr";
+with "jpeglib.gpr";
+with "textrender.gpr";
+with "cryptolib.gpr";
+with "../config/pdflib_config.gpr";
+
 project Public_Docs is
    for Source_Dirs use ("../src");
    for Object_Dir use "../obj/docs";
-   for Excluded_Source_Files use ();
    package Documentation is
-      for Documentation_Dir use "html";
+      for Excluded_Project_Files use
+        (Zlib'Project_Dir & "zlib.gpr",
+         Jpeglib'Project_Dir & "jpeglib.gpr",
+         Textrender'Project_Dir & "textrender.gpr",
+         Cryptolib'Project_Dir & "cryptolib.gpr",
+         Pdflib_Config'Project_Dir & "pdflib_config.gpr");
    end Documentation;
 end Public_Docs;

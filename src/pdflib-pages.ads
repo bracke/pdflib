@@ -2,29 +2,30 @@ with Pdflib.Diagnostics;
 with Pdflib.Documents;
 with Pdflib.Geometry;
 
---  @summary
---  Page descriptors: boxes, rotation, UserUnit and the canonical transform.
---
---  @description
---  Pages are numbered from 1 in page-tree order. Get validates the page's
---  geometry each time it is called (it is cheap and parses nothing but the
---  page's own entries).
---
---  Boxes are normalized rectangles in default user space. MediaBox is
---  required (inherited); CropBox defaults to MediaBox and is intersected with
---  it; BleedBox, TrimBox and ArtBox default to the effective CropBox and are
---  intersected with MediaBox (an invalid optional box is a warning and takes
---  the default). Coordinates must be finite with magnitude at most
---  Page_Coordinate_Magnitude. Rotate must be an integer multiple of 90 and is
---  normalized to 0, 90, 180 or 270 (clockwise when displayed). UserUnit is
---  read from the page itself, must be in (0, 75000] and defaults to 1.
---
---  Canonical page space is the displayed page: the crop box after rotation,
---  origin at its lower-left corner, x right, y up, in points of 1/72 inch
---  multiplied by UserUnit. To_Canonical maps default user space to it.
---  Device space for a resolution of DPI has its origin at the top-left, y
---  down, and scale DPI / 72 (Device_Transform).
 package Pdflib.Pages is
+
+   --  @summary
+   --  Page descriptors: boxes, rotation, UserUnit and the canonical transform.
+   --
+   --  @description
+   --  Pages are numbered from 1 in page-tree order. Get validates the page's
+   --  geometry each time it is called (it is cheap and parses nothing but the
+   --  page's own entries).
+   --
+   --  Boxes are normalized rectangles in default user space. MediaBox is
+   --  required (inherited); CropBox defaults to MediaBox and is intersected with
+   --  it; BleedBox, TrimBox and ArtBox default to the effective CropBox and are
+   --  intersected with MediaBox (an invalid optional box is a warning and takes
+   --  the default). Coordinates must be finite with magnitude at most
+   --  Page_Coordinate_Magnitude. Rotate must be an integer multiple of 90 and is
+   --  normalized to 0, 90, 180 or 270 (clockwise when displayed). UserUnit is
+   --  read from the page itself, must be in (0, 75000] and defaults to 1.
+   --
+   --  Canonical page space is the displayed page: the crop box after rotation,
+   --  origin at its lower-left corner, x right, y up, in points of 1/72 inch
+   --  multiplied by UserUnit. To_Canonical maps default user space to it.
+   --  Device space for a resolution of DPI has its origin at the top-left, y
+   --  down, and scale DPI / 72 (Device_Transform).
 
    --  Number of pages of an open document.
    --  @param Doc An open document.
@@ -32,19 +33,22 @@ package Pdflib.Pages is
    function Count (Doc : Documents.Document) return Natural
    with Pre => Doc.Is_Open;
 
-   --  @value Media_Box MediaBox.
-   --  @value Crop_Box Effective CropBox.
-   --  @value Bleed_Box Effective BleedBox.
-   --  @value Trim_Box Effective TrimBox.
-   --  @value Art_Box Effective ArtBox.
+   --  The page boundary boxes.
+   --  @enum Media_Box MediaBox.
+   --  @enum Crop_Box Effective CropBox.
+   --  @enum Bleed_Box Effective BleedBox.
+   --  @enum Trim_Box Effective TrimBox.
+   --  @enum Art_Box Effective ArtBox.
    type Box_Kind is (Media_Box, Crop_Box, Bleed_Box, Trim_Box, Art_Box);
 
+   --  One normalized rectangle per box kind, in default user space.
    type Box_Set is array (Box_Kind) of Geometry.Rectangle;
 
    --  Clockwise display rotation in degrees.
    subtype Page_Rotation is Natural
    with Static_Predicate => Page_Rotation in 0 | 90 | 180 | 270;
 
+   --  The validated geometry of one page.
    --  @field Index 1-based page number.
    --  @field Boxes Effective boxes in default user space.
    --  @field Rotation Normalized /Rotate.

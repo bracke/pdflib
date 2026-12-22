@@ -3,31 +3,33 @@ with Pdflib.Contexts;
 with Pdflib.Diagnostics;
 with Pdflib.Limits;
 
---  @summary
---  Opening and closing PDF documents from caller-supplied files or memory.
---
---  @description
---  A Document is a limited, controlled owner of one opened PDF: its source,
---  cross-reference index and object cache. Opening reads the header, the
---  tail, every cross-reference revision and the trailer, rejects encryption,
---  resolves the document catalog and builds the ordered page index (page
---  dictionaries and their inherited attributes); no other object is parsed
---  until it is needed. A file source is read in bounded chunks, never loaded whole. A
---  memory source is copied after its size has been reserved.
---
---  Opening requires a closed document. A failed open leaves it closed with
---  nothing retained except the diagnostics of the attempt. Close is
---  idempotent and is also performed by finalization.
---
---  A document opened with a Context shares that context's accounting and
---  concurrency cap and keeps the accounting alive after the context handle
---  is destroyed. A document opened with a Limit_Profile gets a private
---  context with the same model.
---
---  Task safety: queries on one open document may run concurrently; Close
---  must not run concurrently with any other call on the same document.
 package Pdflib.Documents is
 
+   --  @summary
+   --  Opening and closing PDF documents from caller-supplied files or memory.
+   --
+   --  @description
+   --  A Document is a limited, controlled owner of one opened PDF: its source,
+   --  cross-reference index and object cache. Opening reads the header, the
+   --  tail, every cross-reference revision and the trailer, rejects encryption,
+   --  resolves the document catalog and builds the ordered page index (page
+   --  dictionaries and their inherited attributes); no other object is parsed
+   --  until it is needed. A file source is read in bounded chunks, never loaded whole. A
+   --  memory source is copied after its size has been reserved.
+   --
+   --  Opening requires a closed document. A failed open leaves it closed with
+   --  nothing retained except the diagnostics of the attempt. Close is
+   --  idempotent and is also performed by finalization.
+   --
+   --  A document opened with a Context shares that context's accounting and
+   --  concurrency cap and keeps the accounting alive after the context handle
+   --  is destroyed. A document opened with a Limit_Profile gets a private
+   --  context with the same model.
+   --
+   --  Task safety: queries on one open document may run concurrently; Close
+   --  must not run concurrently with any other call on the same document.
+
+   --  An opened PDF document, or a closed one.
    type Document is new Pdflib.Document_Base with private;
 
    --  Opens a caller-supplied file within a shared context.
@@ -115,6 +117,7 @@ package Pdflib.Documents is
    function Major_Version (Item : Document) return Natural
    with Pre => Is_Open (Item);
 
+   --  Minor header version, for example 7 for "%PDF-1.7".
    --  @param Item An open document.
    --  @return The minor version digit.
    function Minor_Version (Item : Document) return Natural
@@ -150,6 +153,8 @@ private
       Messages : Diagnostics.Diagnostic_List;
    end record;
 
+   --  Closes the document, as Close.
+   --  @param Item The document.
    overriding procedure Finalize (Item : in out Document);
 
 end Pdflib.Documents;
