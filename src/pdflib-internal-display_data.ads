@@ -2,6 +2,7 @@ with Ada.Containers.Vectors;
 with Ada.Strings.Unbounded;
 with Pdflib.Display_Commands;
 with Pdflib.Internal.Budgets;
+with Pdflib.Internal.Images;
 with Pdflib.Limits;
 
 --  @summary
@@ -21,6 +22,8 @@ package Pdflib.Internal.Display_Data is
    package Segment_Vectors is new Ada.Containers.Vectors (Positive, DC.Segment, DC."=");
    package Float_Vectors is new Ada.Containers.Vectors (Positive, Long_Float);
    package Byte_Vectors is new Ada.Containers.Vectors (Positive, Byte, Interfaces."=");
+   package Image_Vectors is new Ada.Containers.Vectors (Positive, Images.Image_Access, Images."=");
+
    package Name_Vectors is new Ada.Containers.Vectors
      (Positive, Ada.Strings.Unbounded.Unbounded_String, Ada.Strings.Unbounded."=");
 
@@ -37,6 +40,7 @@ package Pdflib.Internal.Display_Data is
       Dashes      : Float_Vectors.Vector;
       Bytes       : Byte_Vectors.Vector;
       Names       : Name_Vectors.Vector;
+      Images      : Image_Vectors.Vector;   --  decoded images, freed with the snapshot
       Complete    : Boolean := False;
       Page_Index  : Positive := 1;
       Page_Width  : Long_Float := 0.0;

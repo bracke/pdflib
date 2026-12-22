@@ -49,8 +49,13 @@ versions without paths (checked by `check_all` in the release lane, phase 16).
   `Jpeglib.Results.Result` (no exceptions).
 - `Image_Info.Color_Model` is inferred only from component IDs; common files come back `Unknown`. The
   Adobe APP14 transform byte is not public. The adapter therefore scans APP14 itself and sets
-  `Options.Color_Model` per the PDF DCTDecode rules (3 components: YCbCr unless transform 0; 4
-  components: CMYK unless transform 2 → YCCK), and applies `/Decode` itself.
+  `Options.Color_Model` per the PDF DCTDecode rules: `/ColorTransform` (0 or 1) when present, else the
+  APP14 transform byte; 3 components are YCbCr unless the transform is 0, 4 components are YCCK when the
+  transform is 1 (parameter) or 2 (APP14), else CMYK. pdflib applies `/Decode` itself.
+- Phase 10 links jpeglib into the library: `check_all` audits its units (`Jpeglib*`) and scans
+  `../jpeglib/src` for foreign entry points (there are none). The P10 tests encode their JPEG fixtures at
+  test time with `Jpeglib.Encoding` and compare against the encoder's input pixels, not against the
+  decoder.
 - `Max_Width` / `Max_Height` are not enforced by the decoder; the adapter checks the header dimensions
   against pdflib's image limits before allocating.
 - Options are fixed at `Initialize`, so the adapter reads the header, then re-opens the memory source

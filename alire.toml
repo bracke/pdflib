@@ -16,6 +16,9 @@ gnat_native = "=15.2.1"
 [[depends-on]]
 zlib = "*"
 
+[[depends-on]]
+jpeglib = "*"
+
 # Local sibling development pins (docs/DEPENDENCIES.md); the staged release
 # manifest replaces them with released versions.
 [[pins]]
@@ -23,6 +26,9 @@ zlib = { path = "../zlib" }
 
 [[pins]]
 cryptolib = { path = "../cryptolib" }
+
+[[pins]]
+jpeglib = { path = "../jpeglib" }
 
 [build-profiles]
 "*" = "development"

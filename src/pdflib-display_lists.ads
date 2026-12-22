@@ -120,6 +120,31 @@ package Pdflib.Display_Lists is
    function Name (List : Display_List; Name : DC.Name_Id) return String
    with Pre => Is_Built (List);
 
+   --  @param List A built list.
+   --  @return Number of distinct decoded images (Draw_Image identifiers 1 .. Image_Count).
+   function Image_Count (List : Display_List) return Natural
+   with Pre => Is_Built (List);
+
+   --  Size and kind of a decoded image.
+   --  @field Width Samples per row.
+   --  @field Height Rows.
+   --  @field Stencil Whether the image is a stencil mask painted in the fill colour.
+   --  @field Has_Alpha Whether a colour key, Mask or SMask makes parts of it transparent.
+   --  @field Interpolate Whether the image is sampled bilinearly.
+   type Image_Info is record
+      Width       : Positive := 1;
+      Height      : Positive := 1;
+      Stencil     : Boolean := False;
+      Has_Alpha   : Boolean := False;
+      Interpolate : Boolean := False;
+   end record;
+
+   --  @param List A built list.
+   --  @param Image A Draw_Image command's Image identifier.
+   --  @return The image's description.
+   function Image (List : Display_List; Image : Positive) return Image_Info
+   with Pre => Is_Built (List) and then Image <= Image_Count (List);
+
    --  Read-only visitor of commands in paint order. Visit holds no lock while
    --  calling it; the list stays valid during the call.
    type Visitor is limited interface;

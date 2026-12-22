@@ -90,9 +90,11 @@ is
    --  @value Begin_Marked_Content BMC/BDC with Tag.
    --  @value End_Marked_Content EMC.
    --  @value Marked_Point MP/DP with Tag.
+   --  @value Draw_Image Paint image Image over the unit square of user
+   --  space (stencil masks in Fill_Colour), with Fill_Alpha.
    type Command_Kind is
      (Fill_Path, Stroke_Path, Fill_And_Stroke_Path, Push_Clip, Pop_Clip, Begin_Form, End_Form, Text_Run,
-      Begin_Marked_Content, End_Marked_Content, Marked_Point);
+      Begin_Marked_Content, End_Marked_Content, Marked_Point, Draw_Image);
 
    --  Text-showing parameters of a Text_Run (raw; glyphs in phase 8).
    --  @field Font Font resource name.
@@ -140,6 +142,7 @@ is
    --  @field Count Number of clips restored (Pop_Clip).
    --  @field Tag Marked-content tag.
    --  @field Text Text-run parameters.
+   --  @field Image Image identifier of the list (Draw_Image), from 1.
    type Command is record
       Kind          : Command_Kind := Fill_Path;
       Offset        : Byte_Count := 0;
@@ -155,6 +158,7 @@ is
       Count         : Natural := 0;
       Tag           : Name_Id := No_Name;
       Text          : Text_Parameters;
+      Image         : Natural := 0;
    end record;
 
 end Pdflib.Display_Commands;

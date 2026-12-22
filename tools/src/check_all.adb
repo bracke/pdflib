@@ -166,13 +166,14 @@ procedure Check_All is
    --  Lane (P03-05, §4): the linked dependency closure is native Ada. Every
    --  unit named in the test binder file comes from an allowed hierarchy, and
    --  the only foreign entry points in the sibling dependencies are the
-   --  allowlisted operating-system file primitives of Zlib.Native_Files,
+   --  allowlisted operating-system file primitives of Zlib.Native_Files
+   --  (jpeglib has none),
    --  which pdflib never calls (see docs/DEPENDENCIES.md).
    procedure Check_Link_Closure is
       Binder : constant String := Root & "/tests/obj/b__pdflib_tests.adb";
       Allowed_Prefixes : constant array (Positive range <>) of Unbounded_String :=
         [A ("Ada."), A ("System."), A ("Interfaces."), A ("GNAT."), A ("Pdflib"), A ("Zlib"), A ("Cryptolib"),
-         A ("CryptoLib"), A ("Aunit"), A ("AUnit"), A ("Pdflib_Tests")];
+         A ("CryptoLib"), A ("Jpeglib"), A ("Aunit"), A ("AUnit"), A ("Pdflib_Tests")];
       Allowed_Externals : constant array (Positive range <>) of Unbounded_String :=
         [A ("rename"), A ("utimes"), A ("fdopen"), A ("_wfopen"), A ("_wopen"), A ("GetFileAttributesW"),
          A ("GetFileAttributesExW"),
@@ -180,7 +181,7 @@ procedure Check_All is
          A ("MoveFileExW"), A ("SetFileTime"), A ("CreateFileW"), A ("CloseHandle"), A ("FindFirstFileW"),
          A ("FindNextFileW"), A ("FindClose"), A ("GetFullPathNameW"), A ("_wrename"), A ("_wremove")];
       Dependency_Sources : constant array (Positive range <>) of Unbounded_String :=
-        [A (Root & "/../zlib/src"), A (Root & "/../cryptolib/src")];
+        [A (Root & "/../zlib/src"), A (Root & "/../cryptolib/src"), A (Root & "/../jpeglib/src")];
       Bad : Natural := 0;
 
       function Allowed_Unit (Name : String) return Boolean is
@@ -287,9 +288,11 @@ begin
    Command ("public API smoke run", Root & "/public_api_smoke",
             [A ("-n"), A ("exec"), A ("--"), A ("./bin/pdflib_public_api_smoke")]);
    Command ("examples build", Root & "/examples", [A ("-n"), A ("build")]);
+   --  pdflib's own units only: dependency crates are audited by their own
+   --  projects (jpeglib has SPARK_Mode units outside the SPARK subset).
    Command ("GNATprove check mode", Root,
             [A ("-n"), A ("exec"), A ("--"), A ("gnatprove"), A ("-P"), A ("pdflib.gpr"), A ("--mode=check"),
-             A ("--level=0"), A ("-j4")]);
+             A ("--level=0"), A ("-j4"), A ("--no-subprojects")]);
 
    --  Designated SPARK units (docs/SPARK.md). -j2: see AGENTS.md on memory.
    for Unit of Spark_Units loop

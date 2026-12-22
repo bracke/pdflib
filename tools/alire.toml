@@ -27,6 +27,9 @@ zlib = { path = "../../zlib" }
 cryptolib = { path = "../../cryptolib" }
 
 [[pins]]
+jpeglib = { path = "../../jpeglib" }
+
+[[pins]]
 project_tools = { path = "../../project_tools" }
 
 [build-profiles]

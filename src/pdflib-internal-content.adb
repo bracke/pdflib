@@ -1,3 +1,5 @@
+with Interfaces;
+with Ada.Containers.Ordered_Maps;
 with Ada.Containers.Ordered_Sets;
 with Ada.Containers.Vectors;
 with Ada.Strings.Unbounded;
@@ -5,7 +7,9 @@ with Pdflib.Diagnostics;
 with Pdflib.Display_Commands;
 with Pdflib.Internal.Budgets;
 with Pdflib.Internal.Byte_Buffers;
+with Pdflib.Internal.Colour_Spaces;
 with Pdflib.Internal.Filters;
+with Pdflib.Internal.Images;
 with Pdflib.Internal.Lexer;
 with Pdflib.Internal.Parser;
 with Pdflib.Internal.Sources;
@@ -13,6 +17,7 @@ with Pdflib.Internal.Sources;
 package body Pdflib.Internal.Content is
 
    use type Objects.Object_Kind;
+   use type Interfaces.Unsigned_8;
    use type Lexer.Token_Kind;
    use type Display_Commands.Colour_Space_Kind;
    use type Ada.Containers.Count_Type;
@@ -20,6 +25,7 @@ package body Pdflib.Internal.Content is
    package DC renames Pdflib.Display_Commands;
    package Diag renames Pdflib.Diagnostics;
    package DD renames Display_Data;
+   package CS renames Pdflib.Internal.Colour_Spaces;
 
    ---------------------------------------------------------------------
    --  Operator table
@@ -76,6 +82,8 @@ package body Pdflib.Internal.Content is
       Stroke        : DC.Stroke_Style;
       Fill_Colour   : DC.Colour := DC.Black;
       Stroke_Colour : DC.Colour := DC.Black;
+      Fill_Space    : CS.Space;
+      Stroke_Space  : CS.Space;
       Fill_Alpha    : Long_Float := 1.0;
       Stroke_Alpha  : Long_Float := 1.0;
       Text          : Text_State;
@@ -86,6 +94,7 @@ package body Pdflib.Internal.Content is
    package Object_Vectors is new Ada.Containers.Vectors (Positive, Objects.Object, Objects."=");
    package Segment_Vectors renames DD.Segment_Vectors;
    package Number_Sets is new Ada.Containers.Ordered_Sets (Objects.Object_Number, Objects."<", Objects."=");
+   package Image_Maps is new Ada.Containers.Ordered_Maps (Objects.Object_Number, Positive, Objects."<");
 
    type Context_Kind is (Page_Level, Path_Object, Text_Object);
    type Clip_Kind is (No_Clip, Clip_Nonzero, Clip_Even_Odd);
@@ -110,6 +119,7 @@ package body Pdflib.Internal.Content is
       Compat       : Natural := 0;
       Form         : Natural := 0;
       Active_Forms : Number_Sets.Set;
+      Image_Index  : Image_Maps.Map;   --  Image XObjects decoded in this build
       Operations   : Natural := 0;
       Segments     : Natural := 0;
       Resources    : Objects.Object;
@@ -396,72 +406,122 @@ package body Pdflib.Internal.Content is
       end Pop_State;
 
       procedure Set_Colour_Space (Stroking : Boolean) is
-         Space : Objects.Object := Arg (1);
-         Raw   : Objects.Object;
-         Kind  : DC.Colour_Space_Kind;
-         Value : DC.Colour;
+         Space : CS.Space;
       begin
          if Count /= 1 or else Objects.Kind (Arg (1)) /= Objects.Name_Object then
             Bad_Operands;
             return;
          end if;
-         if not (Objects.Is_Name (Space, "DeviceGray") or else Objects.Is_Name (Space, "DeviceRGB")
-                 or else Objects.Is_Name (Space, "DeviceCMYK") or else Objects.Is_Name (Space, "Pattern"))
-         then
-            Resource ("ColorSpace", Arg (1), Space, Raw);
-            if Result /= Success then
-               return;
-            end if;
-         end if;
-         if Objects.Is_Name (Space, "DeviceGray") then
-            Kind := DC.Device_Gray;
-         elsif Objects.Is_Name (Space, "DeviceRGB") then
-            Kind := DC.Device_RGB;
-         elsif Objects.Is_Name (Space, "DeviceCMYK") then
-            Kind := DC.Device_CMYK;
-         else
-            --  Pattern, ICCBased, Indexed, Separation, Lab, ...: phase 11.
-            Fail (Diag.Colour_Space_Unsupported, Unsupported_Feature);
+         CS.Resolve (Walk, Arg (1), C.Resources, False, Space, Result);
+         if Result /= Success then
             return;
          end if;
-         Value := (case Kind is
-                      when DC.Device_Gray => (DC.Device_Gray, [others => 0.0], 1),
-                      when DC.Device_RGB  => (DC.Device_RGB, [others => 0.0], 3),
-                      when DC.Device_CMYK => (DC.Device_CMYK, [0.0, 0.0, 0.0, 1.0], 4));
+         if Space.ICC then
+            Op.Messages.Flag (Diag.ICC_Profile_Not_Applied);
+            Op.Messages.Flag (Diag.Approximate_Colour);
+         end if;
          if Stroking then
-            C.GS.Stroke_Colour := Value;
+            C.GS.Stroke_Space := Space;
+            C.GS.Stroke_Colour := CS.Initial_Colour (Space);
          else
-            C.GS.Fill_Colour := Value;
+            C.GS.Fill_Space := Space;
+            C.GS.Fill_Colour := CS.Initial_Colour (Space);
          end if;
          Result := Success;
       end Set_Colour_Space;
 
-      procedure Set_Colour (Kind : DC.Colour_Space_Kind; Stroking : Boolean; Space_Change : Boolean) is
-         Value : DC.Colour := (if Stroking then C.GS.Stroke_Colour else C.GS.Fill_Colour);
-         N     : constant Positive := (case Kind is
-                                          when DC.Device_Gray => 1,
-                                          when DC.Device_RGB => 3,
-                                          when DC.Device_CMYK => 4);
+      --  SC, sc, SCN, scn: components of the current colour space.
+      procedure Set_Space_Colour (Stroking : Boolean) is
+         Space : constant CS.Space := (if Stroking then C.GS.Stroke_Space else C.GS.Fill_Space);
+         N     : constant Positive := CS.Components (Space);
+         Value : DC.Colour;
       begin
          if not Numbers (N) then
             Bad_Operands;
             return;
          end if;
-         if not Space_Change and then Value.Space /= Kind then
-            Bad_Operands;
-            return;
+         if Space.Indexed then
+            Value := CS.Lookup_Colour
+              (Space, Natural (Long_Float'Max (0.0, Long_Float'Min (255.0, Long_Float'Rounding (Num (1))))));
+         else
+            Value := (Space => Space.Device, Components => [others => 0.0], Count => N);
+            for K in 1 .. N loop
+               Value.Components (K) := Clamp (Num (K));
+            end loop;
          end if;
-         Value := (Space => Kind, Components => [others => 0.0], Count => N);
-         for K in 1 .. N loop
-            Value.Components (K) := Clamp (Num (K));
-         end loop;
          if Stroking then
             C.GS.Stroke_Colour := Value;
          else
             C.GS.Fill_Colour := Value;
          end if;
          Result := Success;
-      end Set_Colour;
+      end Set_Space_Colour;
+
+      --  G, g, RG, rg, K, k: select the device space and set the colour.
+      procedure Set_Device_Colour (Kind : DC.Colour_Space_Kind; Stroking : Boolean) is
+         Space : constant CS.Space := (Device => Kind, others => <>);
+         N     : constant Positive := CS.Components (Space);
+         Value : DC.Colour := (Space => Kind, Components => [others => 0.0], Count => N);
+      begin
+         if not Numbers (N) then
+            Bad_Operands;
+            return;
+         end if;
+         for K in 1 .. N loop
+            Value.Components (K) := Clamp (Num (K));
+         end loop;
+         if Stroking then
+            C.GS.Stroke_Space := Space;
+            C.GS.Stroke_Colour := Value;
+         else
+            C.GS.Fill_Space := Space;
+            C.GS.Fill_Colour := Value;
+         end if;
+         Result := Success;
+      end Set_Device_Colour;
+
+      --  Stores a decoded image in the snapshot and returns its identifier.
+      procedure Store_Image (Image : in out Images.Image_Access; Id : out Natural) is
+      begin
+         Id := 0;
+         Reserve (Images.Footprint (Image.all));
+         if Result /= Success then
+            Images.Free (Image);
+            return;
+         end if;
+         if Image.Approximate then
+            Op.Messages.Flag (Diag.Approximate_Colour);
+         end if;
+         if Image.ICC then
+            Op.Messages.Flag (Diag.ICC_Profile_Not_Applied);
+            Op.Messages.Flag (Diag.Approximate_Colour);
+         end if;
+         Target.Images.Append (Image);
+         Image := null;
+         Id := Natural (Target.Images.Length);
+      end Store_Image;
+
+      procedure Paint_Image (Id : Positive) is
+         Item : DC.Command := Base_Command (DC.Draw_Image);
+      begin
+         Item.Image := Id;
+         Emit (Item);
+      end Paint_Image;
+
+      --  An image that could not be decoded because it needs a later
+      --  feature: in Best_Effort it is omitted, its error replaced by a
+      --  warning of the same code (Before: the diagnostics before decoding).
+      procedure Image_Failed (Before : Diagnostics.Diagnostic_List) is
+         Cause : constant Diag.Code := Op.Messages.Primary_Failure.Id;
+      begin
+         if Result = Unsupported_Feature and then C.Mode = Best_Effort then
+            Op.Messages.all := Before;
+            Op.Messages.Add (Cause, Diag.Warning, Long_Long_Integer (C.Offset));
+            Op.Messages.Flag (Diag.Unsupported_Visible_Content);
+            C.Complete := False;
+            Result := Success;
+         end if;
+      end Image_Failed;
 
       --  Dash array and phase from a d operator or an ExtGState /D entry.
       procedure Set_Dash (Lengths : Objects.Object; Phase : Objects.Object) is
@@ -688,7 +748,31 @@ package body Pdflib.Internal.Content is
          end if;
          Dict := Objects.Stream_Dictionary (Stream);
          if Objects.Is_Name (Objects.Get (Dict, "Subtype"), "Image") then
-            Later_Phase;   --  images: phase 10
+            declare
+               Number : constant Objects.Object_Number := Objects.Reference_Value (Raw).Number;
+               Image  : Images.Image_Access;
+               Id     : Natural;
+            begin
+               if C.Image_Index.Contains (Number) then
+                  Paint_Image (C.Image_Index (Number));   --  decoded once per build
+                  return;
+               end if;
+               declare
+                  Before : constant Diagnostics.Diagnostic_List := Op.Messages.all;
+               begin
+                  Images.Load_Stream (Walk, Stream, C.Resources, Image, Result);
+                  if Result /= Success then
+                     Image_Failed (Before);
+                     return;
+                  end if;
+               end;
+               Store_Image (Image, Id);
+               if Result /= Success then
+                  return;
+               end if;
+               C.Image_Index.Insert (Number, Id);
+               Paint_Image (Id);
+            end;
             return;
          elsif Objects.Is_Name (Objects.Get (Dict, "Subtype"), "PS") then
             --  PostScript XObjects are never executed (§5).
@@ -1172,14 +1256,14 @@ package body Pdflib.Internal.Content is
                declare
                   Stroking : constant Boolean := Code in Op_SC_Stroke | Op_SCN_Stroke;
                begin
-                  Set_Colour ((if Stroking then C.GS.Stroke_Colour.Space else C.GS.Fill_Colour.Space), Stroking, False);
+                  Set_Space_Colour (Stroking);
                end;
             when Op_G_Stroke | Op_g =>
-               Set_Colour (DC.Device_Gray, Code = Op_G_Stroke, True);
+               Set_Device_Colour (DC.Device_Gray, Code = Op_G_Stroke);
             when Op_RG_Stroke | Op_rg =>
-               Set_Colour (DC.Device_RGB, Code = Op_RG_Stroke, True);
+               Set_Device_Colour (DC.Device_RGB, Code = Op_RG_Stroke);
             when Op_K_Stroke | Op_k =>
-               Set_Colour (DC.Device_CMYK, Code = Op_K_Stroke, True);
+               Set_Device_Colour (DC.Device_CMYK, Code = Op_K_Stroke);
             when Op_sh =>
                if Count /= 1 or else Objects.Kind (Arg (1)) /= Objects.Name_Object then
                   Bad_Operands;
@@ -1188,10 +1272,10 @@ package body Pdflib.Internal.Content is
                Later_Phase;   --  shadings: phase 11
             when Op_Do =>
                Draw_XObject;
-            when Op_BI | Op_ID | Op_EI =>
-               --  Inline images need their own bounded reader (phase 10);
-               --  their data cannot be skipped safely before that.
-               Fail (Diag.Image_Invalid, Unsupported_Feature);
+            when Op_BI =>
+               null;   --  handled by Inline_Image, which needs the lexer
+            when Op_ID | Op_EI =>
+               Fail (Diag.Image_Invalid);   --  only valid inside BI ... EI
             when Op_BMC | Op_MP =>
                if Count /= 1 or else Objects.Kind (Arg (1)) /= Objects.Name_Object then
                   Bad_Operands;
@@ -1281,6 +1365,214 @@ package body Pdflib.Internal.Content is
          end case;
       end Execute;
 
+      --  BI <key value pairs> ID <data> EI. The data extent is exact for
+      --  unfiltered images; for filtered ones every candidate "EI" (white
+      --  space, E, I, then white space, a delimiter or the end) is tried in
+      --  order, at most Max_Candidates, and the first whose data decodes to
+      --  exactly the image's samples is taken. An image that no candidate
+      --  explains is an error: its bytes are never read as operators.
+      procedure Inline_Image (Lex : in out Lexer.Lexer) is
+         Max_Candidates : constant := 32;
+         Token   : Lexer.Token;
+         Builder : Objects.Dictionary_Builder;
+         Dict    : Objects.Object;
+         Inserted : Boolean;
+         Start   : Byte_Count;
+         Limit   : constant Byte_Count := Lex.Limit;
+
+         function At_Byte (Offset : Byte_Count) return Byte is
+            Value : Byte;
+            Status_Value : Status;
+         begin
+            Lex.Raw_Byte (Offset, Value, Status_Value);
+            return (if Status_Value = Success then Value else 0);
+         end At_Byte;
+
+         --  Whether an EI operator starts at Offset (white space before it
+         --  is the caller's business).
+         function EI_At (Offset : Byte_Count) return Boolean is
+           (Offset + 1 < Limit and then At_Byte (Offset) = Character'Pos ('E')
+            and then At_Byte (Offset + 1) = Character'Pos ('I')
+            and then (Offset + 2 = Limit or else Lexer.Is_Whitespace (At_Byte (Offset + 2))
+                      or else Lexer.Is_Delimiter (At_Byte (Offset + 2))));
+
+         procedure Copy (First, Last_Excluded : Byte_Count; Output : in out Byte_Buffers.Owned) is
+            B : Byte_Buffers.Builder;
+         begin
+            B.Start (Op.all'Unchecked_Access, Op.Profile.Encoded_Stream_Bytes);
+            for K in First .. Last_Excluded - 1 loop
+               B.Append (At_Byte (K), Result);
+               exit when Result /= Success;
+            end loop;
+            if Result = Success then
+               B.Finish (Output, Result);
+            end if;
+            if Result /= Success then
+               Fail (Diag.Limit_Exceeded, Resource_Limit_Exceeded);
+            end if;
+         end Copy;
+
+         procedure Finish_With (Image : in out Images.Image_Access; After : Byte_Count) is
+            Id : Natural;
+         begin
+            Store_Image (Image, Id);
+            if Result /= Success then
+               return;
+            end if;
+            Paint_Image (Id);
+            Lex.Seek (After);
+         end Finish_With;
+
+         Length : Natural;
+         Known  : Boolean;
+      begin
+         if Count /= 0 then
+            Bad_Operands;
+            return;
+         end if;
+         --  Dictionary.
+         loop
+            Lex.Next (Token, Result);
+            if Result /= Success then
+               return;
+            end if;
+            exit when Token.Kind = Lexer.Keyword_Token and then Lex.Is_Keyword (Token, "ID");
+            if Token.Kind /= Lexer.Name_Token then
+               Fail (Diag.Image_Invalid);
+               return;
+            end if;
+            declare
+               Key     : constant Byte_Array := Lex.Text;
+               Key_Text : String (1 .. Key'Length);
+               Value   : Objects.Object;
+               Charged : Byte_Count;
+            begin
+               for K in Key'Range loop
+                  Key_Text (K - Key'First + 1) := Character'Val (Key (K));
+               end loop;
+               Lex.Next (Token, Result);
+               if Result /= Success then
+                  return;
+               end if;
+               if Token.Kind = Lexer.End_Of_Input
+                 or else (Token.Kind = Lexer.Keyword_Token and then not Lex.Is_Keyword (Token, "true")
+                          and then not Lex.Is_Keyword (Token, "false") and then not Lex.Is_Keyword (Token, "null"))
+               then
+                  Fail (Diag.Image_Invalid);
+                  return;
+               end if;
+               Parser.Parse_Object_From (Lex, Op.all, Token, Value, Charged, Result);
+               if Result /= Success then
+                  return;
+               end if;
+               if Objects.Kind (Value) = Objects.Reference_Object or else Objects.Kind (Value) = Objects.Stream_Object
+               then
+                  Fail (Diag.Image_Invalid);
+                  return;
+               end if;
+               if Builder.Count >= 64 then
+                  Fail (Diag.Limit_Exceeded, Resource_Limit_Exceeded);
+                  return;
+               end if;
+               Builder.Insert (Key_Text, Value, Inserted);
+               if not Inserted then
+                  Fail (Diag.Image_Invalid);
+                  return;
+               end if;
+            end;
+         end loop;
+         Builder.Finish (Dict);
+         --  Exactly one white-space byte follows ID.
+         Start := Lex.Position;
+         if Start >= Limit or else not Lexer.Is_Whitespace (At_Byte (Start)) then
+            Fail (Diag.Image_Invalid);
+            return;
+         end if;
+         Start := Start + 1;
+         --  A header that cannot be decoded leaves the data extent unknown:
+         --  always an error, so the data is never read as operators.
+         Images.Inline_Data_Length (Walk, Dict, C.Resources, Length, Known, Result);
+         if Result /= Success then
+            return;
+         end if;
+         if Known then
+            declare
+               Stop  : constant Byte_Count := Start + Byte_Count (Length);
+               After : Byte_Count := Stop;
+               Data  : Byte_Buffers.Owned;
+               Image : Images.Image_Access;
+               Before : constant Diagnostics.Diagnostic_List := Op.Messages.all;
+            begin
+               if Stop > Limit then
+                  Fail (Diag.Image_Invalid);
+                  return;
+               end if;
+               while After < Limit and then Lexer.Is_Whitespace (At_Byte (After)) loop
+                  After := After + 1;
+               end loop;
+               --  EI must follow the data, separated by white space.
+               if not EI_At (After) or else (After = Stop and then Length > 0) then
+                  Fail (Diag.Image_Invalid);
+                  return;
+               end if;
+               Copy (Start, Stop, Data);
+               if Result /= Success then
+                  return;
+               end if;
+               Images.Load (Walk, Dict, Data, C.Resources, True, Image, Result);
+               if Result /= Success then
+                  Image_Failed (Before);
+                  if Result = Success then
+                     Lex.Seek (After + 2);
+                  end if;
+                  return;
+               end if;
+               Finish_With (Image, After + 2);
+            end;
+            return;
+         end if;
+         --  Filtered data: try EI candidates in order.
+         declare
+            Candidates : Natural := 0;
+            Pos        : Byte_Count := Start;
+         begin
+            while Pos + 2 < Limit loop
+               if Lexer.Is_Whitespace (At_Byte (Pos)) and then EI_At (Pos + 1) then
+                  Candidates := Candidates + 1;
+                  if Candidates > Max_Candidates then
+                     exit;
+                  end if;
+                  declare
+                     Data   : Byte_Buffers.Owned;
+                     Image  : Images.Image_Access;
+                     Saved  : constant Diagnostics.Diagnostic_List := Op.Messages.all;
+                  begin
+                     Copy (Start, Pos, Data);
+                     if Result /= Success then
+                        return;
+                     end if;
+                     Images.Load (Walk, Dict, Data, C.Resources, True, Image, Result);
+                     if Result = Success then
+                        Op.Messages.all := Saved;   --  failed candidates are not errors
+                        Finish_With (Image, Pos + 3);
+                        return;
+                     elsif Result in Resource_Limit_Exceeded | Cancelled | Unsupported_Feature then
+                        --  Not a candidate mismatch: the extent stays unproven.
+                        return;
+                     end if;
+                     Op.Messages.all := Saved;
+                  end;
+               end if;
+               Pos := Pos + 1;
+               Op.Charge (1, Result);
+               if Result /= Success then
+                  return;
+               end if;
+            end loop;
+            Fail (Diag.Image_Invalid);   --  no candidate decodes: ambiguous or truncated
+         end;
+      end Inline_Image;
+
       procedure Run (Source : in out Sources.Source; Content_Resources : Objects.Object; Form_Number : Natural) is
          Lex           : Lexer.Lexer;
          Token         : Lexer.Token;
@@ -1338,6 +1630,12 @@ package body Pdflib.Internal.Content is
                      Execute (Code);
                      if Result /= Success then
                         return;
+                     end if;
+                     if Code = Op_BI then
+                        Inline_Image (Lex);
+                        if Result /= Success then
+                           return;
+                        end if;
                      end if;
                   end if;
                end;

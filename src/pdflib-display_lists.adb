@@ -3,6 +3,7 @@ with Ada.Strings.Unbounded;
 with Pdflib.Internal.Budgets;
 with Pdflib.Internal.Content;
 with Pdflib.Internal.Document_State;
+with Pdflib.Internal.Images;
 with Pdflib.Internal.Objects;
 with Pdflib.Internal.Page_Tree;
 with Pdflib.Internal.Resolver;
@@ -126,6 +127,17 @@ package body Pdflib.Display_Lists is
 
    function Name (List : Display_List; Name : DC.Name_Id) return String is
      (if Name = DC.No_Name then "" else Ada.Strings.Unbounded.To_String (Data (List).Names (Positive (Name))));
+
+   function Image_Count (List : Display_List) return Natural is (Natural (Data (List).Images.Length));
+
+   function Image (List : Display_List; Image : Positive) return Image_Info is
+      use type Pdflib.Internal.Byte_Array_Access;
+      Item : constant Pdflib.Internal.Images.Image_Access := Data (List).Images (Image);
+   begin
+      return (Width => Item.Width, Height => Item.Height, Stencil => Item.Stencil,
+              Has_Alpha => (not Item.Stencil and then Item.Alpha /= null) or else Item.Mask /= null,
+              Interpolate => Item.Interpolate);
+   end Image;
 
    procedure Visit (List : Display_List; Self : in out Visitor'Class) is
    begin

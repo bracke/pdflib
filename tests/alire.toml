@@ -18,6 +18,12 @@ pdflib = "*"
 [[depends-on]]
 aunit = "^26.0.0"
 
+[[depends-on]]
+zlib = "*"
+
+[[depends-on]]
+jpeglib = "*"
+
 [[pins]]
 pdflib = { path = ".." }
 
@@ -26,6 +32,9 @@ zlib = { path = "../../zlib" }
 
 [[pins]]
 cryptolib = { path = "../../cryptolib" }
+
+[[pins]]
+jpeglib = { path = "../../jpeglib" }
 
 [build-profiles]
 "*" = "development"

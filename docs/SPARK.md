@@ -8,3 +8,7 @@ Proof runs through `tools/check_all` (one `gnatprove --mode=prove --level=2 -j2 
 designated unit, checks as errors). Units are added as phases introduce tractable pure code (lexer
 helpers, predictor row arithmetic, sample indexing, bitmap address calculation). Orchestration code with
 controlled types, protected objects or upstream calls is not in SPARK; its fault paths are tested.
+
+The legality check (`gnatprove --mode=check --no-subprojects`) covers pdflib's own units only. Since
+phase 10 the library imports jpeglib, whose arithmetic-coding units declare SPARK_Mode on types with
+access discriminants that GNATprove rejects; dependency crates are checked by their own projects.

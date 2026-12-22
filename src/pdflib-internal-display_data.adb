@@ -12,9 +12,24 @@ package body Pdflib.Internal.Display_Data is
       return Snapshot (Core.all)'Unchecked_Access;
    end Create;
 
+   procedure Release_Images (Item : in out Snapshot) is
+   begin
+      for Image of Item.Images loop
+         declare
+            Local : Images.Image_Access := Image;
+         begin
+            Images.Free (Local);
+         end;
+      end loop;
+      Item.Images.Clear;
+   end Release_Images;
+
    procedure Free (Item : in out Snapshot_Access) is
       Core : Pdflib.Snapshot_Core_Access := Pdflib.Snapshot_Core_Access (Item);
    begin
+      if Item /= null then
+         Release_Images (Item.all);
+      end if;
       Free_Core (Core);
       Item := null;
    end Free;
@@ -29,6 +44,9 @@ package body Pdflib.Internal.Display_Data is
 
    procedure Clear (List : in out Pdflib.Display_List_Base'Class) is
    begin
+      if List.Core /= null then
+         Release_Images (Snapshot (List.Core.all));
+      end if;
       Free_Core (List.Core);
    end Clear;
 
