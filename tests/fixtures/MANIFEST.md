@@ -38,3 +38,15 @@ No font binaries are committed. The P08 tests build their TrueType, bare CFF (na
 CID-keyed) and OpenType (CFF) programs in memory with `tests/src/pdflib-testing-font_builder.adb`,
 whose specification lists every glyph's exact outline. Substitution tests read the URW base35 files of
 `share/fonts/urw-base35` (provenance and checksums in `share/ASSETS.md`).
+
+## unicode/ (phase 13)
+
+Third-party conformance data, unmodified: the Unicode Character Database test file of the Unicode
+version compiled into `src/pdflib-internal-unicode_data.ads` (see `share/ASSETS.md`). Source:
+https://www.unicode.org/Public/17.0.0/ucd/NormalizationTest.txt. License: Unicode License v3, whose
+text is `share/data/unicode/LICENSE.txt`. Used by "P13-01 Unicode 17.0.0 NFC conformance", which checks
+NFC on every line (c2 = NFC(c1) = NFC(c2) = NFC(c3), c4 = NFC(c4) = NFC(c5)).
+
+| File | Content | SHA-256 |
+|---|---|---|
+| unicode/NormalizationTest.txt | Unicode 17.0.0 normalization conformance cases | 5019ffd530751a741900c849c0e010332f142a3612234639bd200b82138a87db |

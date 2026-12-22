@@ -31,6 +31,7 @@ SHA-256 values below, and `tools/bin/import_assets --check` verifies that the ge
 | `share/data/core14-afm` | Adobe AFM files of the 14 PDF core fonts and their `readme.txt` | Adobe Core14 AFMs (1997), obtained from matplotlib v3.9.0 `lib/matplotlib/mpl-data/fonts/pdfcorefonts` | Adobe's permission in `readme.txt` (redistribution allowed with notices kept; modifications noted — the generated unit is marked as derived) | `pdflib-internal-standard_font_data.ads` |
 | `share/data/cmap-resources` | 24 predefined CJK CMaps (H and V of UniGB/UniCNS/UniJIS/UniKS -UCS2 and -UTF16, GB-EUC, B5pc, 90ms-RKSJ, KSC-EUC), `LICENSE.md`, `VERSIONS.txt` | https://github.com/adobe-type-tools/cmap-resources (obtained from TeX Live 2024 `fonts/cmap/adobemapping/cmap-resources`); collections Adobe-GB1-5, Adobe-CNS1-7, Adobe-Japan1-7, Adobe-Korea1-2 | BSD-3-Clause (`LICENSE.md`) | `pdflib-internal-predefined_cmap_data.ads` |
 | `share/data/mapping-resources-pdf` | The four collection-to-Unicode maps `pdf2unicode/Adobe-GB1-UCS2`, `Adobe-CNS1-UCS2`, `Adobe-Japan1-UCS2`, `Adobe-Korea1-UCS2` (CID to Unicode for text extraction), `LICENSE.txt`, `README.md` | https://github.com/adobe-type-tools/mapping-resources-pdf (obtained from TeX Live 2024 `fonts/cmap/adobemapping/mapping-resources-pdf`) | BSD-3-Clause (`LICENSE.txt`) | `pdflib-internal-predefined_cmap_data.ads` |
+| `share/data/unicode` | Unicode Character Database 17.0.0: `UnicodeData.txt`, `CompositionExclusions.txt`, `CaseFolding.txt`, `PropList.txt`; `LICENSE.txt` (https://www.unicode.org/license.txt) | https://www.unicode.org/Public/17.0.0/ucd/ (identical to the pinned copy in the i18n project, `cldr/upstream/ucd`) | Unicode License v3 (`LICENSE.txt`) | `pdflib-internal-unicode_data.ads` |
 
 ## Checksums (SHA-256)
 
@@ -84,6 +85,11 @@ SHA-256 values below, and `tools/bin/import_assets --check` verifies that the ge
 | `data/core14-afm/Times-Italic.afm` | `6cae69b92329193fd85082f0c89ad7a318df8fb5c939d7efe5343f88ab09473c` |
 | `data/core14-afm/Times-Roman.afm` | `86136b527a5acee0c3283d56a6b68fc6a3d60982eb3bb0fb6cc54e83ecc8d77a` |
 | `data/core14-afm/ZapfDingbats.afm` | `66e3a6b7d19c2a87e374eabc92a84f86d00884ec242f6ad3253999c408c56a40` |
+| `data/unicode/CaseFolding.txt` | `ff8d8fefbf123574205085d6714c36149eb946d717a0c585c27f0f4ef58c4183` |
+| `data/unicode/CompositionExclusions.txt` | `2f239196ef3b5b61db5cc476e9bd80f534d15aa1b74e1be1dea5d042a344c85f` |
+| `data/unicode/LICENSE.txt` | `e7a93b009565cfce55919a381437ac4db883e9da2126fa28b91d12732bc53d96` |
+| `data/unicode/PropList.txt` | `130dcddcaadaf071008bdfce1e7743e04fdfbc910886f017d9f9ac931d8c64dd` |
+| `data/unicode/UnicodeData.txt` | `2e1efc1dcb59c575eedf5ccae60f95229f706ee6d031835247d843c11d96470c` |
 | `fonts/urw-base35/COPYRIGHT.debian` | `1315a62758a603a3e6e87a79b8389563789c59c1740b9db8bc2b20e2e2145458` |
 | `fonts/urw-base35/D050000L.otf` | `a7bd946b69ae526328f26b5339fb31057dd40950d7b60598f36b2bd06542f105` |
 | `fonts/urw-base35/NimbusMonoPS-BoldItalic.otf` | `a67ed9e364c933c79fc3ce88e17a0265334697c184b065407e754d43cbbf6d0a` |

@@ -188,6 +188,7 @@ package body Pdflib.Text is
       U0, U1, V     : Long_Float := 0.0;   --  along the line, and across it
       Bounds        : Geometry.Rectangle := ((0.0, 0.0), (0.0, 0.0));
       Left, Right   : Natural := 0;    --  strong characters of each direction
+      Reversed      : Boolean := False;   --  read against its advance (right to left)
    end record;
 
    package Item_Vectors is new Ada.Containers.Vectors (Positive, Item);
@@ -688,6 +689,7 @@ package body Pdflib.Text is
                                           end;
                                        else
                                           Out_Seq (Pos) := J;
+                                          Items.Reference (Visual (J)).Reversed := True;
                                           Pos := Pos + 1;
                                           J := J - 1;
                                        end if;
@@ -843,6 +845,7 @@ package body Pdflib.Text is
                             Has_Ink           => C.Has_Ink,
                             Visible           => C.Visible,
                             Vertical          => C.Vertical,
+                            Right_To_Left     => It.Reversed,
                             Source            =>
                               (if C.Span /= 0 then Actual_Text
                                else (case C.Source is

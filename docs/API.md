@@ -18,8 +18,28 @@ Generated reference: `alr exec -- gnatdoc -P docs/public_docs.gpr` (phase 16). I
 | `Pdflib.Navigation` | (all queries take an optional cancellation token) `Find_Destination`, `Get_Outline`, `Get_Page_Label`, `Get_Links` (canonical rects and quads), `Get_Features` (active content and attachments, never run); inert `Destination` and `Link_Target` values |
 | `Pdflib.Annotations` | `Get_Annotations`: subtype, canonical rectangle, flags, text, appearance state, actions |
 | `Pdflib.Forms` | `Get_Fields`: AcroForm hierarchy, inherited type/flags/values (passwords withheld), widget counts, signature presence; `Form_Info` |
-| `Pdflib.Text` | `Extract`, `Extract_Region` (Intersecting / Center_Inside): `Extracted_Text` with `Text`, `UTF_8`, `Cluster_Count`/`Cluster` (quad, baseline, advance, ink, code, font, glyph, mapping source, visibility, MCID), `Cluster_Of`, `Is_Inserted`, `Line`s, `Word`s, `Is_Complete` |
+| `Pdflib.Text` | `Extract`, `Extract_Region` (Intersecting / Center_Inside): `Extracted_Text` with `Text`, `UTF_8`, `Cluster_Count`/`Cluster` (quad, baseline, advance, ink, code, font, glyph, mapping source, visibility, right-to-left, MCID), `Cluster_Of`, `Is_Inserted`, `Line`s, `Word`s, `Is_Complete` |
+| `Pdflib.Search` | `Find` (document page range or display list): `Search_Options` (case fold, NFC, white space, whole word, order, invisible text, bound), `Search_Result` with `Match_Count`, `Get`, `Matched_Text`, `Quad_Count`/`Quad`/`Cluster_Index`, `Truncated`/`Next`, `Is_Complete` |
+| `Pdflib.Selection` | `Hit_Test` (cluster, distance, side, caret position), `Bounds`, `Range_Text`, `Range_Clusters`, `Range_Quads` |
 | `Pdflib.Documents` | `Document`: `Open_File`, `Open_Memory` (shared context or private limits), `Close`, `Set_Standard_Font_Directory`, version, revisions, open diagnostics, live bytes |
+
+## Search and selection (phase 13)
+
+- `Search.Find` searches a page range of a document (building and extracting each page in turn, never
+  holding more than one operation at once) or one built display list. The comparison is literal unless
+  options ask for case folding, NFC equivalence, white-space normalization or whole words; see the
+  `Pdflib.Search` specification for the exact Unicode rules (17.0.0, not locale-dependent).
+- Results are bounded by `Max_Matches` and the profile's `Search_Matches`. A bounded result is
+  `Truncated`; `Next` is a cursor that continues exactly where it stopped. An empty query, one over
+  `Max_Query_Length`, a page range outside the document and a cursor outside the range are
+  `Invalid_Argument`. Unmapped text makes the result `Incomplete_Text` but its matches are returned.
+- Every match has its original text and the canonical quads of every cluster it touches; text order and
+  inclusion are those of `Text.Extract` (hidden optional content never, invisible text by default).
+- `Selection` works on an `Extracted_Text`: `Hit_Test` gives the nearest cluster, its side and a caret
+  position; `Range_Text`, `Range_Clusters` and `Range_Quads` give a contiguous range in text order,
+  widened to whole ligature/ActualText groups. Rectangular selection is `Text.Extract_Region`.
+- Development examples: `examples/bin/pdf_render FILE PAGE DPI OUT.ppm|OUT.rgba`, `pdf_info FILE`,
+  `pdf_text FILE [QUERY]`. Only the examples write files, to the path their caller names.
 
 ## Text extraction (phase 9)
 

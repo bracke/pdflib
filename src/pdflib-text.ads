@@ -119,6 +119,9 @@ package Pdflib.Text is
    --  @field Has_Ink Whether the outline was drawn.
    --  @field Visible Whether the glyph paints.
    --  @field Vertical Whether the font writes vertically.
+   --  @field Right_To_Left Whether reading order reads it against its advance:
+   --  a glyph of a right-to-left segment (heuristic reading order only), so
+   --  its text begins at its Baseline_End side.
    --  @field Source Where its text comes from.
    --  @field Marked_Content_Id The MCID of its innermost marked content with one, or -1.
    type Text_Cluster is record
@@ -137,6 +140,7 @@ package Pdflib.Text is
       Has_Ink           : Boolean := False;
       Visible           : Boolean := True;
       Vertical          : Boolean := False;
+      Right_To_Left     : Boolean := False;
       Source            : Mapping_Source := Unmapped;
       Marked_Content_Id : Integer := -1;
    end record;

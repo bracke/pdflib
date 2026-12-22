@@ -6,6 +6,12 @@ during implementation that refine it.
 - D1 (phase 1): i18n is not a dependency (it needs a ~313 MB runtime data directory and lacks case
   folding and bidi); search folding/NFC will use a narrowly scoped internal implementation with pinned
   Unicode data (see DEPENDENCIES.md).
+- D1a (phase 13): implemented as `Pdflib.Internal.Unicode`: canonical decomposition (Hangul
+  algorithmic), full case folding (status C and F, no Turkic T), canonical ordering and composition
+  with the full composition exclusions, White_Space and word-character (L, M, N, Pc) classes. Search
+  compares NFD → fold → NFC → white-space-collapsed text; every normalized scalar keeps the range of
+  original characters it came from, so matches map back to clusters. Conformance: all of
+  NormalizationTest-17.0.0 (P13-01).
 - D2 (phase 1): `gnat_native = "=15.2.1"`; its gnatls reports `15.2.0`, which check_all accepts.
 - D3 (phase 1): tools are a separate `tools/` crate (`pdflib_tools`) as §6 specifies.
 - D4 (phase 4): hybrid files (ISO 32000-1 §7.5.8.4). A /XRefStm stream belongs to the same revision

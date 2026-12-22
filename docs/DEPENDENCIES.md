@@ -106,7 +106,10 @@ Provides UAX #15 normalization, UAX #29 segmentation and full case *mapping* (no
 `String`, Unicode 17.0.0, but needs about 313 MB of runtime data files located through a data directory.
 It has no case folding and no bidi. Requiring a runtime data directory for a document library is not
 acceptable for the core, so pdflib does not depend on it; §14 search folding and NFC use a narrowly
-scoped internal implementation with pinned Unicode data (phase 13), documented in `docs/SPECIFICATION.md`.
+scoped internal implementation with pinned Unicode data (phase 13), documented in `docs/SPECIFICATION.md`:
+`Pdflib.Internal.Unicode`, over tables that `tools/bin/import_assets` compiles from the Unicode 17.0.0
+UCD files in `share/data/unicode` (UnicodeData, CompositionExclusions, CaseFolding, PropList; Unicode
+License v3; checksums in `share/ASSETS.md`). They are byte-identical to the copies i18n pins.
 
 ## project_tools
 

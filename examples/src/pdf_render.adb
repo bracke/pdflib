@@ -8,8 +8,11 @@ with Pdflib.Documents;
 with Pdflib.Limits;
 with Pdflib.Rendering;
 
---  Development example: pdf_render FILE PAGE DPI OUT.ppm renders one page
---  with the software renderer and writes a binary PPM (P6) image.
+--  Development example: pdf_render FILE PAGE DPI OUT renders one page with
+--  the software renderer and writes it to the path the caller chose: a
+--  binary PPM (P6) image, or with an OUT ending in ".rgba" the raw
+--  premultiplied RGBA8 rows (top row first, Width * 4 bytes each; the size
+--  is printed). pdflib itself never writes files.
 procedure Pdf_Render is
    use type Pdflib.Status;
 
@@ -21,9 +24,10 @@ procedure Pdf_Render is
    Messages : Pdflib.Diagnostics.Diagnostic_List;
    Result   : Pdflib.Status;
    Options  : Pdflib.Rendering.Render_Options := Pdflib.Rendering.Default_Options;
+   Raw      : Boolean;
 begin
    if Cl.Argument_Count /= 4 then
-      Ada.Text_IO.Put_Line ("usage: pdf_render FILE PAGE DPI OUT.ppm");
+      Ada.Text_IO.Put_Line ("usage: pdf_render FILE PAGE DPI OUT.ppm|OUT.rgba");
       Cl.Set_Exit_Status (Cl.Failure);
       return;
    end if;
@@ -40,7 +44,12 @@ begin
       Cl.Set_Exit_Status (Cl.Failure);
       return;
    end if;
-   Options.Format := Pdflib.Rendering.RGB8;
+   declare
+      Path : constant String := Cl.Argument (4);
+   begin
+      Raw := Path'Length > 5 and then Path (Path'Last - 4 .. Path'Last) = ".rgba";
+   end;
+   Options.Format := (if Raw then Pdflib.Rendering.RGBA8_Premultiplied else Pdflib.Rendering.RGB8);
    Pdflib.Rendering.Render (List, Long_Float'Value (Cl.Argument (3)), Surface, Messages, Result, Options);
    if Result not in Pdflib.Success | Pdflib.Incomplete_Rendering then
       Ada.Text_IO.Put_Line ("render: " & Result'Image);
@@ -54,7 +63,9 @@ begin
         "P6" & ASCII.LF & Natural'Image (Surface.Width) & Natural'Image (Surface.Height) & ASCII.LF & "255" & ASCII.LF;
    begin
       Create (File, Out_File, Cl.Argument (4));
-      String'Write (Stream (File), Header);
+      if not Raw then
+         String'Write (Stream (File), Header);
+      end if;
       Pdflib.Byte_Array'Write (Stream (File), Surface.Bytes);
       Close (File);
    end;
