@@ -172,6 +172,7 @@ private
       Composite     : Boolean := False;
       Substitute    : Boolean := False;
       No_Cmap       : Boolean := False;   --  the TrueType program had no cmap (an empty one was added)
+      Bounds        : Textrender.Fonts.Charstring_Bounds;   --  Glyph_Operations, Glyph_Subroutine_Depth
       Matrix        : Geometry.Matrix := (0.001, 0.0, 0.0, 0.001, 0.0, 0.0);
       --  Simple fonts
       Glyphs        : Glyph_Table := [others => 0];

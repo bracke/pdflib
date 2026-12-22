@@ -12,7 +12,7 @@ acceptance ID passes; otherwise its state and blockers are listed.
 | 5 | Catalog, page tree, metadata | complete (P05-01..05) |
 | 6 | Content compiler and display lists | complete (P06-01..05; text glyphs were added in phase 8, images in phase 10, colour, shadings and transparency in phase 11) |
 | 7 | Software path renderer | complete (P07-01..05; transparency groups, blend modes and soft masks were added in phase 11) |
-| 8 | Fonts and text rendering | implemented; P08-01..05 pass. Outstanding: B4 (the Glyph_Operations and Glyph_Subroutine_Depth profile values are not applied; textrender's fixed bounds equal to the defaults are). Not marked complete until then |
+| 8 | Fonts and text rendering | complete (P08-01..05; Type3, embedded Type 1 and CFF2 programs are reported as Font_Unsupported) |
 | 9 | Text extraction | not started (depends on 8) |
 | 10 | Raster images | complete (P10-01..05; JPX and JBIG2 deferred, reported as Unsupported_Feature) |
 | 11 | Colour, functions, patterns, transparency | implemented; P11-01..05 pass, except the font-path part of P11-05 (text inside groups, masks and patterns), now unblocked by phase 8 but not yet tested. Not marked complete until then |
@@ -30,10 +30,8 @@ acceptance ID passes; otherwise its state and blockers are listed.
   the font exception, never compiled into pdflib) and the Adobe Glyph List and predefined CMaps as
   pinned data compiled by tools/import_assets; sources, licenses and checksums are in share/ASSETS.md and
   checked by check_all.
-- B4 (phase 8): textrender bounds CFF charstrings by fixed constants (50,000 operators, subroutine
-  nesting 10, equal to pdflib's default Glyph_Operations and Glyph_Subroutine_Depth), so a profile with
-  other values does not change them. Applying the profile needs a textrender extension taking the bounds
-  per call, an upstream change that needs the user's authorization.
+- B4 (phase 8), resolved upstream: textrender's commit b688ae4 takes the charstring bounds per glyph
+  (`Charstring_Bounds`), so the profile's Glyph_Operations and Glyph_Subroutine_Depth apply.
 - B2 (phase 14, minor): jpeglib decodes an image in one call with no cooperative cancellation, so
   cancellation latency during a DCT decode is the whole decode (bounded by `Image_Pixels`). Bounding it
   further needs a jpeglib extension (scanline callback or cancel hook), an upstream change that needs the

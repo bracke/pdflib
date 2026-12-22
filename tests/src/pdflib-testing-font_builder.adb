@@ -259,6 +259,14 @@ package body Pdflib.Testing.Font_Builder is
    Rmoveto  : constant String := U8 (21);
    Rlineto  : constant String := U8 (5);
    Rrcurveto : constant String := U8 (8);
+   Callgsubr : constant String := U8 (29);
+   Return_Op : constant String := U8 (11);
+
+   --  Global subroutines (bias 107): 0 calls 1, 1 draws the arch of glyph 3.
+   function Global_Subrs return String_List is
+     [+(Number (-106) & Callgsubr & Return_Op),
+      +(Number (0) & Number (300) & Number (500) & Number (0) & Number (0) & Number (-300) & Rrcurveto
+        & Return_Op)];
 
    function Charstrings return String_List is
      [+Endchar,
@@ -266,8 +274,7 @@ package body Pdflib.Testing.Font_Builder is
         & Rlineto & Number (-500) & Number (0) & Rlineto & Endchar),
       +(Number (0) & Number (0) & Rmoveto & Number (500) & Number (0) & Rlineto & Number (-250) & Number (500)
         & Rlineto & Endchar),
-      +(Number (0) & Number (0) & Rmoveto & Number (0) & Number (300) & Number (500) & Number (0) & Number (0)
-        & Number (-300) & Rrcurveto & Endchar),
+      +(Number (0) & Number (0) & Rmoveto & Number (-107) & Callgsubr & Endchar),
       +(Number (50) & Number (0) & Rmoveto & Number (100) & Number (0) & Rlineto & Number (0) & Number (100)
         & Rlineto & Number (-100) & Number (0) & Rlineto & Endchar),
       +Endchar];
@@ -296,7 +303,7 @@ package body Pdflib.Testing.Font_Builder is
       Names   : constant String := Index ([+"TestFont"]);
       Strings : constant String :=
         (if CID then Index ([+"Adobe", +"Identity"]) else Index ([+"custom.glyph"]));
-      Globals : constant String := Index ([1 .. 0 => +""]);
+      Globals : constant String := Index (Global_Subrs);
       Chars   : constant String := Index (Charstrings);
       --  charset format 0: SIDs (name-keyed) or CIDs of glyphs 1 .. 5.
       Charset : constant String :=

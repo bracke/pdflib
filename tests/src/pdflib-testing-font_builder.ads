@@ -8,7 +8,8 @@
 --  * glyph 1: a square, (100,0)-(600,500), advance 700;
 --  * glyph 2: a triangle (0,0) (500,0) (250,500), advance 600;
 --  * glyph 3: a composite (TrueType) of glyph 1 and glyph 2 moved by
---    (700, 0), advance 1300; in CFF a cubic arch over (0,0)-(500,0);
+--    (700, 0), advance 1300; in CFF a cubic arch over (0,0)-(500,0) drawn
+--    by a global subroutine that a global subroutine calls (nesting 2);
 --  * glyph 4: a quadratic arch (TrueType) through (250,500) off-curve; in
 --    CFF a small square (50,0)-(150,100) named "custom.glyph";
 --  * glyph 5: an empty space, advance 250.

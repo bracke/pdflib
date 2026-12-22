@@ -1117,6 +1117,11 @@ package body Pdflib.Internal.Fonts is
       Sub : Objects.Object;
    begin
       Result := Success;
+      --  The profile's charstring bounds (Glyph_Subroutine_Depth is at most
+      --  Maximum_Profile's, below textrender's Max_Allowed_Nesting).
+      Item.Bounds :=
+        (Max_Operators => Positive (Op.Profile.Glyph_Operations),
+         Max_Nesting   => Natural'Min (Natural (Op.Profile.Glyph_Subroutine_Depth), TF.Max_Allowed_Nesting));
       if Objects.Kind (Dictionary) /= Objects.Dictionary_Object then
          Fail (Diag.Font_Invalid);
          return;
@@ -1267,7 +1272,7 @@ package body Pdflib.Internal.Fonts is
          end if;
       end Step;
    begin
-      TF.Glyph_Outline (Item.Program.Face, Glyph, Budget, Step'Access, Status,
+      TF.Glyph_Outline (Item.Program.Face, Glyph, Budget, Step'Access, Status, Item.Bounds,
                         (M.A, M.B, M.C, M.D, M.E, M.F));
       Outcome := (case Status is
                      when TF.Outline_Complete => Complete,

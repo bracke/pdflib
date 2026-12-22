@@ -802,6 +802,22 @@ package body Pdflib.Testing.Test_Fonts is
          Assert (Build_Status ("BT /F1 10 Tf <0064> Tj ET", CID_Objects ("/UniJIS-UTF16-H"), Profile => Few,
                                Expect => Diag.Limit_Exceeded) = Resource_Limit_Exceeded, "CMap entries");
       end;
+      --  Charstring operators and subroutine nesting from the profile.
+      declare
+         One_Op  : Limits.Limit_Profile := Limits.Default_Profile;
+         Shallow : Limits.Limit_Profile := Limits.Default_Profile;
+      begin
+         One_Op.Glyph_Operations := 1;
+         Shallow.Glyph_Subroutine_Depth := 1;
+         Assert (Build_Status ("BT /F1 10 Tf (A) Tj ET", CFF_Objects, Profile => One_Op,
+                               Expect => Diag.Limit_Exceeded) = Resource_Limit_Exceeded, "Glyph_Operations");
+         Assert (Build_Status ("BT /F1 10 Tf (C) Tj ET", CFF_Objects, Profile => Shallow,
+                               Expect => Diag.Limit_Exceeded) = Resource_Limit_Exceeded, "Glyph_Subroutine_Depth");
+         Assert (Build_Status ("BT /F1 10 Tf (A) Tj ET", CFF_Objects, Profile => Shallow) = Success,
+                 "a glyph without calls is within any depth");
+         Assert (Near (Fill_Bounds ("BT /F1 10 Tf 20 30 Td (C) Tj ET", CFF_Objects), (20.0, 30.0, 25.0, 33.0)),
+                 "nested subroutines drawn under the default depth");
+      end;
       --  Glyph placements bounded.
       declare
          Two : Limits.Limit_Profile := Limits.Default_Profile;
