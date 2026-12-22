@@ -1,4 +1,3 @@
-with Ada.Calendar;
 with Ada.Strings.Unbounded;
 with Ada.Unchecked_Deallocation;
 with AUnit.Assertions;
@@ -15,6 +14,7 @@ with Pdflib.Documents;
 with Pdflib.Geometry;
 with Pdflib.Internal.Budgets;
 with Pdflib.Internal.Byte_Buffers;
+with Pdflib.Internal.Cancellation_Hooks;
 with Pdflib.Internal.DCT;
 with Pdflib.Internal.Document_State;
 with Pdflib.Internal.Image_Cache;
@@ -446,40 +446,6 @@ package body Pdflib.Testing.Test_Tasking is
       return W.Bytes;
    end Text_File;
 
-   --  Extracts the text of List in another task.
-   task type Extractor (List : not null access constant DL.Display_List; Token : Cancellation.Token_Access) is
-      entry Report (Result : out Status; Length : out Natural);
-   end Extractor;
-
-   task body Extractor is
-      Target   : Pdflib.Text.Extracted_Text;
-      Messages : Diagnostics.Diagnostic_List;
-      Outcome  : Status;
-   begin
-      Pdflib.Text.Extract (List.all, Target, Messages, Outcome, Cancel => Token);
-      accept Report (Result : out Status; Length : out Natural) do
-         Result := Outcome;
-         Length := Pdflib.Text.Length (Target);
-      end Report;
-   end Extractor;
-
-   --  Builds page 1 of Doc in another task.
-   task type Build_Job (Doc : not null access constant Documents.Document; Token : Cancellation.Token_Access) is
-      entry Report (Result : out Status; Built : out Boolean);
-   end Build_Job;
-
-   task body Build_Job is
-      List     : DL.Display_List;
-      Messages : Diagnostics.Diagnostic_List;
-      Outcome  : Status;
-   begin
-      DL.Build (List, Doc.all, 1, Messages, Outcome, Cancel => Token);
-      accept Report (Result : out Status; Built : out Boolean) do
-         Result := Outcome;
-         Built := List.Is_Built;
-      end Report;
-   end Build_Job;
-
    --  A Size x Size RGB baseline JPEG of noise.
    function Noise_JPEG (Size : Positive) return Byte_Array is
       Input   : aliased Jpeglib.Streams.Byte_Array := [1 .. Size * Size * 3 => 0];
@@ -572,7 +538,11 @@ package body Pdflib.Testing.Test_Tasking is
          Pages.Get (Doc, 1, Page, Result);
          Assert (Result = Success, "queries after cancellation");
       end;
-      --  During a long render in another task.
+      --  During a long render, requested from another task: the one test of
+      --  a cross-task request. Its timing has a wide margin (the render takes
+      --  minutes, the request comes after 0.2 s, and either way the result
+      --  must be Cancelled); the exact points are tested below with
+      --  Cancellation_Hooks.
       declare
          Heavy : Documents.Document;
          Long  : aliased DL.Display_List;
@@ -597,116 +567,134 @@ package body Pdflib.Testing.Test_Tasking is
             Assert (Result = Cancelled and then Empty, "render cancelled mid-way, no partial surface: " & Result'Image);
          end;
       end;
-      --  Text: glyph rasterization, glyph-heavy builds and extraction stop
-      --  mid-way.
+      --  Exact cancellation points (Internal.Cancellation_Hooks, no timing):
+      --  each piece of work runs once counting its polls (the first is the
+      --  operation's start), is then cancelled at its second, middle and last
+      --  poll, must return Cancelled with no partial result each time, and
+      --  afterwards runs to the same result again.
       declare
-         use type Ada.Calendar.Time;
-         Started : Ada.Calendar.Time;
-         Probe   : Documents.Document;
-         Empty   : Boolean;
-         Length  : Natural;
-         Built   : Boolean;
-      begin
-         --  Big glyphs at 300 dpi: rasterization is the cost.
-         Documents.Open_Memory (Probe, Text_File (Lines => 600, Glyphs => 3, Size => 400), Roomy, Result);
-         Assert (Result = Success, "big-glyph open");
-         declare
-            Glyphs : aliased DL.Display_List;
-         begin
-            DL.Build (Glyphs, Probe, 1, Messages, Result);
-            Assert (Result = Success, "big-glyph build: " & Result'Image);
-            Documents.Close (Probe);
-            Cancellation.Reset (Token);
-            declare
-               Job : Renderer (Glyphs'Access, Token'Unchecked_Access);
+         package Hooks renames Internal.Cancellation_Hooks;
+         Probe : constant Cancellation.Token_Access := Token'Unchecked_Access;
+
+         type Work_Access is access procedure (Outcome : out Status; Nothing : out Boolean; Same : out Boolean);
+
+         --  Cancels at every poll from the second when Every, else at the
+         --  second, the middle and the last; Least is the fewest polls the
+         --  uncancelled run must make.
+         procedure Sweep (Label : String; Work : not null Work_Access; Every : Boolean := False;
+                          Least : Positive := 3)
+         is
+            Outcome : Status;
+            Nothing : Boolean;
+            Same    : Boolean;
+            Polls   : Natural;
+
+            procedure Cancel_At (Point : Positive) is
             begin
-               delay 0.2;
-               Cancellation.Request (Token);
-               Started := Ada.Calendar.Clock;
-               select
-                  Job.Report (Result, Empty);
-               or
-                  delay 60.0;
-                  Assert (False, "cancelled glyph render did not stop");
-               end select;
-               Assert (Result = Cancelled and then Empty, "glyph render cancelled mid-way: " & Result'Image);
-               Assert (Ada.Calendar.Clock - Started < 5.0, "glyph rasterization polls the token");
-            end;
-         end;
-         --  Many small glyphs: placement, outline lookup and extraction.
-         declare
-            Many : aliased Documents.Document;
-         begin
-            Documents.Open_Memory (Many, Text_File (Lines => 50, Glyphs => 2_000, Size => 1), Roomy, Result);
-            Assert (Result = Success, "many-glyph open");
-            --  100,000 glyphs: the build takes about 0.15 s and the extraction
-            --  0.2 s here; each is cancelled 0.05 s after it starts.
-            declare
-               Full : aliased DL.Display_List;
-            begin
-               DL.Build (Full, Many, 1, Messages, Result);
-               Assert (Result = Success, "many-glyph build: " & Result'Image);
-               declare
-                  Target : Pdflib.Text.Extracted_Text;
-               begin
-                  Pdflib.Text.Extract (Full, Target, Messages, Result);
-                  Assert (Result = Success and then Pdflib.Text.Cluster_Count (Target) = 100_000,
-                          "many-glyph extraction: " & Result'Image);
-               end;
                Cancellation.Reset (Token);
-               declare
-                  Job : Extractor (Full'Access, Token'Unchecked_Access);
-               begin
-                  delay 0.05;
-                  Cancellation.Request (Token);
-                  select
-                     Job.Report (Result, Length);
-                  or
-                     delay 60.0;
-                     Assert (False, "cancelled extraction did not stop");
-                  end select;
-                  Assert (Result = Cancelled and then Length = 0, "extraction cancelled mid-way: " & Result'Image);
-               end;
-               --  The list is unharmed: extraction after cancellation is complete.
-               declare
-                  Target : Pdflib.Text.Extracted_Text;
-               begin
-                  Pdflib.Text.Extract (Full, Target, Messages, Result);
-                  Assert (Result = Success and then Pdflib.Text.Length (Target) >= 100_000,
-                          "extraction after a cancelled one");
-               end;
-            end;
+               Hooks.Arm (Probe, Point);
+               Work (Outcome, Nothing, Same);
+               Assert (Outcome = Cancelled and then Nothing,
+                       Label & " cancelled at poll" & Point'Image & " of" & Polls'Image & ": " & Outcome'Image);
+               Assert (Hooks.Observed (Probe) >= Point, Label & " stopped at the poll that saw the request");
+            end Cancel_At;
+         begin
+            --  A warm-up run, so the counted run and the cancelled ones do the
+            --  same work (caches filled by a first run poll no more).
+            Hooks.Disarm (Probe);
             Cancellation.Reset (Token);
-            declare
-               Job : Build_Job (Many'Access, Token'Unchecked_Access);
-            begin
-               delay 0.05;
-               Cancellation.Request (Token);
-               select
-                  Job.Report (Result, Built);
-               or
-                  delay 60.0;
-                  Assert (False, "cancelled glyph build did not stop");
-               end select;
-               Assert (Result = Cancelled and then not Built, "glyph-heavy build cancelled mid-way: " & Result'Image);
-            end;
-            --  Fonts are not poisoned: a build after the cancelled one succeeds.
-            declare
-               After : DL.Display_List;
-            begin
-               DL.Build (After, Many, 1, Messages, Result);
-               Assert (Result = Success and then After.Is_Complete, "build after a cancelled build");
-            end;
-         end;
-      end;
-      --  Inside a JPEG decode: jpeglib polls the operation (Options.Continue).
-      declare
-         use type Ada.Calendar.Time;
-         Data    : constant Byte_Array := Noise_JPEG (1_200);
-         Started : Ada.Calendar.Time;
-         Full    : Duration;
-         Stopped : Duration;
-         procedure Run (Cancel : Boolean; Took : out Duration; Outcome : out Status) is
+            Work (Outcome, Nothing, Same);
+            Assert (Outcome = Success, Label & " warm-up: " & Outcome'Image);
+            Hooks.Arm (Probe, 0);
+            Work (Outcome, Nothing, Same);
+            Polls := Hooks.Observed (Probe);
+            Assert (Outcome = Success, Label & " uncancelled: " & Outcome'Image);
+            Assert (Polls >= Least, Label & " polls while it works:" & Polls'Image);
+            if Every then
+               for Point in 2 .. Polls loop
+                  Cancel_At (Point);
+               end loop;
+            else
+               Cancel_At (2);
+               Cancel_At (Natural'Max (2, Polls / 2));
+               Cancel_At (Polls);
+            end if;
+            Hooks.Disarm (Probe);
+            Cancellation.Reset (Token);
+            Work (Outcome, Nothing, Same);
+            Assert (Outcome = Success and then Same, Label & " after cancellations equals the first run");
+         end Sweep;
+
+         Glyph_Doc  : Documents.Document;
+         Glyphs     : aliased DL.Display_List;
+         Many_Doc   : aliased Documents.Document;
+         Many       : aliased DL.Display_List;
+         Rich_Reference : Byte_Array_Access;
+         Reference  : Byte_Array_Access;
+         Text_First : String_Access;
+         JPEG_Data  : constant Byte_Array := Noise_JPEG (1_200);
+         JPEG_Pixels : Byte_Array_Access;
+
+         --  Glyph rasterization: big glyphs at 150 dpi.
+         procedure Render_Glyphs (Outcome : out Status; Nothing : out Boolean; Same : out Boolean) is
+            Target : R.Surface;
+         begin
+            R.Render (Glyphs, 150.0, Target, Messages, Outcome, Cancel => Probe);
+            Nothing := R.Is_Empty (Target);
+            Same := False;
+            if Outcome = Success then
+               if Reference = null then
+                  Reference := new Byte_Array'(R.Bytes (Target));
+               end if;
+               Same := R.Bytes (Target) = Reference.all;
+            end if;
+         end Render_Glyphs;
+
+         --  Glyph placement and outline lookup: 100,000 glyphs.
+         procedure Build_Many (Outcome : out Status; Nothing : out Boolean; Same : out Boolean) is
+            List : DL.Display_List;
+         begin
+            DL.Build (List, Many_Doc, 1, Messages, Outcome, Cancel => Probe);
+            Nothing := not List.Is_Built;
+            Same := Outcome = Success and then List.Is_Complete and then DL.Length (List) = DL.Length (Many);
+         end Build_Many;
+
+         --  Extraction of the 100,000 glyphs in reading order.
+         procedure Extract_Many (Outcome : out Status; Nothing : out Boolean; Same : out Boolean) is
+            Target : Pdflib.Text.Extracted_Text;
+         begin
+            Pdflib.Text.Extract (Many, Target, Messages, Outcome, Cancel => Probe);
+            Nothing := Pdflib.Text.Length (Target) = 0 and then Pdflib.Text.Cluster_Count (Target) = 0;
+            Same := False;
+            if Outcome = Success then
+               if Text_First = null then
+                  Text_First := new String'(Pdflib.Text.UTF_8 (Target));
+               end if;
+               Same := Pdflib.Text.UTF_8 (Target) = Text_First.all
+                 and then Pdflib.Text.Cluster_Count (Target) = 100_000;
+            end if;
+         end Extract_Many;
+
+         --  The rich page 1 of a freshly opened document: font loading, text,
+         --  image decode and caching, annotation, every time.
+         procedure Build_Rich (Outcome : out Status; Nothing : out Boolean; Same : out Boolean) is
+            Doc  : Documents.Document;
+            List : DL.Display_List;
+         begin
+            Open (Doc);
+            DL.Build (List, Doc, 1, Messages, Outcome, Cancel => Probe);
+            Nothing := not List.Is_Built and then Cache.Length (State_Of (Doc).Images) = 0;
+            Same := False;
+            if Outcome = Success then
+               if Rich_Reference = null then
+                  Rich_Reference := new Byte_Array'(Render_List (List));
+               end if;
+               Same := Render_List (List) = Rich_Reference.all and then Cache.Length (State_Of (Doc).Images) = 1;
+            end if;
+         end Build_Rich;
+
+         --  A JPEG decode alone, in its own operation.
+         procedure Decode_JPEG (Outcome : out Status; Nothing : out Boolean; Same : out Boolean) is
             Env    : Internal.Test_Support.Environment;
             Output : Internal.Byte_Buffers.Owned;
             Width, Height, Components : Natural;
@@ -714,32 +702,47 @@ package body Pdflib.Testing.Test_Tasking is
          begin
             Internal.Test_Support.Start (Env, Roomy);
             Env.Op.Finish;
-            Cancellation.Reset (Token);
-            Env.Op.Start (Env.Context.Session, Roomy, Token'Unchecked_Access, Result => Outcome);
-            Assert (Outcome = Success, "operation");
+            Env.Op.Start (Env.Context.Session, Roomy, Probe, Result => Outcome);
+            Nothing := True;
+            Same := False;
+            if Outcome /= Success then
+               return;
+            end if;
             Before := Contexts.Live_Bytes (Env.Context);
-            if Cancel then
-               Cancellation.Request (Token);
-            end if;
-            Started := Ada.Calendar.Clock;
-            Internal.DCT.Decode (Env.Op, Data, Internal.Objects.Null_Value, Output, Width, Height, Components,
+            Internal.DCT.Decode (Env.Op, JPEG_Data, Internal.Objects.Null_Value, Output, Width, Height, Components,
                                  Outcome);
-            Took := Ada.Calendar.Clock - Started;
-            if Cancel then
-               Assert (Output.Is_Empty, "no pixels from a cancelled decode");
-               Assert (Contexts.Live_Bytes (Env.Context) = Before, "a cancelled decode releases its reservations");
-            else
-               Assert (Width = 1_200 and then Components = 3, "full decode");
+            Nothing := Output.Is_Empty and then Contexts.Live_Bytes (Env.Context) = Before;
+            if Outcome = Success then
+               if JPEG_Pixels = null then
+                  JPEG_Pixels := new Byte_Array'(Output.Data.all);
+               end if;
+               Same := Width = 1_200 and then Components = 3 and then Output.Data.all = JPEG_Pixels.all;
             end if;
-         end Run;
+         end Decode_JPEG;
       begin
-         Run (False, Full, Result);
-         Assert (Result = Success, "noise JPEG decodes: " & Result'Image);
-         Run (True, Stopped, Result);
-         Assert (Result = Cancelled, "cancelled inside the decode: " & Result'Image);
-         --  The request is seen at the first poll (4,096 input bytes), not
-         --  after the picture: here 2 ms against 120 ms.
-         Assert (Stopped < Full / 4, "the decode stops early:" & Stopped'Image & " of" & Full'Image);
+         Documents.Open_Memory (Glyph_Doc, Text_File (Lines => 20, Glyphs => 3, Size => 400), Roomy, Result);
+         Assert (Result = Success, "big-glyph open");
+         DL.Build (Glyphs, Glyph_Doc, 1, Messages, Result);
+         Assert (Result = Success, "big-glyph build: " & Result'Image);
+         Documents.Close (Glyph_Doc);   --  a detached snapshot
+         Sweep ("glyph rasterization", Render_Glyphs'Unrestricted_Access);
+
+         Documents.Open_Memory (Many_Doc, Text_File (Lines => 50, Glyphs => 2_000, Size => 1), Roomy, Result);
+         Assert (Result = Success, "many-glyph open");
+         DL.Build (Many, Many_Doc, 1, Messages, Result);
+         Assert (Result = Success, "many-glyph build: " & Result'Image);
+         Sweep ("glyph-heavy build", Build_Many'Unrestricted_Access);
+         Sweep ("text extraction", Extract_Many'Unrestricted_Access);
+
+         --  Every poll of a cold small page: a cancelled build caches no image
+         --  and leaves nothing half-loaded, whichever poll sees the request.
+         Sweep ("rich page build, every poll", Build_Rich'Unrestricted_Access, Every => True, Least => 2);
+
+         --  jpeglib polls the operation inside the decode (each 4,096 input
+         --  bytes and reconstruction row): far more polls than the start
+         --  and the copy out could make, and cancelling at the second poll
+         --  stops inside jpeglib.
+         Sweep ("JPEG decode", Decode_JPEG'Unrestricted_Access, Least => 1_200 / 8);
       end;
    end Cancellation_Points;
 

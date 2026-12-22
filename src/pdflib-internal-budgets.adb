@@ -1,3 +1,5 @@
+with Pdflib.Internal.Cancellation_Hooks;
+
 package body Pdflib.Internal.Budgets is
 
    use type Ada.Real_Time.Time;
@@ -125,6 +127,9 @@ package body Pdflib.Internal.Budgets is
    function Poll (Item : in out Operation) return Status is
    begin
       Item.Since_Poll := 0;
+      if Item.Cancel /= null then
+         Cancellation_Hooks.Observe (Item.Cancel);
+      end if;
       if Item.Cancel /= null and then Cancellation.Is_Requested (Item.Cancel.all) then
          Item.List.Add (Diagnostics.Operation_Cancelled, Diagnostics.Error);
          return Cancelled;
