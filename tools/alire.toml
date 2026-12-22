@@ -1,0 +1,27 @@
+name = "pdflib_tools"
+description = "Development tools and quality gate for pdflib"
+version = "0.1.0-dev"
+executables = ["check_all"]
+project-files = ["tools.gpr"]
+authors = ["Bent Bracke"]
+maintainers = ["Bent Bracke <bent@bracke.dk>"]
+maintainers-logins = ["bracke"]
+licenses = "MIT"
+
+[[depends-on]]
+gnat_native = "=15.2.1"
+
+[[depends-on]]
+pdflib = "*"
+
+[[depends-on]]
+project_tools = "*"
+
+[[pins]]
+pdflib = { path = ".." }
+
+[[pins]]
+project_tools = { path = "../../project_tools" }
+
+[build-profiles]
+"*" = "development"

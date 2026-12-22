@@ -1,0 +1,20 @@
+name = "pdflib_public_api_smoke"
+description = "External consumer of pdflib's public API"
+version = "0.1.0-dev"
+executables = ["pdflib_public_api_smoke"]
+authors = ["Bent Bracke"]
+maintainers = ["Bent Bracke <bent@bracke.dk>"]
+maintainers-logins = ["bracke"]
+licenses = "MIT"
+
+[[depends-on]]
+gnat_native = "=15.2.1"
+
+[[depends-on]]
+pdflib = "*"
+
+[[pins]]
+pdflib = { path = ".." }
+
+[build-profiles]
+"*" = "development"

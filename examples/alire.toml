@@ -1,0 +1,21 @@
+name = "pdflib_examples"
+description = "Development examples for pdflib"
+version = "0.1.0-dev"
+executables = ["pdf_info"]
+project-files = ["examples.gpr"]
+authors = ["Bent Bracke"]
+maintainers = ["Bent Bracke <bent@bracke.dk>"]
+maintainers-logins = ["bracke"]
+licenses = "MIT"
+
+[[depends-on]]
+gnat_native = "=15.2.1"
+
+[[depends-on]]
+pdflib = "*"
+
+[[pins]]
+pdflib = { path = ".." }
+
+[build-profiles]
+"*" = "development"
