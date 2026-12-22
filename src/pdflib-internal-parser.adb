@@ -469,7 +469,8 @@ package body Pdflib.Internal.Parser is
                Clean_Fail (Diag.Object_Malformed, Lex.Position, Result);
                return;
             end if;
-            Item := Objects.Make_Stream (Dictionary, Data_Start, Byte_Count (Length));
+            Item := Objects.Make_Stream (Dictionary, Data_Start, Byte_Count (Length), Expected.Number,
+                                         Expected.Generation);
             Result := Success;
          end;
       end;

@@ -185,10 +185,10 @@ package body Pdflib.Metadata is
             if Objects.Kind (Item) = Objects.String_Object then
                Value := Decode_Text (Objects.Bytes (Item));
                if not Value.Valid then
-                  Op.Messages.Add (Diag.Text_Invalid_Unicode, Diag.Warning);
+                  Op.Note (Diag.Text_Invalid_Unicode, Diag.Warning);
                end if;
             elsif not Objects.Is_Null (Item) then
-               Op.Messages.Add (Diag.Object_Malformed, Diag.Warning);
+               Op.Note (Diag.Object_Malformed, Diag.Warning);
             end if;
          end Read_Text;
 
@@ -200,7 +200,7 @@ package body Pdflib.Metadata is
             if Raw.Present then
                Value := Parse_Date (Text_Of (Raw));
                if not Value.Valid then
-                  Op.Messages.Add (Diag.Object_Malformed, Diag.Warning);
+                  Op.Note (Diag.Object_Malformed, Diag.Warning);
                end if;
             end if;
          end Read_Date;
@@ -212,7 +212,7 @@ package body Pdflib.Metadata is
          end if;
          if Objects.Kind (Dict) /= Objects.Dictionary_Object then
             if not Objects.Is_Null (Dict) then
-               Op.Messages.Add (Diag.Object_Malformed, Diag.Warning);
+               Op.Note (Diag.Object_Malformed, Diag.Warning);
             end if;
             Messages := Op.Messages.all;
             return;

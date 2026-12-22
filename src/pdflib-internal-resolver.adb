@@ -135,7 +135,8 @@ package body Pdflib.Internal.Resolver is
                       Result : out Status)
    is
    begin
-      Walk.Op.Messages.Add (Diag.Object_Missing, Diag.Warning, Long_Long_Integer (Ref.Number));
+      Walk.Op.Note (Diag.Object_Missing, Diag.Warning, Object => Long_Long_Integer (Ref.Number),
+                    Generation => Long_Long_Integer (Ref.Generation));
       Item := Objects.Null_Value;
       Result := Success;
    end Missing;
@@ -157,6 +158,7 @@ package body Pdflib.Internal.Resolver is
       Value   : Cross_References.Xref_Entry;
       Found   : Boolean;
       Cached  : Boolean;
+      Saved   : Budgets.Location;
    begin
       Item := Objects.Null_Value;
       if Ref.Number = 0 then
@@ -184,14 +186,19 @@ package body Pdflib.Internal.Resolver is
          return;
       end if;
       if Walk.Active.Contains (Ref.Number) then
-         Walk.Op.Fail (Diag.Object_Cycle, Invalid_Document, Result, Long_Long_Integer (Ref.Number));
+         Walk.Op.Fail (Diag.Object_Cycle, Invalid_Document, Result, Object => Long_Long_Integer (Ref.Number),
+                       Generation => Long_Long_Integer (Ref.Generation));
          return;
       end if;
       if Natural (Walk.Active.Length) >= Natural (Walk.Op.Profile.Reference_Depth) then
-         Walk.Op.Fail (Diag.Limit_Exceeded, Resource_Limit_Exceeded, Result, Long_Long_Integer (Ref.Number));
+         Walk.Op.Fail (Diag.Limit_Exceeded, Resource_Limit_Exceeded, Result,
+                       Object => Long_Long_Integer (Ref.Number), Generation => Long_Long_Integer (Ref.Generation));
          return;
       end if;
       Walk.Active.Insert (Ref.Number);
+      --  Diagnostics raised while this object is parsed name it.
+      Saved := Walk.Op.Here;
+      Walk.Op.Set_Object (Long_Long_Integer (Ref.Number), Long_Long_Integer (Ref.Generation));
       if Value.Kind = Cross_References.Offset_Entry then
          declare
             Lex     : Lexer.Lexer;
@@ -206,6 +213,7 @@ package body Pdflib.Internal.Resolver is
       else
          Load_Compressed (Walk, Ref, Value, Item, Result);
       end if;
+      Walk.Op.Set_Location (Saved);
       Walk.Active.Delete (Ref.Number);
       if Result /= Success then
          Item := Objects.Null_Value;
@@ -214,7 +222,7 @@ package body Pdflib.Internal.Resolver is
 
    --  Validated header of one object stream: decoded bytes plus N strictly
    --  increasing member offsets (relative to the data, First included).
-   procedure Build_Index
+   procedure Build_Index_At
      (Walk   : in out Traversal;
       Number : Objects.Object_Number;
       Index  : out Stream_Index_Access;
@@ -237,7 +245,7 @@ package body Pdflib.Internal.Resolver is
       if not Found or else Container_Entry.Kind /= Cross_References.Offset_Entry
         or else Container_Entry.Generation /= 0
       then
-         Bad (Long_Long_Integer (Number));
+         Bad;
          return;
       end if;
       Resolve (Walk, (Number, 0), Container, Result);
@@ -247,7 +255,7 @@ package body Pdflib.Internal.Resolver is
       if Objects.Kind (Container) /= Objects.Stream_Object
         or else not Objects.Is_Name (Objects.Get (Objects.Stream_Dictionary (Container), "Type"), "ObjStm")
       then
-         Bad (Long_Long_Integer (Number));
+         Bad;
          return;
       end if;
       declare
@@ -260,7 +268,7 @@ package body Pdflib.Internal.Resolver is
            or else Objects.Integer_Value (N_Obj) > Long_Long_Integer (Walk.Op.Profile.Object_Count)
            or else Objects.Integer_Value (First_Obj) < 0
          then
-            Bad (Long_Long_Integer (Number));
+            Bad;
             return;
          end if;
          Filters.Decode_Stream (Walk.Op.all, Walk.Owner.Doc_Source, Container, Data, Result);
@@ -331,6 +339,21 @@ package body Pdflib.Internal.Resolver is
          end;
       end;
       Result := Success;
+   end Build_Index_At;
+
+   --  As Build_Index_At, with the object stream as the location of its diagnostics (offsets are then
+   --  positions in its decoded data).
+   procedure Build_Index
+     (Walk   : in out Traversal;
+      Number : Objects.Object_Number;
+      Index  : out Stream_Index_Access;
+      Result : out Status)
+   is
+      Saved : constant Budgets.Location := Walk.Op.Here;
+   begin
+      Walk.Op.Set_Object (Long_Long_Integer (Number), 0);
+      Build_Index_At (Walk, Number, Index, Result);
+      Walk.Op.Set_Location (Saved);
    end Build_Index;
 
    procedure Load_Compressed
@@ -347,13 +370,14 @@ package body Pdflib.Internal.Resolver is
    begin
       Item := Objects.Null_Value;
       if Value.Stream = Ref.Number then
-         Walk.Op.Fail (Diag.Object_Stream_Malformed, Invalid_Document, Result, Long_Long_Integer (Ref.Number));
+         Walk.Op.Fail (Diag.Object_Stream_Malformed, Invalid_Document, Result);
          return;
       end if;
       Walk.Owner.Cache.Lookup_Stream (Value.Stream, Index, Cached);
       if not Cached then
          if Walk.Active.Contains (Value.Stream) then
-            Walk.Op.Fail (Diag.Object_Cycle, Invalid_Document, Result, Long_Long_Integer (Value.Stream));
+            Walk.Op.Fail (Diag.Object_Cycle, Invalid_Document, Result, Object => Long_Long_Integer (Value.Stream),
+                          Generation => 0);
             return;
          end if;
          Build_Index (Walk, Value.Stream, Index, Result);
@@ -374,7 +398,7 @@ package body Pdflib.Internal.Resolver is
       begin
          if Value.Index >= Index.Count or else Index.Numbers (Value.Index + 1) /= Ref.Number then
             Done;
-            Walk.Op.Fail (Diag.Object_Stream_Malformed, Invalid_Document, Result, Long_Long_Integer (Ref.Number));
+            Walk.Op.Fail (Diag.Object_Stream_Malformed, Invalid_Document, Result);
             return;
          end if;
          Local.Borrow_Memory (Index.Data);
@@ -394,8 +418,7 @@ package body Pdflib.Internal.Resolver is
                if Result = Success
                  and then (Token.Kind /= Lexer.End_Of_Input or else Objects.Kind (Item) = Objects.Stream_Object)
                then
-                  Walk.Op.Fail (Diag.Object_Stream_Malformed, Invalid_Document, Result,
-                                Long_Long_Integer (Ref.Number));
+                  Walk.Op.Fail (Diag.Object_Stream_Malformed, Invalid_Document, Result);
                end if;
             end if;
             if Result /= Success then
@@ -427,7 +450,8 @@ package body Pdflib.Internal.Resolver is
          return;
       end if;
       if Objects.Kind (Item) /= Objects.Integer_Object then
-         Source.Op.Fail (Diag.Stream_Length_Invalid, Invalid_Document, Result, Long_Long_Integer (Ref.Number));
+         Source.Op.Fail (Diag.Stream_Length_Invalid, Invalid_Document, Result,
+                         Object => Long_Long_Integer (Ref.Number), Generation => Long_Long_Integer (Ref.Generation));
          return;
       end if;
       Value := Objects.Integer_Value (Item);

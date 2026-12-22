@@ -98,11 +98,11 @@ package body Pdflib.Navigation is
             end if;
             while not Objects.Is_Null (Current) loop
                if Objects.Kind (Current) /= Objects.Reference_Object then
-                  Op.Messages.Add (Diag.Object_Malformed, Diag.Warning);
+                  Op.Note (Diag.Object_Malformed, Diag.Warning);
                   return;
                end if;
                if Visited.Contains (Objects.Reference_Value (Current).Number) then
-                  Op.Messages.Add (Diag.Object_Cycle, Diag.Warning,
+                  Op.Note (Diag.Object_Cycle, Diag.Warning,
                                    Long_Long_Integer (Objects.Reference_Value (Current).Number));
                   return;
                end if;
@@ -124,8 +124,9 @@ package body Pdflib.Navigation is
                      return;
                   end if;
                   if Objects.Kind (Node) /= Objects.Dictionary_Object then
-                     Op.Messages.Add (Diag.Object_Missing, Diag.Warning,
-                                      Long_Long_Integer (Objects.Reference_Value (Current).Number));
+                     Op.Note (Diag.Object_Missing, Diag.Warning,
+                              Object     => Long_Long_Integer (Objects.Reference_Value (Current).Number),
+                              Generation => Long_Long_Integer (Objects.Reference_Value (Current).Generation));
                      return;   --  a missing item ends its chain
                   end if;
                   Item.Level := Level;
@@ -142,10 +143,10 @@ package body Pdflib.Navigation is
                   if Objects.Kind (Title) = Objects.String_Object then
                      Item.Title := Metadata.Decode_Text (Objects.Bytes (Title));
                      if not Item.Title.Valid then
-                        Op.Messages.Add (Diag.Text_Invalid_Unicode, Diag.Warning);
+                        Op.Note (Diag.Text_Invalid_Unicode, Diag.Warning);
                      end if;
                   else
-                     Op.Messages.Add (Diag.Object_Malformed, Diag.Warning);
+                     Op.Note (Diag.Object_Malformed, Diag.Warning);
                   end if;
                   Item.Open := Objects.Kind (Shown) = Objects.Integer_Object and then Objects.Integer_Value (Shown) > 0;
                   if Objects.Kind (Style) = Objects.Integer_Object then
@@ -179,7 +180,7 @@ package body Pdflib.Navigation is
          if Result = Success and then Objects.Kind (Root) = Objects.Dictionary_Object then
             Chain (Objects.Get (Root, "First"), 1, Ignored);
          elsif Result = Success and then not Objects.Is_Null (Root) then
-            Op.Messages.Add (Diag.Object_Malformed, Diag.Warning);
+            Op.Note (Diag.Object_Malformed, Diag.Warning);
          end if;
          if Result /= Success then
             Items.Items.Clear;
@@ -238,7 +239,7 @@ package body Pdflib.Navigation is
          Result := Invalid_Argument;
          return;
       end if;
-      Internal.Document_State.Begin_Query (State, Op, Cancel, Result);
+      Internal.Document_State.Begin_Query (State, Op, Cancel, Result, Page => Page);
       if Result /= Success then
          Messages := Op.Messages.all;
          return;
@@ -284,7 +285,7 @@ package body Pdflib.Navigation is
             return;
          end if;
          if Objects.Kind (Dict) /= Objects.Dictionary_Object then
-            Op.Messages.Add (Diag.Object_Malformed, Diag.Warning);   --  wrong type: page-number fallback
+            Op.Note (Diag.Object_Malformed, Diag.Warning);   --  wrong type: page-number fallback
             Done;
             return;
          end if;
@@ -303,7 +304,7 @@ package body Pdflib.Navigation is
          then
             First := Objects.Integer_Value (Start);
          elsif not Objects.Is_Null (Start) then
-            Op.Messages.Add (Diag.Object_Malformed, Diag.Warning);
+            Op.Note (Diag.Object_Malformed, Diag.Warning);
          end if;
          if Objects.Kind (Prefix) = Objects.String_Object then
             declare
@@ -312,7 +313,7 @@ package body Pdflib.Navigation is
                Label := Text.Text;
             end;
          elsif not Objects.Is_Null (Prefix) then
-            Op.Messages.Add (Diag.Object_Malformed, Diag.Warning);
+            Op.Note (Diag.Object_Malformed, Diag.Warning);
          end if;
          declare
             Number : constant Long_Long_Integer := First + Long_Long_Integer (Page - 1) - Entries (Found).Key;
@@ -353,7 +354,7 @@ package body Pdflib.Navigation is
                   Append (Label, Wide_Wide_String'(1 .. Natural (Repeat) => Letter));
                end;
             else
-               Op.Messages.Add (Diag.Object_Malformed, Diag.Warning);
+               Op.Note (Diag.Object_Malformed, Diag.Warning);
             end if;
          end;
          Has_Label := True;
@@ -381,7 +382,7 @@ package body Pdflib.Navigation is
          Result := Invalid_Argument;
          return;
       end if;
-      Internal.Document_State.Begin_Query (State, Op, Cancel, Result);
+      Internal.Document_State.Begin_Query (State, Op, Cancel, Result, Page => Page);
       if Result /= Success then
          Messages := Op.Messages.all;
          return;
@@ -479,21 +480,22 @@ package body Pdflib.Navigation is
                                  end loop;
                                  Item.Quad_Count := Values'Length / 8;
                               else
-                                 Op.Messages.Add (Diag.Object_Malformed, Diag.Warning, Long_Long_Integer (K));
+                                 Op.Note (Diag.Object_Malformed, Diag.Warning,
+                                          Arguments => [1 => Long_Long_Integer (K)]);
                               end if;
                            end;
                         elsif not Objects.Is_Null (Quads) then
-                           Op.Messages.Add (Diag.Object_Malformed, Diag.Warning, Long_Long_Integer (K));
+                           Op.Note (Diag.Object_Malformed, Diag.Warning, Arguments => [1 => Long_Long_Integer (K)]);
                         end if;
                         Links.Links.Append (Item);
                      else
-                        Op.Messages.Add (Diag.Object_Malformed, Diag.Warning, Long_Long_Integer (K));
+                        Op.Note (Diag.Object_Malformed, Diag.Warning, Arguments => [1 => Long_Long_Integer (K)]);
                      end if;
                   end if;
                end;
             end loop;
          elsif not Objects.Is_Null (Annots) then
-            Op.Messages.Add (Diag.Object_Malformed, Diag.Warning);
+            Op.Note (Diag.Object_Malformed, Diag.Warning);
          end if;
          if Result /= Success then
             Links := (others => <>);
@@ -530,7 +532,7 @@ package body Pdflib.Navigation is
 
          procedure Active is
          begin
-            Op.Messages.Add (Diag.Active_Content_Present, Diag.Warning);
+            Op.Note (Diag.Active_Content_Present, Diag.Warning);
             Op.Messages.Flag (Diag.Active_Content_Ignored);
          end Active;
       begin
@@ -564,7 +566,7 @@ package body Pdflib.Navigation is
             Features.Embedded_Files := True;
          end if;
          if Features.Embedded_Files then
-            Op.Messages.Add (Diag.Attachment_Present, Diag.Warning);
+            Op.Note (Diag.Attachment_Present, Diag.Warning);
          end if;
          if Objects.Kind (Form) = Objects.Dictionary_Object then
             Features.XFA := Objects.Has_Key (Form, "XFA");

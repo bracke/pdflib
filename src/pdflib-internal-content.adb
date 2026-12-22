@@ -141,6 +141,15 @@ package body Pdflib.Internal.Content is
 
    package Font_Vectors is new Ada.Containers.Vectors (Positive, Font_Entry);
 
+   --  One content stream of the data being run: where it starts in that data
+   --  and which object it is, so diagnostics name the stream and an offset in it.
+   type Stream_Part is record
+      Start      : Byte_Count := 0;
+      Number     : Long_Long_Integer := Diagnostics.No_Value;
+      Generation : Long_Long_Integer := Diagnostics.No_Value;
+   end record;
+   package Part_Vectors is new Ada.Containers.Vectors (Positive, Stream_Part);
+
    type Font_Cache is new Ada.Finalization.Limited_Controlled with record
       Items : Font_Vectors.Vector;
    end record;
@@ -204,6 +213,8 @@ package body Pdflib.Internal.Content is
       Clip_Text    : Boolean := False;          --  a clipping mode was used in this text object
       Resources    : Objects.Object;
       Offset       : Byte_Count := 0;
+      Parts        : Part_Vectors.Vector;   --  content streams of the data being run, by Start
+      Part         : Natural := 0;          --  the part holding Offset (0: none known)
    end record;
 
    procedure Compile_Page
@@ -228,9 +239,30 @@ package body Pdflib.Internal.Content is
       ------------------------------------------------------------------
       --  Failures and accounting
 
+      --  The current offset within the content stream that holds it.
+      function Local_Offset return Long_Long_Integer is
+        (Long_Long_Integer (C.Offset)
+         - (if C.Part = 0 then 0 else Long_Long_Integer (C.Parts (C.Part).Start)));
+
+      --  Moves the location to the content stream holding C.Offset. Offsets only grow within one run,
+      --  so the part index only advances.
+      procedure Locate is
+      begin
+         if C.Parts.Is_Empty then
+            return;
+         end if;
+         if C.Part = 0 then
+            C.Part := 1;
+         end if;
+         while C.Part < Natural (C.Parts.Length) and then C.Parts (C.Part + 1).Start <= C.Offset loop
+            C.Part := C.Part + 1;
+         end loop;
+         Op.Set_Object (C.Parts (C.Part).Number, C.Parts (C.Part).Generation);
+      end Locate;
+
       procedure Fail (Id : Diag.Code; Value : Status := Invalid_Document) is
       begin
-         Op.Fail (Id, Value, Result, Long_Long_Integer (C.Offset));
+         Op.Fail (Id, Value, Result, Local_Offset);
       end Fail;
 
       --  An operator of a later phase. Strict: fail. Best_Effort: warn,
@@ -240,7 +272,7 @@ package body Pdflib.Internal.Content is
          if C.Mode = Strict then
             Fail (Id, Unsupported_Feature);
          else
-            Op.Messages.Add (Id, Diag.Warning, Long_Long_Integer (C.Offset));
+            Op.Note (Id, Diag.Warning, Local_Offset);
             Op.Messages.Flag (Diag.Unsupported_Visible_Content);
             C.Complete := False;
             Result := Success;
@@ -744,7 +776,7 @@ package body Pdflib.Internal.Content is
       begin
          if Result = Unsupported_Feature and then C.Mode = Best_Effort then
             Op.Messages.all := Before;
-            Op.Messages.Add (Cause, Diag.Warning, Long_Long_Integer (C.Offset));
+            Op.Note (Cause, Diag.Warning, Local_Offset);
             Op.Messages.Flag (Diag.Unsupported_Visible_Content);
             C.Complete := False;
             Result := Success;
@@ -1064,7 +1096,7 @@ package body Pdflib.Internal.Content is
                      C.GS.Text.Size := Objects.Number_Value (Objects.Element (Value, 2));
                   end;
                else
-                  Op.Messages.Add (Diag.Resource_Invalid, Diag.Warning, Long_Long_Integer (C.Offset));
+                  Op.Note (Diag.Resource_Invalid, Diag.Warning, Local_Offset);
                end if;
             end;
          end loop;
@@ -1095,7 +1127,7 @@ package body Pdflib.Internal.Content is
             if C.Mode = Strict then
                Fail (Diag.Font_Invalid);
             else
-               Op.Messages.Add (Diag.Font_Invalid, Diag.Warning, Long_Long_Integer (C.Offset));
+               Op.Note (Diag.Font_Invalid, Diag.Warning, Local_Offset);
                C.Complete := False;
             end if;
             return;
@@ -1135,7 +1167,7 @@ package body Pdflib.Internal.Content is
                end if;
                if not E.Reported then
                   E.Reported := True;
-                  Op.Messages.Add (E.Reason, Diag.Warning, Long_Long_Integer (C.Offset));
+                  Op.Note (E.Reason, Diag.Warning, Local_Offset);
                   Op.Messages.Flag (Diag.Unsupported_Visible_Content);
                end if;
                C.Complete := False;
@@ -1200,7 +1232,7 @@ package body Pdflib.Internal.Content is
                   M.Span := Natural (Target.Spans.Length);
                end;
             elsif Objects.Kind (Value) not in Objects.String_Object | Objects.Null_Object then
-               Op.Messages.Add (Diag.Object_Malformed, Diag.Warning, Long_Long_Integer (C.Offset));
+               Op.Note (Diag.Object_Malformed, Diag.Warning, Local_Offset);
             end if;
          end if;
          C.Marks.Append (M);
@@ -1313,7 +1345,7 @@ package body Pdflib.Internal.Content is
                begin
                   if not E.Reported then
                      E.Reported := True;
-                     Op.Messages.Add (Fonts.Missing_Program (F), Diag.Warning, Long_Long_Integer (C.Offset));
+                     Op.Note (Fonts.Missing_Program (F), Diag.Warning, Local_Offset);
                      Op.Messages.Flag (Diag.Unsupported_Visible_Content);
                   end if;
                end;
@@ -1516,7 +1548,11 @@ package body Pdflib.Internal.Content is
       ------------------------------------------------------------------
       --  Streams and forms
 
-      procedure Run (Source : in out Sources.Source; Content_Resources : Objects.Object; Form_Number : Natural);
+      procedure Run
+        (Source            : in out Sources.Source;
+         Content_Resources : Objects.Object;
+         Form_Number       : Natural;
+         Form_Stream       : Objects.Object := Objects.Null_Value);
 
       --  Reads an optional 6-number /Matrix of Dict (bounded); False after reporting.
       function Matrix_Entry (Dict : Objects.Object; Key : String; Value : out Geometry.Matrix) return Boolean is
@@ -1683,7 +1719,7 @@ package body Pdflib.Internal.Content is
          end if;
          C.Active_Forms.Insert (Number);
          Byte_Buffers.Give_To_Source (Data, Local);
-         Run (Local, Inner, Natural (Number));
+         Run (Local, Inner, Natural (Number), Stream);
          C.Active_Forms.Delete (Number);
          if Uncoloured then
             C.Uncoloured := C.Uncoloured - 1;
@@ -2088,7 +2124,7 @@ package body Pdflib.Internal.Content is
             return;
          elsif Objects.Is_Name (Objects.Get (Dict, "Subtype"), "PS") then
             --  PostScript XObjects are never executed (§5).
-            Op.Messages.Add (Diag.Active_Content_Present, Diag.Warning, Long_Long_Integer (C.Offset));
+            Op.Note (Diag.Active_Content_Present, Diag.Warning, Local_Offset);
             Op.Messages.Flag (Diag.Active_Content_Ignored);
             Result := Success;
             return;
@@ -2296,7 +2332,7 @@ package body Pdflib.Internal.Content is
             C.Operands.Clear;   --  the Do operand is consumed; the form starts with an empty stack
             Byte_Buffers.Give_To_Source (Data, Local);
             C.Default_Space := C.GS.CTM;
-            Run (Local, Inner, Natural (Number));
+            Run (Local, Inner, Natural (Number), Stream);
             C.Default_Space := Saved_Space;
             C.Active_Forms.Delete (Number);
             if Result /= Success then
@@ -2367,7 +2403,7 @@ package body Pdflib.Internal.Content is
                   --  outside ISO 32000's grammar but paints nothing and changes
                   --  no state: accepted as a no-op with a warning (ROADMAP B6).
                   --  Every other painting operator stays an error here.
-                  Op.Messages.Add (Diag.Operator_Context_Invalid, Diag.Warning, Long_Long_Integer (C.Offset));
+                  Op.Note (Diag.Operator_Context_Invalid, Diag.Warning, Local_Offset);
                   Result := Success;
                   return;
                elsif C.Context /= Path_Object then
@@ -3050,7 +3086,8 @@ package body Pdflib.Internal.Content is
          end;
       end Inline_Image;
 
-      procedure Run (Source : in out Sources.Source; Content_Resources : Objects.Object; Form_Number : Natural) is
+      procedure Run_Stream (Source : in out Sources.Source; Content_Resources : Objects.Object; Form_Number : Natural)
+      is
          Lex           : Lexer.Lexer;
          Token         : Lexer.Token;
          Saved_Res     : constant Objects.Object := C.Resources;
@@ -3077,6 +3114,7 @@ package body Pdflib.Internal.Content is
               and then not Lex.Is_Keyword (Token, "false") and then not Lex.Is_Keyword (Token, "null")
             then
                C.Offset := Token.Start;
+               Locate;
                C.Operations := C.Operations + 1;
                if C.Operations > Natural (Op.Profile.Content_Operations) then
                   Fail (Diag.Limit_Exceeded, Resource_Limit_Exceeded);
@@ -3096,13 +3134,18 @@ package body Pdflib.Internal.Content is
                      Text (K - Word'First + 1) := Character'Val (Word (K));
                   end loop;
                   Lookup (Text, Code, Found);
+                  if Found then
+                     Op.Set_Operator (Spelling (Code));
+                  elsif Text'Length <= Diagnostics.Operator_Name'Length then
+                     Op.Set_Operator (Text);
+                  end if;
                   if not Found then
                      if C.Compat = 0 then
                         Fail (Diag.Operator_Unknown, Unsupported_Feature);
                         return;
                      end if;
                      --  Inside BX/EX: discard the operator and its operands.
-                     Op.Messages.Add (Diag.Operator_Unknown, Diag.Information, Long_Long_Integer (C.Offset));
+                     Op.Note (Diag.Operator_Unknown, Diag.Information, Local_Offset);
                   else
                      Execute (Code);
                      if Result /= Success then
@@ -3117,6 +3160,7 @@ package body Pdflib.Internal.Content is
                   end if;
                end;
                C.Operands.Clear;
+               Op.Set_Operator ("");
             else
                declare
                   Item    : Objects.Object;
@@ -3132,6 +3176,7 @@ package body Pdflib.Internal.Content is
                   end if;
                   if Objects.Kind (Item) = Objects.Reference_Object then
                      C.Offset := Token.Start;
+                     Locate;
                      Fail (Diag.Operator_Operands_Invalid);   --  no indirect references in content
                      return;
                   end if;
@@ -3145,6 +3190,7 @@ package body Pdflib.Internal.Content is
            or else C.Compat /= Saved_Compat
          then
             C.Offset := Source.Length;
+            Locate;
             Fail (Diag.Graphics_State_Unbalanced);
             return;
          end if;
@@ -3152,6 +3198,38 @@ package body Pdflib.Internal.Content is
          C.Form := Saved_Form;
          C.Base := Saved_Base;
          Result := Success;
+      end Run_Stream;
+
+      --  Runs one content stream (a form, pattern or glyph procedure: Form_Stream) or the page's concatenated
+      --  streams (C.Parts, set by Page_Content), with its diagnostics located in it; the caller's location
+      --  and parts are restored afterwards.
+      procedure Run
+        (Source            : in out Sources.Source;
+         Content_Resources : Objects.Object;
+         Form_Number       : Natural;
+         Form_Stream       : Objects.Object := Objects.Null_Value)
+      is
+         Saved_Place : constant Budgets.Location := Op.Here;
+         Saved_Parts : constant Part_Vectors.Vector := C.Parts;
+         Saved_Part  : constant Natural := C.Part;
+         Saved_Off   : constant Byte_Count := C.Offset;
+      begin
+         if Form_Number > 0 then
+            C.Parts.Clear;
+            C.Parts.Append
+              (Stream_Part'(Start      => 0,
+                Number     => Long_Long_Integer (Form_Number),
+                Generation =>
+                  (if Objects.Kind (Form_Stream) = Objects.Stream_Object
+                   then Long_Long_Integer (Objects.Stream_Generation (Form_Stream))
+                   else Diagnostics.No_Value)));
+         end if;
+         C.Part := 0;
+         Run_Stream (Source, Content_Resources, Form_Number);
+         Op.Set_Location (Saved_Place);
+         C.Parts := Saved_Parts;
+         C.Part := Saved_Part;
+         C.Offset := Saved_Off;
       end Run;
 
       --  Decodes and concatenates the page's Contents.
@@ -3191,6 +3269,10 @@ package body Pdflib.Internal.Content is
                   Fail (Diag.Page_Tree_Invalid);
                   return;
                end if;
+               C.Parts.Append
+                 (Stream_Part'(Start      => Byte_Count (Builder.Length),
+                   Number     => Long_Long_Integer (Objects.Stream_Number (Item)),
+                   Generation => Long_Long_Integer (Objects.Stream_Generation (Item))));
                Filters.Decode_Stream (Op.all, Walk.Owner.Source.all, Item, Decoded, Result);
                if Result /= Success then
                   return;
@@ -3232,7 +3314,7 @@ package body Pdflib.Internal.Content is
          if C.Mode = Strict then
             Fail (Diag.Annotation_Appearance_Missing, Unsupported_Feature);
          else
-            Op.Messages.Add (Diag.Annotation_Appearance_Missing, Diag.Warning, Long_Long_Integer (C.Offset));
+            Op.Note (Diag.Annotation_Appearance_Missing, Diag.Warning, Local_Offset);
             Op.Messages.Flag (Diag.Unavailable_Static_Appearance);
             C.Complete := False;
             Result := Success;
@@ -3255,7 +3337,7 @@ package body Pdflib.Internal.Content is
             Kind   : Objects.Object;
          begin
             if Objects.Has_Key (Dict, "AA") then
-               Op.Messages.Add (Diag.Active_Content_Present, Diag.Warning, Long_Long_Integer (Position));
+               Op.Note (Diag.Active_Content_Present, Diag.Warning, Arguments => [1 => Long_Long_Integer (Position)]);
                Op.Messages.Flag (Diag.Active_Content_Ignored);
             end if;
             Walk.Direct (Objects.Get (Dict, "A"), Action, Result);
@@ -3266,7 +3348,7 @@ package body Pdflib.Internal.Content is
                Walk.Direct (Objects.Get (Action, "S"), Kind, Result);
                if Result = Success and then not (Objects.Is_Name (Kind, "GoTo") or else Objects.Is_Name (Kind, "URI"))
                then
-                  Op.Messages.Add (Diag.Active_Content_Present, Diag.Warning, Long_Long_Integer (Position));
+                  Op.Note (Diag.Active_Content_Present, Diag.Warning, Arguments => [1 => Long_Long_Integer (Position)]);
                   Op.Messages.Flag (Diag.Active_Content_Ignored);
                end if;
             end if;
@@ -3277,7 +3359,7 @@ package body Pdflib.Internal.Content is
             return;
          end if;
          if Objects.Kind (Dict) /= Objects.Dictionary_Object then
-            Op.Messages.Add (Diag.Object_Malformed, Diag.Warning, Long_Long_Integer (Position));
+            Op.Note (Diag.Object_Malformed, Diag.Warning, Arguments => [1 => Long_Long_Integer (Position)]);
             return;
          end if;
          Walk.Direct (Objects.Get (Dict, "Subtype"), Kind_Name, Result);
@@ -3294,7 +3376,7 @@ package body Pdflib.Internal.Content is
             if Objects.Kind (F) = Objects.Integer_Object and then Objects.Integer_Value (F) >= 0 then
                Flags := Objects.Integer_Value (F) mod 2 ** 32;
             elsif not Objects.Is_Null (F) then
-               Op.Messages.Add (Diag.Object_Malformed, Diag.Warning, Long_Long_Integer (Position));
+               Op.Note (Diag.Object_Malformed, Diag.Warning, Arguments => [1 => Long_Long_Integer (Position)]);
             end if;
          end;
          Note_Actions;
@@ -3450,10 +3532,15 @@ package body Pdflib.Internal.Content is
                Target.Clusters.Set_Length (Saved_Clusters);
                Target.Spans.Set_Length (Saved_Spans);
                declare
-                  Failure : constant Diagnostics.Diagnostic := Op.Messages.Primary_Failure;
+                  --  The failure becomes a warning that keeps where it happened inside the appearance
+                  --  (object, operator, offset) and adds the annotation's position in /Annots (argument 1).
+                  Failure : Diagnostics.Diagnostic := Op.Messages.Primary_Failure;
                begin
                   Op.Messages.all := Saved_Messages;
-                  Op.Messages.Add (Failure.Id, Diag.Warning, Long_Long_Integer (Position));
+                  Failure.Level := Diag.Warning;
+                  Failure.Argument_Count := 1;
+                  Failure.Arguments := [Long_Long_Integer (Position), 0, 0, 0];
+                  Op.Messages.Add (Failure);
                end;
                Op.Messages.Flag (Diag.Unsupported_Visible_Content);
                C.Complete := False;
@@ -3485,7 +3572,7 @@ package body Pdflib.Internal.Content is
             return;
          end if;
          if Objects.Kind (Annots) /= Objects.Array_Object then
-            Op.Messages.Add (Diag.Object_Malformed, Diag.Warning);
+            Op.Note (Diag.Object_Malformed, Diag.Warning);
             return;
          end if;
          for K in 1 .. Objects.Length (Annots) loop

@@ -84,7 +84,8 @@ is
       --  an error (Invalid_Document) or, where the entry can be skipped, a warning.
       Object_Malformed,
       --  A referenced object does not exist, or an outline chain item is not a dictionary; a
-      --  warning, the item is treated as absent. Offset carries the object number.
+      --  warning, the item is treated as absent. Object_Number and Generation name the missing
+      --  reference.
       Object_Missing,
       --  A reference chain revisits an object; an error (Invalid_Document) in name trees, colour
       --  spaces and content, a warning where the walk can stop (outlines, form fields).
@@ -121,10 +122,12 @@ is
       --  (Invalid_Document).
       Catalog_Invalid,
       --  The page tree is malformed: a cycle, a node shared by two parents or a bad node is an
-      --  error (Invalid_Document); a node without /Parent is a warning. Offset carries the
-      --  object number.
+      --  error (Invalid_Document); a node without /Parent is a warning. Object_Number names the
+      --  node.
       Page_Tree_Invalid,
-      --  A page tree node's /Count differs from the pages found; a warning.
+      --  A page tree node's /Count differs from the pages found; a warning. Object_Number names
+      --  the node; argument 1 is the number of pages found under it, argument 2 its /Count when
+      --  that is an integer.
       Page_Count_Mismatch,
       --  A page box is invalid: an error (Invalid_Document) for the media box, a warning when a
       --  fallback box is used, also for destinations.
@@ -198,9 +201,11 @@ is
       --  the document has no /OCProperties, so it is shown.
       Optional_Content_Unsupported,
       --  Actions, scripts or PostScript XObjects are present and were not run; a warning with
-      --  the Active_Content_Ignored flag.
+      --  the Active_Content_Ignored flag. For an annotation, argument 1 is its 1-based position
+      --  in the page's /Annots.
       Active_Content_Present,
-      --  The document has embedded files or an annotation is a file attachment; a warning.
+      --  The document has embedded files or an annotation is a file attachment; a warning. For an
+      --  annotation, argument 1 is its 1-based position in the page's /Annots.
       Attachment_Present,
       --  Reserved: never emitted.
       Signature_Present);
@@ -225,19 +230,23 @@ is
    --  The absent Operator: three spaces.
    No_Operator : constant Operator_Name := "   ";
 
-   --  One diagnostic. All location fields are optional. The library currently
-   --  fills only Id, Level and Offset; the other fields keep their defaults.
+   --  One diagnostic. All location fields are optional: each is set when the
+   --  library knows it where the diagnostic arises, and otherwise keeps its default.
+   --  Caller errors (invalid arguments, admission, limits of a call) usually carry none.
    --  @field Id Stable code.
    --  @field Level Severity.
-   --  @field Offset A location integer, or No_Value: a byte offset in the source for syntax and
-   --  filter codes, an offset in the decoded content stream for content operators, and for some
-   --  structural codes an object number or entry position (see the code).
-   --  @field Object_Number Indirect object number, or No_Value.
+   --  @field Offset A byte position, or No_Value. Without Object_Number it is a position in the
+   --  source file. With Object_Number it is a position in that object: in its decoded data for
+   --  content streams, forms and object-stream members, in its encoded data for filter codes.
+   --  @field Object_Number The indirect object being parsed, decoded or run, or the object a code
+   --  names (see the code), or No_Value.
    --  @field Generation Generation of Object_Number, or No_Value.
-   --  @field Page Page index (1-based), or No_Value.
-   --  @field Operator Content operator, or No_Operator.
+   --  @field Page Page index (1-based) of the page query, build, render or extraction, or No_Value.
+   --  @field Operator The content operator being run, padded with spaces, or No_Operator.
    --  @field Argument_Count Number of meaningful Arguments.
-   --  @field Arguments Bounded integer arguments, meaning fixed per code.
+   --  @field Arguments Bounded integer arguments; their meaning is fixed per code, see the code.
+   --  An annotation appearance failure turned into a warning in Best_Effort mode keeps the location
+   --  inside the appearance and adds the annotation's 1-based /Annots position as argument 1.
    type Diagnostic is record
       Id             : Code := No_Code;
       Level          : Severity := Information;

@@ -74,7 +74,8 @@ package body Pdflib.Internal.Budgets is
       if not Granted then
          Item.List.Clear;
          Item.List.Set_Capacity (Positive (Profile.Diagnostic_Count));
-         Item.List.Add (Diagnostics.Limit_Exceeded, Diagnostics.Error);   --  Max_Concurrent_Operations
+         Item.At_Place := Nowhere;
+         Note (Item, Diagnostics.Limit_Exceeded, Diagnostics.Error);   --  Max_Concurrent_Operations
          Result := Resource_Limit_Exceeded;
          return;
       end if;
@@ -85,6 +86,7 @@ package body Pdflib.Internal.Budgets is
       Item.Work := 0;
       Item.Since_Poll := 0;
       Item.Decoded := 0;
+      Item.At_Place := Nowhere;
       Item.List.Clear;
       Item.List.Set_Capacity (Positive (Profile.Diagnostic_Count));
       Item.Work_Pool.Bind (Session, Profile.Operation_Work_Bytes);
@@ -115,7 +117,7 @@ package body Pdflib.Internal.Budgets is
    begin
       Item.Work_Pool.Reserve (Bytes, Result);
       if Result /= Success then
-         Item.List.Add (Diagnostics.Limit_Exceeded, Diagnostics.Error);
+         Note (Item, Diagnostics.Limit_Exceeded, Diagnostics.Error);
       end if;
    end Reserve_Work;
 
@@ -131,11 +133,11 @@ package body Pdflib.Internal.Budgets is
          Cancellation_Hooks.Observe (Item.Cancel);
       end if;
       if Item.Cancel /= null and then Cancellation.Is_Requested (Item.Cancel.all) then
-         Item.List.Add (Diagnostics.Operation_Cancelled, Diagnostics.Error);
+         Note (Item, Diagnostics.Operation_Cancelled, Diagnostics.Error);
          return Cancelled;
       end if;
       if Item.Deadline /= Cancellation.No_Deadline and then Ada.Real_Time.Clock >= Item.Deadline then
-         Item.List.Add (Diagnostics.Deadline_Passed, Diagnostics.Error);
+         Note (Item, Diagnostics.Deadline_Passed, Diagnostics.Error);
          return Cancelled;
       end if;
       return Success;
@@ -146,7 +148,7 @@ package body Pdflib.Internal.Budgets is
    begin
       if Units > Limit - Item.Work then
          Item.Work := Limit;
-         Item.List.Add (Diagnostics.Limit_Exceeded, Diagnostics.Error);
+         Note (Item, Diagnostics.Limit_Exceeded, Diagnostics.Error);
          Result := Resource_Limit_Exceeded;
          return;
       end if;
@@ -163,7 +165,7 @@ package body Pdflib.Internal.Budgets is
       Limit : constant Byte_Count := Item.Settings.Total_Decoded_Bytes;
    begin
       if Bytes > Limit - Item.Decoded then
-         Item.List.Add (Diagnostics.Limit_Exceeded, Diagnostics.Error);
+         Note (Item, Diagnostics.Limit_Exceeded, Diagnostics.Error);
          Result := Resource_Limit_Exceeded;
          return;
       end if;
@@ -178,15 +180,73 @@ package body Pdflib.Internal.Budgets is
    function Messages (Item : in out Operation) return Diagnostics_Access is
      (Item.List'Unchecked_Access);
 
+   function Here (Item : Operation) return Location is (Item.At_Place);
+
+   procedure Set_Location (Item : in out Operation; Value : Location) is
+   begin
+      Item.At_Place := Value;
+   end Set_Location;
+
+   procedure Set_Page (Item : in out Operation; Page : Positive) is
+   begin
+      Item.At_Place := (Page => Long_Long_Integer (Page), others => <>);
+   end Set_Page;
+
+   procedure Set_Object (Item : in out Operation; Number, Generation : Long_Long_Integer) is
+   begin
+      Item.At_Place.Object_Number := Number;
+      Item.At_Place.Generation := Generation;
+   end Set_Object;
+
+   procedure Set_Operator (Item : in out Operation; Name : String) is
+      Padded : Diagnostics.Operator_Name := Diagnostics.No_Operator;
+   begin
+      Padded (1 .. Name'Length) := Name;
+      Item.At_Place.Operator := Padded;
+   end Set_Operator;
+
+   procedure Note
+     (Item       : in out Operation;
+      Id         : Diagnostics.Code;
+      Level      : Diagnostics.Severity;
+      Offset     : Long_Long_Integer := Diagnostics.No_Value;
+      Arguments  : Argument_List := No_Arguments;
+      Object     : Long_Long_Integer := Diagnostics.No_Value;
+      Generation : Long_Long_Integer := Diagnostics.No_Value)
+   is
+      Value : Diagnostics.Diagnostic :=
+        (Id             => Id,
+         Level          => Level,
+         Offset         => Offset,
+         Object_Number  => Item.At_Place.Object_Number,
+         Generation     => Item.At_Place.Generation,
+         Page           => Item.At_Place.Page,
+         Operator       => Item.At_Place.Operator,
+         Argument_Count => Arguments'Length,
+         Arguments      => [others => 0]);
+   begin
+      if Object /= Diagnostics.No_Value then
+         Value.Object_Number := Object;
+         Value.Generation := Generation;
+      end if;
+      for K in Arguments'Range loop
+         Value.Arguments (K - Arguments'First + 1) := Arguments (K);
+      end loop;
+      Item.List.Add (Value);
+   end Note;
+
    procedure Fail
-     (Item   : in out Operation;
-      Id     : Diagnostics.Code;
-      Value  : Status;
-      Result : out Status;
-      Offset : Long_Long_Integer := Diagnostics.No_Value)
+     (Item       : in out Operation;
+      Id         : Diagnostics.Code;
+      Value      : Status;
+      Result     : out Status;
+      Offset     : Long_Long_Integer := Diagnostics.No_Value;
+      Arguments  : Argument_List := No_Arguments;
+      Object     : Long_Long_Integer := Diagnostics.No_Value;
+      Generation : Long_Long_Integer := Diagnostics.No_Value)
    is
    begin
-      Item.List.Add (Id, Diagnostics.Error, Offset);
+      Note (Item, Id, Diagnostics.Error, Offset, Arguments, Object, Generation);
       Result := Value;
    end Fail;
 

@@ -108,8 +108,6 @@ The measurement could not be obtained.
 
 ## Outstanding risks
 
-- Diagnostics carry only a code, a severity and one location number. The record's object, page, operator
-  and argument fields are not filled yet (`docs/ERRORS.md`).
 - Reading order is a heuristic. It is reviewed on six documents and has regression tests, but unusual
   layouts can read in the wrong order.
 - Timing assumptions remain in one cross-task cancellation test and in the fuzzer's 60 s hang limit. Both

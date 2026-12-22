@@ -71,7 +71,8 @@ package body Pdflib.Internal.Page_Geometry is
 
       procedure Fail (Id : Diag.Code) is
       begin
-         Walk.Op.Fail (Id, Invalid_Document, Result, Long_Long_Integer (Data.Ref.Number));
+         Walk.Op.Fail (Id, Invalid_Document, Result, Object => Long_Long_Integer (Data.Ref.Number),
+                       Generation => Long_Long_Integer (Data.Ref.Generation));
       end Fail;
    begin
       Page := (others => <>);
@@ -122,7 +123,8 @@ package body Pdflib.Internal.Page_Geometry is
                end if;
                if not Valid then
                   Own := Crop;
-                  Walk.Op.Messages.Add (Diag.Page_Box_Invalid, Diag.Warning, Long_Long_Integer (Data.Ref.Number));
+                  Walk.Op.Note (Diag.Page_Box_Invalid, Diag.Warning, Object => Long_Long_Integer (Data.Ref.Number),
+                       Generation => Long_Long_Integer (Data.Ref.Generation));
                end if;
             end if;
             Page.Boxes (Kind) := Own;
@@ -198,7 +200,8 @@ package body Pdflib.Internal.Page_Geometry is
          end if;
       end;
       if Objects.Is_Null (Data.Resources) then
-         Walk.Op.Messages.Add (Diag.Resource_Missing, Diag.Warning, Long_Long_Integer (Data.Ref.Number));
+         Walk.Op.Note (Diag.Resource_Missing, Diag.Warning, Object => Long_Long_Integer (Data.Ref.Number),
+                       Generation => Long_Long_Integer (Data.Ref.Generation));
       end if;
       Page.Index := Index;
       Page.Rotation := Turn;

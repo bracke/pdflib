@@ -47,7 +47,7 @@ package body Pdflib.Annotations is
          Result := Invalid_Argument;
          return;
       end if;
-      Internal.Document_State.Begin_Query (State, Op, Cancel, Result);
+      Internal.Document_State.Begin_Query (State, Op, Cancel, Result, Page => Page);
       if Result /= Success then
          Messages := Op.Messages.all;
          return;
@@ -70,10 +70,10 @@ package body Pdflib.Annotations is
             if Objects.Kind (Item) = Objects.String_Object then
                Value := Metadata.Decode_Text (Objects.Bytes (Item));
                if not Value.Valid then
-                  Op.Messages.Add (Diag.Text_Invalid_Unicode, Diag.Warning);
+                  Op.Note (Diag.Text_Invalid_Unicode, Diag.Warning);
                end if;
             elsif not Objects.Is_Null (Item) then
-               Op.Messages.Add (Diag.Object_Malformed, Diag.Warning);
+               Op.Note (Diag.Object_Malformed, Diag.Warning);
             end if;
          end Read_Text;
 
@@ -94,7 +94,7 @@ package body Pdflib.Annotations is
                return;
             end if;
             if Objects.Kind (Dict) /= Objects.Dictionary_Object then
-               Op.Messages.Add (Diag.Object_Malformed, Diag.Warning, Long_Long_Integer (Position));
+               Op.Note (Diag.Object_Malformed, Diag.Warning, Arguments => [1 => Long_Long_Integer (Position)]);
                return;
             end if;
             Internal.Name_Trees.Count_Entry (Walk, Budget, Result);
@@ -124,7 +124,7 @@ package body Pdflib.Annotations is
             end if;
             --  Rect: four bounded numbers, mapped to canonical space.
             if Objects.Kind (Rect) /= Objects.Array_Object or else Objects.Length (Rect) /= 4 then
-               Op.Messages.Add (Diag.Object_Malformed, Diag.Warning, Long_Long_Integer (Position));
+               Op.Note (Diag.Object_Malformed, Diag.Warning, Arguments => [1 => Long_Long_Integer (Position)]);
                return;
             end if;
             for K in 1 .. 4 loop
@@ -134,7 +134,7 @@ package body Pdflib.Annotations is
                   if not Objects.Is_Number (E) or else not Geometry.Is_Finite (Objects.Number_Value (E))
                     or else abs Objects.Number_Value (E) > Long_Float (Op.Profile.Page_Coordinate_Magnitude)
                   then
-                     Op.Messages.Add (Diag.Object_Malformed, Diag.Warning, Long_Long_Integer (Position));
+                     Op.Note (Diag.Object_Malformed, Diag.Warning, Arguments => [1 => Long_Long_Integer (Position)]);
                      return;
                   end if;
                   N (K) := Objects.Number_Value (E);
@@ -155,7 +155,7 @@ package body Pdflib.Annotations is
                                  Bit (9));
                end;
             elsif not Objects.Is_Null (Flags) then
-               Op.Messages.Add (Diag.Object_Malformed, Diag.Warning, Long_Long_Integer (Position));
+               Op.Note (Diag.Object_Malformed, Diag.Warning, Arguments => [1 => Long_Long_Integer (Position)]);
             end if;
             Read_Text (Dict, "Contents", Info.Contents);
             if Result = Success then
@@ -209,12 +209,12 @@ package body Pdflib.Annotations is
             end if;
             Info.Has_Actions := Objects.Has_Key (Dict, "AA") or else Objects.Has_Key (Dict, "A");
             if Objects.Has_Key (Dict, "AA") then
-               Op.Messages.Add (Diag.Active_Content_Present, Diag.Warning, Long_Long_Integer (Position));
+               Op.Note (Diag.Active_Content_Present, Diag.Warning, Arguments => [1 => Long_Long_Integer (Position)]);
                Op.Messages.Flag (Diag.Active_Content_Ignored);
             end if;
             Info.Optional := Objects.Has_Key (Dict, "OC");
             if Info.Kind = File_Attachment then
-               Op.Messages.Add (Diag.Attachment_Present, Diag.Warning, Long_Long_Integer (Position));
+               Op.Note (Diag.Attachment_Present, Diag.Warning, Arguments => [1 => Long_Long_Integer (Position)]);
             end if;
             Items.Items.Append (Info);
          end Read;
@@ -230,7 +230,7 @@ package body Pdflib.Annotations is
                   exit when Result /= Success;
                end loop;
             elsif not Objects.Is_Null (Annots) then
-               Op.Messages.Add (Diag.Object_Malformed, Diag.Warning);
+               Op.Note (Diag.Object_Malformed, Diag.Warning);
             end if;
          end if;
          if Result /= Success then

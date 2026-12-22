@@ -16,10 +16,14 @@ package body Pdflib.Internal.Document_State is
      (Item   : not null State_Access;
       Op     : in out Budgets.Operation;
       Cancel : Cancellation.Token_Access;
-      Result : out Status)
+      Result : out Status;
+      Page   : Natural := 0)
    is
    begin
       Op.Start (Item.Session, Item.Settings, Cancel, Result => Result);
+      if Result = Success and then Page > 0 then
+         Op.Set_Page (Page);   --  every diagnostic of a page query names its page
+      end if;
    end Begin_Query;
 
 end Pdflib.Internal.Document_State;

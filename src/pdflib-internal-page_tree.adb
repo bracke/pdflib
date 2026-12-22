@@ -61,7 +61,8 @@ package body Pdflib.Internal.Page_Tree is
 
       procedure Bad (Id : Diag.Code; Ref : Objects.Reference) is
       begin
-         Op.Fail (Id, Invalid_Document, Result, Long_Long_Integer (Ref.Number));
+         Op.Fail (Id, Invalid_Document, Result, Object => Long_Long_Integer (Ref.Number),
+                  Generation => Long_Long_Integer (Ref.Generation));
       end Bad;
 
       --  Resolves a kid reference to its dictionary and checks the type,
@@ -101,7 +102,8 @@ package body Pdflib.Internal.Page_Tree is
                Link : constant Objects.Object := Objects.Get (Node, "Parent");
             begin
                if Objects.Is_Null (Link) then
-                  Op.Messages.Add (Diag.Page_Tree_Invalid, Diag.Warning, Long_Long_Integer (Ref.Number));
+                  Op.Note (Diag.Page_Tree_Invalid, Diag.Warning, Object => Long_Long_Integer (Ref.Number),
+                           Generation => Long_Long_Integer (Ref.Generation));
                elsif Objects.Kind (Link) /= Objects.Reference_Object or else Objects.Reference_Value (Link) /= Parent
                then
                   Bad (Diag.Page_Tree_Invalid, Ref);
@@ -119,7 +121,8 @@ package body Pdflib.Internal.Page_Tree is
       procedure Push (Ref : Objects.Reference; Node : Objects.Object; Above : Frame) is
       begin
          if Natural (Stack.Length) >= Natural (Limits_Of.Page_Tree_Depth) then
-            Op.Fail (Diag.Limit_Exceeded, Resource_Limit_Exceeded, Result, Long_Long_Integer (Ref.Number));
+            Op.Fail (Diag.Limit_Exceeded, Resource_Limit_Exceeded, Result, Object => Long_Long_Integer (Ref.Number),
+                     Generation => Long_Long_Integer (Ref.Generation));
             return;
          end if;
          Stack.Append (Frame'
@@ -143,7 +146,17 @@ package body Pdflib.Internal.Page_Tree is
          if Objects.Kind (Done.Declared) /= Objects.Integer_Object
            or else Objects.Integer_Value (Done.Declared) /= Found
          then
-            Op.Messages.Add (Diag.Page_Count_Mismatch, Diag.Warning, Long_Long_Integer (Done.Ref.Number));
+            --  Arguments: the pages found under the node, then its /Count when that is an integer.
+            if Objects.Kind (Done.Declared) = Objects.Integer_Object then
+               Op.Note (Diag.Page_Count_Mismatch, Diag.Warning,
+                        Arguments => [Found, Objects.Integer_Value (Done.Declared)],
+                        Object => Long_Long_Integer (Done.Ref.Number),
+                        Generation => Long_Long_Integer (Done.Ref.Generation));
+            else
+               Op.Note (Diag.Page_Count_Mismatch, Diag.Warning, Arguments => [1 => Found],
+                        Object => Long_Long_Integer (Done.Ref.Number),
+                        Generation => Long_Long_Integer (Done.Ref.Generation));
+            end if;
          end if;
       end Check_Count;
 

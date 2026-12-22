@@ -170,7 +170,16 @@ package body Pdflib.Internal.Objects is
    function Stream_Offset (Item : Object) return Byte_Count is (Item.Offset);
    function Stream_Length (Item : Object) return Byte_Count is (Item.Size);
 
-   function Make_Stream (Dictionary : Object; Offset, Length : Byte_Count) return Object is
+   function Stream_Number (Item : Object) return Object_Number is (Object_Number (Item.Int));
+   function Stream_Generation (Item : Object) return Generation_Number is (Item.Generation);
+
+   function Make_Stream
+     (Dictionary : Object;
+      Offset     : Byte_Count;
+      Length     : Byte_Count;
+      Number     : Object_Number := 0;
+      Generation : Generation_Number := 0) return Object
+   is
       Target : constant Node_Access := new Node (Stream_Node);
    begin
       Target.Dictionary := Dictionary;
@@ -178,6 +187,8 @@ package body Pdflib.Internal.Objects is
          Result.Kind := Stream_Object;
          Result.Offset := Offset;
          Result.Size := Length;
+         Result.Int := Long_Long_Integer (Number);
+         Result.Generation := Generation;
          Result.Ref := Wrap (Target);
       end return;
    end Make_Stream;

@@ -134,8 +134,23 @@ package Pdflib.Internal.Objects is
    function Stream_Length (Item : Object) return Byte_Count
    with Pre => Kind (Item) = Stream_Object;
 
-   function Make_Stream (Dictionary : Object; Offset, Length : Byte_Count) return Object
+   --  A stream value. Number and Generation identify the indirect object it
+   --  was parsed from (0 for none, such as an inline image), for diagnostics.
+   function Make_Stream
+     (Dictionary : Object;
+      Offset     : Byte_Count;
+      Length     : Byte_Count;
+      Number     : Object_Number := 0;
+      Generation : Generation_Number := 0) return Object
    with Pre => Kind (Dictionary) = Dictionary_Object;
+
+   --  The object number Item was parsed from, or 0 when it has none.
+   function Stream_Number (Item : Object) return Object_Number
+   with Pre => Kind (Item) = Stream_Object;
+
+   --  The generation of Stream_Number.
+   function Stream_Generation (Item : Object) return Generation_Number
+   with Pre => Kind (Item) = Stream_Object;
 
    ---------------------------------------------------------------------------
    --  Builders used by the parser

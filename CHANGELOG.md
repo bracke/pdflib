@@ -26,3 +26,6 @@
   whole-page rendering; TikZ's page-level `n` accepted with a warning (SPECIFICATION D11).
 - Phase 16: public documentation complete (GNATdoc warning-free in public specs), quickstart example,
   third-party notices, release-manifest staging, release report.
+- Diagnostics now fill their location fields: page, object number and generation of the object being
+  parsed, decoded or run, the content operator, offsets local to that object, and per-code arguments
+  (`docs/ERRORS.md`).

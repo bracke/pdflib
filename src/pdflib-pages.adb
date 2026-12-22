@@ -27,7 +27,7 @@ package body Pdflib.Pages is
          Result := Invalid_Argument;
          return;
       end if;
-      Internal.Document_State.Begin_Query (State, Op, null, Result);
+      Internal.Document_State.Begin_Query (State, Op, null, Result, Page => Index);
       if Result /= Success then
          Messages := Op.Messages.all;
          return;

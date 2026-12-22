@@ -19,17 +19,21 @@ Every public operation returns a `Pdflib.Status`; diagnostics give the cause.
 Diagnostic identifiers are `pdf.<group>.<code>` (see `Pdflib.Diagnostics.Identifier`); they never change
 once released. Diagnostics never carry document strings, paths or URIs.
 
-What a diagnostic holds today: its code (`Id`), its severity (`Level`) and one integer location
-(`Offset`). Depending on the code, the location is:
-- a byte offset in the file (syntax, cross-reference and stream codes);
-- an offset in the decoded content stream (content operators);
-- an object number or entry position (`Object_Missing`, `Page_Tree_Invalid`, `Page_Count_Mismatch`,
-  `Page_Box_Invalid`, `Resource_Missing`, and the annotation `Active_Content_Present` /
-  `Attachment_Present`);
-- `No_Value`.
+A diagnostic holds its code (`Id`), its severity (`Level`) and optional location fields. Each field is
+set when the library knows it where the diagnostic arises, and is `No_Value` (`No_Operator` for the
+operator) otherwise:
 
-The record's other location fields (`Object_Number`, `Generation`, `Page`, `Operator`, `Argument_Count`,
-`Arguments`) exist in the API but are not filled yet; they keep their defaults. Six codes are reserved and
+| Field | Meaning |
+|---|---|
+| `Page` | 1-based page of the page query, build, render, extraction or search step |
+| `Object_Number`, `Generation` | the indirect object being parsed, decoded or run (a content stream, form XObject, image, font or object stream), or the object a code names: the missing reference for `Object_Missing`, the node for `Page_Tree_Invalid` and `Page_Count_Mismatch`, the page for its own `Page_Box_Invalid` and `Resource_Missing` |
+| `Offset` | a byte position: in the source file when there is no object; in the object's decoded data for content streams, forms and object-stream members; in its encoded data for filter codes |
+| `Operator` | the content operator being run, padded to three characters with spaces |
+| `Argument_Count`, `Arguments` | per-code integers: `Page_Count_Mismatch` gives pages found, then the declared `/Count`; annotation `Active_Content_Present`, `Attachment_Present` and `Object_Malformed` give the 1-based position in `/Annots` (for link annotations, `Object_Malformed` gives the same position) |
+
+Caller errors (invalid arguments, admission refusals, call limits) usually carry no location. An
+annotation appearance failure that Best_Effort turns into a warning keeps its location inside the
+appearance and adds the annotation's `/Annots` position as argument 1. Six codes are reserved and
 never emitted: `Invalid_Call_State`, `Source_Short_Read`, `Source_Length_Changed`,
 `Colour_Approximated`, `Transparency_Unsupported`, `Signature_Present`. The `Pdflib.Diagnostics`
 specification describes when each code is emitted.

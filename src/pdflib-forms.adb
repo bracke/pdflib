@@ -144,7 +144,7 @@ package body Pdflib.Forms is
                return;
             end if;
             if Objects.Kind (Dict) /= Objects.Dictionary_Object then
-               Op.Messages.Add (Diag.Object_Malformed, Diag.Warning);
+               Op.Note (Diag.Object_Malformed, Diag.Warning);
                return;
             end if;
             Here := (Kind    => Own (Dict, "FT", Above.Kind),
@@ -214,7 +214,7 @@ package body Pdflib.Forms is
                Info.Default_Value := Default;
             end;
             if Objects.Has_Key (Dict, "AA") then
-               Op.Messages.Add (Diag.Active_Content_Present, Diag.Warning);
+               Op.Note (Diag.Active_Content_Present, Diag.Warning);
                Op.Messages.Flag (Diag.Active_Content_Ignored);
             end if;
             --  A field without kids is merged with its widget.
@@ -255,7 +255,7 @@ package body Pdflib.Forms is
          Walk.Direct (Objects.Get (State.Catalog, "AcroForm"), Root, Result);
          if Result /= Success or else Objects.Kind (Root) /= Objects.Dictionary_Object then
             if Result = Success and then not Objects.Is_Null (Root) then
-               Op.Messages.Add (Diag.Object_Malformed, Diag.Warning);
+               Op.Note (Diag.Object_Malformed, Diag.Warning);
             end if;
             Messages := Op.Messages.all;
             return;
@@ -264,7 +264,7 @@ package body Pdflib.Forms is
          Form.XFA := Objects.Has_Key (Root, "XFA");
          Form.Calculation_Order := Objects.Has_Key (Root, "CO");
          if Form.XFA then
-            Op.Messages.Add (Diag.Active_Content_Present, Diag.Warning);
+            Op.Note (Diag.Active_Content_Present, Diag.Warning);
             Op.Messages.Flag (Diag.Active_Content_Ignored);
          end if;
          Walk.Direct (Objects.Get (Root, "NeedAppearances"), Flag, Result);

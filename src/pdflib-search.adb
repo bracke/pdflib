@@ -336,6 +336,7 @@ package body Pdflib.Search is
       end if;
       Op.Start (Data.Session, Data.Profile, Cancel, Result => Result);
       if Result = Success then
+         Op.Set_Page (Page);
          Search_Page (Op, Page, Content, P, Options, After, Room, Target, Cut, Last, Result);
       end if;
       Messages.Append (Op.Messages.all);

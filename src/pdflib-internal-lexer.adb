@@ -66,7 +66,7 @@ package body Pdflib.Internal.Lexer is
          if Result /= Success then
             Item.Window_Used := 0;
             Value := 0;
-            Item.Op.Messages.Add (Diagnostics.Source_Read_Failed, Diagnostics.Error, Long_Long_Integer (Offset));
+            Item.Op.Note (Diagnostics.Source_Read_Failed, Diagnostics.Error, Long_Long_Integer (Offset));
             Result := IO_Error;
             return;
          end if;

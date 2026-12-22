@@ -1060,6 +1060,7 @@ package body Pdflib.Text is
          Messages := Op.Messages.all;
          return;
       end if;
+      Op.Set_Page (Data.Page_Index);
       Result := Op.Poll;   --  a token cancelled before the call is honoured at once
       if Result /= Success then
          Messages := Op.Messages.all;
@@ -1111,11 +1112,11 @@ package body Pdflib.Text is
       end if;
       Target.Complete := Data.Text_Complete and then not Unmapped_Seen and then not Invalid_Seen;
       if not Data.Text_Complete or else Unmapped_Seen then
-         Op.Messages.Add (Diag.Text_Unmapped, Diag.Warning);
+         Op.Note (Diag.Text_Unmapped, Diag.Warning);
          Op.Messages.Flag (Diag.Unmapped_Text);
       end if;
       if Invalid_Seen then
-         Op.Messages.Add (Diag.Text_Invalid_Unicode, Diag.Warning);
+         Op.Note (Diag.Text_Invalid_Unicode, Diag.Warning);
          Op.Messages.Flag (Diag.Unmapped_Text);
       end if;
       Result := (if Target.Complete then Success else Incomplete_Text);

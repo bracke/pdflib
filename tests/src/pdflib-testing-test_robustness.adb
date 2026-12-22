@@ -14,6 +14,7 @@ with Pdflib.Limits;
 with Pdflib.Testing.Directed;
 with Pdflib.Testing.Harness;
 with Pdflib.Testing.Seeds;
+with Pdflib.Testing.Writer;
 
 package body Pdflib.Testing.Test_Robustness is
 
@@ -270,6 +271,144 @@ package body Pdflib.Testing.Test_Robustness is
       Assert (Opened_Fonts >= 1, "the trusted provider was used (standard-14 text drew a substitute)");
    end Test_File_Audit;
 
+   --  Diagnostics name where they happened: the page, the indirect object
+   --  (a content stream, form, page tree node or missing reference), the
+   --  content operator, the offset inside that object's data, and per-code
+   --  arguments.
+   procedure Test_Locations (T : in out AUnit.Test_Cases.Test_Case'Class) is
+      pragma Unreferenced (T);
+      use type Diagnostics.Code;
+      type String_List is array (Positive range <>) of Unbounded_String;
+      function "+" (Text : String) return Unbounded_String renames To_Unbounded_String;
+
+      --  Catalog 1, page tree 2 (Count declared as Count), page 3 with Contents and
+      --  Resources, then the given extra objects from 4 on.
+      function File (Count : Positive; Page_Extra : String; Extra : String_List) return Byte_Array is
+         W : Writer.Writer;
+      begin
+         W.Header;
+         W.Object (1, "<< /Type /Catalog /Pages 2 0 R >>");
+         W.Object (2, "<< /Type /Pages /Kids [3 0 R] /Count" & Count'Image & " >>");
+         W.Object (3, "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] " & Page_Extra & " >>");
+         for K in Extra'Range loop
+            declare
+               Item : constant String := To_String (Extra (K));
+               Cut  : Natural := 0;
+            begin
+               for P in Item'First .. Item'Last - 1 loop
+                  if Item (P .. P + 1) = "|" & "|" then
+                     Cut := P;
+                     exit;
+                  end if;
+               end loop;
+               if Cut = 0 then
+                  W.Object (4 + K - Extra'First, Item);
+               else
+                  W.Stream (4 + K - Extra'First, Item (Item'First .. Cut - 1), Item (Cut + 2 .. Item'Last));
+               end if;
+            end;
+         end loop;
+         W.Classic_Xref ("<< /Size" & Natural'Image (4 + Extra'Length) & " /Root 1 0 R >>");
+         return W.Bytes;
+      end File;
+
+      --  The first diagnostic with Id in List; fails the test when there is none.
+      function Find (List : Diagnostics.Diagnostic_List; Id : Diagnostics.Code; Label : String)
+        return Diagnostics.Diagnostic is
+      begin
+         for K in 1 .. List.Length loop
+            if List.Element (K).Id = Id then
+               return List.Element (K);
+            end if;
+         end loop;
+         Assert (False, Label & ": reports " & Diagnostics.Identifier (Id));
+         return List.Element (1);
+      end Find;
+
+      procedure Build
+        (Data     : Byte_Array;
+         Mode     : Display_Lists.Build_Mode;
+         Messages : out Diagnostics.Diagnostic_List;
+         Result   : out Status)
+      is
+         Doc  : Documents.Document;
+         List : Display_Lists.Display_List;
+      begin
+         Documents.Open_Memory (Doc, Data, H.Fuzz_Profile, Result);
+         Assert (Result = Success, "opens (" & Result'Image & ")");
+         Display_Lists.Build (List, Doc, 1, Messages, Result, Mode);
+      end Build;
+
+      procedure Check
+        (Label : String; Item : Diagnostics.Diagnostic; Page, Object, Offset : Long_Long_Integer;
+         Operator : Diagnostics.Operator_Name := Diagnostics.No_Operator)
+      is
+      begin
+         Assert (Item.Page = Page, Label & ": page" & Item.Page'Image);
+         Assert (Item.Object_Number = Object, Label & ": object" & Item.Object_Number'Image);
+         Assert (Item.Generation = (if Object = Diagnostics.No_Value then Diagnostics.No_Value else 0),
+                 Label & ": generation" & Item.Generation'Image);
+         Assert (Item.Offset = Offset, Label & ": offset" & Item.Offset'Image);
+         Assert (Item.Operator = Operator, Label & ": operator '" & Item.Operator & "'");
+      end Check;
+
+      Messages : Diagnostics.Diagnostic_List;
+      Result   : Status;
+      No       : constant Long_Long_Integer := Diagnostics.No_Value;
+   begin
+      --  An unknown operator in the second of two content streams: that stream, the offset in it.
+      Build (File (1, "/Contents [4 0 R 5 0 R]", [+"||q Q", +"||q Q zz"]),
+             Display_Lists.Strict, Messages, Result);
+      Assert (Result = Unsupported_Feature, "unknown operator: " & Result'Image);
+      Check ("unknown operator", Messages.Primary_Failure, 1, 5, 4, "zz ");
+
+      --  The same inside a form XObject: the form is the object.
+      Build (File (1, "/Contents 4 0 R /Resources << /XObject << /F1 5 0 R >> >>",
+                   [+"||q /F1 Do Q",
+                    +"/Type /XObject /Subtype /Form /BBox [0 0 10 10]||1 0 0 rg zz"]),
+             Display_Lists.Strict, Messages, Result);
+      Assert (Result = Unsupported_Feature, "form operator: " & Result'Image);
+      Check ("form operator", Messages.Primary_Failure, 1, 5, 9, "zz ");
+
+      --  A known operator with bad operands names its spelling.
+      Build (File (1, "/Contents 4 0 R", [+"||q /X 1 w Q"]), Display_Lists.Strict, Messages, Result);
+      Assert (Result = Invalid_Document, "bad operands: " & Result'Image);
+      Check ("bad operands", Messages.Primary_Failure, 1, 4, 7, "w  ");
+
+      --  A corrupt filter names the stream it decodes; the offset is not a source position.
+      Build (File (1, "/Contents 4 0 R", [+"/Filter /FlateDecode||not deflate data"]),
+             Display_Lists.Strict, Messages, Result);
+      Assert (Result = Invalid_Document, "corrupt stream: " & Result'Image);
+      Assert (Messages.Primary_Failure.Page = 1, "corrupt stream: page");
+      Assert (Messages.Primary_Failure.Object_Number = 4, "corrupt stream: object");
+      Assert (Messages.Primary_Failure.Operator = Diagnostics.No_Operator, "corrupt stream: no operator");
+
+      --  A missing referenced object names the reference, with the page and the operator that followed it.
+      Build (File (1, "/Contents 4 0 R /Resources << /XObject << /F1 9 0 R >> >>", [+"||q /F1 Do Q"]),
+             Display_Lists.Best_Effort, Messages, Result);
+      Check ("missing object", Find (Messages, Diagnostics.Object_Missing, "missing object"), 1, 9, No, "Do ");
+
+      --  A page count mismatch names the node and carries found and declared counts.
+      declare
+         Doc  : Documents.Document;
+         Item : Diagnostics.Diagnostic;
+      begin
+         Documents.Open_Memory (Doc, File (5, "/Contents 4 0 R", [+"||q Q"]), H.Fuzz_Profile, Result);
+         Assert (Result = Success, "count mismatch opens");
+         Item := Find (Doc.Open_Diagnostics, Diagnostics.Page_Count_Mismatch, "count mismatch");
+         Check ("count mismatch", Item, No, 2, No);
+         Assert (Item.Argument_Count = 2 and then Item.Arguments (1) = 1 and then Item.Arguments (2) = 5,
+                 "count mismatch: found 1, declared 5");
+      end;
+
+      --  A clean run leaves no operator behind in later diagnostics.
+      Build (File (1, "/Contents 4 0 R", [+"||q Q"]), Display_Lists.Strict, Messages, Result);
+      Assert (Result = Success, "clean page builds");
+      for K in 1 .. Messages.Length loop
+         Assert (Messages.Element (K).Operator = Diagnostics.No_Operator, "no operator left set after a run");
+      end loop;
+   end Test_Locations;
+
    overriding procedure Register_Tests (T : in out Test) is
       use AUnit.Test_Cases.Registration;
    begin
@@ -282,6 +421,8 @@ package body Pdflib.Testing.Test_Robustness is
       Register_Routine (T, Test_Cancel'Access, "P15-02 cancellation before and during work is Cancelled");
       Register_Routine (T, Test_File_Audit'Access,
                         "P15-02 file audit: hostile documents open only themselves and fixed substitute names");
+      Register_Routine (T, Test_Locations'Access,
+                        "P15-02 diagnostics name page, object, generation, operator, local offset and arguments");
    end Register_Tests;
 
 end Pdflib.Testing.Test_Robustness;

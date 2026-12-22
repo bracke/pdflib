@@ -522,7 +522,7 @@ package body Pdflib.Internal.Fonts is
             return;
          end if;
          if Objects.Kind (Map) /= Objects.Stream_Object then
-            Op.Messages.Add (Diag.CMap_Invalid, Diag.Warning);
+            Op.Note (Diag.CMap_Invalid, Diag.Warning);
             return;
          end if;
          Filters.Decode_Stream (Op.all, Walk.Owner.Source.all, Map, Data, Result);
@@ -533,7 +533,7 @@ package body Pdflib.Internal.Fonts is
             Item.Has_To_Unicode := True;
          elsif Result in Success | Invalid_Document | Unsupported_Feature then
             Op.Messages.all := Before;
-            Op.Messages.Add (Diag.CMap_Invalid, Diag.Warning);
+            Op.Note (Diag.CMap_Invalid, Diag.Warning);
             declare
                Empty : CMaps.CMap;
             begin
@@ -694,7 +694,7 @@ package body Pdflib.Internal.Fonts is
          end;
          if Result = Success then
             Item.Substitute := True;
-            Op.Messages.Add (Diag.Font_Substituted_Note, Diag.Warning);
+            Op.Note (Diag.Font_Substituted_Note, Diag.Warning);
             Op.Messages.Flag (Diag.Font_Substituted);
          end if;
       end Load_Substitute_Program;
@@ -851,7 +851,7 @@ package body Pdflib.Internal.Fonts is
                if Result = Unsupported_Feature and then Embedded and then Standard /= 0 then
                   --  An embedded Type 1 program of a standard font: its substitute.
                   Op.Messages.all := Before;
-                  Op.Messages.Add (Diag.Font_Unsupported, Diag.Warning);
+                  Op.Note (Diag.Font_Unsupported, Diag.Warning);
                   Result := Success;
                   Embedded := False;
                elsif Result = Unsupported_Feature then
@@ -900,7 +900,7 @@ package body Pdflib.Internal.Fonts is
             if Objects.Kind (Enc) = Objects.Name_Object then
                Has_Base := Encodings.From_Name (Objects.Name_Text (Enc), Base);
                if not Has_Base then
-                  Op.Messages.Add (Diag.Font_Invalid, Diag.Warning);
+                  Op.Note (Diag.Font_Invalid, Diag.Warning);
                end if;
             elsif Objects.Kind (Enc) = Objects.Dictionary_Object then
                declare

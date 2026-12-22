@@ -627,13 +627,19 @@ package body Pdflib.Internal.Images is
       Result    : out Status)
    is
       Encoded : Byte_Buffers.Owned;
+      Saved   : constant Budgets.Location := Walk.Op.Here;
    begin
       Target := null;
-      Filters.Read_Encoded (Walk.Op.all, Walk.Owner.Source.all, Stream, Encoded, Result);
-      if Result /= Success then
-         return;
+      --  Diagnostics of the decode name the image XObject.
+      if Objects."/=" (Objects.Stream_Number (Stream), 0) then
+         Walk.Op.Set_Object (Long_Long_Integer (Objects.Stream_Number (Stream)),
+                             Long_Long_Integer (Objects.Stream_Generation (Stream)));
       end if;
-      Load (Walk, Objects.Stream_Dictionary (Stream), Encoded, Resources, False, Target, Result);
+      Filters.Read_Encoded (Walk.Op.all, Walk.Owner.Source.all, Stream, Encoded, Result);
+      if Result = Success then
+         Load (Walk, Objects.Stream_Dictionary (Stream), Encoded, Resources, False, Target, Result);
+      end if;
+      Walk.Op.Set_Location (Saved);
    end Load_Stream;
 
 end Pdflib.Internal.Images;

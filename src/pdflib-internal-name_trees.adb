@@ -116,7 +116,7 @@ package body Pdflib.Internal.Name_Trees is
                      return;
                   end if;
                   if Objects.Kind (Item) /= Objects.String_Object then
-                     Walk.Op.Messages.Add (Diag.Object_Malformed, Diag.Warning);
+                     Walk.Op.Note (Diag.Object_Malformed, Diag.Warning);
                   elsif Objects.Bytes (Item) = Key then
                      Value := Objects.Element (Names, 2 * K);
                      Found := True;
@@ -178,7 +178,7 @@ package body Pdflib.Internal.Name_Trees is
          Use_Limits := False;
          Search (Root, 1);
          if Result = Success and then Found then
-            Walk.Op.Messages.Add (Diag.Object_Malformed, Diag.Warning);
+            Walk.Op.Note (Diag.Object_Malformed, Diag.Warning);
          end if;
       end if;
    end Find_Name;
@@ -262,7 +262,7 @@ package body Pdflib.Internal.Name_Trees is
       Walk_Node (Root, 1);
       if Result = Success and then not Ordered then
          --  Out of order or duplicated: sort by key, keeping the first entry of each key.
-         Walk.Op.Messages.Add (Diag.Object_Malformed, Diag.Warning);
+         Walk.Op.Note (Diag.Object_Malformed, Diag.Warning);
          Sorting.Sort (Entries);
          declare
             Unique : Number_Vectors.Vector;

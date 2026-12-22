@@ -26,7 +26,7 @@ package body Pdflib.Internal.Destinations is
 
    procedure Invalid (Walk : in out Resolver.Traversal; Target : in out Nav.Destination) is
    begin
-      Walk.Op.Messages.Add (Diag.Destination_Invalid, Diag.Warning);
+      Walk.Op.Note (Diag.Destination_Invalid, Diag.Warning);
       Target.Valid := False;
       Target.Page := 0;
    end Invalid;
@@ -92,7 +92,7 @@ package body Pdflib.Internal.Destinations is
       then
          --  A page number is only defined for remote destinations; accepted
          --  as a 0-based index with a warning.
-         Walk.Op.Messages.Add (Diag.Destination_Invalid, Diag.Warning);
+         Walk.Op.Note (Diag.Destination_Invalid, Diag.Warning);
          Page := Natural (Objects.Integer_Value (Page_Ref)) + 1;
       end if;
       Walk.Direct (Objects.Element (List, 2), Mode, Result);
@@ -173,7 +173,7 @@ package body Pdflib.Internal.Destinations is
             --  the query goes on. Its errors become one warning, so a
             --  successful query never carries an error.
             Walk.Op.Messages.all := Before;
-            Walk.Op.Messages.Add (Diag.Page_Box_Invalid, Diag.Warning);
+            Walk.Op.Note (Diag.Page_Box_Invalid, Diag.Warning);
             Result := Success;
             Invalid (Walk, Target);
             return;
@@ -315,7 +315,7 @@ package body Pdflib.Internal.Destinations is
          return;
       end if;
       if Objects.Kind (Action) /= Objects.Dictionary_Object then
-         Walk.Op.Messages.Add (Diag.Destination_Invalid, Diag.Warning);
+         Walk.Op.Note (Diag.Destination_Invalid, Diag.Warning);
          return;
       end if;
       Walk.Direct (Objects.Get (Action, "S"), Kind, Result);
@@ -323,7 +323,7 @@ package body Pdflib.Internal.Destinations is
          return;
       end if;
       if Objects.Kind (Kind) /= Objects.Name_Object then
-         Walk.Op.Messages.Add (Diag.Destination_Invalid, Diag.Warning);
+         Walk.Op.Note (Diag.Destination_Invalid, Diag.Warning);
          return;
       end if;
       if Objects.Name_Text (Kind) = "GoTo" then
@@ -338,7 +338,7 @@ package body Pdflib.Internal.Destinations is
                return;
             end if;
             if Objects.Kind (URI) /= Objects.String_Object then
-               Walk.Op.Messages.Add (Diag.Destination_Invalid, Diag.Warning);
+               Walk.Op.Note (Diag.Destination_Invalid, Diag.Warning);
                return;
             end if;
             Target.Kind := Nav.External_URI;
@@ -349,7 +349,7 @@ package body Pdflib.Internal.Destinations is
          --  Every other action is recognized and never performed.
          Target.Kind := Nav.Ignored_Action;
          Target.Action := To_Unbounded_String (Objects.Name_Text (Kind));
-         Walk.Op.Messages.Add (Diag.Active_Content_Present, Diag.Warning);
+         Walk.Op.Note (Diag.Active_Content_Present, Diag.Warning);
          Walk.Op.Messages.Flag (Diag.Active_Content_Ignored);
       end if;
    end Read_Action;

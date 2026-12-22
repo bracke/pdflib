@@ -53,6 +53,7 @@ package Pdflib.Internal.Document_State is
      (Item   : not null State_Access;
       Op     : in out Budgets.Operation;
       Cancel : Cancellation.Token_Access;
-      Result : out Status);
+      Result : out Status;
+      Page   : Natural := 0);
 
 end Pdflib.Internal.Document_State;

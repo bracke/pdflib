@@ -159,6 +159,7 @@ package body Pdflib.Rendering is
          Messages := Op.Messages.all;
          return;
       end if;
+      Op.Set_Page (Data.Page_Index);
       Result := Op.Poll;   --  a token cancelled before the call is honoured at once
       if Result /= Success then
          Messages := Op.Messages.all;

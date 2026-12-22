@@ -984,14 +984,20 @@ package body Pdflib.Internal.Filters is
       Encoded : Byte_Buffers.Owned;
       Image   : Image_Stage;
       Dict    : constant Objects.Object := Objects.Stream_Dictionary (Stream);
+      Saved   : constant Budgets.Location := Op.Here;
    begin
-      Read_Encoded (Op, Source, Stream, Encoded, Result);
-      if Result /= Success then
-         return;
+      --  Diagnostics of the decode name the stream (offsets are then positions in its data).
+      if Objects."/=" (Objects.Stream_Number (Stream), 0) then
+         Op.Set_Object (Long_Long_Integer (Objects.Stream_Number (Stream)),
+                        Long_Long_Integer (Objects.Stream_Generation (Stream)));
       end if;
-      Decode_Bytes
-        (Op, Encoded, Objects.Get (Dict, "Filter"), Objects.Get (Dict, "DecodeParms"),
-         Allow_Image => False, Allow_Abbreviation => False, Output => Output, Image => Image, Result => Result);
+      Read_Encoded (Op, Source, Stream, Encoded, Result);
+      if Result = Success then
+         Decode_Bytes
+           (Op, Encoded, Objects.Get (Dict, "Filter"), Objects.Get (Dict, "DecodeParms"),
+            Allow_Image => False, Allow_Abbreviation => False, Output => Output, Image => Image, Result => Result);
+      end if;
+      Op.Set_Location (Saved);
    end Decode_Stream;
 
 end Pdflib.Internal.Filters;

@@ -105,13 +105,72 @@ package Pdflib.Internal.Budgets is
    type Diagnostics_Access is access all Diagnostics.Diagnostic_List;
    function Messages (Item : in out Operation) return Diagnostics_Access;
 
-   --  Records an error diagnostic and returns Value, for concise failure paths.
+   --  Where in the document an operation is working. Every diagnostic it
+   --  records (Note, Fail and the limit, cancellation and deadline failures
+   --  of this package) takes its Page, Object_Number, Generation and Operator
+   --  from here, so subsystems set the location once instead of at each
+   --  diagnostic. A field is No_Value (No_Operator) when unknown.
+   --  @field Page 1-based page index being built or queried.
+   --  @field Object_Number Indirect object being parsed or stream being decoded.
+   --  @field Generation Generation of Object_Number.
+   --  @field Operator Content operator being executed.
+   type Location is record
+      Page          : Long_Long_Integer := Diagnostics.No_Value;
+      Object_Number : Long_Long_Integer := Diagnostics.No_Value;
+      Generation    : Long_Long_Integer := Diagnostics.No_Value;
+      Operator      : Diagnostics.Operator_Name := Diagnostics.No_Operator;
+   end record;
+
+   --  No location known.
+   Nowhere : constant Location := (others => <>);
+
+   --  The current location.
+   function Here (Item : Operation) return Location;
+
+   --  Replaces the current location; callers save Here first and restore it.
+   procedure Set_Location (Item : in out Operation; Value : Location);
+
+   --  Sets the page and clears the object and operator.
+   procedure Set_Page (Item : in out Operation; Page : Positive);
+
+   --  Sets the object (indirect object or stream) and keeps the page.
+   procedure Set_Object (Item : in out Operation; Number, Generation : Long_Long_Integer);
+
+   --  Sets the content operator (three characters, padded with spaces).
+   procedure Set_Operator (Item : in out Operation; Name : String)
+   with Pre => Name'Length <= Diagnostics.Operator_Name'Length;
+
+   --  Numeric arguments of one diagnostic; the meaning is fixed per code.
+   type Argument_List is array (Positive range <>) of Long_Long_Integer
+   with Dynamic_Predicate => Argument_List'Length <= Diagnostics.Max_Arguments;
+
+   --  No arguments.
+   No_Arguments : constant Argument_List (1 .. 0) := [];
+
+   --  Records a diagnostic at the current location. Object, when given,
+   --  overrides the location's object (with Generation, which may be
+   --  No_Value), for a diagnostic about an object other than the one being
+   --  parsed.
+   procedure Note
+     (Item       : in out Operation;
+      Id         : Diagnostics.Code;
+      Level      : Diagnostics.Severity;
+      Offset     : Long_Long_Integer := Diagnostics.No_Value;
+      Arguments  : Argument_List := No_Arguments;
+      Object     : Long_Long_Integer := Diagnostics.No_Value;
+      Generation : Long_Long_Integer := Diagnostics.No_Value);
+
+   --  Records an error diagnostic at the current location (see Note) and
+   --  returns Value, for concise failure paths.
    procedure Fail
-     (Item   : in out Operation;
-      Id     : Diagnostics.Code;
-      Value  : Status;
-      Result : out Status;
-      Offset : Long_Long_Integer := Diagnostics.No_Value);
+     (Item       : in out Operation;
+      Id         : Diagnostics.Code;
+      Value      : Status;
+      Result     : out Status;
+      Offset     : Long_Long_Integer := Diagnostics.No_Value;
+      Arguments  : Argument_List := No_Arguments;
+      Object     : Long_Long_Integer := Diagnostics.No_Value;
+      Generation : Long_Long_Integer := Diagnostics.No_Value);
 
 private
 
@@ -135,6 +194,7 @@ private
       Decoded    : Byte_Count := 0;
       Started    : Boolean := False;
       List       : aliased Diagnostics.Diagnostic_List;
+      At_Place   : Location;
    end record;
 
    overriding procedure Finalize (Item : in out Operation);

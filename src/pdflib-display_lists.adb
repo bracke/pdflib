@@ -45,7 +45,7 @@ package body Pdflib.Display_Lists is
       if Result /= Success then
          return;
       end if;
-      Internal.Document_State.Begin_Query (State, Op, Cancel, Result);
+      Internal.Document_State.Begin_Query (State, Op, Cancel, Result, Page => Page);
       if Result /= Success then
          Messages := Op.Messages.all;
          return;
@@ -59,7 +59,7 @@ package body Pdflib.Display_Lists is
       begin
          --  Additional actions are recognized and never run.
          if Internal.Objects.Has_Key (Entry_Value.Dictionary, "AA") then
-            Op.Messages.Add (Diagnostics.Active_Content_Present, Diagnostics.Warning);
+            Op.Note (Diagnostics.Active_Content_Present, Diagnostics.Warning);
             Op.Messages.Flag (Diagnostics.Active_Content_Ignored);
          end if;
          Internal.Content.Compile_Page

@@ -104,7 +104,7 @@ package body Pdflib.Documents is
                            or else (Objects.Kind (Names) = Objects.Dictionary_Object
                                     and then Objects.Has_Key (Names, "JavaScript")))
                then
-                  Op.Messages.Add (Diagnostics.Active_Content_Present, Diagnostics.Warning);
+                  Op.Note (Diagnostics.Active_Content_Present, Diagnostics.Warning);
                   Op.Messages.Flag (Diagnostics.Active_Content_Ignored);
                end if;
             end;

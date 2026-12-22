@@ -305,7 +305,7 @@ package body Pdflib.Internal.Optional_Content is
       end if;
       if not Config.Present then
          --  Optional content without /OCProperties has no configuration: shown.
-         Walk.Op.Messages.Add (Diag.Optional_Content_Unsupported, Diag.Information);
+         Walk.Op.Note (Diag.Optional_Content_Unsupported, Diag.Information);
          return;
       end if;
       if Objects.Is_Name (Objects.Get (Dict, "Type"), "OCMD") then
