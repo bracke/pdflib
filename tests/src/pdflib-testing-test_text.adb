@@ -6,6 +6,7 @@ with Pdflib.Documents;
 with Pdflib.Geometry;
 with Pdflib.Limits;
 with Pdflib.Pages;
+with Pdflib.Rendering;
 with Pdflib.Testing.Font_Files;
 with Pdflib.Text;
 
@@ -618,6 +619,70 @@ package body Pdflib.Testing.Test_Text is
       end;
    end Test_Limits;
 
+   ---------------------------------------------------------------------------
+   --  P12-02: text in annotation appearances
+
+   procedure Test_Appearance_Text (T : in out AUnit.Test_Cases.Test_Case'Class) is
+      pragma Unreferenced (T);
+      use type Pdflib.Rendering.Pixel_Value;
+      White : constant Pdflib.Rendering.Pixel_Value := (255, 255, 255, 255);
+      Form  : constant String :=
+        "/Type /XObject /Subtype /Form /BBox [0 0 40 20] /Resources << /Font << /F1 5 0 R >> >>";
+      --  Page text "C" at (20, 50); a widget at [100 20 140 40] whose
+      --  appearance shows "AB" at (2, 5) in form space; a hidden one shows "D".
+      Data  : constant Byte_Array :=
+        File ("BT /F1 10 Tf 20 50 Td (C) Tj ET", "/F1 5 0 R",
+              TrueType_Objects
+              & Extra_List'[Obj (20, "<< /Type /Annot /Subtype /Widget /Rect [100 20 140 40] /F 4"
+                                 & " /AP << /N 22 0 R >> >>"),
+                            Obj (21, "<< /Type /Annot /Subtype /FreeText /Rect [150 20 190 40] /F 6 /AP << /N 23 0 R >>"
+                                 & " /DA (/F1 10 Tf) >>"),
+                            Str (22, Form, "BT /F1 10 Tf 2 5 Td (AB) Tj ET"),
+                            Str (23, Form, "BT /F1 10 Tf 2 5 Td (D) Tj ET")],
+              Page_Extra => "/Annots [20 0 R 21 0 R]");
+      List     : DL.Display_List;
+      Target   : TX.Extracted_Text;
+      Surface  : Pdflib.Rendering.Surface;
+      Messages : Diag.Diagnostic_List;
+      Result   : Status;
+      --  Row of canonical y on the 100-point page at 72 dpi.
+      function Row (Y : Natural) return Natural is (99 - Y);
+   begin
+      Build (Data, List, Messages, Result);
+      Assert (Result = Success and then DL.Is_Complete (List), "annotated text page: " & Result'Image);
+      Pdflib.Rendering.Render (List, 72.0, Surface, Messages, Result);
+      Assert (Result = Success, "render: " & Result'Image);
+      --  The test font's "A" inks 0.1 .. 0.6 em: from (102, 25), x 103 .. 108, y 25 .. 30.
+      Assert (Pdflib.Rendering.Pixel (Surface, 105, Row (27)) /= White, "appearance text is drawn");
+      Assert (Pdflib.Rendering.Pixel (Surface, 155, Row (27)) = White, "hidden annotation text is not drawn");
+
+      TX.Extract (List, Target, Messages, Result, (Order => TX.Source_Order, others => <>));
+      Assert (Result = Success, "extract: " & Result'Image);
+      Check_Text (TX.Text (Target), W ("C") & LF & W ("AB"), "page then appearance text, hidden left out");
+      declare
+         A : constant TX.Text_Cluster := TX.Cluster (Target, 2);
+      begin
+         Assert (Near (A.Box (1), (102.0, 23.0)) and then Near (A.Box (3), (109.0, 33.0)),
+                 "appearance quad mapped through Matrix, BBox and Rect");
+         Assert (Near (A.Baseline_Start, (102.0, 25.0)) and then Near (A.Advance, (7.0, 0.0)),
+                 "appearance baseline");
+         Assert (A.Has_Ink and then Near (A.Ink, ((103.0, 25.0), (108.0, 30.0))), "appearance ink");
+      end;
+      TX.Extract_Region (List, ((100.0, 20.0), (140.0, 40.0)), TX.Intersecting, Target, Messages, Result);
+      Check_Text (TX.Text (Target), W ("AB"), "the widget's region");
+
+      --  Annotations left out: only the page text.
+      declare
+         Doc : Documents.Document;
+      begin
+         Documents.Open_Memory (Doc, Data, Limits.Default_Profile, Result);
+         DL.Build (List, Doc, 1, Messages, Result, Annotations => False);
+         Assert (Result = Success, "build without annotations");
+         TX.Extract (List, Target, Messages, Result);
+         Check_Text (TX.Text (Target), W ("C"), "no appearance text without annotations");
+      end;
+   end Test_Appearance_Text;
+
    overriding procedure Register_Tests (T : in out Test) is
       use AUnit.Test_Cases.Registration;
    begin
@@ -629,6 +694,8 @@ package body Pdflib.Testing.Test_Text is
                         "P09-03 quads under transforms and rotation, selection granularity, invisible and hidden");
       Register_Routine (T, Test_Limits'Access,
                         "P09-04 extraction cap, invalid Unicode, bounded work, cancellation, no fabrication");
+      Register_Routine (T, Test_Appearance_Text'Access,
+                        "P12-02 text in annotation appearances: drawn, extracted, placed, hidden and omitted");
    end Register_Tests;
 
 end Pdflib.Testing.Test_Text;

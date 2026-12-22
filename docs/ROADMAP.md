@@ -16,7 +16,7 @@ acceptance ID passes; otherwise its state and blockers are listed.
 | 9 | Text extraction | complete (P09-01..04; reading order is a documented heuristic) |
 | 10 | Raster images | complete (P10-01..05; JPX and JBIG2 deferred, reported as Unsupported_Feature) |
 | 11 | Colour, functions, patterns, transparency | implemented; P11-01..05 pass, except the font-path part of P11-05 (text inside groups, masks and patterns), now unblocked by phase 8 but not yet tested. Not marked complete until then |
-| 12 | Navigation, annotations, forms, optional content | implemented; P12-01..05 pass. P12-04 also checks that hidden and print-hidden text is not extracted. Outstanding: a P12-02 test of text in annotation appearances. Not marked complete until then |
+| 12 | Navigation, annotations, forms, optional content | complete (P12-01..05; P12-02 includes text in appearances, P12-04 hidden-text extraction) |
 | 13 | Search and selection | not started |
 | 14 | Tasking, cache, tile hardening | implemented for every non-text path; P14-01..05 pass. Outstanding: the text and extraction parts (concurrent extraction in P14-01, font-loop cancellation in P14-03, text pages in P14-04) wait on tests of text pages (extraction exists since phase 9); the DCT decode is one indivisible jpeglib call (B2). Not marked complete until then |
 | 15 | Security, corpus, robustness | not started |
