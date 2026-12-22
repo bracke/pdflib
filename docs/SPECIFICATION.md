@@ -95,3 +95,18 @@ during implementation that refine it.
   a picture has no outline to join a clip. A glyph no strike holds is Glyph_Missing; an unreadable
   bitmap or PNG is Font_Invalid, and a decoded glyph image's planes count against Work_Bytes until the
   font is released. sbix JPEG and TIFF glyphs count as missing.
+- D16 (after phase 16, 2026-12-22, deviates from the plan's colour table, which deferred Separation and
+  DeviceN and allowed a later profile "only if finite non-script tint transform is supported"):
+  Separation and DeviceN are drawn the way ISO 32000-2 §8.6.6.4–5 says a device without the named
+  colorants draws them, through the tint transform to the alternate space. Only function types 0, 2 and
+  3 are run; a Type 4 tint transform is still Unsupported_Feature (§5), so nothing is scripted. The
+  colorant names are not matched against any device: there are no separations, overprint is not
+  simulated, and NChannel /Colorants and /Process entries are not used. The result is flagged
+  Approximate_Colour, as the plan requires ("do not silently map"). /None makes no marks, as the
+  standard requires; /All is drawn through its tint transform. A value holds at most 8 colorants
+  (Colour_Spaces.Max_Components; type 0 functions accept 8 inputs and 8 outputs to match); more are
+  Unsupported_Feature. Tint transforms are parsed into the display list's function store, which also
+  holds shading functions, so shadings in these spaces evaluate at render time; an indirect function is
+  parsed once per store and input/output count, and what parsing adds to the store is reserved from the
+  page's memory budget. Transparency groups and soft masks may not use these spaces (ISO 32000-2
+  §11.6.6), nor may an image's soft mask.

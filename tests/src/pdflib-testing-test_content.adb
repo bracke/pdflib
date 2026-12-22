@@ -227,7 +227,6 @@ package body Pdflib.Testing.Test_Content is
       pragma Unreferenced (T);
       use Internal.Content;
       ID : constant Status := Invalid_Document;
-      UF : constant Status := Unsupported_Feature;
       OK : constant Status := Success;
       IR : constant Status := Incomplete_Rendering;
       St : constant DL.Build_Mode := DL.Strict;
@@ -281,7 +280,7 @@ package body Pdflib.Testing.Test_Content is
          (Op_Quote, S ("BT /F1 1 Tf (a) ' ET"), IR, BE, S ("BT 1 ' ET"), ID),
          (Op_Double_Quote, S ("BT /F1 1 Tf 1 2 (a) "" ET"), IR, BE, S ("BT 1 (a) "" ET"), ID),
          (Op_CS_Stroke, S ("/DeviceRGB CS"), OK, St, S ("/Nope CS"), ID),
-         (Op_cs, S ("/CS2 cs 1 sc /Pattern cs"), OK, St, S ("/DeviceN cs"), UF),
+         (Op_cs, S ("/CS2 cs 1 sc /Pattern cs"), OK, St, S ("/DeviceN cs"), ID),
          (Op_SC_Stroke, S ("/DeviceRGB CS 1 0 0 SC"), OK, St, S ("/DeviceRGB CS 1 SC"), ID),
          (Op_sc, S ("/DeviceCMYK cs 0 0 0 1 sc"), OK, St, S ("1 0 sc"), ID),
          (Op_SCN_Stroke, S ("0.5 SCN"), OK, St, S ("/P SCN"), ID),

@@ -37,5 +37,8 @@
   (SPECIFICATION D14).
 - Embedded Type 1 fonts (FontFile) are drawn through textrender's new Type 1 reader; no PostScript is
   run (SPECIFICATION D13).
+- Separation and DeviceN colour (up to 8 colorants) are drawn through their tint transforms (function
+  types 0, 2 and 3) to the alternate space, flagged Approximate_Colour; /None makes no marks
+  (SPECIFICATION D16). Type 0 functions accept up to 8 inputs and outputs.
 - Bitmap-only fonts (EBLC/EBDT, CBLC/CBDT, sbix) are drawn: each glyph as an image, coverage bitmaps in
   the text's colour, PNG colour glyphs through a new bounded PNG decoder (SPECIFICATION D15).

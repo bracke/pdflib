@@ -96,7 +96,6 @@ The measurement could not be obtained.
 `docs/PDF_SUBSET.md` lists them exhaustively:
 - encryption;
 - JPX and JBIG2 images;
-- Separation and DeviceN colour;
 - ICC profiles (approximated, flagged);
 - appearance synthesis for annotations without appearance streams;
 - XFA;

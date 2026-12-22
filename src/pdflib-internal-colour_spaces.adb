@@ -38,6 +38,7 @@ package body Pdflib.Internal.Colour_Spaces is
       Value         : Objects.Object;
       Resources     : Objects.Object;
       Inline        : Boolean;
+      Tints         : in out Functions.Store;
       Item          : out Space;
       Result        : out Status;
       Allow_Pattern : Boolean;
@@ -48,6 +49,7 @@ package body Pdflib.Internal.Colour_Spaces is
      (Walk      : in out Resolver.Traversal;
       Kind      : DC.Colour_Space_Kind;
       Resources : Objects.Object;
+      Tints     : in out Functions.Store;
       Item      : in out Space;
       Result    : out Status)
    is
@@ -68,12 +70,12 @@ package body Pdflib.Internal.Colour_Spaces is
          return;
       end if;
       --  The override is resolved without defaults: no cycles through them.
-      Resolve_Internal (Walk, Objects.Get (Group, Default_Name (Kind)), Resources, False, Over, Result,
+      Resolve_Internal (Walk, Objects.Get (Group, Default_Name (Kind)), Resources, False, Tints, Over, Result,
                         Allow_Pattern => False, Use_Defaults => False);
       if Result /= Success then
          return;
       end if;
-      if Over.Indexed or else Over.Pattern or else Base_Components (Over) /= Base_Components (Item) then
+      if Over.Indexed or else Over.Pattern or else Value_Components (Over) /= Base_Components (Item) then
          Op.Fail (Diagnostics.Resource_Invalid, Invalid_Document, Result);
          return;
       end if;
@@ -85,6 +87,7 @@ package body Pdflib.Internal.Colour_Spaces is
       Value         : Objects.Object;
       Resources     : Objects.Object;
       Inline        : Boolean;
+      Tints         : in out Functions.Store;
       Item          : out Space;
       Result        : out Status;
       Allow_Pattern : Boolean;
@@ -237,7 +240,7 @@ package body Pdflib.Internal.Colour_Spaces is
                   Item.Family := Device;
                   Item.Device := Kind;
                   if Use_Defaults then
-                     Apply_Default (Walk, Kind, Resources, Item, Result);
+                     Apply_Default (Walk, Kind, Resources, Tints, Item, Result);
                   else
                      Result := Success;
                   end if;
@@ -258,13 +261,10 @@ package body Pdflib.Internal.Colour_Spaces is
                end if;
                if Objects.Is_Name (Direct, "CalGray") or else Objects.Is_Name (Direct, "CalRGB")
                  or else Objects.Is_Name (Direct, "Lab") or else Objects.Is_Name (Direct, "Indexed")
-                 or else Objects.Is_Name (Direct, "ICCBased")
+                 or else Objects.Is_Name (Direct, "ICCBased") or else Objects.Is_Name (Direct, "Separation")
+                 or else Objects.Is_Name (Direct, "DeviceN")
                then
                   Fail;   --  these families need parameters
-                  return;
-               end if;
-               if Objects.Is_Name (Direct, "Separation") or else Objects.Is_Name (Direct, "DeviceN") then
-                  Fail (Unsupported_Feature);
                   return;
                end if;
                --  A resource name.
@@ -313,7 +313,7 @@ package body Pdflib.Internal.Colour_Spaces is
                      Item.Family := Device;
                      Item.Device := Kind;
                      if Use_Defaults then
-                        Apply_Default (Walk, Kind, Resources, Item, Result);
+                        Apply_Default (Walk, Kind, Resources, Tints, Item, Result);
                      else
                         Result := Success;
                      end if;
@@ -321,8 +321,7 @@ package body Pdflib.Internal.Colour_Spaces is
                      Item.Pattern := True;
                      Result := Success;
                   else
-                     Fail (if Objects.Is_Name (Family, "Separation") or else Objects.Is_Name (Family, "DeviceN")
-                           then Unsupported_Feature else Invalid_Document);
+                     Fail;
                   end if;
                end;
             elsif Objects.Length (Direct) = 2
@@ -383,7 +382,7 @@ package body Pdflib.Internal.Colour_Spaces is
                         if Result /= Success then
                            return;
                         end if;
-                        if Base_Components (Item) /= Saved or else Item.Indexed or else Item.Pattern then
+                        if Base_Components (Item) /= Saved or else Is_Special (Item) then
                            Fail;   --  alternate with a different component count
                            return;
                         end if;
@@ -417,7 +416,7 @@ package body Pdflib.Internal.Colour_Spaces is
                   end if;
                   Item.Indexed := True;
                   Item.Hival := Natural (Objects.Integer_Value (Hival));
-                  Needed := (Item.Hival + 1) * Base_Components (Item);
+                  Needed := (Item.Hival + 1) * Value_Components (Item);
                   Walk.Direct (Objects.Element (Direct, 4), Table, Result);
                   if Result /= Success then
                      return;
@@ -452,8 +451,81 @@ package body Pdflib.Internal.Colour_Spaces is
                   end if;
                   Result := Success;
                end;
-            elsif Objects.Is_Name (Family, "Separation") or else Objects.Is_Name (Family, "DeviceN") then
-               Fail (Unsupported_Feature);   --  spot colours are not mapped in V1
+            elsif (Objects.Is_Name (Family, "Separation") and then Objects.Length (Direct) = 4)
+              or else (Objects.Is_Name (Family, "DeviceN") and then Objects.Length (Direct) in 4 | 5)
+            then
+               --  [/Separation name alternate tint] or [/DeviceN [names] alternate tint attributes?]
+               declare
+                  Names   : Objects.Object;
+                  Count   : Natural := 1;
+                  Marking : Natural := 0;   --  colorants other than /None
+                  Extra   : Objects.Object;
+               begin
+                  Walk.Direct (Objects.Element (Direct, 2), Names, Result);
+                  if Result /= Success then
+                     return;
+                  end if;
+                  if Objects.Is_Name (Family, "Separation") then
+                     if Objects.Kind (Names) /= Objects.Name_Object then
+                        Fail;
+                        return;
+                     end if;
+                     Marking := (if Objects.Is_Name (Names, "None") then 0 else 1);
+                  else
+                     if Objects.Kind (Names) /= Objects.Array_Object or else Objects.Length (Names) = 0 then
+                        Fail;
+                        return;
+                     end if;
+                     Count := Objects.Length (Names);
+                     for K in 1 .. Count loop
+                        declare
+                           Name : Objects.Object;
+                        begin
+                           Walk.Direct (Objects.Element (Names, K), Name, Result);
+                           if Result /= Success then
+                              return;
+                           end if;
+                           if Objects.Kind (Name) /= Objects.Name_Object then
+                              Fail;
+                              return;
+                           end if;
+                           if not Objects.Is_Name (Name, "None") then
+                              Marking := Marking + 1;
+                           end if;
+                        end;
+                     end loop;
+                     if Count > Max_Components then
+                        Fail (Unsupported_Feature);   --  more colorants than a value holds
+                        return;
+                     end if;
+                     if Objects.Length (Direct) = 5 then
+                        Walk.Direct (Objects.Element (Direct, 5), Extra, Result);
+                        if Result /= Success then
+                           return;
+                        end if;
+                        if Objects.Kind (Extra) /= Objects.Dictionary_Object then
+                           Fail;   --  the attributes are a dictionary
+                           return;
+                        end if;
+                     end if;
+                  end if;
+                  --  The alternate: not a special family.
+                  Base (Objects.Element (Direct, 3), Depth + 1, False, False);
+                  if Result /= Success then
+                     return;
+                  end if;
+                  if Is_Special (Item) then
+                     Fail;
+                     return;
+                  end if;
+                  Functions.Parse (Walk, Objects.Element (Direct, 4), Tints, Count, Base_Components (Item),
+                                   Item.Tint, Result);
+                  if Result /= Success then
+                     return;
+                  end if;
+                  Item.Tinted := Count;
+                  Item.No_Marks := Marking = 0;
+               end;
             else
                Fail;   --  malformed, nested Indexed, or an unknown family
             end if;
@@ -469,30 +541,34 @@ package body Pdflib.Internal.Colour_Spaces is
       Value         : Objects.Object;
       Resources     : Objects.Object;
       Inline        : Boolean;
+      Tints         : in out Functions.Store;
       Item          : out Space;
       Result        : out Status;
       Allow_Pattern : Boolean := False)
    is
    begin
-      Resolve_Internal (Walk, Value, Resources, Inline, Item, Result, Allow_Pattern, Use_Defaults => True);
+      Resolve_Internal (Walk, Value, Resources, Inline, Tints, Item, Result, Allow_Pattern, Use_Defaults => True);
    end Resolve;
 
    procedure Device_Space
      (Walk      : in out Resolver.Traversal;
       Kind      : DC.Colour_Space_Kind;
       Resources : Objects.Object;
+      Tints     : in out Functions.Store;
       Item      : out Space;
       Result    : out Status)
    is
    begin
       Item := (Family => Device, Device => Kind, others => <>);
-      Apply_Default (Walk, Kind, Resources, Item, Result);
+      Apply_Default (Walk, Kind, Resources, Tints, Item, Result);
    end Device_Space;
 
    function Clip (Value, Low, High : Long_Float) return Long_Float is
      (Long_Float'Max (Low, Long_Float'Min (High, Value)));
 
-   procedure Default_Decode (Item : Space; K : Positive; Low, High : out Long_Float) is
+   --  The default range of component K of the space the fields describe, a
+   --  tinted space's alternate included.
+   procedure Base_Decode (Item : Space; K : Positive; Low, High : out Long_Float) is
    begin
       if Item.Family = Lab then
          case K is
@@ -509,6 +585,16 @@ package body Pdflib.Internal.Colour_Spaces is
       else
          Low := 0.0;
          High := 1.0;
+      end if;
+   end Base_Decode;
+
+   procedure Default_Decode (Item : Space; K : Positive; Low, High : out Long_Float) is
+   begin
+      if Item.Tinted > 0 then
+         Low := 0.0;   --  tints
+         High := 1.0;
+      else
+         Base_Decode (Item, K, Low, High);
       end if;
    end Default_Decode;
 
@@ -558,12 +644,19 @@ package body Pdflib.Internal.Colour_Spaces is
       return Output;
    end XYZ_To_RGB;
 
-   function To_Colour (Item : Space; Values : DC.Component_Array) return DC.Colour is
+   --  The colour of components of the space the fields describe (a tinted
+   --  space's alternate).
+   function Base_Colour (Item : Space; Values : Value_Array) return DC.Colour is
       N : constant Positive := Base_Components (Item);
       V : DC.Component_Array := [others => 0.0];
    begin
       for K in 1 .. N loop
-         V (K) := Clamp_Component (Item, K, Values (K));
+         declare
+            Low, High : Long_Float;
+         begin
+            Base_Decode (Item, K, Low, High);
+            V (K) := Clip (Values (K), Low, High);
+         end;
       end loop;
       case Item.Family is
          when Device =>
@@ -597,12 +690,33 @@ package body Pdflib.Internal.Colour_Spaces is
                return XYZ_To_RGB (Item, [Item.White (1) * G (Fx), Item.White (2) * G (Fy), Item.White (3) * G (Fz)]);
             end;
       end case;
+   end Base_Colour;
+
+   function To_Colour (Item : Space; Tints : Functions.Store; Values : Value_Array) return DC.Colour is
+   begin
+      if Item.Tinted = 0 then
+         return Base_Colour (Item, Values);
+      end if;
+      declare
+         Input  : Functions.Value_Array (1 .. Item.Tinted);
+         Output : Functions.Value_Array (1 .. Base_Components (Item));
+         Mapped : Value_Array := [others => 0.0];
+      begin
+         for K in Input'Range loop
+            Input (K) := Clip (Values (K), 0.0, 1.0);
+         end loop;
+         Functions.Evaluate (Tints, Item.Tint, Input, Output);
+         for K in Output'Range loop
+            Mapped (K) := Output (K);
+         end loop;
+         return Base_Colour (Item, Mapped);
+      end;
    end To_Colour;
 
-   function Lookup_Colour (Item : Space; Index : Natural) return DC.Colour is
-      N      : constant Positive := Base_Components (Item);
+   function Lookup_Colour (Item : Space; Tints : Functions.Store; Index : Natural) return DC.Colour is
+      N      : constant Positive := Value_Components (Item);
       I      : constant Natural := Natural'Min (Index, Item.Hival);
-      Values : DC.Component_Array := [others => 0.0];
+      Values : Value_Array := [others => 0.0];
    begin
       for K in 1 .. N loop
          declare
@@ -612,15 +726,17 @@ package body Pdflib.Internal.Colour_Spaces is
             Values (K) := Low + Long_Float (Item.Lookup (I * N + K)) * (High - Low) / 255.0;
          end;
       end loop;
-      return To_Colour (Item, Values);
+      return To_Colour (Item, Tints, Values);
    end Lookup_Colour;
 
-   function Initial_Colour (Item : Space) return DC.Colour is
+   function Initial_Colour (Item : Space; Tints : Functions.Store) return DC.Colour is
    begin
       if Item.Indexed then
-         return Lookup_Colour (Item, 0);
+         return Lookup_Colour (Item, Tints, 0);
       elsif Item.Pattern and then not Item.Has_Base then
          return DC.Black;
+      elsif Item.Tinted > 0 then
+         return To_Colour (Item, Tints, [others => 1.0]);   --  every tint 1
       end if;
       return (case Item.Family is
                  when Device =>
@@ -628,7 +744,7 @@ package body Pdflib.Internal.Colour_Spaces is
                        when DC.Device_Gray => (DC.Device_Gray, [others => 0.0], 1),
                        when DC.Device_RGB  => (DC.Device_RGB, [others => 0.0], 3),
                        when DC.Device_CMYK => (DC.Device_CMYK, [0.0, 0.0, 0.0, 1.0], 4)),
-                 when others => To_Colour (Item, [others => 0.0]));
+                 when others => Base_Colour (Item, [others => 0.0]));
    end Initial_Colour;
 
 end Pdflib.Internal.Colour_Spaces;

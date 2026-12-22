@@ -35,6 +35,7 @@ package Pdflib.Internal.Images is
       Mask_Interpolate : Boolean := False;
       Approximate   : Boolean := False;    --  DeviceCMYK converted naively
       ICC           : Boolean := False;    --  an ICC profile was not applied
+      No_Marks      : Boolean := False;    --  its space is Separation /None (or DeviceN of /None only)
    end record;
 
    type Image_Access is access Image;

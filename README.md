@@ -15,7 +15,8 @@ documentation. A release is blocked on two things outside this repository (`docs
 the Windows and macOS lanes have no host to run on (B5), and the native dependencies are not published in an
 Alire index (B7). Without its local pins, `zlib` would resolve to the system C zlib, which pdflib must not
 use. `docs/PDF_SUBSET.md` is the authoritative list of what works; anything not marked implemented there is
-not available. Notable exclusions: encrypted documents, JPX/JBIG2 images, Separation/DeviceN colour, ICC profiles (approximated), and all active content.
+not available. Notable exclusions: encrypted documents, JPX/JBIG2 images, ICC profiles (approximated), and all active
+content.
 
 ## Use
 

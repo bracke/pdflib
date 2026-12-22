@@ -179,8 +179,12 @@ package body Pdflib.Testing.Directed is
                                 "jp2"), At_Build, Unsupported_Feature, D.Filter_Unsupported),
          C ("unknown filter", Image ("/Width 1 /Height 1 /ColorSpace /DeviceGray /BitsPerComponent 8 /Filter /Zip",
                                      "x"), At_Build, Unsupported_Feature, D.Filter_Unknown),
-         C ("Separation colour", Page ("/ColorSpace << /S [/Separation /X /DeviceGray << /FunctionType 2 /Domain"
-                                       & " [0 1] /C0 [0] /C1 [1] /N 1 >>] >>", "/S cs 1 scn 0 0 1 1 re f"),
+         C ("PostScript tint transform", Page ("/ColorSpace << /S [/Separation /X /DeviceGray << /FunctionType 4"
+                                               & " /Domain [0 1] /Range [0 1] >>] >>", "/S cs 1 scn 0 0 1 1 re f"),
+            At_Build, Unsupported_Feature, D.Function_Invalid),
+         C ("DeviceN of nine colorants", Page ("/ColorSpace << /S [/DeviceN [/A /B /C /D /E /F /G /H /I] /DeviceGray"
+                                               & " << /FunctionType 2 /Domain [0 1] /C0 [0] /C1 [1] /N 1 >>] >>",
+                                               "/S cs 0 0 1 1 re f"),
             At_Build, Unsupported_Feature, D.Colour_Space_Unsupported),
          C ("corrupt TrueType glyph", Font ("/Subtype /TrueType /BaseFont /X", "FontFile2", "",
                                            Font_Builder.TrueType (Corrupt_Glyph => 1)), At_Build,

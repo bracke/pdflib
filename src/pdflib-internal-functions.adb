@@ -492,10 +492,21 @@ package body Pdflib.Internal.Functions is
          Item_Id := Function_Id (Target.Nodes.Length);
          Result := Success;
       end Parse_One;
+      Key : Parsed_Key;
    begin
+      if Objects.Kind (Value) = Objects.Reference_Object then
+         Key := (Objects.Reference_Value (Value).Number, Objects.Reference_Value (Value).Generation, Inputs, Outputs);
+         if Target.Parsed.Contains (Key) then
+            Id := Target.Parsed.Element (Key);   --  parsed once per store
+            Result := Success;
+            return;
+         end if;
+      end if;
       Parse_One (Value, Inputs, Outputs, 0, Id);
       if Result /= Success then
          Id := No_Function;
+      elsif Objects.Kind (Value) = Objects.Reference_Object then
+         Target.Parsed.Insert (Key, Id);
       end if;
    end Parse;
 

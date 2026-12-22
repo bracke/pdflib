@@ -284,8 +284,8 @@ package body Pdflib.Testing.Test_Boundaries is
       Assert (Build_Status (S.Page ("", "/X cs 0 sc 0 0 1 1 re f"), Expect => Diag.Resource_Missing)
               = Invalid_Document, "named space without resources");
       Assert (Build_Status (S.Page ("/ColorSpace << /X [/DeviceN [/A] /DeviceGray 5 0 R] >>",
-                                    "/X cs 0 sc 0 0 1 1 re f"), Expect => Diag.Colour_Space_Unsupported)
-              = Unsupported_Feature, "DeviceN unsupported, never mapped");
+                                    "/X cs 0 sc 0 0 1 1 re f"), Expect => Diag.Function_Invalid)
+              = Invalid_Document, "DeviceN whose tint transform is missing");
    end Test_Colour;
 
    procedure Test_Shading (T : in out AUnit.Test_Cases.Test_Case'Class) is

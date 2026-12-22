@@ -7,6 +7,7 @@ with Pdflib.Internal.CCITT;
 with Pdflib.Internal.Colour_Spaces;
 with Pdflib.Internal.DCT;
 with Pdflib.Internal.Filters;
+with Pdflib.Internal.Functions;
 with Pdflib.Limits;
 
 package body Pdflib.Internal.Images is
@@ -51,8 +52,8 @@ package body Pdflib.Internal.Images is
       BPC           : Positive := 8;
       Space         : CS.Space;
       N             : Positive := 1;   --  components per sample
-      Decode_Min    : Display_Commands.Component_Array := [others => 0.0];
-      Decode_Max    : Display_Commands.Component_Array := [others => 1.0];
+      Decode_Min    : CS.Value_Array := [others => 0.0];
+      Decode_Max    : CS.Value_Array := [others => 1.0];
       Interpolate   : Boolean := False;
    end record;
 
@@ -61,6 +62,7 @@ package body Pdflib.Internal.Images is
       Dict      : Objects.Object;
       Resources : Objects.Object;
       Inline    : Boolean;
+      Tints     : in out Functions.Store;
       Item      : out Header;
       Result    : out Status)
    is
@@ -161,7 +163,7 @@ package body Pdflib.Internal.Images is
             Bad;
             return;
          end if;
-         CS.Resolve (Walk, V, Resources, Inline, Item.Space, Result);
+         CS.Resolve (Walk, V, Resources, Inline, Tints, Item.Space, Result);
          if Result /= Success then
             return;
          end if;
@@ -223,11 +225,12 @@ package body Pdflib.Internal.Images is
       Known     : out Boolean;
       Result    : out Status)
    is
-      H : Header;
+      H     : Header;
+      Tints : Functions.Store;   --  only the header is read
    begin
       Length := 0;
       Known := False;
-      Read_Header (Walk, Dict, Resources, True, H, Result);
+      Read_Header (Walk, Dict, Resources, True, Tints, H, Result);
       if Result /= Success then
          return;
       end if;
@@ -348,14 +351,15 @@ package body Pdflib.Internal.Images is
       Data : Byte_Buffers.Owned;
       Item : Image_Access;
 
-      Key_Lo, Key_Hi : array (1 .. 4) of Natural := [others => 0];
+      Key_Lo, Key_Hi : array (1 .. CS.Max_Components) of Natural := [others => 0];
       Has_Key_Mask   : Boolean := False;
       Soft           : Image_Access;          --  SMask image (gray in Colour)
-      Matte          : DC.Component_Array := [others => 0.0];
+      Matte          : CS.Value_Array := [others => 0.0];
       Has_Matte      : Boolean := False;
+      Tints          : Functions.Store;       --  the space's tint transform, while converting
    begin
       Target := null;
-      Read_Header (Walk, Dict, Resources, Inline, H, Result);
+      Read_Header (Walk, Dict, Resources, Inline, Tints, H, Result);
       if Result /= Success then
          return;
       end if;
@@ -392,16 +396,17 @@ package body Pdflib.Internal.Images is
                end if;
                declare
                   S_Dict : constant Objects.Object := Objects.Stream_Dictionary (S_Raw);
-                  S_Head : Header;
-                  Mt     : Objects.Object;
+                  S_Head  : Header;
+                  S_Tints : Functions.Store;
+                  Mt      : Objects.Object;
                begin
-                  Read_Header (Walk, S_Dict, Resources, False, S_Head, Result);
+                  Read_Header (Walk, S_Dict, Resources, False, S_Tints, S_Head, Result);
                   if Result /= Success then
                      return;
                   end if;
                   if S_Head.Stencil or else S_Head.Space.Family /= CS.Device
                     or else S_Head.Space.Device /= DC.Device_Gray
-                    or else S_Head.Space.Indexed
+                    or else CS.Is_Special (S_Head.Space)
                     or else Objects.Has_Key (S_Dict, "SMask") or else Objects.Has_Key (S_Dict, "Mask")
                   then
                      Op.Fail (Diagnostics.Image_Invalid, Invalid_Document, Result);
@@ -465,9 +470,10 @@ package body Pdflib.Internal.Images is
                   Has_Key_Mask := True;
                elsif Objects.Kind (M_Raw) = Objects.Stream_Object then
                   declare
-                     M_Head : Header;
+                     M_Head  : Header;
+                     M_Tints : Functions.Store;
                   begin
-                     Read_Header (Walk, Objects.Stream_Dictionary (M_Raw), Resources, False, M_Head, Result);
+                     Read_Header (Walk, Objects.Stream_Dictionary (M_Raw), Resources, False, M_Tints, M_Head, Result);
                      if Result /= Success then
                         return;
                      end if;
@@ -496,8 +502,10 @@ package body Pdflib.Internal.Images is
          Src     : constant Byte_Array_Access := Byte_Buffers.Data (Data);
          RB      : constant Natural := Natural (Row_Bytes (H));
          Max     : constant Long_Float := Long_Float (2 ** H.BPC - 1);
-         Values  : DC.Component_Array;
-         Raw     : array (1 .. 4) of Natural;
+         Values  : CS.Value_Array := [others => 0.0];
+         Raw     : array (1 .. CS.Max_Components) of Natural;
+         --  A multilinear tint transform reads 2 ** colorants samples per output.
+         Cost    : constant Byte_Count := (if H.Space.Tinted > 1 then 2 ** H.Space.Tinted else 1);
       begin
          Op.Reserve_Work (Planes, Result);
          if Result /= Success then
@@ -506,7 +514,8 @@ package body Pdflib.Internal.Images is
             return;
          end if;
          Item := new Image'(Width => H.Width, Height => H.Height, Stencil => H.Stencil,
-                            Interpolate => H.Interpolate, ICC => H.Space.ICC, others => <>);
+                            Interpolate => H.Interpolate, ICC => H.Space.ICC,
+                            No_Marks => H.Space.No_Marks and then not H.Stencil, others => <>);
          if H.Stencil then
             Item.Alpha := new Byte_Array (1 .. Natural (Pixels));
          else
@@ -516,7 +525,7 @@ package body Pdflib.Internal.Images is
             end if;
          end if;
          for Y in 0 .. H.Height - 1 loop
-            Op.Charge (Byte_Count (H.Width) + 1, Result);
+            Op.Charge (Byte_Count (H.Width) * Cost + 1, Result);
             if Result /= Success then
                Free (Item);
                Free (Soft);
@@ -553,7 +562,7 @@ package body Pdflib.Internal.Images is
                         begin
                            if H.Space.Indexed then
                               C := CS.Lookup_Colour
-                                (H.Space, Natural (Long_Float'Max (0.0, Long_Float'Rounding (Values (1)))));
+                                (H.Space, Tints, Natural (Long_Float'Max (0.0, Long_Float'Rounding (Values (1)))));
                            else
                               --  Matte: un-premultiply in the image's colour space.
                               if Has_Matte then
@@ -567,7 +576,7 @@ package body Pdflib.Internal.Images is
                                     end if;
                                  end;
                               end if;
-                              C := CS.To_Colour (H.Space, Values);
+                              C := CS.To_Colour (H.Space, Tints, Values);
                            end if;
                            declare
                               R, G, B : Long_Float;

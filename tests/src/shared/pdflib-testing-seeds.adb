@@ -196,7 +196,10 @@ package body Pdflib.Testing.Seeds is
       Item : Model := Page
         ("/ExtGState << /GS1 << /LW 2 /CA 0.5 /ca 0.7 /BM /Multiply /D [[3 2] 1] /LC 1 /LJ 2 /ML 4 >> >>"
          & " /ColorSpace << /CS1 [/ICCBased 5 0 R] /CS2 [/Indexed /DeviceRGB 1 <FF000000FF00>]"
-         & " /CS3 [/Separation /Spot /DeviceCMYK 6 0 R] /CS4 [/DeviceN [/A /B] /DeviceRGB 6 0 R]"
+         & " /CS3 [/Separation /Spot /DeviceCMYK 6 0 R] /CS4 [/DeviceN [/A /B] /DeviceRGB 7 0 R"
+         & " << /Subtype /NChannel >>]"
+         & " /CS7 [/Separation /None /DeviceGray << /FunctionType 2 /Domain [0 1] /C0 [1] /C1 [0] /N 1 >>]"
+         & " /CS8 [/Indexed [/Separation /Spot /DeviceCMYK 6 0 R] 1 <00FF>]"
          & " /CS5 [/Lab << /WhitePoint [0.95 1 1.09] /Range [-100 100 -100 100] >>]"
          & " /CS6 [/CalRGB << /WhitePoint [0.95 1 1.09] /Gamma [2.2 2.2 2.2] >>] >>",
          "q 1 0 0 1 10 10 cm 2 w 1 J 1 j [4 2] 0 d 0.2 0.4 0.6 RG 1 0 0 rg 10 10 m 50 10 l 60 40 70 50 80 10 c"
@@ -205,10 +208,14 @@ package body Pdflib.Testing.Seeds is
          & " 5 5 10 10 re f /CS2 cs 1 sc 15 5 10 10 re f 25 5 10 10 re b"
          & " 35 5 10 10 re b* /CS5 cs 50 10 -10 sc 45 5 10 10 re F /CS6 cs 0.3 0.3 0.3 sc 55 5 10 10 re B*"
          & " /DeviceGray CS 0.5 SC 0 0 m 10 0 l 10 10 l W* n 1 i /Perceptual ri 10 M"
+         & " /CS3 cs 0.5 sc 65 5 10 10 re f /CS4 CS 0.2 0.7 SC 75 5 10 10 re S /CS7 cs 1 sc 85 5 10 10 re f"
+         & " /CS8 cs 1 sc 95 5 10 10 re f"
          & " BX /Unknown op EX /Tag MP /Tag << /K 1 >> DP");
    begin
       Add_Stream (Item, 5, "/N 3 /Alternate /DeviceRGB", "fake profile", Binary => True);
       Add (Item, 6, "<< /FunctionType 2 /Domain [0 1] /C0 [0 0 0 0] /C1 [1 0.5 0 0] /N 1 >>");
+      Add_Stream (Item, 7, "/FunctionType 0 /Domain [0 1 0 1] /Range [0 1 0 1 0 1] /Size [2 2] /BitsPerSample 8",
+                  Bytes (12), Binary => True);
       return Item;
    end Graphics;
 

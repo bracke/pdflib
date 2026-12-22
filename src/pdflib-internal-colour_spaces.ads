@@ -1,4 +1,5 @@
 with Pdflib.Display_Commands;
+with Pdflib.Internal.Functions;
 with Pdflib.Internal.Objects;
 with Pdflib.Internal.Resolver;
 
@@ -15,9 +16,18 @@ with Pdflib.Internal.Resolver;
 --  any of these (hival 0 .. 255, lookup string or stream of at least
 --  (hival + 1) * N bytes); and Pattern, with or without an underlying space
 --  for uncoloured patterns, where the caller allows it. Inline images accept
---  the abbreviations G, RGB, CMYK and I. Separation and DeviceN are
---  Unsupported_Feature (V1 does not map spot colours). Resource indirection
---  is bounded (cycle-safe) and resolved through the caller's traversal.
+--  the abbreviations G, RGB, CMYK and I. Resource indirection is bounded
+--  (cycle-safe) and resolved through the caller's traversal.
+--
+--  Separation and DeviceN (with or without an attributes dictionary; at most
+--  Max_Components colorants) are drawn as a composite device without those
+--  inks draws them: the tint transform, a function of types 0, 2 or 3 parsed
+--  into the caller's store (Type 4 is never run: Unsupported_Feature), maps
+--  the tints to the alternate space, which may be any space above except
+--  Indexed and Pattern. The colorant names select nothing else, except that a
+--  Separation /None, or a DeviceN of only None, never marks the page
+--  (No_Marks); /All is drawn through its tint transform like any colorant.
+--  An Indexed space may have one as its base, as may an uncoloured pattern.
 --
 --  Calibrated values are converted to the output sRGB: CalGray and CalRGB by
 --  their gamma and matrix to CIE XYZ, Lab by the CIE formulas relative to its
@@ -31,6 +41,12 @@ package Pdflib.Internal.Colour_Spaces is
 
    type Family_Kind is (Device, Cal_Gray, Cal_RGB, Lab);
 
+   --  Most components of a colour value (the DeviceN colorants allowed).
+   Max_Components : constant := 8;
+
+   --  A colour value: the first Components (Item) entries are used.
+   type Value_Array is array (1 .. Max_Components) of Long_Float;
+
    type Triple is array (1 .. 3) of Long_Float;
    type Matrix_Values is array (1 .. 9) of Long_Float;
    type Range_Values is array (1 .. 4) of Long_Float;
@@ -40,7 +56,10 @@ package Pdflib.Internal.Colour_Spaces is
       Device     : DC.Colour_Space_Kind := DC.Device_Gray;   --  Device family: the space; others: 1 or 3 components
       Indexed    : Boolean := False;
       Hival      : Natural := 0;
-      Lookup     : Byte_Array (1 .. 1024) := [others => 0];
+      Lookup     : Byte_Array (1 .. 256 * Max_Components) := [others => 0];
+      Tinted     : Natural range 0 .. Max_Components := 0;   --  Separation (1) or DeviceN colorants; 0 otherwise
+      Tint       : Functions.Function_Id := Functions.No_Function;   --  their tint transform, in the caller's store
+      No_Marks   : Boolean := False;   --  Separation /None, or DeviceN of only /None: never marks the page
       ICC        : Boolean := False;   --  an ICC profile was not applied
       Pattern    : Boolean := False;   --  the Pattern space
       Has_Base   : Boolean := False;   --  Pattern with an underlying space (described by the fields above)
@@ -51,9 +70,19 @@ package Pdflib.Internal.Colour_Spaces is
       Lab_Range  : Range_Values := [-100.0, 100.0, -100.0, 100.0];
    end record;
 
-   --  Components of the base space (of Indexed or Pattern).
+   --  Components of the device, calibrated or alternate space the fields
+   --  describe (the base of Indexed or Pattern, the alternate of a tinted space).
    function Base_Components (Item : Space) return Positive is
      (case Item.Device is when DC.Device_Gray => 1, when DC.Device_RGB => 3, when DC.Device_CMYK => 4);
+
+   --  Components of a colour value of the space the fields describe: its
+   --  colorants when tinted, else Base_Components.
+   function Value_Components (Item : Space) return Positive is
+     (if Item.Tinted > 0 then Item.Tinted else Base_Components (Item));
+
+   --  Whether Item is one of the special families (Indexed, Pattern,
+   --  Separation, DeviceN), which groups and soft masks may not use.
+   function Is_Special (Item : Space) return Boolean is (Item.Indexed or else Item.Pattern or else Item.Tinted > 0);
 
    --  Retained name (phase 10 callers).
    function Device_Components (Item : Space) return Positive renames Base_Components;
@@ -61,14 +90,15 @@ package Pdflib.Internal.Colour_Spaces is
    --  Numeric components of a colour value in Item: 1 for Indexed, those of
    --  the underlying space for Pattern (0 for a coloured-pattern space).
    function Components (Item : Space) return Natural is
-     (if Item.Pattern then (if Item.Has_Base then Base_Components (Item) else 0)
-      elsif Item.Indexed then 1 else Base_Components (Item));
+     (if Item.Pattern then (if Item.Has_Base then Value_Components (Item) else 0)
+      elsif Item.Indexed then 1 else Value_Components (Item));
 
    --  Resolves a colour-space value (name or array).
    --  @param Walk Traversal for references and stream data.
    --  @param Value The operand or /ColorSpace value.
    --  @param Resources The resource dictionary for named and default spaces.
    --  @param Inline Whether inline-image abbreviations are legal.
+   --  @param Tints Store receiving tint transforms (Item.Tint refers to it).
    --  @param Item The space.
    --  @param Result Success, Invalid_Document or Unsupported_Feature.
    --  @param Allow_Pattern Whether the Pattern family is legal (cs/CS only).
@@ -77,6 +107,7 @@ package Pdflib.Internal.Colour_Spaces is
       Value         : Objects.Object;
       Resources     : Objects.Object;
       Inline        : Boolean;
+      Tints         : in out Functions.Store;
       Item          : out Space;
       Result        : out Status;
       Allow_Pattern : Boolean := False);
@@ -86,6 +117,7 @@ package Pdflib.Internal.Colour_Spaces is
      (Walk      : in out Resolver.Traversal;
       Kind      : DC.Colour_Space_Kind;
       Resources : Objects.Object;
+      Tints     : in out Functions.Store;
       Item      : out Space;
       Result    : out Status);
 
@@ -96,14 +128,19 @@ package Pdflib.Internal.Colour_Spaces is
    procedure Default_Decode (Item : Space; K : Positive; Low, High : out Long_Float);
 
    --  The output colour of numeric components (clamped) of a non-Indexed
-   --  space: device colours unchanged, calibrated colours as DeviceRGB.
-   function To_Colour (Item : Space; Values : DC.Component_Array) return DC.Colour;
+   --  space: device colours unchanged, calibrated colours as DeviceRGB,
+   --  tints through the tint transform to their alternate space.
+   --  @param Item The space.
+   --  @param Tints The store holding Item's tint transform.
+   --  @param Values The components.
+   --  @return The colour.
+   function To_Colour (Item : Space; Tints : Functions.Store; Values : Value_Array) return DC.Colour;
 
    --  The output colour of an Indexed entry (Index clamped to 0 .. Hival).
-   function Lookup_Colour (Item : Space; Index : Natural) return DC.Colour
+   function Lookup_Colour (Item : Space; Tints : Functions.Store; Index : Natural) return DC.Colour
    with Pre => Item.Indexed;
 
-   --  The initial colour of a space (black, or index 0).
-   function Initial_Colour (Item : Space) return DC.Colour;
+   --  The initial colour of a space (black, index 0, or every tint 1).
+   function Initial_Colour (Item : Space; Tints : Functions.Store) return DC.Colour;
 
 end Pdflib.Internal.Colour_Spaces;

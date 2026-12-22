@@ -29,7 +29,9 @@ package body Pdflib.Internal.Shadings is
          Op.Fail (Diagnostics.Pattern_Invalid, Invalid_Document, Result);
       end Bad;
 
-      function Number_Array (Key : String; Length : Positive; Into : out Coordinate_Array) return Boolean is
+      function Number_Array (Key : String; Length : Positive; Into : out CS.Value_Array) return Boolean
+      with Pre => Length <= CS.Max_Components
+      is
       begin
          Into := [others => 0.0];
          Walk.Direct (Objects.Get (Dict, Key), V, Result);
@@ -52,7 +54,7 @@ package body Pdflib.Internal.Shadings is
          return True;
       end Number_Array;
 
-      Values : Coordinate_Array;
+      Values : CS.Value_Array;
       N      : Positive;
    begin
       Item := (others => <>);
@@ -85,7 +87,7 @@ package body Pdflib.Internal.Shadings is
          Bad;
          return;
       end if;
-      CS.Resolve (Walk, Objects.Get (Dict, "ColorSpace"), Resources, False, Item.Space, Result);
+      CS.Resolve (Walk, Objects.Get (Dict, "ColorSpace"), Resources, False, Store, Item.Space, Result);
       if Result /= Success then
          return;
       end if;
@@ -93,10 +95,13 @@ package body Pdflib.Internal.Shadings is
          Bad;   --  an Indexed space cannot be used with a shading function
          return;
       end if;
-      N := CS.Base_Components (Item.Space);
-      if not Number_Array ("Coords", (if Item.Kind = Axial then 4 else 6), Item.Coords) then
+      N := CS.Value_Components (Item.Space);
+      if not Number_Array ("Coords", (if Item.Kind = Axial then 4 else 6), Values) then
          return;
       end if;
+      for K in Item.Coords'Range loop
+         Item.Coords (K) := Values (K);
+      end loop;
       if Item.Kind = Radial and then (Item.Coords (3) < 0.0 or else Item.Coords (6) < 0.0) then
          Bad;
          return;
@@ -136,15 +141,8 @@ package body Pdflib.Internal.Shadings is
          if not Number_Array ("Background", N, Values) then
             return;
          end if;
-         declare
-            C : DC.Component_Array := [others => 0.0];
-         begin
-            for K in 1 .. N loop
-               C (K) := Values (K);
-            end loop;
-            Item.Has_Background := True;
-            Item.Background := CS.To_Colour (Item.Space, C);
-         end;
+         Item.Has_Background := not Item.Space.No_Marks;
+         Item.Background := CS.To_Colour (Item.Space, Store, Values);
       end if;
       --  Function: one N-output function or N one-output functions of one input.
       Walk.Direct (Objects.Get (Dict, "Function"), V, Result);
@@ -279,9 +277,13 @@ package body Pdflib.Internal.Shadings is
       end case;
       declare
          T      : constant Long_Float := Item.T0 + S * (Item.T1 - Item.T0);
-         Values : DC.Component_Array := [others => 0.0];
-         N      : constant Positive := CS.Base_Components (Item.Space);
+         Values : CS.Value_Array := [others => 0.0];
+         N      : constant Positive := CS.Value_Components (Item.Space);
       begin
+         if Item.Space.No_Marks then
+            Defined := False;   --  a /None colorant never marks the page
+            return;
+         end if;
          if Item.Function_Count = 1 then
             declare
                Out_Values : Functions.Value_Array (1 .. N);
@@ -301,7 +303,7 @@ package body Pdflib.Internal.Shadings is
                end;
             end loop;
          end if;
-         Colour := CS.To_Colour (Item.Space, Values);
+         Colour := CS.To_Colour (Item.Space, Store, Values);
          Defined := True;
       end;
    end Colour_At;

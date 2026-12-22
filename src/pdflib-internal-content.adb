@@ -487,9 +487,14 @@ package body Pdflib.Internal.Content is
       --  pending clip, then clears the path.
       type Paint_Kind is (None, Fill, Stroke, Fill_Stroke);
 
-      procedure Finish_Path (Paint : Paint_Kind; Rule : DC.Fill_Rule; Close : Boolean) is
+      procedure Finish_Path (Requested : Paint_Kind; Rule : DC.Fill_Rule; Close : Boolean) is
          Stored : DC.Item_Range;
          Item   : DC.Command;
+         --  A side whose space is a /None colorant makes no marks.
+         Fills   : constant Boolean := Requested in Fill | Fill_Stroke and then not C.GS.Fill_Space.No_Marks;
+         Strokes : constant Boolean := Requested in Stroke | Fill_Stroke and then not C.GS.Stroke_Space.No_Marks;
+         Paint   : constant Paint_Kind :=
+           (if Fills and then Strokes then Fill_Stroke elsif Fills then Fill elsif Strokes then Stroke else None);
       begin
          if C.Context /= Path_Object then
             Bad_Context;
@@ -585,11 +590,26 @@ package body Pdflib.Internal.Content is
             Op.Messages.Flag (Diag.ICC_Profile_Not_Applied);
             Op.Messages.Flag (Diag.Approximate_Colour);
          end if;
+         if Space.Tinted > 0 and then not Space.No_Marks then
+            --  Spot colorants are shown through their alternate space, never silently.
+            Op.Messages.Flag (Diag.Approximate_Colour);
+         end if;
       end Flag_Space;
+
+      --  Resolves a colour space, reserving what its tint transform adds to
+      --  the list's function store.
+      procedure Resolve_Space (Value : Objects.Object; Space : out CS.Space; Allow_Pattern : Boolean := False) is
+         Before : constant Byte_Count := Functions.Footprint (Target.Functions);
+      begin
+         CS.Resolve (Walk, Value, C.Resources, False, Target.Functions, Space, Result, Allow_Pattern);
+         if Result = Success then
+            Reserve (Functions.Footprint (Target.Functions) - Before);
+         end if;
+      end Resolve_Space;
 
       --  Selects pattern Name (scn) for filling or stroking; Values are the
       --  colour components for an uncoloured pattern.
-      procedure Use_Pattern (Name : Objects.Object; Stroking : Boolean; Values : DC.Component_Array);
+      procedure Use_Pattern (Name : Objects.Object; Stroking : Boolean; Values : CS.Value_Array);
 
       --  The pattern that paints nothing (the initial Pattern colour).
       function Empty_Pattern return Natural is
@@ -616,7 +636,7 @@ package body Pdflib.Internal.Content is
          if not Colour_Allowed then
             return;
          end if;
-         CS.Resolve (Walk, Arg (1), C.Resources, False, Space, Result, Allow_Pattern => True);
+         Resolve_Space (Arg (1), Space, Allow_Pattern => True);
          if Result /= Success then
             return;
          end if;
@@ -629,11 +649,11 @@ package body Pdflib.Internal.Content is
          end if;
          if Stroking then
             C.GS.Stroke_Space := Space;
-            C.GS.Stroke_Colour := CS.Initial_Colour (Space);
+            C.GS.Stroke_Colour := CS.Initial_Colour (Space, Target.Functions);
             C.GS.Stroke_Pattern := Pattern;
          else
             C.GS.Fill_Space := Space;
-            C.GS.Fill_Colour := CS.Initial_Colour (Space);
+            C.GS.Fill_Colour := CS.Initial_Colour (Space, Target.Functions);
             C.GS.Fill_Pattern := Pattern;
          end if;
          Result := Success;
@@ -645,7 +665,7 @@ package body Pdflib.Internal.Content is
          Space  : constant CS.Space := (if Stroking then C.GS.Stroke_Space else C.GS.Fill_Space);
          N      : constant Natural := CS.Components (Space);
          Value  : DC.Colour;
-         Values : DC.Component_Array := [others => 0.0];
+         Values : CS.Value_Array := [others => 0.0];
       begin
          if not Colour_Allowed then
             return;
@@ -671,12 +691,13 @@ package body Pdflib.Internal.Content is
          end if;
          if Space.Indexed then
             Value := CS.Lookup_Colour
-              (Space, Natural (Long_Float'Max (0.0, Long_Float'Min (255.0, Long_Float'Rounding (Num (1))))));
+              (Space, Target.Functions,
+               Natural (Long_Float'Max (0.0, Long_Float'Min (255.0, Long_Float'Rounding (Num (1))))));
          else
             for K in 1 .. N loop
                Values (K) := Num (K);
             end loop;
-            Value := CS.To_Colour (Space, Values);
+            Value := CS.To_Colour (Space, Target.Functions, Values);
          end if;
          if Stroking then
             C.GS.Stroke_Colour := Value;
@@ -692,8 +713,9 @@ package body Pdflib.Internal.Content is
          Space  : CS.Space;
          N      : constant Positive := (case Kind is
                                           when DC.Device_Gray => 1, when DC.Device_RGB => 3, when DC.Device_CMYK => 4);
-         Values : DC.Component_Array := [others => 0.0];
+         Values : CS.Value_Array := [others => 0.0];
          Value  : DC.Colour;
+         Before : constant Byte_Count := Functions.Footprint (Target.Functions);
       begin
          if not Numbers (N) then
             Bad_Operands;
@@ -702,7 +724,11 @@ package body Pdflib.Internal.Content is
          if not Colour_Allowed then
             return;
          end if;
-         CS.Device_Space (Walk, Kind, C.Resources, Space, Result);
+         CS.Device_Space (Walk, Kind, C.Resources, Target.Functions, Space, Result);
+         if Result /= Success then
+            return;
+         end if;
+         Reserve (Functions.Footprint (Target.Functions) - Before);   --  a Default override's tint transform
          if Result /= Success then
             return;
          end if;
@@ -710,7 +736,7 @@ package body Pdflib.Internal.Content is
          for K in 1 .. N loop
             Values (K) := Num (K);
          end loop;
-         Value := CS.To_Colour (Space, Values);
+         Value := CS.To_Colour (Space, Target.Functions, Values);
          if Stroking then
             C.GS.Stroke_Space := Space;
             C.GS.Stroke_Colour := Value;
@@ -774,6 +800,10 @@ package body Pdflib.Internal.Content is
             return;
          elsif not Stencil and then C.Uncoloured_Glyph > 0 then
             Fail (Diag.Font_Invalid);   --  only stencil masks in d1 glyphs
+            return;
+         end if;
+         if (if Stencil then C.GS.Fill_Space.No_Marks else Image_Cache.Get (Target.Images (Id)).No_Marks) then
+            Result := Success;   --  a /None colorant makes no marks
             return;
          end if;
          if Stencil and then C.GS.Fill_Pattern /= 0 then
@@ -1362,6 +1392,9 @@ package body Pdflib.Internal.Content is
                Low   : Geometry.Point := (Long_Float'Last, Long_Float'Last);
                High  : Geometry.Point := (Long_Float'First, Long_Float'First);
             begin
+               if (if T.Render_Mode = 1 then Saved.Stroke_Space.No_Marks else Saved.Fill_Space.No_Marks) then
+                  return;   --  a /None colorant makes no marks
+               end if;
                if C.Glyph_Images.Contains (Key) then
                   Id := C.Glyph_Images.Element (Key);   --  listed once per build
                else
@@ -1375,6 +1408,7 @@ package body Pdflib.Internal.Content is
                  (Geometry.Multiply ((Picture.Width, 0.0, 0.0, Picture.Height, Picture.Left, Picture.Bottom),
                                      Placement), Saved.CTM);
                if T.Render_Mode = 1 then
+                  C.GS.Fill_Space := Saved.Stroke_Space;
                   C.GS.Fill_Colour := Saved.Stroke_Colour;
                   C.GS.Fill_Alpha := Saved.Stroke_Alpha;
                   C.GS.Fill_Pattern := Saved.Stroke_Pattern;
@@ -1640,16 +1674,23 @@ package body Pdflib.Internal.Content is
                if Result /= Success then
                   return;
                end if;
-               Item := Base_Command ((case T.Render_Mode is
-                                        when 0 | 4 => DC.Fill_Path,
-                                        when 1 | 5 => DC.Stroke_Path,
-                                        when others => DC.Fill_And_Stroke_Path));
-               Item.Path := Stored;
-               Item.Rule := DC.Nonzero;
-               Emit (Item);
-               if Result /= Success then
-                  return;
-               end if;
+               declare
+                  --  A side whose space is a /None colorant makes no marks.
+                  Fills   : constant Boolean := T.Render_Mode in 0 | 2 | 4 | 6 and then not C.GS.Fill_Space.No_Marks;
+                  Strokes : constant Boolean :=
+                    T.Render_Mode in 1 | 2 | 5 | 6 and then not C.GS.Stroke_Space.No_Marks;
+               begin
+                  if Fills or else Strokes then
+                     Item := Base_Command ((if Fills and then Strokes then DC.Fill_And_Stroke_Path
+                                            elsif Fills then DC.Fill_Path else DC.Stroke_Path));
+                     Item.Path := Stored;
+                     Item.Rule := DC.Nonzero;
+                     Emit (Item);
+                     if Result /= Success then
+                        return;
+                     end if;
+                  end if;
+               end;
             end;
          end if;
          if Clip then
@@ -2011,7 +2052,7 @@ package body Pdflib.Internal.Content is
          Id := Natural (Target.Shadings.Length);
       end Store_Shading;
 
-      procedure Use_Pattern (Name : Objects.Object; Stroking : Boolean; Values : DC.Component_Array) is
+      procedure Use_Pattern (Name : Objects.Object; Stroking : Boolean; Values : CS.Value_Array) is
          Value   : Objects.Object;
          Raw     : Objects.Object;
          Dict    : Objects.Object;
@@ -2142,7 +2183,7 @@ package body Pdflib.Internal.Content is
          Target.Patterns.Append (Item);
          declare
             Colour : constant DC.Colour :=
-              (if Space.Has_Base then CS.To_Colour (Space, Values) else DC.Black);
+              (if Space.Has_Base then CS.To_Colour (Space, Target.Functions, Values) else DC.Black);
          begin
             if Stroking then
                C.GS.Stroke_Pattern := Natural (Target.Patterns.Length);
@@ -2196,11 +2237,11 @@ package body Pdflib.Internal.Content is
             return;
          end if;
          if Objects.Has_Key (Group, "CS") then
-            CS.Resolve (Walk, Objects.Get (Group, "CS"), C.Resources, False, Space, Result);
+            Resolve_Space (Objects.Get (Group, "CS"), Space);
             if Result /= Success then
                return;
             end if;
-            if Space.Indexed then
+            if CS.Is_Special (Space) then
                Fail (Diag.Resource_Invalid);
                return;
             end if;
@@ -2208,7 +2249,7 @@ package body Pdflib.Internal.Content is
          if Objects.Has_Key (Value, "BC") then
             declare
                BC     : Objects.Object;
-               Values : DC.Component_Array := [others => 0.0];
+               Values : CS.Value_Array := [others => 0.0];
                N      : constant Positive := CS.Base_Components (Space);
             begin
                Walk.Direct (Objects.Get (Value, "BC"), BC, Result);
@@ -2226,7 +2267,7 @@ package body Pdflib.Internal.Content is
                   end if;
                   Values (K) := Objects.Number_Value (Objects.Element (BC, K));
                end loop;
-               Item.Backdrop := CS.To_Colour (Space, Values);
+               Item.Backdrop := CS.To_Colour (Space, Target.Functions, Values);
             end;
          end if;
          if Objects.Has_Key (Value, "TR") then
@@ -2440,11 +2481,11 @@ package body Pdflib.Internal.Content is
                      end loop;
                      if Objects.Has_Key (G, "CS") then
                         --  Blending happens in RGB; other group spaces are approximated.
-                        CS.Resolve (Walk, Objects.Get (G, "CS"), C.Resources, False, Space, Result);
+                        Resolve_Space (Objects.Get (G, "CS"), Space);
                         if Result /= Success then
                            return;
                         end if;
-                        if Space.Indexed then
+                        if CS.Is_Special (Space) then
                            Fail (Diag.Resource_Invalid);
                            return;
                         end if;

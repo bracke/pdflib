@@ -1,3 +1,4 @@
+with Ada.Containers.Ordered_Maps;
 with Ada.Containers.Vectors;
 with Pdflib.Internal.Objects;
 with Pdflib.Internal.Resolver;
@@ -9,7 +10,7 @@ with Pdflib.Internal.Resolver;
 --  Functions are parsed once into a Store and evaluated without further
 --  document access. Parsing validates every entry: Domain (2 * m numbers,
 --  ordered), Range (2 * n, ordered; required for type 0), and per type:
---  type 0 with 1 or 2 inputs and 1 .. 4 outputs, Size, BitsPerSample
+--  type 0 with 1 .. 8 inputs and 1 .. 8 outputs, Size, BitsPerSample
 --  (1, 2, 4, 8, 12, 16, 24, 32), Order 1 (Order 3 is Unsupported_Feature),
 --  Encode, Decode and a sample table of at most Function_Samples values read
 --  through the stream filters; type 2 with C0, C1 and N (a non-integral N
@@ -24,10 +25,13 @@ with Pdflib.Internal.Resolver;
 --  stitching function uses subfunction i on [Bounds (i-1), Bounds (i)),
 --  the last one on its closed interval, and the first one at Domain (0) when
 --  Bounds (0) equals it.
+--
+--  A function given by an indirect reference is parsed once per store and
+--  per input and output count: parsing it again returns the same Id.
 package Pdflib.Internal.Functions is
 
-   Max_Inputs  : constant := 2;
-   Max_Outputs : constant := 4;
+   Max_Inputs  : constant := 8;
+   Max_Outputs : constant := 8;
 
    type Function_Id is new Natural;
    No_Function : constant Function_Id := 0;
@@ -40,7 +44,7 @@ package Pdflib.Internal.Functions is
    --  @param Walk Traversal (accounting, references, stream data).
    --  @param Value The function (dictionary or stream, possibly a reference).
    --  @param Target Store receiving the function and its subfunctions.
-   --  @param Inputs Required number of inputs.
+   --  @param Inputs Required number of inputs (1 .. Max_Inputs).
    --  @param Outputs Required number of outputs, 0 for any (1 .. Max_Outputs).
    --  @param Id The parsed function.
    --  @param Result Success, Invalid_Document, Unsupported_Feature or a limit.
@@ -51,7 +55,8 @@ package Pdflib.Internal.Functions is
       Inputs  : Positive;
       Outputs : Natural;
       Id      : out Function_Id;
-      Result  : out Status);
+      Result  : out Status)
+   with Pre => Inputs <= Max_Inputs and then Outputs <= Max_Outputs;
 
    --  Number of outputs of a parsed function.
    function Outputs (Source : Store; Id : Function_Id) return Positive
@@ -107,10 +112,33 @@ private
    package Float_Vectors is new Ada.Containers.Vectors (Positive, Long_Float);
    package Id_Vectors is new Ada.Containers.Vectors (Positive, Function_Id);
 
+   use type Objects.Object_Number;
+   use type Objects.Generation_Number;
+
+   --  A function parsed from an indirect object, with the counts it was parsed for.
+   type Parsed_Key is record
+      Number     : Objects.Object_Number := 0;
+      Generation : Objects.Generation_Number := 0;
+      Inputs     : Natural := 0;
+      Outputs    : Natural := 0;
+   end record;
+
+   function "<" (Left, Right : Parsed_Key) return Boolean is
+     (Left.Number < Right.Number
+      or else (Left.Number = Right.Number
+               and then (Left.Generation < Right.Generation
+                         or else (Left.Generation = Right.Generation
+                                  and then (Left.Inputs < Right.Inputs
+                                            or else (Left.Inputs = Right.Inputs
+                                                     and then Left.Outputs < Right.Outputs))))));
+
+   package Parsed_Maps is new Ada.Containers.Ordered_Maps (Parsed_Key, Function_Id);
+
    type Store is limited record
       Nodes  : Node_Vectors.Vector;
       Floats : Float_Vectors.Vector;
       Ids    : Id_Vectors.Vector;
+      Parsed : Parsed_Maps.Map;   --  indirect functions already parsed
    end record;
 
 end Pdflib.Internal.Functions;
