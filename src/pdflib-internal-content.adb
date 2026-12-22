@@ -113,6 +113,9 @@ package body Pdflib.Internal.Content is
    package Segment_Vectors renames DD.Segment_Vectors;
    package Number_Sets is new Ada.Containers.Ordered_Sets (Objects.Object_Number, Objects."<", Objects."=");
    package Image_Maps is new Ada.Containers.Ordered_Maps (Image_Cache.Key, Positive, Image_Cache."<");
+
+   --  A bitmap glyph of a build: its font's slot times 2**32 plus its glyph.
+   package Glyph_Image_Maps is new Ada.Containers.Ordered_Maps (Long_Long_Integer, Positive);
    package Program_Maps is new Ada.Containers.Ordered_Maps
      (Objects.Object_Number, DC.Item_Range, Objects."<", DC."=");
    package Program_Stacks is new Ada.Containers.Vectors
@@ -200,6 +203,7 @@ package body Pdflib.Internal.Content is
       Form         : Natural := 0;
       Active_Forms : Number_Sets.Set;
       Image_Index  : Image_Maps.Map;   --  Image XObjects decoded in this build
+      Glyph_Images : Glyph_Image_Maps.Map;   --  bitmap glyphs listed in this build
       Programs     : Program_Maps.Map; --  compiled pattern cells and mask groups, by object
       Sub          : Program_Stacks.Vector;   --  programs being compiled (innermost last)
       Uncoloured   : Natural := 0;     --  > 0 inside an uncoloured pattern cell
@@ -1333,11 +1337,68 @@ package body Pdflib.Internal.Content is
             --  The rendering mode has no effect on a Type3 font's glyph procedures
             --  (SPECIFICATION D12): modes 4 .. 6 paint as 0 .. 2 and clip nothing.
             Type3    : constant Boolean := Fonts.Is_Type3 (F);
+            Bitmaps  : constant Boolean := Fonts.Is_Bitmap (F);
             Draw     : Boolean := (Clip and then not Type3) or else (Paint and then C.Hidden_At = 0);
             Ascent   : constant Long_Float := Fonts.Ascent (F) / 1000.0;
             Descent  : constant Long_Float := Fonts.Descent (F) / 1000.0;
             Marked_Id : Integer := -1;
             Span      : Natural := 0;
+
+            --  Text space (one unit an em) of glyph G to user space.
+            function Placement_Of (G : Fonts.Glyph_Code) return Geometry.Matrix is
+              (Geometry.Multiply
+                 ((if Vertical
+                   then (T.Size * Scale, 0.0, 0.0, T.Size, -G.Origin_X / 1000.0 * T.Size * Scale,
+                         -G.Origin_Y / 1000.0 * T.Size + T.Rise)
+                   else (T.Size * Scale, 0.0, 0.0, T.Size, 0.0, T.Rise)),
+                  C.Text_Matrix));
+
+            --  Paints a bitmap glyph: its image over its box, a stencil in the
+            --  fill colour (the stroke colour in mode 1); the box is its ink.
+            procedure Paint_Bitmap (Picture : Fonts.Bitmap_Glyph; Glyph : Natural; Placement : Geometry.Matrix) is
+               Saved : constant Graphics_State := C.GS;
+               Key   : constant Long_Long_Integer := Long_Long_Integer (Index) * 2 ** 32 + Long_Long_Integer (Glyph);
+               Id    : Natural;
+               Low   : Geometry.Point := (Long_Float'Last, Long_Float'Last);
+               High  : Geometry.Point := (Long_Float'First, Long_Float'First);
+            begin
+               if C.Glyph_Images.Contains (Key) then
+                  Id := C.Glyph_Images.Element (Key);   --  listed once per build
+               else
+                  Store_Image (Picture.Image, Id);
+                  if Result /= Success then
+                     return;
+                  end if;
+                  C.Glyph_Images.Insert (Key, Id);
+               end if;
+               C.GS.CTM := Geometry.Multiply
+                 (Geometry.Multiply ((Picture.Width, 0.0, 0.0, Picture.Height, Picture.Left, Picture.Bottom),
+                                     Placement), Saved.CTM);
+               if T.Render_Mode = 1 then
+                  C.GS.Fill_Colour := Saved.Stroke_Colour;
+                  C.GS.Fill_Alpha := Saved.Stroke_Alpha;
+                  C.GS.Fill_Pattern := Saved.Stroke_Pattern;
+               end if;
+               Paint_Image (Id);
+               for K in 0 .. 3 loop
+                  declare
+                     P : constant Geometry.Point :=
+                       Geometry.Apply (C.GS.CTM, (Long_Float (K mod 2), Long_Float (K / 2)));
+                  begin
+                     Low := (Long_Float'Min (Low.X, P.X), Long_Float'Min (Low.Y, P.Y));
+                     High := (Long_Float'Max (High.X, P.X), Long_Float'Max (High.Y, P.Y));
+                  end;
+               end loop;
+               C.GS := Saved;
+               if Result = Success then
+                  declare
+                     Last : DD.Cluster renames Target.Clusters.Reference (Target.Clusters.Last_Index);
+                  begin
+                     Last.Ink := (Low, High);
+                     Last.Has_Ink := True;
+                  end;
+               end if;
+            end Paint_Bitmap;
          begin
             --  The innermost MCID and the outermost ActualText span.
             for M of C.Marks loop
@@ -1348,7 +1409,11 @@ package body Pdflib.Internal.Content is
                   Span := M.Span;
                end if;
             end loop;
-            if Clip and then not Type3 then
+            if Clip and then Bitmaps then
+               --  A bitmap cannot join a clipping path.
+               Fail (Diag.Feature_Unsupported, Unsupported_Feature);
+               return;
+            elsif Clip and then not Type3 then
                C.Clip_Text := True;
             end if;
             if Draw and then not Fonts.Has_Program (F) then
@@ -1440,15 +1505,40 @@ package body Pdflib.Internal.Content is
                   if Result /= Success then
                      return;
                   end if;
+               elsif Draw and then G.Found and then Bitmaps then
+                  declare
+                     Picture : Fonts.Bitmap_Glyph;
+                     Outcome : Fonts.Outline_Result;
+                  begin
+                     Fonts.Bitmap (F, G.Glyph, Picture, Outcome, Result);
+                     if Result /= Success then
+                        return;
+                     end if;
+                     case Outcome is
+                        when Fonts.Complete =>
+                           Paint_Bitmap (Picture, G.Glyph, Placement_Of (G));
+                           if Result /= Success then
+                              return;
+                           end if;
+                        when Fonts.Malformed =>
+                           if C.Mode = Strict then
+                              Fail (Diag.Font_Invalid);
+                              return;
+                           end if;
+                           Later_Phase (Diag.Font_Invalid);
+                           if Result /= Success then
+                              return;
+                           end if;
+                        when others =>
+                           Later_Phase (Diag.Glyph_Missing);
+                           if Result /= Success then
+                              return;
+                           end if;
+                     end case;
+                  end;
                elsif Draw and then G.Found then
                   declare
-                     Placement : constant Geometry.Matrix :=
-                       Geometry.Multiply
-                         ((if Vertical
-                           then (T.Size * Scale, 0.0, 0.0, T.Size, -G.Origin_X / 1000.0 * T.Size * Scale,
-                                 -G.Origin_Y / 1000.0 * T.Size + T.Rise)
-                           else (T.Size * Scale, 0.0, 0.0, T.Size, 0.0, T.Rise)),
-                          C.Text_Matrix);
+                     Placement : constant Geometry.Matrix := Placement_Of (G);
                      Mark    : constant Ada.Containers.Count_Type := Glyph_Path.Length;
                      Budget  : Natural := Natural (Op.Profile.Glyph_Outline_Points);
                      Outcome : Fonts.Outline_Result;

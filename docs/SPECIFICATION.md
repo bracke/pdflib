@@ -84,3 +84,14 @@ during implementation that refine it.
   come through the program's (3,1) cmap from the glyph name's Unicode value, and a CIDFont's CID is the
   glyph index. Glyph_Operations, Glyph_Subroutine_Depth and Glyph_Outline_Points bound each glyph as for
   CFF.
+- D15 (after phase 16, 2026-12-22, deviates from the plan's font table, which listed bitmap-only programs
+  as unsupported): a TrueType or OpenType program with bitmap strikes and no outlines is drawn. Its glyphs
+  are chosen through the cmap as TrueType glyphs are. A display list has no resolution, so each glyph uses
+  the largest strike holding it and is listed once per build as an image over the box the strike's
+  metrics give (bearings and size divided by the strike's ppem), and rendering scales it. EBDT coverage,
+  read by textrender (commit fcb8eb9), is a stencil in the fill colour, the stroke colour in mode 1;
+  CBDT and sbix PNG keep their colours, are preferred when a font has both, and are decoded by pdflib's
+  own PNG decoder, since textrender has no inflate. Text shown in a clipping mode is Feature_Unsupported:
+  a picture has no outline to join a clip. A glyph no strike holds is Glyph_Missing; an unreadable
+  bitmap or PNG is Font_Invalid, and a decoded glyph image's planes count against Work_Bytes until the
+  font is released. sbix JPEG and TIFF glyphs count as missing.

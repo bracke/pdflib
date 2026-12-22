@@ -9,7 +9,7 @@ used through a `Pdflib.Internal.*` adapter that maps status and accounts resourc
 | zlib | b381bd8ad764761f0469e6ec3cd80513d8e459f2 (0.1.0) | FlateDecode (phase 3) | usable through streaming API; see notes |
 | cryptolib | transitive via zlib | Adler-32/CRC32 only | pure Ada |
 | jpeglib | 55dd4db (0.1.0-dev + upstream extension for pdflib: 55dd4db, cooperative cancellation) | DCTDecode (phase 10) | usable; see notes |
-| textrender | 3a4fba5 (1.1.0 + upstream extensions for pdflib: d0d72bf, b688ae4, 3a4fba5) | glyph outlines (phase 8) | pinned by path (`../textrender`, all crates); used by `Pdflib.Internal.Fonts` only |
+| textrender | fcb8eb9 (1.1.0 + upstream extensions for pdflib: d0d72bf, b688ae4, 3a4fba5, fcb8eb9) | glyph outlines (phase 8) | pinned by path (`../textrender`, all crates); used by `Pdflib.Internal.Fonts` only |
 | i18n | 7e942449656da48f208d2982eea7b31a7e1fbe73 (1.1.0) | not adopted | see notes |
 | project_tools | f52d6857c2fb7da97329105a1d34769b1e479d25 (0.1.0) | tools crate only | not a runtime dependency |
 | aunit | 26.0.0 (Alire index) | tests crate only | |
@@ -125,6 +125,14 @@ Added upstream by textrender commit 3a4fba5 ("Type 1 fonts from memory"), with t
     charstrings under the same `Charstring_Bounds` and point budget as CFF, with the flex and
     hint-replacement OtherSubrs handled natively; any other OtherSubr returns its arguments. On the
     URW base35 fonts every glyph of the text faces equals the same font's OpenType CFF outline.
+
+Added upstream by textrender commit fcb8eb9 ("embedded bitmap strikes (EBLC/EBDT)"), with the user's
+authorization (SPECIFICATION D15):
+
+11. `Coverage_Bitmap_For` and `Read_Coverage` read EBLC/EBDT (and bloc/bdat) strikes: index formats 1–5,
+    image formats 1, 2, 5, 6, 7, 8, 9 (composites one level deep), 1, 2, 4 and 8-bit coverage; data must
+    lie within the EBDT table. Fonts with such strikes and no outlines load and are `Is_Bitmap_Only`;
+    `Colour_Bitmap.Source` now tells CBDT bearings (top-left) from sbix ones (bottom-left origin).
 
 ## i18n
 

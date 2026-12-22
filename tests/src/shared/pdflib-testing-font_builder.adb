@@ -1,4 +1,5 @@
 with Ada.Strings.Unbounded;
+with Interfaces;
 
 package body Pdflib.Testing.Font_Builder is
 
@@ -340,6 +341,220 @@ package body Pdflib.Testing.Font_Builder is
      (Sfnt ("OTTO",
             [Make ("head", Head), Make ("hhea", Hhea (6)), Make ("maxp", U32 (16#0000_5000#) & U16 (6)),
              Make ("hmtx", Hmtx), Make ("cmap", Cmap (Unicode_And_Mac)), Make ("CFF ", CFF)]));
+
+   ---------------------------------------------------------------------------
+   --  PNG
+
+   function CRC (Data : String) return String is
+      use type Interfaces.Unsigned_32;
+      C : Interfaces.Unsigned_32 := 16#FFFF_FFFF#;
+   begin
+      for Ch of Data loop
+         C := C xor Interfaces.Unsigned_32 (Character'Pos (Ch));
+         for K in 1 .. 8 loop
+            C := (if (C and 1) /= 0 then 16#EDB8_8320# xor Interfaces.Shift_Right (C, 1)
+                  else Interfaces.Shift_Right (C, 1));
+         end loop;
+      end loop;
+      C := C xor 16#FFFF_FFFF#;
+      return U16 (Natural (Interfaces.Shift_Right (C, 16))) & U16 (Natural (C and 16#FFFF#));
+   end CRC;
+
+   function Chunk (Kind, Data : String) return String is (U32 (Data'Length) & Kind & Data & CRC (Kind & Data));
+
+   --  zlib of stored (uncompressed) blocks.
+   function Zlib_Stored (Data : String) return String is
+      Result : Unbounded_String := To_Unbounded_String (U8 (16#78#) & U8 (16#01#));
+      A      : Natural := 1;
+      B      : Natural := 0;
+      From   : Natural := Data'First;
+   begin
+      loop
+         declare
+            Size : constant Natural := Natural'Min (65_535, Data'Last - From + 1);
+            Last : constant Boolean := From + Size > Data'Last;
+         begin
+            Append (Result, U8 (if Last then 1 else 0) & U8 (Size mod 256) & U8 (Size / 256)
+                    & U8 ((65_535 - Size) mod 256) & U8 ((65_535 - Size) / 256) & Data (From .. From + Size - 1));
+            From := From + Size;
+            exit when Last;
+         end;
+      end loop;
+      for Ch of Data loop
+         A := (A + Character'Pos (Ch)) mod 65_521;
+         B := (B + A) mod 65_521;
+      end loop;
+      return To_String (Result) & U16 (B) & U16 (A);
+   end Zlib_Stored;
+
+   function PNG
+     (Width, Height, Colour_Type, Depth : Natural; Samples : Sample_Array; Palette : String := "";
+      Transparency : String := ""; Interlaced : Boolean := False; Filter : Natural := 0;
+      Extra : String := "") return String
+   is
+      type Pass is record
+         X0, Y0, DX, DY : Natural;
+      end record;
+      Adam7 : constant array (1 .. 7) of Pass :=
+        [(0, 0, 8, 8), (4, 0, 8, 8), (0, 4, 4, 8), (2, 0, 4, 4), (0, 2, 2, 4), (1, 0, 2, 2), (0, 1, 1, 2)];
+      Channels : constant Natural :=
+        (case Colour_Type is when 0 | 3 => 1, when 2 => 3, when 4 => 2, when others => 4);
+      Step : constant Natural := Natural'Max (1, Channels * Depth / 8);
+      Raw  : Unbounded_String;
+      Row_Count : Natural := 0;
+
+      procedure Encode (P : Pass) is
+         Columns : constant Natural := (if Width <= P.X0 then 0 else (Width - P.X0 + P.DX - 1) / P.DX);
+         Rows    : constant Natural := (if Height <= P.Y0 then 0 else (Height - P.Y0 + P.DY - 1) / P.DY);
+         Length  : constant Natural := (Columns * Channels * Depth + 7) / 8;
+         Above   : String (1 .. Length) := [others => Character'Val (0)];
+      begin
+         if Columns = 0 then
+            return;
+         end if;
+         for Y in 0 .. Rows - 1 loop
+            declare
+               Line : String (1 .. Length) := [others => Character'Val (0)];
+               Bit  : Natural := 0;
+               Kind : constant Natural := (if Filter = 5 then Row_Count mod 5 else Filter);
+               Out_Line : String (1 .. Length);
+            begin
+               for X in 0 .. Columns - 1 loop
+                  for C in 1 .. Channels loop
+                     declare
+                        V : constant Natural :=
+                          Samples (((P.Y0 + Y * P.DY) * Width + P.X0 + X * P.DX) * Channels + C);
+                     begin
+                        if Depth = 16 then
+                           Line (Bit / 8 + 1) := Character'Val (V / 256);
+                           Line (Bit / 8 + 2) := Character'Val (V mod 256);
+                        elsif 8 mod Depth = 0 then
+                           Line (Bit / 8 + 1) := Character'Val
+                             (Character'Pos (Line (Bit / 8 + 1)) + V * 2 ** (8 - Depth - Bit mod 8));
+                        end if;   --  other depths are invalid: their rows stay zero
+                        Bit := Bit + Depth;
+                     end;
+                  end loop;
+               end loop;
+               for I in 1 .. Length loop
+                  declare
+                     L  : constant Natural := (if I > Step then Character'Pos (Line (I - Step)) else 0);
+                     U  : constant Natural := Character'Pos (Above (I));
+                     UL : constant Natural := (if I > Step then Character'Pos (Above (I - Step)) else 0);
+                     E  : constant Integer := L + U - UL;
+                     PL : constant Natural := abs (E - L);
+                     PU : constant Natural := abs (E - U);
+                     PC : constant Natural := abs (E - UL);
+                     Predicted : constant Natural :=
+                       (case Kind is
+                           when 1 => L,
+                           when 2 => U,
+                           when 3 => (L + U) / 2,
+                           when 4 => (if PL <= PU and then PL <= PC then L elsif PU <= PC then U else UL),
+                           when others => 0);
+                  begin
+                     Out_Line (I) := Character'Val ((Character'Pos (Line (I)) - Predicted + 256) mod 256);
+                  end;
+               end loop;
+               Append (Raw, U8 (Kind) & Out_Line);
+               Above := Line;
+               Row_Count := Row_Count + 1;
+            end;
+         end loop;
+      end Encode;
+   begin
+      if Interlaced then
+         for P of Adam7 loop
+            Encode (P);
+         end loop;
+      else
+         Encode ((0, 0, 1, 1));
+      end if;
+      declare
+         Data : constant String := Zlib_Stored (To_String (Raw));
+         Half : constant Natural := Data'First + Data'Length / 2;
+      begin
+         return U8 (137) & "PNG" & U8 (13) & U8 (10) & U8 (26) & U8 (10)
+           & Chunk ("IHDR", U32 (Width) & U32 (Height) & U8 (Depth) & U8 (Colour_Type) & U8 (0) & U8 (0)
+                    & U8 (if Interlaced then 1 else 0))
+           & Extra
+           & (if Palette'Length > 0 then Chunk ("PLTE", Palette) else "")
+           & (if Transparency'Length > 0 then Chunk ("tRNS", Transparency) else "")
+           & Chunk ("IDAT", Data (Data'First .. Half - 1)) & Chunk ("IDAT", Data (Half .. Data'Last))
+           & Chunk ("IEND", "");
+      end;
+   end PNG;
+
+   function PNG_Chunk (Kind, Data : String) return String is (Chunk (Kind, Data));
+
+   ---------------------------------------------------------------------------
+   --  Bitmap fonts
+
+   --  A strike index (EBLC or CBLC) of one strike at 10 ppem holding glyph 1
+   --  only (index format 1), whose image of Image_Length bytes starts right
+   --  after the data table's 4-byte header.
+   function Strike_Index (Version, Depth, Image_Format, Image_Length : Natural) return String is
+     (U32 (Version) & U32 (1)
+      & U32 (56) & U32 (24) & U32 (1) & U32 (0) & [1 .. 24 => Character'Val (0)]
+      & U16 (1) & U16 (1) & U8 (10) & U8 (10) & U8 (Depth) & U8 (1)
+      & U16 (1) & U16 (1) & U32 (8)
+      & U16 (1) & U16 (Image_Format) & U32 (4) & U32 (0) & U32 (Image_Length));
+
+   --  Glyph 1's colour picture: 5 x 5 opaque red.
+   function Red_Square (Palette : Boolean) return String is
+     (if Palette
+      then PNG (5, 5, 3, 2, [1 .. 25 => 1], Palette => U8 (0) & U8 (0) & U8 (0) & U8 (255) & U8 (0) & U8 (0),
+                Interlaced => True, Filter => 5)
+      else PNG (5, 5, 6, 8, [for I in 1 .. 100 => (if I mod 4 in 1 | 0 then 255 else 0)], Filter => 5));
+
+   function Bitmap_Font (Kind : Bitmap_Kind; Corrupt : Boolean := False) return String is
+      Common : constant Table_Array :=
+        [Make ("head", Head), Make ("hhea", Hhea (6)), Make ("maxp", U32 (16#0000_5000#) & U16 (6)),
+         Make ("hmtx", Hmtx), Make ("cmap", Cmap (Unicode_And_Mac))];
+      --  Glyph 1's metrics: 5 x 5 pixels, left 1, top 5, advance 6.
+      Metrics : constant String := U8 (5) & U8 (5) & U8 (1) & U8 (5) & U8 (6);
+
+      function Broken (Picture : String) return String is
+        (if Corrupt then Picture (Picture'First .. Picture'Last - 20) & U8 (Character'Pos (Picture (Picture'Last - 19))
+                                                                             + 1)
+                         & Picture (Picture'Last - 18 .. Picture'Last)
+         else Picture);
+   begin
+      case Kind is
+         when Coverage_Strike =>
+            declare
+               --  1 bit, byte-aligned rows; Corrupt leaves rows out of the image.
+               Image : constant String :=
+                 Metrics & (if Corrupt then [1 .. 2 => Character'Val (16#F8#)] else [1 .. 5 => Character'Val (16#F8#)]);
+            begin
+               return Sfnt (U32 (16#0001_0000#),
+                            Common & Table_Array'[Make ("EBLC", Strike_Index (16#0002_0000#, 1, 1, Image'Length)),
+                                      Make ("EBDT", U32 (16#0002_0000#) & Image)]);
+            end;
+         when CBDT_Strike =>
+            declare
+               Picture : constant String := Broken (Red_Square (Palette => False));
+               Image   : constant String := Metrics & U32 (Picture'Length) & Picture;
+            begin
+               return Sfnt (U32 (16#0001_0000#),
+                            Common & Table_Array'[Make ("CBLC", Strike_Index (16#0003_0000#, 32, 17, Image'Length)),
+                                      Make ("CBDT", U32 (16#0003_0000#) & Image)]);
+            end;
+         when Sbix_Strike =>
+            declare
+               Picture : constant String := Broken (Red_Square (Palette => True));
+               Record_Data : constant String := I16 (1) & I16 (0) & "png " & Picture;
+               --  Strike: ppem, ppi, then 7 glyph offsets from the strike's start.
+               Offsets : constant String :=
+                 U32 (32) & U32 (32) & U32 (32 + Record_Data'Length) & U32 (32 + Record_Data'Length)
+                 & U32 (32 + Record_Data'Length) & U32 (32 + Record_Data'Length) & U32 (32 + Record_Data'Length);
+            begin
+               return Sfnt (U32 (16#0001_0000#),
+                            Common & Table_Array'[Make ("sbix", U16 (1) & U16 (1) & U32 (1) & U32 (12)
+                                               & U16 (10) & U16 (72) & Offsets & Record_Data)]);
+            end;
+      end case;
+   end Bitmap_Font;
 
    ---------------------------------------------------------------------------
    --  CFF2

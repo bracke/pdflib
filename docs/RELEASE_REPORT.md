@@ -21,7 +21,7 @@ Recorded 2026-12-22 on Linux 7.0.0 x86-64.
 | pdflib | 0.1.0-dev, the commit that adds this report (parent 1dc9f3c) |
 | zlib (native Ada, local pin) | 0.1.0 at b381bd8 |
 | jpeglib (local pin) | 0.1.0-dev at 55dd4db (includes `Decoding.Options.Continue`); the working tree has only two untracked alire test logs |
-| textrender (local pin) | 1.1.0 at 3a4fba5 (includes caller-supplied CFF bounds and Type 1 fonts) |
+| textrender (local pin) | 1.1.0 at fcb8eb9 (includes caller-supplied CFF bounds, Type 1 fonts and bitmap strikes) |
 | cryptolib (transitive, local pin) | 0.1.0-dev at 2e5c415 |
 | project_tools (tools crate only) | 0.1.0 at f52d685 |
 | Toolchain | Alire 2.1.0, gnat_native 15.2.1 (GNATLS 15.2.0), GPRbuild 25.0.0, GNATprove FSF 15 (Why3 1.7.1), GNATdoc 25.2.0 |

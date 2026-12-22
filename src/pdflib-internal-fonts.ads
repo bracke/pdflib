@@ -3,8 +3,10 @@ with Pdflib.Diagnostics;
 with Pdflib.Display_Commands;
 with Pdflib.Geometry;
 with Pdflib.Internal.CMaps;
+with Pdflib.Internal.Image_Cache;
 with Pdflib.Internal.Objects;
 with Pdflib.Internal.Resolver;
+private with Ada.Containers.Ordered_Maps;
 private with Ada.Containers.Vectors;
 private with Ada.Finalization;
 private with Pdflib.Internal.Budgets;
@@ -31,7 +33,10 @@ private with Textrender.Fonts;
 --
 --  Embedded programs: FontFile (Type 1, read by textrender's Load_Type1 with
 --  the stream's /Length1; no PostScript is run), FontFile2 (TrueType),
---  FontFile3 /Type1C, /CIDFontType0C and /OpenType. A font with no embedded program uses a
+--  FontFile3 /Type1C, /CIDFontType0C and /OpenType. A TrueType or OpenType
+--  program with bitmaps and no outlines (EBLC/EBDT, CBDT/CBLC or sbix) is a
+--  bitmap font: its glyphs come through the cmap as TrueType glyphs do, and
+--  are drawn as images (Is_Bitmap, Bitmap). A font with no embedded program uses a
 --  substitute from the caller's standard font directory (the URW base35
 --  OpenType files under their own names); the document never chooses a
 --  path. The substitute's glyphs are placed by the PDF's widths.
@@ -40,8 +45,7 @@ private with Textrender.Fonts;
 --  names; the content compiler runs that procedure (Is_Type3, Procedure_Of,
 --  Type3_Resources, Font_Matrix). Their widths are in glyph space.
 --
---  A font whose glyphs cannot be drawn (a bitmap-only program, a Type 1
---  program in a composite font, no substitute, a CID font without a
+--  A font whose glyphs cannot be drawn (a Type 1 program in a composite font, no substitute, a CID font without a
 --  program) still loads
 --  without a program (Has_Program is False): its codes, widths and text
 --  mapping work, so text is placed and extracted, and the caller reports
@@ -208,6 +212,45 @@ package Pdflib.Internal.Fonts is
       Emit      : not null access procedure (Segment : Display_Commands.Segment);
       Outcome   : out Outline_Result);
 
+   --  @param Item A loaded font.
+   --  @return Whether its program has bitmaps and no outlines.
+   function Is_Bitmap (Item : Font) return Boolean;
+
+   --  A bitmap glyph: its image, and the box it fills in text space (one
+   --  unit an em), from the strike's metrics. A coverage bitmap (EBDT) is a
+   --  stencil painted in the text's colour; a colour bitmap (CBDT, sbix) is
+   --  an RGB image with alpha.
+   --  @field Image The decoded image.
+   --  @field Left The box's left edge.
+   --  @field Bottom The box's bottom edge.
+   --  @field Width The box's width.
+   --  @field Height The box's height.
+   type Bitmap_Glyph is record
+      Image  : Image_Cache.Handle;
+      Left   : Long_Float := 0.0;
+      Bottom : Long_Float := 0.0;
+      Width  : Long_Float := 0.0;
+      Height : Long_Float := 0.0;
+   end record;
+
+   --  A bitmap font's glyph, from its largest strike holding the glyph (a
+   --  display list has no resolution; rendering scales the image), decoded
+   --  once and kept with the font.
+   --  @param Item A loaded bitmap font.
+   --  @param Glyph The glyph index.
+   --  @param Glyph_Image The glyph, when Outcome is Complete.
+   --  @param Outcome Complete; Missing (no strike holds the glyph); Malformed
+   --  (its bitmap or PNG cannot be read).
+   --  @param Result Success, or a limit or cancellation status (with its
+   --  diagnostic recorded).
+   procedure Bitmap
+     (Item        : in out Font;
+      Glyph       : Natural;
+      Glyph_Image : out Bitmap_Glyph;
+      Outcome     : out Outline_Result;
+      Result      : out Status)
+   with Pre => Is_Bitmap (Item);
+
    --  Standard 14 font names, in the order of the bundled metrics.
    function Standard_Index (Base_Font : String) return Natural;
 
@@ -225,7 +268,15 @@ private
 
    overriding procedure Finalize (Item : in out Holder);
 
-   type Program_Kind is (No_Program, TrueType_Program, CFF_Program, Type1_Program, Type3_Program);
+   type Program_Kind is (No_Program, TrueType_Program, CFF_Program, Type1_Program, Type3_Program, Bitmap_Program);
+
+   --  A decoded bitmap glyph, or why there is none.
+   type Bitmap_Entry is record
+      Outcome : Outline_Result := Missing;
+      Glyph   : Bitmap_Glyph;
+   end record;
+
+   package Bitmap_Maps is new Ada.Containers.Ordered_Maps (Natural, Bitmap_Entry);
 
    type Glyph_Table is array (Byte) of Natural;
    type Flag_Table is array (Byte) of Boolean;
@@ -276,6 +327,7 @@ private
       Composite     : Boolean := False;
       Substitute    : Boolean := False;
       No_Cmap       : Boolean := False;   --  the TrueType program had no cmap (an empty one was added)
+      Bitmaps       : Bitmap_Maps.Map;    --  bitmap glyphs decoded so far
       Bounds        : Textrender.Fonts.Charstring_Bounds;   --  Glyph_Operations, Glyph_Subroutine_Depth
       Matrix        : Geometry.Matrix := (0.001, 0.0, 0.0, 0.001, 0.0, 0.0);
       Reason        : Diagnostics.Code := Diagnostics.Font_Unsupported;   --  without a program

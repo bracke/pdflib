@@ -37,3 +37,5 @@
   (SPECIFICATION D14).
 - Embedded Type 1 fonts (FontFile) are drawn through textrender's new Type 1 reader; no PostScript is
   run (SPECIFICATION D13).
+- Bitmap-only fonts (EBLC/EBDT, CBLC/CBDT, sbix) are drawn: each glyph as an image, coverage bitmaps in
+  the text's colour, PNG colour glyphs through a new bounded PNG decoder (SPECIFICATION D15).

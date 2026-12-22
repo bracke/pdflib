@@ -90,6 +90,13 @@ package Pdflib.Testing.Font_Files is
       Str (7, (if Length1 then "/Length1" & FB.Type1_Clear_Length'Image & " /Length2 0 /Length3 0" else ""),
            FB.Type1 (Hexadecimal))]);
 
+   --  /F1 5 0 R: a simple TrueType font with a bitmap-only program.
+   function Bitmap_Objects (Kind : FB.Bitmap_Kind; Corrupt : Boolean := False) return Extra_List is
+     (Extra_List'[Obj (5, "<< /Type /Font /Subtype /TrueType /BaseFont /TestBitmap /FirstChar 32 /LastChar 97"
+           & " /Widths " & Widths & " /Encoding /WinAnsiEncoding /FontDescriptor 6 0 R >>"),
+      Obj (6, "<< /Type /FontDescriptor /FontName /TestBitmap /Flags 32" & Descriptor_Tail & " /FontFile2 7 0 R >>"),
+      Str (7, "", FB.Bitmap_Font (Kind, Corrupt))]);
+
    --  /F1 5 0 R: a Type0 font with the CID-keyed CFF program.
    function CID_Objects (Encoding : String := "/Identity-H"; Metrics : String := "/DW 1000";
                          Extra_Objects : Extra_List := [1 .. 0 => Obj (1, "")]) return Extra_List is

@@ -11,11 +11,14 @@ with Pdflib.Internal.Display_Data;
 with Pdflib.Internal.Encodings;
 with Pdflib.Internal.Fonts;
 with Pdflib.Internal.Glyph_Names;
+with Pdflib.Internal.Images;
+with Pdflib.Internal.PNG;
 with Pdflib.Internal.Test_Support;
 with Pdflib.Limits;
 with Pdflib.Rendering;
 with Pdflib.Testing.Font_Builder;
 with Pdflib.Testing.Font_Files;
+with Pdflib.Text;
 
 package body Pdflib.Testing.Test_Fonts is
    use AUnit.Assertions;
@@ -962,6 +965,269 @@ package body Pdflib.Testing.Test_Fonts is
       end;
    end Type3_Glyphs;
 
+   ---------------------------------------------------------------------------
+   --  P08-03: bitmap-only programs
+
+   procedure Bitmap_Glyphs (T : in out AUnit.Test_Cases.Test_Case'Class) is
+      pragma Unreferenced (T);
+      package TX renames Pdflib.Text;
+      use type FB.Bitmap_Kind;
+      Show : constant String := "BT /F1 10 Tf 20 30 Td (A) Tj ET";
+
+      --  The square: (100,0)-(600,500) at size 10 from (20,30).
+      function Inside (X, Y : Natural) return Boolean is (X in 21 .. 25 and then Y in 30 .. 34);
+
+      procedure Check
+        (Kind : FB.Bitmap_Kind; Content : String := Show; Red : Boolean; Label : String)
+      is
+         List     : DL.Display_List;
+         Messages : Diag.Diagnostic_List;
+         Result   : Status;
+         S        : R.Surface;
+         Wrong    : Natural := 0;
+         Target   : TX.Extracted_Text;
+      begin
+         Build (File (Content, "/F1 5 0 R", Bitmap_Objects (Kind)), List, Messages, Result);
+         Assert (Result = Success, Label & " build: " & Result'Image);
+         Assert (Count (List, DC.Draw_Image) = 1 and then Count (List, DC.Fill_Path) = 0, Label & ": one image");
+         declare
+            Info : constant DL.Image_Info := DL.Image (List, DL.Element (List, Find (List, DC.Draw_Image)).Image);
+         begin
+            Assert (Info.Width = 5 and then Info.Height = 5, Label & ": the strike's pixels");
+            Assert (Info.Stencil = (Kind = FB.Coverage_Strike), Label & ": stencil only for coverage");
+         end;
+         R.Render (List, 72.0, S, Messages, Result, (Samples => R.Aliased_1x1, others => <>));
+         Assert (Result = Success, Label & " render: " & Result'Image);
+         for Y in 25 .. 39 loop
+            for X in 16 .. 30 loop
+               declare
+                  P : constant R.Pixel_Value := R.Pixel (S, X, 99 - Y);
+                  Painted : constant Boolean :=
+                    (if Red then P.R > 200 and then P.G < 50 and then P.B < 50
+                     else P.R < 50 and then P.G < 50 and then P.B < 50);
+                  Blank   : constant Boolean := P.R > 200 and then P.G > 200 and then P.B > 200;
+               begin
+                  if (if Inside (X, Y) then not Painted else not Blank) then
+                     Wrong := Wrong + 1;
+                  end if;
+               end;
+            end loop;
+         end loop;
+         Assert (Wrong = 0, Label & ": the glyph's pixels differ in" & Wrong'Image);
+         TX.Extract (List, Target, Messages, Result);
+         Assert (Result = Success and then TX.Cluster_Count (Target) = 1, Label & ": one cluster");
+         Assert (TX.Cluster (Target, 1).Has_Ink
+                 and then abs (TX.Cluster (Target, 1).Ink.Lower_Left.X - 21.0) < 1.0E-6
+                 and then abs (TX.Cluster (Target, 1).Ink.Lower_Left.Y - 30.0) < 1.0E-6
+                 and then abs (TX.Cluster (Target, 1).Ink.Upper_Right.X - 26.0) < 1.0E-6
+                 and then abs (TX.Cluster (Target, 1).Ink.Upper_Right.Y - 35.0) < 1.0E-6,
+                 Label & ": the bitmap's box is the ink");
+      end Check;
+   begin
+      Check (FB.Coverage_Strike, Red => False, Label => "EBDT");
+      Check (FB.Coverage_Strike, "1 0 0 rg " & Show, Red => True, Label => "EBDT in the fill colour");
+      Check (FB.Coverage_Strike, "1 0 0 RG 0 0 1 rg BT /F1 10 Tf 1 Tr 20 30 Td (A) Tj ET", Red => True,
+             Label => "EBDT mode 1 in the stroke colour");
+      Check (FB.CBDT_Strike, Red => True, Label => "CBDT");
+      Check (FB.CBDT_Strike, "0 0 1 rg " & Show, Red => True, Label => "CBDT keeps its colours");
+      Check (FB.Sbix_Strike, Red => True, Label => "sbix");
+      for Kind in FB.Bitmap_Kind loop
+         --  Glyph 3 (C) has no bitmap; a clip mode cannot use one; a damaged one.
+         Assert (Build_Status ("BT /F1 10 Tf (C) Tj ET", Bitmap_Objects (Kind), Expect => Diag.Glyph_Missing)
+                 = Unsupported_Feature, Kind'Image & ": no bitmap, Strict");
+         declare
+            Outcome : constant Status := Build_Status ("BT /F1 10 Tf (C) Tj ET", Bitmap_Objects (Kind),
+                                                       DL.Best_Effort, Expect => Diag.Glyph_Missing);
+         begin
+            Assert (Outcome = Incomplete_Rendering, Kind'Image & ": no bitmap, Best_Effort: " & Outcome'Image);
+         end;
+         Assert (Build_Status ("BT /F1 10 Tf 7 Tr (A) Tj ET", Bitmap_Objects (Kind),
+                               Expect => Diag.Feature_Unsupported) = Unsupported_Feature, Kind'Image & ": clip");
+         Assert (Build_Status ("BT /F1 10 Tf 3 Tr (A) Tj ET", Bitmap_Objects (Kind)) = Success,
+                 Kind'Image & ": invisible");
+         Assert (Build_Status (Show, Bitmap_Objects (Kind, Corrupt => True), Expect => Diag.Font_Invalid)
+                 = Invalid_Document, Kind'Image & ": damaged, Strict");
+         Assert (Build_Status (Show, Bitmap_Objects (Kind, Corrupt => True), DL.Best_Effort,
+                               Expect => Diag.Font_Invalid) = Incomplete_Rendering,
+                 Kind'Image & ": damaged, Best_Effort");
+      end loop;
+      declare
+         Small : Limits.Limit_Profile := Limits.Default_Profile;
+      begin
+         Small.Image_Pixels := 24;
+         Assert (Build_Status (Show, Bitmap_Objects (FB.CBDT_Strike), Profile => Small,
+                               Expect => Diag.Limit_Exceeded) = Resource_Limit_Exceeded, "PNG pixel limit");
+      end;
+      --  Repeated glyphs share one decoded image.
+      declare
+         List     : DL.Display_List;
+         Messages : Diag.Diagnostic_List;
+         Result   : Status;
+      begin
+         Build (File ("BT /F1 10 Tf (AAA) Tj ET", "/F1 5 0 R", Bitmap_Objects (FB.CBDT_Strike)), List, Messages,
+                Result);
+         Assert (Result = Success and then Count (List, DC.Draw_Image) = 3 and then DL.Image_Count (List) = 1,
+                 "one image for a repeated glyph:" & DL.Image_Count (List)'Image);
+      end;
+   end Bitmap_Glyphs;
+
+   ---------------------------------------------------------------------------
+   --  P08-05: PNG decoding of colour glyphs
+
+   procedure PNG_Images (T : in out AUnit.Test_Cases.Test_Case'Class) is
+      pragma Unreferenced (T);
+      package TS renames Pdflib.Internal.Test_Support;
+      package Images renames Pdflib.Internal.Images;
+
+      use type Images.Image_Access;
+      use type Pdflib.Internal.Byte_Array_Access;
+      use type FB.Sample_Array;
+
+      function U16 (V : Natural) return String is [Character'Val (V / 256 mod 256), Character'Val (V mod 256)];
+      function U32 (V : Natural) return String is (U16 (V / 65_536) & U16 (V mod 65_536));
+
+      function Decode (File : String; Profile : Limits.Limit_Profile := Limits.Default_Profile;
+                       Image : out Images.Image_Access) return Status
+      is
+         Env      : TS.Environment;
+         Result   : Status;
+         Reserved : Byte_Count;
+      begin
+         TS.Start (Env, Profile);
+         Pdflib.Internal.PNG.Decode (Env.Op, TS.To_Bytes (File), Image, Reserved, Result);
+         Assert ((Result = Success) = (Image /= null), "an image only on success");
+         Env.Op.Release_Work (Reserved);
+         return Result;
+      end Decode;
+
+      --  4 x 3 samples of 0 .. Max, one channel.
+      function Ramp (Channels, Max : Natural) return FB.Sample_Array is
+        [for I in 1 .. 12 * Channels => ((I - 1) * 5 + (I - 1) / 4) mod (Max + 1)];
+
+      --  Decodes File and compares it with the expected 8-bit RGB and alpha.
+      procedure Expect (Label, File : String; RGB : FB.Sample_Array; Alpha : FB.Sample_Array := []) is
+         Image  : Images.Image_Access;
+         Result : constant Status := Decode (File, Image => Image);
+      begin
+         Assert (Result = Success, Label & ": " & Result'Image);
+         Assert (Image.Width = 4 and then Image.Height = 3 and then not Image.Stencil, Label & ": size");
+         for I in RGB'Range loop
+            Assert (Natural (Image.Colour (I)) = RGB (I), Label & ": colour byte" & I'Image & " is"
+                    & Image.Colour (I)'Image & ", not" & RGB (I)'Image);
+         end loop;
+         Assert ((Alpha'Length > 0) = (Image.Alpha /= null), Label & ": alpha plane");
+         for I in Alpha'Range loop
+            Assert (Natural (Image.Alpha (I)) = Alpha (I), Label & ": alpha" & I'Image);
+         end loop;
+         Images.Free (Image);
+      end Expect;
+
+      function Grey (Samples : FB.Sample_Array; Max : Natural) return FB.Sample_Array is
+        [for I in 1 .. 3 * Samples'Length => Samples ((I - 1) / 3 + 1) * 255 / Max];
+
+      Image : Images.Image_Access;
+      Good  : constant String := FB.PNG (4, 3, 2, 8, Ramp (3, 255));
+   begin
+      for Depth of FB.Sample_Array'[1, 2, 4, 8, 16] loop
+         for Interlaced in Boolean loop
+            for Filter in 0 .. 5 loop
+               declare
+                  Max  : constant Natural := 2 ** Depth - 1;
+                  Raw  : constant FB.Sample_Array := Ramp (1, Max);
+                  Want : constant FB.Sample_Array :=
+                    (if Depth = 16 then [for I in 1 .. 36 => Raw ((I - 1) / 3 + 1) / 256] else Grey (Raw, Max));
+               begin
+                  Expect ("grey" & Depth'Image & Interlaced'Image & Filter'Image,
+                          FB.PNG (4, 3, 0, Depth, Raw, Interlaced => Interlaced, Filter => Filter), Want);
+               end;
+            end loop;
+         end loop;
+      end loop;
+      Expect ("grey key", FB.PNG (4, 3, 0, 4, Ramp (1, 15), Transparency => U16 (7)), Grey (Ramp (1, 15), 15),
+              [for I in 1 .. 12 => (if Ramp (1, 15) (I) = 7 then 0 else 255)]);
+      Expect ("RGB", Good, Ramp (3, 255));
+      Expect ("RGB 16", FB.PNG (4, 3, 2, 16, Ramp (3, 65_535), Interlaced => True, Filter => 5),
+              [for V of Ramp (3, 65_535) => V / 256]);
+      declare
+         Raw : constant FB.Sample_Array := Ramp (3, 255);
+         Key : constant String := U16 (Raw (4)) & U16 (Raw (5)) & U16 (Raw (6));
+      begin
+         Expect ("RGB key", FB.PNG (4, 3, 2, 8, Raw, Transparency => Key), Raw,
+                 [for I in 1 .. 12 => (if Raw (3 * I - 2 .. 3 * I) = Raw (4 .. 6) then 0 else 255)]);
+      end;
+      for Depth of FB.Sample_Array'[1, 2, 4, 8] loop
+         declare
+            Entries : constant Natural := 2 ** Depth;
+            Palette : constant String := [for I in 1 .. 3 * Entries => Character'Val ((I * 37) mod 256)];
+            Alpha   : constant String := [for I in 1 .. Entries / 2 + 1 => Character'Val ((I * 91) mod 256)];
+            Raw     : constant FB.Sample_Array := Ramp (1, Entries - 1);
+         begin
+            Expect ("palette" & Depth'Image,
+                    FB.PNG (4, 3, 3, Depth, Raw, Palette => Palette, Transparency => Alpha, Interlaced => True,
+                            Filter => 5),
+                    [for I in 1 .. 36 => Character'Pos (Palette (3 * Raw ((I - 1) / 3 + 1) + (I - 1) mod 3 + 1))],
+                    [for I in 1 .. 12 => (if Raw (I) < Alpha'Length then Character'Pos (Alpha (Raw (I) + 1))
+                                          else 255)]);
+         end;
+      end loop;
+      Expect ("grey alpha", FB.PNG (4, 3, 4, 8, Ramp (2, 255), Filter => 5),
+              [for I in 1 .. 36 => Ramp (2, 255) (2 * ((I - 1) / 3) + 1)],
+              [for I in 1 .. 12 => Ramp (2, 255) (2 * I)]);
+      Expect ("RGBA 16", FB.PNG (4, 3, 6, 16, Ramp (4, 65_535), Interlaced => True, Filter => 4),
+              [for I in 1 .. 36 => Ramp (4, 65_535) (4 * ((I - 1) / 3) + (I - 1) mod 3 + 1) / 256],
+              [for I in 1 .. 12 => Ramp (4, 65_535) (4 * I) / 256]);
+      Expect ("ancillary chunks skipped", FB.PNG (4, 3, 2, 8, Ramp (3, 255), Extra => FB.PNG_Chunk ("gAMA",
+              U32 (45_455)) & FB.PNG_Chunk ("tEXt", "Comment" & Character'Val (0) & "x")), Ramp (3, 255));
+
+      --  Malformed files: each is Invalid_Document, with no image.
+      declare
+         type Case_Entry is record
+            Label : Unbounded_String;
+            File  : Unbounded_String;
+         end record;
+         Sig  : constant String := Good (1 .. 8);
+         IHDR : constant String := Good (9 .. 33);
+         Rest : constant String := Good (34 .. Good'Last);
+         Bad_CRC : String := Good;
+         Cases : constant array (Positive range <>) of Case_Entry :=
+           [(+"empty", +""),
+            (+"signature", +("x" & Good (2 .. Good'Last))),
+            (+"no IEND", +Good (1 .. Good'Last - 12)),
+            (+"cut chunk", +Good (1 .. Good'Last - 20)),
+            (+"no IHDR first", +(Sig & Rest)),
+            (+"two IHDR", +(Sig & IHDR & IHDR & Rest)),
+            (+"unknown critical chunk", +(Sig & IHDR & FB.PNG_Chunk ("ABCD", "") & Rest)),
+            (+"no IDAT", +(Sig & IHDR & FB.PNG_Chunk ("IEND", ""))),
+            (+"zero width", +FB.PNG (0, 3, 2, 8, [])),
+            (+"depth 3", +FB.PNG (4, 3, 0, 3, Ramp (1, 7))),
+            (+"RGB depth 4", +FB.PNG (4, 3, 2, 4, Ramp (3, 15))),
+            (+"palette missing", +FB.PNG (4, 3, 3, 2, Ramp (1, 3))),
+            (+"palette index", +FB.PNG (4, 3, 3, 2, Ramp (1, 3), Palette => "abcdef")),
+            (+"palette on grey", +FB.PNG (4, 3, 0, 8, Ramp (1, 255), Palette => "abc")),
+            (+"tRNS on RGBA", +FB.PNG (4, 3, 6, 8, Ramp (4, 255), Transparency => "ab")),
+            (+"filter 6", +FB.PNG (4, 3, 2, 8, Ramp (3, 255), Filter => 6)),
+            (+"short data", +(Sig & FB.PNG_Chunk ("IHDR", U32 (4) & U32 (4) & [Character'Val (8), Character'Val (2),
+                                                    Character'Val (0), Character'Val (0), Character'Val (0)])
+                              & Good (34 .. Good'Last)))];
+      begin
+         Bad_CRC (Bad_CRC'Last - 20) := Character'Val ((Character'Pos (Bad_CRC (Bad_CRC'Last - 20)) + 1) mod 256);
+         Assert (Decode (Bad_CRC, Image => Image) = Invalid_Document, "a wrong CRC");
+         for C of Cases loop
+            Assert (Decode (To_String (C.File), Image => Image) = Invalid_Document,
+                    To_String (C.Label) & " is malformed");
+         end loop;
+      end;
+      declare
+         Small : Limits.Limit_Profile := Limits.Default_Profile;
+      begin
+         Small.Image_Width := 3;
+         Assert (Decode (Good, Small, Image) = Resource_Limit_Exceeded, "Image_Width");
+         Small := Limits.Default_Profile;
+         Small.Image_Decoded_Bytes := 47;
+         Assert (Decode (Good, Small, Image) = Resource_Limit_Exceeded, "Image_Decoded_Bytes");
+      end;
+   end PNG_Images;
+
    overriding procedure Register_Tests (T : in out Test) is
       use AUnit.Test_Cases.Registration;
    begin
@@ -973,6 +1239,10 @@ package body Pdflib.Testing.Test_Fonts is
                         "P08-03 embedded TrueType and CFF, standard substitutes, missing glyph and unknown map");
       Register_Routine (T, Type3_Glyphs'Access,
                         "P08-03 Type3 glyph procedures: d0 and d1, matrices, resources, malformed procedures, limits");
+      Register_Routine (T, Bitmap_Glyphs'Access,
+                        "P08-03 bitmap-only programs: EBDT, CBDT and sbix glyphs as images, ink, missing, damaged");
+      Register_Routine (T, PNG_Images'Access,
+                        "P08-05 PNG colour glyphs: every colour type and depth, filters, Adam7, malformed, limits");
       Register_Routine (T, Text_State'Access,
                         "P08-04 text positioning and show operators, spacing, scale, rise, rotation, modes 0-7");
       Register_Routine (T, Hostile'Access,

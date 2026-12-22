@@ -54,6 +54,51 @@ package Pdflib.Testing.Font_Builder is
    --  @return The length of Type1's clear text, its /Length1.
    function Type1_Clear_Length return Natural;
 
+   --  Sample values of a PNG image, row by row, channel by channel.
+   type Sample_Array is array (Positive range <>) of Natural;
+
+   --  A PNG file: the samples packed at Depth bits, each row filtered with
+   --  Filter (0 .. 4; 5 cycles through all five; 6 or more writes that
+   --  invalid filter type over unfiltered bytes), Adam7 when Interlaced, the
+   --  data in stored deflate blocks split over two IDAT chunks.
+   --  @param Width Columns.
+   --  @param Height Rows.
+   --  @param Colour_Type 0, 2, 3, 4 or 6.
+   --  @param Depth Bits per sample.
+   --  @param Samples Width * Height * channels values.
+   --  @param Palette PLTE's data, or "".
+   --  @param Transparency tRNS's data, or "".
+   --  @param Interlaced Whether Adam7 is used.
+   --  @param Filter The row filter.
+   --  @param Extra Chunks put after IHDR.
+   --  @return The PNG file.
+   function PNG
+     (Width, Height, Colour_Type, Depth : Natural; Samples : Sample_Array; Palette : String := "";
+      Transparency : String := ""; Interlaced : Boolean := False; Filter : Natural := 0;
+      Extra : String := "") return String;
+
+   --  @param Kind A chunk type.
+   --  @param Data Its data.
+   --  @return The chunk, with its length and CRC.
+   function PNG_Chunk (Kind, Data : String) return String;
+
+   --  Where a bitmap font keeps its glyphs.
+   --  @enum Coverage_Strike An EBLC/EBDT strike, 1 bit.
+   --  @enum CBDT_Strike A CBLC/CBDT strike of RGBA PNG.
+   --  @enum Sbix_Strike An sbix strike of a palette PNG, interlaced.
+   type Bitmap_Kind is (Coverage_Strike, CBDT_Strike, Sbix_Strike);
+
+   --  A bitmap-only TrueType font (no glyf), with the tables and cmap of
+   --  TrueType: one strike at 10 ppem in which glyph 1 is a 5 x 5 square
+   --  (opaque, or opaque red in colour) with its left edge 1 pixel and its top
+   --  5 pixels from the origin, so filling (100,0)-(600,500) in 1000 units;
+   --  glyphs 2 .. 5 have no bitmap.
+   --  @param Kind Its strike.
+   --  @param Corrupt Whether glyph 1's image is cut short (coverage) or its
+   --  PNG's CRC is wrong (colour).
+   --  @return The font file.
+   function Bitmap_Font (Kind : Bitmap_Kind; Corrupt : Boolean := False) return String;
+
    --  A CFF2 table with the glyphs of Name_Keyed_CFF (no names, no
    --  encoding): an item variation store with one region, and glyph 1
    --  moves to its start through a blend whose delta the default instance

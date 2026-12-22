@@ -2,6 +2,8 @@ with Ada.Streams;
 with Pdflib.Internal.Byte_Buffers;
 with Pdflib.Internal.Encodings;
 with Pdflib.Internal.Filters;
+with Pdflib.Internal.Images;
+with Pdflib.Internal.PNG;
 with Pdflib.Internal.Sources;
 with Pdflib.Internal.Standard_Font_Data;
 
@@ -40,6 +42,8 @@ package body Pdflib.Internal.Fonts is
    function Missing_Program (Item : Font) return Diag.Code is (Item.Reason);
 
    function Is_Type3 (Item : Font) return Boolean is (Item.Kind = Type3_Program);
+
+   function Is_Bitmap (Item : Font) return Boolean is (Item.Kind = Bitmap_Program);
 
    function Procedure_Of (Item : Font; Code : Natural) return Objects.Object is (Item.Procedures (Byte (Code)));
 
@@ -556,7 +560,9 @@ package body Pdflib.Internal.Fonts is
          Face : TF.Font renames Item.Program.Face;
          Sub  : Natural;
       begin
-         if Item.Kind not in TrueType_Program | CFF_Program or else Item.No_Cmap or else Item.Has_To_Unicode then
+         if Item.Kind not in TrueType_Program | CFF_Program | Bitmap_Program or else Item.No_Cmap
+           or else Item.Has_To_Unicode
+         then
             return;
          end if;
          Sub := Find_Subtable (Face, 3, 10);
@@ -622,8 +628,14 @@ package body Pdflib.Internal.Fonts is
                --  CFF2: drawn at a variable font's default instance; it has no
                --  glyph names, so glyphs come through the font's (3,1) cmap.
                Item.Kind := CFF_Program;
+            when TF.No_Outlines =>
+               if Bare_CFF or else not TF.Is_Bitmap_Only (Item.Program.Face) then
+                  Fail (Diag.Font_Invalid);
+                  return;
+               end if;
+               Item.Kind := Bitmap_Program;   --  glyphs through the cmap, drawn as images
             when others =>
-               Fail (Diag.Font_Unsupported, Unsupported_Feature);   --  bitmap-only
+               Fail (Diag.Font_Unsupported, Unsupported_Feature);
                return;
          end case;
          declare
@@ -1026,7 +1038,7 @@ package body Pdflib.Internal.Fonts is
                  and then TF.CFF_Encoding (Item.Program.Face) /= TF.No_Encoding
                then
                   Builtin := True;   --  a CFF or Type 1 program's built-in encoding
-               elsif Item.Kind = TrueType_Program and then not Symbolic then
+               elsif Item.Kind in TrueType_Program | Bitmap_Program and then not Symbolic then
                   Base := Encodings.Standard;
                   Has_Base := True;
                end if;
@@ -1064,9 +1076,10 @@ package body Pdflib.Internal.Fonts is
          --  Glyph selection.
          declare
             Face   : TF.Font renames Item.Program.Face;
-            Win    : constant Natural := (if Item.Kind = TrueType_Program then Find_Subtable (Face, 3, 1) else 0);
-            Mac    : constant Natural := (if Item.Kind = TrueType_Program then Find_Subtable (Face, 1, 0) else 0);
-            Sym    : constant Natural := (if Item.Kind = TrueType_Program then Find_Subtable (Face, 3, 0) else 0);
+            Sfnt   : constant Boolean := Item.Kind in TrueType_Program | Bitmap_Program;
+            Win    : constant Natural := (if Sfnt then Find_Subtable (Face, 3, 1) else 0);
+            Mac    : constant Natural := (if Sfnt then Find_Subtable (Face, 1, 0) else 0);
+            Sym    : constant Natural := (if Sfnt then Find_Subtable (Face, 3, 0) else 0);
             Uni    : constant Natural := (if Item.Kind = CFF_Program and then not TF.Is_Bare_CFF (Face)
                                           then Find_Subtable (Face, 3, 1) else 0);
             Procs  : constant Objects.Object :=
@@ -1106,7 +1119,7 @@ package body Pdflib.Internal.Fonts is
                                                       Item.Names (C).Count);
                            end if;
                         end if;
-                     when TrueType_Program =>
+                     when TrueType_Program | Bitmap_Program =>
                         if not Symbolic and then Win /= 0 and then N'Length > 0 and then U >= 0 then
                            G := Cmap_Lookup (Face, Win, U);
                         elsif not Symbolic and then Mac /= 0 and then N'Length > 0 then
@@ -1157,7 +1170,8 @@ package body Pdflib.Internal.Fonts is
                  (case Item.Kind is
                      when Type3_Program => not Objects.Is_Null (Item.Procedures (C)),
                      when No_Program => False,
-                     when TrueType_Program | CFF_Program | Type1_Program => G /= 0 and then G < TF.Num_Glyphs (Face));
+                     when TrueType_Program | CFF_Program | Type1_Program | Bitmap_Program =>
+                        G /= 0 and then G < TF.Num_Glyphs (Face));
                if Item.Kind = Type3_Program then
                   Item.Glyphs (C) := Natural (C);   --  the glyph is named by its code
                end if;
@@ -1185,7 +1199,7 @@ package body Pdflib.Internal.Fonts is
                            Item.Widths (C) := W;
                         end if;
                      end;
-                  elsif Item.Mapped (C) and then Item.Kind in TrueType_Program | CFF_Program then
+                  elsif Item.Mapped (C) and then Item.Kind in TrueType_Program | CFF_Program | Bitmap_Program then
                      Item.Widths (C) :=
                        Long_Float (TF.Advance_Width (Item.Program.Face, Item.Glyphs (C))) * 1000.0
                        / Long_Float (TF.Units_Per_Em (Item.Program.Face));
@@ -1684,7 +1698,7 @@ package body Pdflib.Internal.Fonts is
             if not TF.Glyph_Of_CID (Item.Program.Face, CID, G) then
                G := 0;
             end if;
-         elsif Item.Kind = TrueType_Program and then not Item.Identity_GID then
+         elsif Item.Kind in TrueType_Program | Bitmap_Program and then not Item.Identity_GID then
             G := (if CID < Natural (Item.CID_To_GID.Length) then Item.CID_To_GID (CID) else 0);
          else
             G := CID;
@@ -1849,5 +1863,126 @@ package body Pdflib.Internal.Fonts is
                      when TF.Outline_Limit_Exceeded => Limit_Exceeded,
                      when TF.Outline_Malformed => Malformed);
    end Outline;
+
+   procedure Bitmap
+     (Item        : in out Font;
+      Glyph       : Natural;
+      Glyph_Image : out Bitmap_Glyph;
+      Outcome     : out Outline_Result;
+      Result      : out Status)
+   is
+      Face    : TF.Font renames Item.Program.Face;
+      Op      : constant not null access Budgets.Operation := Item.Program.Op;
+      Largest : constant Positive := 65_535;   --  asks for the largest strike holding the glyph
+      Found   : Bitmap_Entry;
+      None    : Diagnostics.Diagnostic_List;
+
+      use type TF.Colour_Image_Format;
+      use type TF.Colour_Bitmap_Source;
+
+      --  Keeps Found for Glyph, and answers with it.
+      procedure Keep is
+      begin
+         Item.Bitmaps.Include (Glyph, Found);
+         Glyph_Image := Found.Glyph;
+         Outcome := Found.Outcome;
+         Result := Success;
+      end Keep;
+   begin
+      Glyph_Image := (others => <>);
+      Outcome := Missing;
+      Result := Success;
+      if Item.Bitmaps.Contains (Glyph) then
+         Found := Item.Bitmaps.Element (Glyph);
+         Glyph_Image := Found.Glyph;
+         Outcome := Found.Outcome;
+         return;
+      end if;
+      declare
+         Colour : constant TF.Colour_Bitmap :=
+           (if TF.Has_Colour_Bitmaps (Face) then TF.Colour_Bitmap_For (Face, Glyph, Largest) else (others => <>));
+      begin
+         if Colour.Format = TF.Png_Colour_Image then
+            --  A colour glyph: a PNG within the font, decoded here.
+            declare
+               Data     : Byte_Array (1 .. Colour.Data_Length);
+               Image    : Images.Image_Access;
+               Reserved : Byte_Count;
+               Before   : constant Diagnostics.Diagnostic_List := Op.Messages.all;
+               Ppem     : constant Long_Float := Long_Float (Colour.Ppem);
+            begin
+               for I in Data'Range loop
+                  Data (I) := Byte (TF.Byte_At (Face, Colour.Data_Offset + I - 1));
+               end loop;
+               PNG.Decode (Op.all, Data, Image, Reserved, Result);
+               if Result = Invalid_Document then
+                  Op.Messages.all := Before;   --  reported by the caller as the font's
+                  Found.Outcome := Malformed;
+                  Keep;
+                  return;
+               elsif Result /= Success then
+                  return;
+               end if;
+               Item.Program.Reserved := Item.Program.Reserved + Reserved;
+               Found.Glyph.Width := Long_Float (Colour.Width) / Ppem;
+               Found.Glyph.Height := Long_Float (Colour.Height) / Ppem;
+               Found.Glyph.Left := Long_Float (Colour.Bearing_X) / Ppem;
+               --  CBDT gives the top edge, sbix the bottom.
+               Found.Glyph.Bottom :=
+                 (if Colour.Source = TF.Sbix_Source then Long_Float (Colour.Bearing_Y) / Ppem
+                  else Long_Float (Colour.Bearing_Y) / Ppem - Found.Glyph.Height);
+               Found.Glyph.Image := Image_Cache.Create (Image, None);
+               Found.Outcome := Complete;
+               Keep;
+               return;
+            end;
+         end if;
+      end;
+      declare
+         Bitmap : constant TF.Coverage_Bitmap :=
+           (if TF.Has_Coverage_Bitmaps (Face) then TF.Coverage_Bitmap_For (Face, Glyph, Largest)
+            else (others => <>));
+      begin
+         if not Bitmap.Found then
+            Found.Outcome := Missing;
+            Keep;
+            return;
+         end if;
+         declare
+            Pixels : TF.Coverage_Buffer (0 .. Bitmap.Width * Bitmap.Height - 1);
+            Size   : constant Byte_Count := Byte_Count (Pixels'Length);
+            Image  : Images.Image_Access;
+         begin
+            Op.Reserve_Work (Size, Result);
+            if Result /= Success then
+               Op.Fail (Diagnostics.Limit_Exceeded, Resource_Limit_Exceeded, Result);
+               return;
+            end if;
+            Item.Program.Reserved := Item.Program.Reserved + Size;
+            Op.Charge (Size, Result);
+            if Result /= Success then
+               return;
+            end if;
+            if not TF.Read_Coverage (Face, Glyph, Bitmap, Pixels) then
+               Found.Outcome := Malformed;
+               Keep;
+               return;
+            end if;
+            Image := new Images.Image'(Width => Bitmap.Width, Height => Bitmap.Height, Stencil => True,
+                                       Interpolate => True, others => <>);
+            Image.Alpha := new Byte_Array (1 .. Pixels'Length);
+            for I in Pixels'Range loop
+               Image.Alpha (I + 1) := Byte (Pixels (I));
+            end loop;
+            Found.Glyph.Width := Long_Float (Bitmap.Width) / Long_Float (Bitmap.Ppem_X);
+            Found.Glyph.Height := Long_Float (Bitmap.Height) / Long_Float (Bitmap.Ppem);
+            Found.Glyph.Left := Long_Float (Bitmap.Bearing_X) / Long_Float (Bitmap.Ppem_X);
+            Found.Glyph.Bottom := Long_Float (Bitmap.Bearing_Y) / Long_Float (Bitmap.Ppem) - Found.Glyph.Height;
+            Found.Glyph.Image := Image_Cache.Create (Image, None);
+            Found.Outcome := Complete;
+            Keep;
+         end;
+      end;
+   end Bitmap;
 
 end Pdflib.Internal.Fonts;

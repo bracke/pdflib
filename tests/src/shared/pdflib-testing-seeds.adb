@@ -306,13 +306,15 @@ package body Pdflib.Testing.Seeds is
 
    function Fonts return Model is
       Item : Model := Page
-        ("/Font << /F1 5 0 R /F2 8 0 R /F3 11 0 R /F4 15 0 R /F5 17 0 R /F6 18 0 R /F7 21 0 R /F8 23 0 R /F9 26 0 R >>",
+        ("/Font << /F1 5 0 R /F2 8 0 R /F3 11 0 R /F4 15 0 R /F5 17 0 R /F6 18 0 R /F7 21 0 R /F8 23 0 R /F9 26 0 R"
+         & " /F10 29 0 R /F11 32 0 R /F12 35 0 R >>",
          "BT /F1 12 Tf 10 150 Td 1 Tc 2 Tw 110 Tz 14 TL 1 Ts (ABC) Tj T* [(A) -200 (B) 50 (D)] TJ (D) '"
          & " 1 2 (A) "" /F2 10 Tf 10 120 Td (AB) Tj /F3 10 Tf 0 -12 Td <0001006400C8012C> Tj"
          & " /F4 10 Tf 1 0 0 1 10 90 Tm (a) Tj /F5 10 Tf 3 Tr 0 -12 TD (Hello) Tj /F1 10 Tf 7 Tr (A) Tj 0 Tr"
          & " /Span << /ActualText (fi) >> BDC /F6 10 Tf (AB) Tj EMC /F7 10 Tf 2 Tr (BA) Tj 4 Tr (C) Tj ET"
          & " BT /F1 8 Tf 0.5 0 0 0.5 100 20 Tm 1 Tr (ABCD) Tj 5 Tr (AB) Tj 6 Tr (CD) Tj 0 Tr ET"
-         & " BT /F8 9 Tf 10 30 Td (ABCa ) Tj ET BT /F9 9 Tf 10 40 Td (ABC) Tj ET");
+         & " BT /F8 9 Tf 10 30 Td (ABCa ) Tj ET BT /F9 9 Tf 10 40 Td (ABC) Tj ET"
+         & " BT /F10 9 Tf 10 50 Td (AB) Tj ET BT /F11 9 Tf 10 60 Td (AAB) Tj ET BT /F12 9 Tf 10 70 Td (A) Tj ET");
    begin
       Add (Item, 5, "<< /Type /Font /Subtype /TrueType /BaseFont /TestTT /FirstChar 32 /LastChar 97 /Widths "
            & Widths & " /Encoding /WinAnsiEncoding /FontDescriptor 6 0 R /ToUnicode 20 0 R >>");
@@ -362,6 +364,19 @@ package body Pdflib.Testing.Seeds is
       Add (Item, 27, "<< /Type /FontDescriptor /FontName /TestOT2 /Flags 32" & Descriptor_Tail
            & " /FontFile3 28 0 R >>");
       Add_Stream (Item, 28, "/Subtype /OpenType", FB.OpenType_CFF2 (FB.CFF2), Binary => True);
+      --  Bitmap-only programs: EBDT, CBDT and sbix.
+      for K in FB.Bitmap_Kind loop
+         declare
+            First : constant Positive := 29 + 3 * FB.Bitmap_Kind'Pos (K);
+            Name  : constant String := "/TestBitmap" & Img (First);
+         begin
+            Add (Item, First, "<< /Type /Font /Subtype /TrueType /BaseFont " & Name & " /FirstChar 32 /LastChar 97"
+                 & " /Widths " & Widths & " /Encoding /WinAnsiEncoding /FontDescriptor " & Img (First + 1) & " 0 R >>");
+            Add (Item, First + 1, "<< /Type /FontDescriptor /FontName " & Name & " /Flags 32" & Descriptor_Tail
+                 & " /FontFile2 " & Img (First + 2) & " 0 R >>");
+            Add_Stream (Item, First + 2, "", FB.Bitmap_Font (K), Binary => True);
+         end;
+      end loop;
       return Item;
    end Fonts;
 

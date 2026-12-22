@@ -58,7 +58,8 @@ acceptance ID passes; otherwise its state and blockers are listed.
     there needs its maintainer); a private index is possible, but how Alire combines one crate name from
     two configured indexes is not yet checked;
   - release versions that contain the commits pdflib needs: jpeglib `Decoding.Options.Continue` (55dd4db)
-    and textrender caller-supplied CFF bounds (b688ae4) and Type 1 fonts (3a4fba5).
+    and textrender caller-supplied CFF bounds (b688ae4), Type 1 fonts (3a4fba5) and bitmap strikes
+    (fcb8eb9).
 
   Then replace the remaining `*` constraints (jpeglib, textrender) in `alire.toml` with those versions.
 - B8 (phase 16), open: ada_quality measurement not obtained. The user's ada_quality database is reported
