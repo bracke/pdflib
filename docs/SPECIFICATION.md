@@ -57,8 +57,11 @@ during implementation that refine it.
   glyph paints in the text's colours; the `d1` box becomes the cluster's ink. Resources: the font's
   /Resources, else those of the content showing the text. Advances come from /Widths, never from `d0`/`d1`.
   Each procedure counts as one level of Nested_Forms, and a procedure reached again while it runs is
-  `Object_Cycle`. Invisible mode 3 runs nothing; clipping modes 4–7 with a Type3 font are
-  `Feature_Unsupported`, since the clip would be the union of whatever the procedures paint. Text that a
+  `Object_Cycle`. Invisible mode 3 runs nothing. The rendering mode otherwise has no effect on Type3 text,
+  following the PDF Reference 1.7 (§5.2.5: the mode "has no effect on text displayed in a Type 3 font";
+  whether ISO 32000 keeps that note was not verified): modes 4–6 paint as 0–2, mode 7 paints nothing
+  as mode 3 does, and Type3 text adds nothing to a text clip, so a text object whose clipping text is all
+  Type3 clips nothing. (Until 2026-12-22 the clipping modes were `Feature_Unsupported`.) Text that a
   procedure shows is drawn but marked as program text and not extracted. Malformed procedures fail the
   build in both modes, as malformed forms do. No PostScript or other code is run: the procedures use the
   fixed content operator set.
@@ -74,3 +77,10 @@ during implementation that refine it.
   Glyph_Operations, Glyph_Subroutine_Depth and Glyph_Outline_Points bound each glyph as for CFF; Font_Bytes
   bounds the program, and four times its size plus 512 bytes is reserved for textrender's rebuilt copy. An
   unreadable program is Font_Invalid. A Type 1 program in a composite font stays Font_Unsupported.
+- D14 (after phase 16, 2026-12-22, deviates from the plan's font table, which listed CFF2 as
+  unsupported): OpenType programs with a CFF2 table (FontFile3 /OpenType) are drawn by textrender, at a
+  variable font's default instance: `blend` keeps its default values and no variation coordinates are
+  applied, since a PDF names no instance. CFF2 has no glyph names or encoding, so a simple font's glyphs
+  come through the program's (3,1) cmap from the glyph name's Unicode value, and a CIDFont's CID is the
+  glyph index. Glyph_Operations, Glyph_Subroutine_Depth and Glyph_Outline_Points bound each glyph as for
+  CFF.

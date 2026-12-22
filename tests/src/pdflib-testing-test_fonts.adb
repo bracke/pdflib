@@ -196,6 +196,37 @@ package body Pdflib.Testing.Test_Fonts is
                                        & " /FontFile3 7 0 R >>"),
                                   Str (7, "/Subtype /OpenType", FB.OpenType (FB.Name_Keyed_CFF))]), Square),
               "OpenType CFF");
+      --  OpenType CFF2 at its default instance, glyphs through the (3,1) cmap.
+      declare
+         function CFF2_Objects return Extra_List is
+           ([Obj (5, "<< /Type /Font /Subtype /TrueType /BaseFont /TestOT2 /FirstChar 32 /LastChar 97 /Widths "
+                  & Widths & " /Encoding /WinAnsiEncoding /FontDescriptor 6 0 R >>"),
+             Obj (6, "<< /Type /FontDescriptor /FontName /TestOT2 /Flags 32" & Descriptor_Tail
+                  & " /FontFile3 7 0 R >>"),
+             Str (7, "/Subtype /OpenType", FB.OpenType_CFF2 (FB.CFF2))]);
+         Shallow : Limits.Limit_Profile := Limits.Default_Profile;
+      begin
+         Shallow.Glyph_Subroutine_Depth := 1;
+         Assert (Near (Fill_Bounds ("BT /F1 10 Tf 20 30 Td (A) Tj ET", CFF2_Objects), Square),
+                 "CFF2 square at the default instance: " & Image (Fill_Bounds ("BT /F1 10 Tf 20 30 Td (A) Tj ET",
+                                                                                CFF2_Objects)));
+         Assert (Near (Fill_Bounds ("BT /F1 10 Tf 20 30 Td (C) Tj ET", CFF2_Objects), (20.0, 30.0, 25.0, 33.0)),
+                 "CFF2 nested global subroutines");
+         Assert (Build_Status ("BT /F1 10 Tf (C) Tj ET", CFF2_Objects, Profile => Shallow,
+                               Expect => Diag.Limit_Exceeded) = Resource_Limit_Exceeded,
+                 "CFF2 Glyph_Subroutine_Depth");
+         --  In a CIDFont the CID is the glyph index.
+         Assert (Near (Fill_Bounds ("BT /F1 10 Tf 20 30 Td <0001> Tj ET",
+                                    [Obj (5, "<< /Type /Font /Subtype /Type0 /BaseFont /TestCID2 /Encoding /Identity-H"
+                                          & " /DescendantFonts [8 0 R] >>"),
+                                     Obj (8, "<< /Type /Font /Subtype /CIDFontType0 /BaseFont /TestCID2"
+                                          & " /CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >>"
+                                          & " /FontDescriptor 6 0 R /DW 1000 >>"),
+                                     Obj (6, "<< /Type /FontDescriptor /FontName /TestCID2 /Flags 4" & Descriptor_Tail
+                                          & " /FontFile3 7 0 R >>"),
+                                     Str (7, "/Subtype /OpenType", FB.OpenType_CFF2 (FB.CFF2))]), Square),
+                 "CFF2 CIDFont: CID 1 is glyph 1");
+      end;
       --  CIDFontType2 without a cmap table, CIDToGIDMap Identity and a stream.
       Assert (Near (Fill_Bounds ("BT /F1 10 Tf 20 30 Td <0001> Tj ET", CID_TrueType_Objects (FB.No_Cmap)), Square),
               "CIDFontType2 without cmap");
@@ -865,15 +896,29 @@ package body Pdflib.Testing.Test_Fonts is
          R.Render (List, 72.0, S, Messages, Result, (Samples => R.Aliased_1x1, others => <>));
          Assert (Is_Blue (S, 20, 27) and then Is_White (S, 20, 13), "form from the content's resources");
       end;
-      --  Invisible text draws nothing; clipping text from procedures is not supported.
+      --  Invisible text draws nothing. The rendering mode has no effect on
+      --  glyph procedures (D12): modes 4 .. 6 paint as 0 .. 2, mode 7 as 3,
+      --  and Type3 text adds nothing to a text clip, so it clips nothing.
       declare
          S : R.Surface;
       begin
          Draw ("0 0 1 rg BT /F1 20 Tf 3 Tr 10 10 Td (a) Tj ET", Both, S);
          Assert (Is_White (S, 20, 20), "mode 3 runs no procedure");
       end;
-      Assert (Build_Status ("BT /F1 20 Tf 7 Tr 10 10 Td (a) Tj ET", Both, Expect => Diag.Feature_Unsupported)
-              = Unsupported_Feature, "clipping Type3 text");
+      declare
+         S : R.Surface;
+      begin
+         Draw ("0 0 1 rg BT /F1 20 Tf 4 Tr 10 10 Td (a) Tj ET 1 0 0 rg 40 0 10 10 re f", Both, S);
+         Assert (Is_Blue (S, 20, 20), "mode 4 paints the procedure:" & Colour (S, 20, 20));
+         Assert (Is_Red (S, 45, 5), "mode 4 Type3 text clips nothing:" & Colour (S, 45, 5));
+      end;
+      declare
+         S : R.Surface;
+      begin
+         Draw ("0 0 1 rg q BT /F1 20 Tf 7 Tr 10 10 Td (a) Tj ET 1 0 0 rg 0 0 200 100 re f Q", Both, S);
+         Assert (Is_Red (S, 20, 20) and then Is_Red (S, 60, 50), "mode 7 Type3 text neither paints nor clips:"
+                 & Colour (S, 20, 20) & Colour (S, 60, 50));
+      end;
       --  Malformed procedures: no d0/d1 first, colour in d1, d0 elsewhere,
       --  unbalanced q, an image that is not a mask in d1, a cycle.
       Assert (Build_Status ("BT /F1 20 Tf (a) Tj ET",

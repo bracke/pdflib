@@ -31,5 +31,9 @@
   (`docs/ERRORS.md`).
 - Type3 glyphs are drawn: their glyph procedures run as content, with d0/d1 rules, the font's or the
   content's resources and Nested_Forms bounding nesting (SPECIFICATION D12).
+- Type3 text in clipping modes 4–7 no longer fails: as the PDF Reference says, the rendering mode has
+  no effect on Type3 text (modes 4–6 paint, mode 7 paints nothing, neither clips; SPECIFICATION D12).
+- OpenType CFF2 programs (FontFile3 /OpenType) are drawn, at a variable font's default instance
+  (SPECIFICATION D14).
 - Embedded Type 1 fonts (FontFile) are drawn through textrender's new Type 1 reader; no PostScript is
   run (SPECIFICATION D13).

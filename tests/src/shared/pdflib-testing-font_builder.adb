@@ -342,6 +342,73 @@ package body Pdflib.Testing.Font_Builder is
              Make ("hmtx", Hmtx), Make ("cmap", Cmap (Unicode_And_Mac)), Make ("CFF ", CFF)]));
 
    ---------------------------------------------------------------------------
+   --  CFF2
+
+   --  A CFF2 INDEX: a 32-bit count.
+   function Index_2 (Items : String_List) return String is
+      Result : Unbounded_String;
+      Offset : Natural := 1;
+   begin
+      if Items'Length = 0 then
+         return U32 (0);
+      end if;
+      Append (Result, U32 (Items'Length) & U8 (4) & U32 (1));
+      for S of Items loop
+         Offset := Offset + Length (S);
+         Append (Result, U32 (Offset));
+      end loop;
+      for S of Items loop
+         Append (Result, S);
+      end loop;
+      return To_String (Result);
+   end Index_2;
+
+   function CFF2 return String is
+      Blend : constant String := U8 (16);
+      --  Global subroutines (bias 107), without return: 0 calls 1, 1 draws the arch.
+      Globals : constant String :=
+        Index_2 ([+(Number (-106) & Callgsubr),
+                  +(Number (0) & Number (300) & Number (500) & Number (0) & Number (0) & Number (-300)
+                    & Rrcurveto)]);
+      --  No widths and no endchar. Glyph 1's dy is blended: default 0, delta 50.
+      Chars : constant String :=
+        Index_2 ([+"",
+                  +(Number (100) & Number (0) & Number (50) & Number (1) & Blend & Rmoveto & Number (500)
+                    & Number (0) & Rlineto & Number (0) & Number (500) & Rlineto & Number (-500) & Number (0)
+                    & Rlineto),
+                  +(Number (0) & Number (0) & Rmoveto & Number (500) & Number (0) & Rlineto & Number (-250)
+                    & Number (500) & Rlineto),
+                  +(Number (0) & Number (0) & Rmoveto & Number (-107) & Callgsubr),
+                  +(Number (50) & Number (0) & Rmoveto & Number (100) & Number (0) & Rlineto & Number (0)
+                    & Number (100) & Rlineto & Number (-100) & Number (0) & Rlineto),
+                  +""]);
+      --  Item variation store: one axis, one region (0, 1, 1), one data set
+      --  using region 0; offsets from the store's format field.
+      Store : constant String :=
+        U16 (1) & U32 (12) & U16 (1) & U32 (22)
+        & U16 (1) & U16 (1) & U16 (0) & U16 (16_384) & U16 (16_384)
+        & U16 (0) & U16 (0) & U16 (1) & U16 (0);
+      VStore  : constant String := U16 (Store'Length) & Store;
+      FD_Dict : constant String := Number (0) & Number (0) & U8 (18);
+      FDs     : constant String := Index_2 ([+FD_Dict]);
+      Top_Size : constant Natural := 3 * 5 + 1 + 2 + 1;   --  three fixed offsets, operators 17, 12 36, 24
+      Globals_At : constant Natural := 5 + Top_Size;
+      VStore_At  : constant Natural := Globals_At + Globals'Length;
+      Chars_At   : constant Natural := VStore_At + VStore'Length;
+      FDs_At     : constant Natural := Chars_At + Chars'Length;
+      Top : constant String :=
+        Fixed (Chars_At) & U8 (17) & Fixed (FDs_At) & U8 (12) & U8 (36) & Fixed (VStore_At) & U8 (24);
+   begin
+      pragma Assert (Top'Length = Top_Size, "CFF2 Top DICT size");
+      return U8 (2) & U8 (0) & U8 (5) & U16 (Top'Length) & Top & Globals & VStore & Chars & FDs;
+   end CFF2;
+
+   function OpenType_CFF2 (Table : String) return String is
+     (Sfnt ("OTTO",
+            [Make ("head", Head), Make ("hhea", Hhea (6)), Make ("maxp", U32 (16#0000_5000#) & U16 (6)),
+             Make ("hmtx", Hmtx), Make ("cmap", Cmap (Unicode_And_Mac)), Make ("CFF2", Table)]));
+
+   ---------------------------------------------------------------------------
    --  Type 1
 
    --  A Type 1 charstring number in its shortest encoding.

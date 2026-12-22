@@ -54,6 +54,19 @@ package Pdflib.Testing.Font_Builder is
    --  @return The length of Type1's clear text, its /Length1.
    function Type1_Clear_Length return Natural;
 
+   --  A CFF2 table with the glyphs of Name_Keyed_CFF (no names, no
+   --  encoding): an item variation store with one region, and glyph 1
+   --  moves to its start through a blend whose delta the default instance
+   --  ignores; glyph 3's arch is drawn by global subroutine 1, which
+   --  global subroutine 0 calls (nesting 2).
+   --  @return The CFF2 bytes.
+   function CFF2 return String;
+
+   --  A CFF2 table wrapped as an OpenType font with a (3,1) cmap.
+   --  @param Table A CFF2 table from this package.
+   --  @return The OpenType font file.
+   function OpenType_CFF2 (Table : String) return String;
+
    --  The same CFF wrapped as an OpenType font with a (3,1) cmap.
    --  @param CFF A bare CFF from this package.
    --  @return The OpenType font file.

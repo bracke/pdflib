@@ -618,9 +618,12 @@ package body Pdflib.Internal.Fonts is
          end if;
          case TF.Outlines (Item.Program.Face) is
             when TF.TrueType_Outlines => Item.Kind := TrueType_Program;
-            when TF.CFF_Outlines => Item.Kind := CFF_Program;
+            when TF.CFF_Outlines | TF.CFF2_Outlines =>
+               --  CFF2: drawn at a variable font's default instance; it has no
+               --  glyph names, so glyphs come through the font's (3,1) cmap.
+               Item.Kind := CFF_Program;
             when others =>
-               Fail (Diag.Font_Unsupported, Unsupported_Feature);   --  CFF2 or bitmap-only
+               Fail (Diag.Font_Unsupported, Unsupported_Feature);   --  bitmap-only
                return;
          end case;
          declare

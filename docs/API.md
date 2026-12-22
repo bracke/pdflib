@@ -50,7 +50,7 @@ A compiled walkthrough is `docs/QUICKSTART.md`. Public packages:
   ceiling. Past a bound it fails with `Resource_Limit_Exceeded` and returns nothing, never a prefix.
 - Rendering and extraction report separately: a page can render completely while its text is
   `Incomplete_Text` (a glyph nothing maps becomes U+FFFD, with `Unmapped_Text`), and a page whose glyphs
-  cannot be drawn (a CFF2 program, a missing substitute) can extract completely.
+  cannot be drawn (a bitmap-only program, a missing substitute) can extract completely.
 - Every character is in exactly one cluster group (`Cluster_Of`) or was inserted by the spacing
   heuristics (`Is_Inserted`); a ligature or an ActualText span is one group, so selection takes it whole.
 - `Reading_Order` (the default) is heuristic and flagged `Heuristic_Reading_Order`; `Source_Order` keeps
@@ -68,9 +68,9 @@ A compiled walkthrough is `docs/QUICKSTART.md`. Public packages:
   document never selects a path. Each substitution sets the `Font_Substituted` quality flag; the PDF's
   widths (or the standard 14 metrics) place the glyphs, never the substitute's.
 - Type3 glyphs are drawn by running their glyph procedures as content (`docs/PDF_SUBSET.md`); text
-  that such a procedure shows is drawn but not extracted, and clipping render modes with Type3 text are
-  `Unsupported_Feature`.
-- Glyphs that cannot be drawn (no program or substitute, CFF2): a Strict build fails
+  that such a procedure shows is drawn but not extracted. The rendering mode has no effect on Type3 text
+  except that modes 3 and 7 draw nothing; Type3 text never clips.
+- Glyphs that cannot be drawn (no program or substitute, a bitmap-only program): a Strict build fails
   with `Unsupported_Feature` (`Font_Unsupported`, or `Glyph_Missing` for a code without a glyph); a
   Best_Effort build leaves them out and returns `Incomplete_Rendering`. Their codes, widths and text are
   still read, so the text is placed and extracted, and invisible text with such a font builds completely.

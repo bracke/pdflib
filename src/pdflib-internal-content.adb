@@ -1282,9 +1282,6 @@ package body Pdflib.Internal.Content is
             Glyph_Path.Append (Segment);
          end Add_Glyph_Segment;
       begin
-         if Clip then
-            C.Clip_Text := True;
-         end if;
          --  The raw run, kept for text extraction.
          Reserve (Byte_Count (Bytes'Length));
          if Result /= Success then
@@ -1333,7 +1330,10 @@ package body Pdflib.Internal.Content is
             Vertical : constant Boolean := Fonts.Vertical (F);
             Position : Natural := Bytes'First;
             G        : Fonts.Glyph_Code;
-            Draw     : Boolean := Clip or else (Paint and then C.Hidden_At = 0);
+            --  The rendering mode has no effect on a Type3 font's glyph procedures
+            --  (SPECIFICATION D12): modes 4 .. 6 paint as 0 .. 2 and clip nothing.
+            Type3    : constant Boolean := Fonts.Is_Type3 (F);
+            Draw     : Boolean := (Clip and then not Type3) or else (Paint and then C.Hidden_At = 0);
             Ascent   : constant Long_Float := Fonts.Ascent (F) / 1000.0;
             Descent  : constant Long_Float := Fonts.Descent (F) / 1000.0;
             Marked_Id : Integer := -1;
@@ -1348,10 +1348,8 @@ package body Pdflib.Internal.Content is
                   Span := M.Span;
                end if;
             end loop;
-            if Clip and then Fonts.Is_Type3 (F) then
-               --  A clip from glyph procedures is not supported.
-               Fail (Diag.Feature_Unsupported, Unsupported_Feature);
-               return;
+            if Clip and then not Type3 then
+               C.Clip_Text := True;
             end if;
             if Draw and then not Fonts.Has_Program (F) then
                --  Placed and extracted, but its glyphs cannot be drawn.
@@ -1431,7 +1429,7 @@ package body Pdflib.Internal.Content is
                if Result /= Success then
                   return;
                end if;
-               if Draw and then G.Found and then Fonts.Is_Type3 (F) then
+               if Draw and then G.Found and then Type3 then
                   Run_Glyph
                     (F, Natural (G.Code),
                      Geometry.Multiply

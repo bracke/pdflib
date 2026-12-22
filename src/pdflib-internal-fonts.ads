@@ -40,7 +40,7 @@ private with Textrender.Fonts;
 --  names; the content compiler runs that procedure (Is_Type3, Procedure_Of,
 --  Type3_Resources, Font_Matrix). Their widths are in glyph space.
 --
---  A font whose glyphs cannot be drawn (an embedded CFF2 program, a Type 1
+--  A font whose glyphs cannot be drawn (a bitmap-only program, a Type 1
 --  program in a composite font, no substitute, a CID font without a
 --  program) still loads
 --  without a program (Has_Program is False): its codes, widths and text
