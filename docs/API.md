@@ -18,7 +18,23 @@ Generated reference: `alr exec -- gnatdoc -P docs/public_docs.gpr` (phase 16). I
 | `Pdflib.Navigation` | (all queries take an optional cancellation token) `Find_Destination`, `Get_Outline`, `Get_Page_Label`, `Get_Links` (canonical rects and quads), `Get_Features` (active content and attachments, never run); inert `Destination` and `Link_Target` values |
 | `Pdflib.Annotations` | `Get_Annotations`: subtype, canonical rectangle, flags, text, appearance state, actions |
 | `Pdflib.Forms` | `Get_Fields`: AcroForm hierarchy, inherited type/flags/values (passwords withheld), widget counts, signature presence; `Form_Info` |
+| `Pdflib.Text` | `Extract`, `Extract_Region` (Intersecting / Center_Inside): `Extracted_Text` with `Text`, `UTF_8`, `Cluster_Count`/`Cluster` (quad, baseline, advance, ink, code, font, glyph, mapping source, visibility, MCID), `Cluster_Of`, `Is_Inserted`, `Line`s, `Word`s, `Is_Complete` |
 | `Pdflib.Documents` | `Document`: `Open_File`, `Open_Memory` (shared context or private limits), `Close`, `Set_Standard_Font_Directory`, version, revisions, open diagnostics, live bytes |
+
+## Text extraction (phase 9)
+
+- `Text.Extract` works on a built display list (any build mode) and is an operation of its context:
+  cancellable, bounded by `Extracted_Characters` (or the smaller `Max_Characters` option) and the work
+  ceiling. Past a bound it fails with `Resource_Limit_Exceeded` and returns nothing, never a prefix.
+- Rendering and extraction report separately: a page can render completely while its text is
+  `Incomplete_Text` (a glyph nothing maps becomes U+FFFD, with `Unmapped_Text`), and a page whose glyphs
+  cannot be drawn (a Type3 font, a missing substitute) can extract completely.
+- Every character is in exactly one cluster group (`Cluster_Of`) or was inserted by the spacing
+  heuristics (`Is_Inserted`); a ligature or an ActualText span is one group, so selection takes it whole.
+- `Reading_Order` (the default) is heuristic and flagged `Heuristic_Reading_Order`; `Source_Order` keeps
+  the content stream's order. The heuristics are documented in the `Pdflib.Text` specification.
+- Hidden optional content and pattern/soft-mask text are never extracted; invisible text (render modes 3
+  and 7, OCR layers) is, unless `Include_Invisible` is False. Results stay valid after `Close`.
 
 ## Fonts and text (phase 8)
 
@@ -29,9 +45,11 @@ Generated reference: `alr exec -- gnatdoc -P docs/public_docs.gpr` (phase 16). I
   exception; they are not part of the MIT library). Any directory holding those files works; the
   document never selects a path. Each substitution sets the `Font_Substituted` quality flag; the PDF's
   widths (or the standard 14 metrics) place the glyphs, never the substitute's.
-- Without a usable font, a Strict build fails with `Unsupported_Feature` (`Font_Unsupported`, or
-  `Glyph_Missing` for a code without a glyph); a Best_Effort build leaves the text out and returns
-  `Incomplete_Rendering`. Text in a clipping render mode always needs its font (the clip would be unknown).
+- Glyphs that cannot be drawn (no program or substitute, Type3, embedded Type 1): a Strict build fails
+  with `Unsupported_Feature` (`Font_Unsupported`, or `Glyph_Missing` for a code without a glyph); a
+  Best_Effort build leaves them out and returns `Incomplete_Rendering`. Their codes, widths and text are
+  still read, so the text is placed and extracted, and invisible text with such a font builds completely.
+  Text in a clipping render mode always needs its glyphs (the clip would be unknown).
 - Glyphs appear in display lists as `Fill_Path`, `Stroke_Path` or `Fill_And_Stroke_Path` commands (one
   per shown string) after the string's `Text_Run`; clipping modes add a `Push_Clip` at `ET`.
 

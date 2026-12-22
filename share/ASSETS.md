@@ -30,6 +30,7 @@ SHA-256 values below, and `tools/bin/import_assets --check` verifies that the ge
 | `share/data/agl` | Adobe Glyph List 2.0 (`glyphlist.txt`) | https://github.com/adobe-type-tools/agl-aglfn (obtained from TeX Live 2024 `fonts/map/glyphlist`) | Apache-2.0 (notice in the file) | `pdflib-internal-glyph_list_data.ads` |
 | `share/data/core14-afm` | Adobe AFM files of the 14 PDF core fonts and their `readme.txt` | Adobe Core14 AFMs (1997), obtained from matplotlib v3.9.0 `lib/matplotlib/mpl-data/fonts/pdfcorefonts` | Adobe's permission in `readme.txt` (redistribution allowed with notices kept; modifications noted — the generated unit is marked as derived) | `pdflib-internal-standard_font_data.ads` |
 | `share/data/cmap-resources` | 24 predefined CJK CMaps (H and V of UniGB/UniCNS/UniJIS/UniKS -UCS2 and -UTF16, GB-EUC, B5pc, 90ms-RKSJ, KSC-EUC), `LICENSE.md`, `VERSIONS.txt` | https://github.com/adobe-type-tools/cmap-resources (obtained from TeX Live 2024 `fonts/cmap/adobemapping/cmap-resources`); collections Adobe-GB1-5, Adobe-CNS1-7, Adobe-Japan1-7, Adobe-Korea1-2 | BSD-3-Clause (`LICENSE.md`) | `pdflib-internal-predefined_cmap_data.ads` |
+| `share/data/mapping-resources-pdf` | The four collection-to-Unicode maps `pdf2unicode/Adobe-GB1-UCS2`, `Adobe-CNS1-UCS2`, `Adobe-Japan1-UCS2`, `Adobe-Korea1-UCS2` (CID to Unicode for text extraction), `LICENSE.txt`, `README.md` | https://github.com/adobe-type-tools/mapping-resources-pdf (obtained from TeX Live 2024 `fonts/cmap/adobemapping/mapping-resources-pdf`) | BSD-3-Clause (`LICENSE.txt`) | `pdflib-internal-predefined_cmap_data.ads` |
 
 ## Checksums (SHA-256)
 
@@ -62,6 +63,12 @@ SHA-256 values below, and `tools/bin/import_assets --check` verifies that the ge
 | `data/cmap-resources/Adobe-Korea1-2/CMap/UniKS-UTF16-V` | `681aecd86956265504f7875af43eae3985ab263175aa782baa884b0f514f2aa6` |
 | `data/cmap-resources/LICENSE.md` | `feb8b068a417681821823ef2e8995072aa111121fa11f8664038f78717f4497c` |
 | `data/cmap-resources/VERSIONS.txt` | `eecad50604208c467f04d1177b1ce30b3e60d9ca7b9164d97231b888770b8655` |
+| `data/mapping-resources-pdf/LICENSE.txt` | `feb8b068a417681821823ef2e8995072aa111121fa11f8664038f78717f4497c` |
+| `data/mapping-resources-pdf/README.md` | `a7672ae741350ce7abcbf0d8efab88db08906cdccd7fcf338c54916209829f8c` |
+| `data/mapping-resources-pdf/pdf2unicode/Adobe-CNS1-UCS2` | `57018b0cadcddc537e995894befd93e63c2917b876e382713931eb6809d648fd` |
+| `data/mapping-resources-pdf/pdf2unicode/Adobe-GB1-UCS2` | `01ba1aadce97dd9ce49e087aaf2f729e344ee5051f030be888cb5c4fd3827f6c` |
+| `data/mapping-resources-pdf/pdf2unicode/Adobe-Japan1-UCS2` | `0fcc0476db4fedb96426f71c64b611c6a88f431428132f1a877492c820a803b7` |
+| `data/mapping-resources-pdf/pdf2unicode/Adobe-Korea1-UCS2` | `45bcf869acdcec2507f75836919e589e7137b9f9dbaa8e4975747035024248ef` |
 | `data/core14-afm/Courier.afm` | `31d72adad79910126b22a5579ec9e179eee86674ecebe3fcff6f76916193af0e` |
 | `data/core14-afm/Courier-Bold.afm` | `b080c323e07cd956770b4988fe61c5213099ecf567dfb00860cbf50ab1d7e2c1` |
 | `data/core14-afm/Courier-BoldOblique.afm` | `ce0eb54286c3dd853d5017c25e6be684135a14a9e8fb18fcb18d1bd91a607cbc` |

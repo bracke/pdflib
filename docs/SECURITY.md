@@ -31,7 +31,10 @@ deadline are polled at least every 4,096 units and at each stream block and majo
 | Path segment (incl. flattened) | 1 |
 | Scanline span | 1 per span, plus 1 per 64 pixels covered |
 | Image sample | 1 per 64 samples decoded or resampled |
+| Glyph placement (each shown code) | 1 |
 | Glyph outline point | 1 |
+| Font cmap inversion (text of fonts without ToUnicode) | 1 per glyph, plus 1 per code read (codes bounded by `CMap_Entries`) |
+| Text extraction | 1 per shown glyph; 1 per output character and per text scalar; reading order: 3·n·⌈log₂ n⌉ for its sorts (n glyphs and spans) and 1 per segment–block comparison; 1 per character for words |
 | Function evaluation | 1 per evaluation, plus 1 per sample touched |
 | Text normalization / search | 1 per 16 scalars processed |
 

@@ -7,7 +7,9 @@
 --  "uniXXXX" (one or more groups of four uppercase hex digits, each a BMP
 --  scalar outside the surrogates) and "uXXXX" to "uXXXXXX" (one scalar) are
 --  decoded; a suffix after the first period is ignored for lookup
---  ("a.sc" is "a"), as the AGL specification describes. Nothing else maps.
+--  ("a.sc" is "a"), and components separated by underscores map to the
+--  concatenation of their mappings ("f_f_i" is f f i), as the AGL
+--  specification describes. Nothing else maps.
 package Pdflib.Internal.Glyph_Names is
 
    Max_Scalars : constant := 8;

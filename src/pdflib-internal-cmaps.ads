@@ -51,18 +51,44 @@ package Pdflib.Internal.CMaps is
       Result : out Status;
       Depth  : Natural := 0);
 
+   --  @param Ordering A CIDSystemInfo /Ordering of registry Adobe.
+   --  @return Whether its collection-to-Unicode map (Adobe-<Ordering>-UCS2)
+   --  is bundled: GB1, CNS1, Japan1 and Korea1.
+   function Has_Collection (Ordering : String) return Boolean;
+
+   --  Loads a bundled collection-to-Unicode map, a ToUnicode map whose codes
+   --  are two-byte CIDs of the collection.
+   --  @param Op Operation charged for decoding and entries.
+   --  @param Ordering A collection for which Has_Collection holds.
+   --  @param Item The map.
+   --  @param Result Success, or a limit or cancellation.
+   procedure Load_Collection
+     (Op       : in out Budgets.Operation;
+      Ordering : String;
+      Item     : out CMap;
+      Result   : out Status)
+   with Pre => Has_Collection (Ordering);
+
+   --  @param Item A map.
+   --  @return Whether it is a predefined Uni...-UCS2 or -UTF16 map, whose
+   --  codes are UTF-16BE (one or two units).
+   function Unicode_Codes (Item : CMap) return Boolean;
+
    --  Parses CMap text (an embedded CMap stream's data or a ToUnicode map).
    --  @param Op Operation charged for tokens and entries.
    --  @param Data The decoded bytes.
    --  @param Item The map; it may already hold inherited entries (Inherit).
    --  @param Result Success, Invalid_Document with CMap_Invalid, or a limit.
    --  @param Depth The usecmap depth of this map.
+   --  @param Text_Map A ToUnicode map, which may omit codespacerange (its
+   --  codes are those of the font's encoding).
    procedure Parse
      (Op     : in out Budgets.Operation;
       Data   : Byte_Array;
       Item   : in out CMap;
       Result : out Status;
-      Depth  : Natural := 0);
+      Depth  : Natural := 0;
+      Text_Map : Boolean := False);
 
    --  Makes every entry of Parent available to Item, below Item's own.
    --  @param Item The map.
@@ -182,6 +208,7 @@ private
       Levels       : Level_Vectors.Vector := Level_Vectors.To_Vector ((others => <>), 1);
       Units        : Unit_Vectors.Vector;
       Destinations : Destination_Vectors.Vector;
+      Unicode_Coded : Boolean := False;
    end record;
 
 end Pdflib.Internal.CMaps;

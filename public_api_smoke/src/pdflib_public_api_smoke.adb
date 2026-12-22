@@ -9,6 +9,7 @@ with Pdflib.Limits;
 with Pdflib.Metadata;
 with Pdflib.Pages;
 with Pdflib.Rendering;
+with Pdflib.Text;
 with Ada.Strings.Wide_Wide_Unbounded;
 
 --  An external consumer: it withs only public pdflib packages (a with of
@@ -102,6 +103,13 @@ begin
             Pdflib.Rendering.Thumbnail (List, 64, 64, Thumb, Messages, Result);
             Check (Result = Pdflib.Success and then Thumb.Width = 64 and then Thumb.Height = 50
                    and then Pdflib.Rendering."=" (Thumb.Pixel (10, 10), (255, 255, 255, 255)), "thumbnail after close");
+         end;
+         declare
+            Extracted : Pdflib.Text.Extracted_Text;
+         begin
+            Pdflib.Text.Extract (List, Extracted, Messages, Result);
+            Check (Result = Pdflib.Success and then Pdflib.Text.Length (Extracted) = 0
+                   and then Pdflib.Text.Is_Complete (Extracted), "text extraction after close");
          end;
       end;
       Check (not Doc.Is_Open and then Context.Live_Bytes = 0, "document close");

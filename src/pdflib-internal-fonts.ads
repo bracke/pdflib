@@ -1,4 +1,5 @@
 with Interfaces;
+with Pdflib.Diagnostics;
 with Pdflib.Display_Commands;
 with Pdflib.Geometry;
 with Pdflib.Internal.CMaps;
@@ -7,6 +8,7 @@ with Pdflib.Internal.Resolver;
 private with Ada.Containers.Vectors;
 private with Ada.Finalization;
 private with Pdflib.Internal.Budgets;
+private with Pdflib.Internal.Glyph_Names;
 private with Textrender.Fonts;
 
 --  @summary
@@ -28,11 +30,22 @@ private with Textrender.Fonts;
 --    from /W and /DW, vertical metrics from /W2 and /DW2.
 --
 --  Embedded programs: FontFile2 (TrueType), FontFile3 /Type1C,
---  /CIDFontType0C and /OpenType. An embedded Type 1 program (FontFile) and
---  Type3 fonts are not supported. A font with no embedded program uses a
+--  /CIDFontType0C and /OpenType. A font with no embedded program uses a
 --  substitute from the caller's standard font directory (the URW base35
 --  OpenType files under their own names); the document never chooses a
 --  path. The substitute's glyphs are placed by the PDF's widths.
+--
+--  A font whose glyphs cannot be drawn (a Type3 font, an embedded Type 1 or
+--  CFF2 program, no substitute, a CID font without a program) still loads
+--  without a program (Has_Program is False): its codes, widths and text
+--  mapping work, so text is placed and extracted, and the caller reports
+--  the glyphs it cannot draw.
+--
+--  Text mapping (Map_Text), in order: /ToUnicode; the code itself for the
+--  predefined Uni...-UCS2/-UTF16 encodings; the bundled collection map of an
+--  Adobe-GB1/CNS1/Japan1/Korea1 CID font; the glyph name of a simple font's
+--  code; the program's own (3,1)/(3,10) cmap inverted, where exactly one
+--  scalar maps to the glyph. Nothing else is guessed.
 package Pdflib.Internal.Fonts is
 
    type Font is tagged limited private;
@@ -68,6 +81,22 @@ package Pdflib.Internal.Fonts is
    --  @return Whether it is a composite font.
    function Is_Composite (Item : Font) return Boolean;
 
+   --  @param Item A loaded font.
+   --  @return Whether its glyphs can be drawn.
+   function Has_Program (Item : Font) return Boolean;
+
+   --  @param Item A loaded font without a program.
+   --  @return Why it has none (Font_Unsupported).
+   function Missing_Program (Item : Font) return Diagnostics.Code;
+
+   --  @param Item A loaded font.
+   --  @return The ascent in thousandths of text space (above the baseline).
+   function Ascent (Item : Font) return Long_Float;
+
+   --  @param Item A loaded font.
+   --  @return The descent in thousandths of text space (negative: below).
+   function Descent (Item : Font) return Long_Float;
+
    --  One character code of a shown string and its glyph.
    --  @field Code The code's value.
    --  @field Length Its length in bytes.
@@ -77,7 +106,7 @@ package Pdflib.Internal.Fonts is
    --  @field Vertical_Advance Vertical displacement w1 (thousandths; negative is down).
    --  @field Origin_X Vertical writing: position vector x (thousandths).
    --  @field Origin_Y Vertical writing: position vector y (thousandths).
-   --  @field Unicode The scalar a glyph name gives the code, or -1.
+   --  @field CID Composite fonts: the code's CID.
    type Glyph_Code is record
       Code             : Interfaces.Unsigned_32 := 0;
       Length           : CMaps.Code_Length := 1;
@@ -87,7 +116,7 @@ package Pdflib.Internal.Fonts is
       Vertical_Advance : Long_Float := -1000.0;
       Origin_X         : Long_Float := 0.0;
       Origin_Y         : Long_Float := 880.0;
-      Unicode          : Integer := -1;
+      CID              : Natural := 0;
    end record;
 
    --  Reads the next code of a shown string.
@@ -101,6 +130,35 @@ package Pdflib.Internal.Fonts is
       Position : in out Natural;
       Glyph    : out Glyph_Code)
    with Pre => Position in Bytes'Range;
+
+   --  Where the text of a code comes from.
+   --  @value From_To_Unicode The font's /ToUnicode map.
+   --  @value From_Unicode_Encoding A predefined Uni... encoding: the code is UTF-16BE.
+   --  @value From_Collection The bundled collection-to-Unicode map of the CID's collection.
+   --  @value From_Glyph_Name The glyph name of the code (encoding, Differences, built-in).
+   --  @value From_Font_Cmap The program's Unicode cmap, where exactly one scalar maps to the glyph.
+   --  @value No_Text Nothing maps the code.
+   --  @value Invalid_Text The map gives invalid UTF-16 (an unpaired surrogate).
+   type Text_Source is
+     (From_To_Unicode, From_Unicode_Encoding, From_Collection, From_Glyph_Name, From_Font_Cmap, No_Text,
+      Invalid_Text);
+
+   Max_Text : constant := 16;
+
+   type Scalar_List is array (1 .. Max_Text) of Natural;
+
+   --  The text of one code: Scalars (1 .. Count), all valid scalars.
+   type Text_Mapping is record
+      Source  : Text_Source := No_Text;
+      Count   : Natural range 0 .. Max_Text := 0;
+      Scalars : Scalar_List := [others => 0];
+   end record;
+
+   --  The text of a code read by Next.
+   --  @param Item A loaded font.
+   --  @param Glyph What Next gave.
+   --  @param Mapping Its text; Count is 0 for No_Text and Invalid_Text.
+   procedure Map_Text (Item : Font; Glyph : Glyph_Code; Mapping : out Text_Mapping);
 
    --  Why a glyph outline is not whole.
    --  @value Complete Every segment was emitted.
@@ -147,7 +205,25 @@ private
    type Glyph_Table is array (Byte) of Natural;
    type Flag_Table is array (Byte) of Boolean;
    type Width_Table is array (Byte) of Long_Float;
-   type Scalar_Table is array (Byte) of Integer;
+   type Name_Text is record
+      Count  : Natural := 0;
+      Values : Glyph_Names.Scalar_Array := [others => 0];
+   end record;
+
+   type Name_Text_Table is array (Byte) of Name_Text;
+
+   --  The Adobe collections with a bundled collection-to-Unicode map.
+   type Ordering is (No_Ordering, GB1, CNS1, Japan1, Korea1);
+
+   function To_Ordering (Registry, Name : String) return Ordering is
+     (if Registry /= "Adobe" then No_Ordering
+      elsif Name = "GB1" then GB1 elsif Name = "CNS1" then CNS1 elsif Name = "Japan1" then Japan1
+      elsif Name = "Korea1" then Korea1 else No_Ordering);
+
+   function Ordering_Text (Item : Ordering) return String is
+     (case Item is
+         when No_Ordering => "", when GB1 => "GB1", when CNS1 => "CNS1", when Japan1 => "Japan1",
+         when Korea1 => "Korea1");
 
    --  W: CIDs First .. Last have Width.
    type Width_Range is record
@@ -164,6 +240,7 @@ private
    package Width_Vectors is new Ada.Containers.Vectors (Positive, Width_Range);
    package Vertical_Vectors is new Ada.Containers.Vectors (Positive, Vertical_Range);
    package Natural_Vectors is new Ada.Containers.Vectors (Natural, Natural);
+   package Integer_Vectors is new Ada.Containers.Vectors (Natural, Integer);
 
    type Font is tagged limited record
       Loaded        : Boolean := False;
@@ -174,11 +251,22 @@ private
       No_Cmap       : Boolean := False;   --  the TrueType program had no cmap (an empty one was added)
       Bounds        : Textrender.Fonts.Charstring_Bounds;   --  Glyph_Operations, Glyph_Subroutine_Depth
       Matrix        : Geometry.Matrix := (0.001, 0.0, 0.0, 0.001, 0.0, 0.0);
+      Reason        : Diagnostics.Code := Diagnostics.Font_Unsupported;   --  without a program
+      Ascent_Value  : Long_Float := 800.0;
+      Descent_Value : Long_Float := -200.0;
+      --  Text
+      To_Unicode    : CMaps.CMap;
+      Has_To_Unicode : Boolean := False;
+      Collection    : CMaps.CMap;
+      Has_Collection : Boolean := False;
+      Ordering_Name : Ordering := No_Ordering;
+      Inverse       : Integer_Vectors.Vector;   --  glyph to scalar; -1 none, -2 several
+      Has_Inverse   : Boolean := False;
       --  Simple fonts
       Glyphs        : Glyph_Table := [others => 0];
       Mapped        : Flag_Table := [others => False];
       Widths        : Width_Table := [others => 0.0];
-      Unicode       : Scalar_Table := [others => -1];
+      Names         : Name_Text_Table;
       --  Composite fonts
       Encoding      : CMaps.CMap;
       CID_Keyed     : Boolean := False;   --  CFF: glyph through the charset

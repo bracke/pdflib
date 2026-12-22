@@ -65,6 +65,11 @@ package Pdflib.Internal.Display_Data is
    package Name_Vectors is new Ada.Containers.Vectors
      (Positive, Ada.Strings.Unbounded.Unbounded_String, Ada.Strings.Unbounded."=");
 
+   --  Where a glyph's text comes from (Fonts.Text_Source).
+   type Text_Source is
+     (From_To_Unicode, From_Unicode_Encoding, From_Collection, From_Glyph_Name, From_Font_Cmap, No_Text,
+      Invalid_Text);
+
    --  One shown glyph, kept for text extraction (ISO 32000-2 §9.4.4).
    --  @field Run The Text_Run command of its string (0: inside a pattern
    --  cell or mask group, or hidden).
@@ -73,10 +78,23 @@ package Pdflib.Internal.Display_Data is
    --  @field Code The code's value.
    --  @field Font The build's font entry.
    --  @field Glyph The glyph index (0 when unmapped).
-   --  @field Unicode The scalar its glyph name gives, or -1.
-   --  @field Placement Text space (an em) to user space at the glyph.
-   --  @field Advance User-space displacement to the next glyph.
+   --  @field Text_First Index in Scalars of its text.
+   --  @field Text_Count Scalars of its text.
+   --  @field Source Where the text comes from.
+   --  @field Placement Text space (an em) to canonical space at the glyph's
+   --  origin (the vertical writing position vector already applied).
+   --  @field Advance Canonical displacement to the next glyph.
+   --  @field Width The glyph's horizontal width w0 in text space (ems).
+   --  @field Ascent The font's ascent in text space (ems).
+   --  @field Descent The font's descent in text space (ems, negative).
+   --  @field Ink Canonical bounds of the drawn outline.
+   --  @field Has_Ink Whether the outline was drawn (Ink is valid).
    --  @field Visible Whether the glyph paints (render mode 3 and 7 do not).
+   --  @field Hidden Whether it lies in hidden optional content.
+   --  @field In_Program Whether it lies in a pattern cell or soft-mask group.
+   --  @field Vertical Whether the font writes vertically.
+   --  @field Marked_Id The MCID of the innermost marked content with one, or -1.
+   --  @field Span The ActualText span holding it (Spans), or 0.
    type Cluster is record
       Run         : Natural := 0;
       Code_First  : Positive := 1;
@@ -84,11 +102,44 @@ package Pdflib.Internal.Display_Data is
       Code        : Interfaces.Unsigned_32 := 0;
       Font        : Natural := 0;
       Glyph       : Natural := 0;
-      Unicode     : Integer := -1;
+      Text_First  : Positive := 1;
+      Text_Count  : Natural := 0;
+      Source      : Text_Source := No_Text;
       Placement   : Geometry.Matrix := Geometry.Identity;
       Advance     : Geometry.Point := (0.0, 0.0);
+      Width       : Long_Float := 0.0;
+      Ascent      : Long_Float := 0.8;
+      Descent     : Long_Float := -0.2;
+      Ink         : Geometry.Rectangle := ((0.0, 0.0), (0.0, 0.0));
+      Has_Ink     : Boolean := False;
       Visible     : Boolean := True;
+      Hidden      : Boolean := False;
+      In_Program  : Boolean := False;
+      Vertical    : Boolean := False;
+      Marked_Id   : Integer := -1;
+      Span        : Natural := 0;
    end record;
+
+   --  An ActualText span (ISO 32000-2 §14.9.4): its replacement text
+   --  Scalars (Text_First .. Text_First + Text_Count - 1), which replaces the
+   --  text of every glyph in it once.
+   --  @field Text_First Index in Scalars.
+   --  @field Text_Count Scalars of the text.
+   --  @field Valid Whether the string decoded without replacement.
+   --  @field Before Clusters shown before the span began.
+   --  @field Hidden Whether it began in hidden optional content.
+   --  @field In_Program Whether it began in a pattern cell or soft-mask group.
+   type Span is record
+      Text_First : Positive := 1;
+      Text_Count : Natural := 0;
+      Valid      : Boolean := True;
+      Before     : Natural := 0;
+      Hidden     : Boolean := False;
+      In_Program : Boolean := False;
+   end record;
+
+   package Span_Vectors is new Ada.Containers.Vectors (Positive, Span);
+   package Scalar_Vectors is new Ada.Containers.Vectors (Positive, Natural);
 
    package Cluster_Vectors is new Ada.Containers.Vectors (Positive, Cluster);
 
@@ -97,7 +148,9 @@ package Pdflib.Internal.Display_Data is
    Segment_Bytes : constant := 64;
    Float_Bytes   : constant := 8;
    Name_Bytes    : constant := 64;
-   Cluster_Bytes : constant := 160;
+   Cluster_Bytes : constant := 256;
+   Scalar_Bytes  : constant := 4;
+   Span_Bytes    : constant := 64;
 
    type Snapshot is new Pdflib.Snapshot_Core with record
       Pool        : Budgets.Pool;
@@ -112,6 +165,9 @@ package Pdflib.Internal.Display_Data is
       Masks       : Mask_Vectors.Vector;
       Shadings    : Shading_Vectors.Vector;
       Clusters    : Cluster_Vectors.Vector; --  shown glyphs in order
+      Scalars     : Scalar_Vectors.Vector;  --  their text, and ActualText
+      Spans       : Span_Vectors.Vector;
+      Text_Complete : Boolean := True;      --  no shown text was lost (font, annotation)
       Functions   : Pdflib.Internal.Functions.Store;
       Complete    : Boolean := False;
       Page_Index  : Positive := 1;

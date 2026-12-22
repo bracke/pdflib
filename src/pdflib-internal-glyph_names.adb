@@ -20,8 +20,11 @@ package body Pdflib.Internal.Glyph_Names is
       return Text'Length > 0;
    end Hex_Value;
 
+   procedure Component (Name : String; Values : out Scalar_Array; Count : out Natural);
+
    procedure To_Unicode (Name : String; Values : out Scalar_Array; Count : out Natural) is
-      Dot  : Natural := 0;
+      Dot   : Natural := 0;
+      First : Natural;
    begin
       Values := [others => 0];
       Count := 0;
@@ -36,6 +39,47 @@ package body Pdflib.Internal.Glyph_Names is
             return;   --  ".notdef" and the like
          end if;
          To_Unicode (Name (Name'First .. Dot - 1), Values, Count);
+         return;
+      end if;
+      --  Components separated by underscores map to the concatenation of
+      --  their mappings ("f_f_i"); a component that maps to nothing makes
+      --  the whole name unmapped.
+      First := Name'First;
+      for I in Name'First .. Name'Last + 1 loop
+         if I > Name'Last or else Name (I) = '_' then
+            if I = First and then I <= Name'Last then
+               Values := [others => 0];
+               Count := 0;
+               return;   --  an empty component
+            end if;
+            declare
+               Part   : Scalar_Array;
+               Number : Natural;
+            begin
+               if I > Name'Last and then First = Name'First then
+                  Component (Name, Values, Count);   --  no underscore
+                  return;
+               end if;
+               Component (Name (First .. I - 1), Part, Number);
+               if Number = 0 or else Count + Number > Max_Scalars then
+                  Values := [others => 0];
+                  Count := 0;
+                  return;
+               end if;
+               Values (Count + 1 .. Count + Number) := Part (1 .. Number);
+               Count := Count + Number;
+            end;
+            First := I + 1;
+         end if;
+      end loop;
+   end To_Unicode;
+
+   --  One component: the AGL, uniXXXX..., uXXXX[XX].
+   procedure Component (Name : String; Values : out Scalar_Array; Count : out Natural) is
+   begin
+      Values := [others => 0];
+      Count := 0;
+      if Name'Length = 0 then
          return;
       end if;
       --  The Adobe Glyph List, by binary search.
@@ -96,7 +140,7 @@ package body Pdflib.Internal.Glyph_Names is
             end if;
          end;
       end if;
-   end To_Unicode;
+   end Component;
 
    function Single_Scalar (Name : String) return Integer is
       Values : Scalar_Array;

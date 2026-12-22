@@ -11,6 +11,7 @@ with Pdflib.Limits;
 with Pdflib.Navigation;
 with Pdflib.Rendering;
 with Pdflib.Testing.Writer;
+with Pdflib.Text;
 
 package body Pdflib.Testing.Test_Navigation is
    use AUnit.Assertions;
@@ -545,6 +546,29 @@ package body Pdflib.Testing.Test_Navigation is
                                        & " /ColorSpace /DeviceGray /OC 6 0 R", [1 => Character'Val (0)])]),
             Surface, "xobjects");
       Assert (At_Point (Surface, 50, 50) = 'w' and then At_Point (Surface, 0, 0) = 'w', "hidden form and image");
+      --  Extraction follows visibility: hidden text is not extracted, and the
+      --  print usage hides text for printing.
+      declare
+         Text_Content : constant String :=
+           "/OC /On BDC BT 3 Tr /F1 10 Tf 10 50 Td (A) Tj ET EMC /OC /Off BDC BT 3 Tr /F1 10 Tf 30 50 Td (B) Tj ET"
+           & " EMC /OC /Pr BDC BT 3 Tr /F1 10 Tf 20 50 Td (C) Tj ET EMC";
+         Data : constant Byte_Array :=
+           OC_Page (Text_Content, Extra_Res => "/Font << /F1 14 0 R >>",
+                    More => [14 => O ("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica"
+                                      & " /Encoding /WinAnsiEncoding >>")]);
+         List      : DL.Display_List;
+         Messages  : Diagnostics.Diagnostic_List;
+         Result    : Status;
+         Extracted : Pdflib.Text.Extracted_Text;
+      begin
+         Build (Data, List, Messages, Result);
+         Assert (Result = Success, "text page: " & Result'Image);
+         Pdflib.Text.Extract (List, Extracted, Messages, Result);
+         Assert (Result = Success and then Pdflib.Text.Text (Extracted) = "A C", "hidden text is not extracted");
+         Build (Data, List, Messages, Result, Intent => DL.Print);
+         Pdflib.Text.Extract (List, Extracted, Messages, Result);
+         Assert (Result = Success and then Pdflib.Text.Text (Extracted) = "A", "print usage hides text");
+      end;
       --  Undecidable visibility is explicit and never shown by default.
       Expect_Build (OC_Page (Square ("VE", 0)), Unsupported_Feature, Diagnostics.Optional_Content_Unsupported, "VE");
       Expect_Build (OC_Page (Square ("Zoom", 0), "/BaseState /ON", "/AS [<< /Event /View /Category [/Zoom]"

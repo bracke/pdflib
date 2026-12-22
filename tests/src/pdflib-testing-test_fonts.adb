@@ -5,7 +5,6 @@ with Interfaces;
 with Pdflib.Diagnostics;
 with Pdflib.Display_Commands;
 with Pdflib.Display_Lists;
-with Pdflib.Documents;
 with Pdflib.Geometry;
 with Pdflib.Internal.CMaps;
 with Pdflib.Internal.Display_Data;
@@ -16,11 +15,12 @@ with Pdflib.Internal.Test_Support;
 with Pdflib.Limits;
 with Pdflib.Rendering;
 with Pdflib.Testing.Font_Builder;
-with Pdflib.Testing.Writer;
+with Pdflib.Testing.Font_Files;
 
 package body Pdflib.Testing.Test_Fonts is
    use AUnit.Assertions;
    use Ada.Strings.Unbounded;
+   use Pdflib.Testing.Font_Files;
    use type Interfaces.Unsigned_16;
    use type Interfaces.Unsigned_32;
    use type Pdflib.Display_Commands.Command_Kind;
@@ -42,125 +42,6 @@ package body Pdflib.Testing.Test_Fonts is
    begin
       return AUnit.Format ("P08 fonts, encodings and text rendering");
    end Name;
-
-   ---------------------------------------------------------------------------
-   --  Documents
-
-   type Extra is record
-      Number    : Positive;
-      Dict      : Unbounded_String;
-      Data      : Unbounded_String;
-      Is_Stream : Boolean;
-   end record;
-
-   type Extra_List is array (Positive range <>) of Extra;
-
-   function Obj (Number : Positive; Text : String) return Extra is
-     (Number, To_Unbounded_String (Text), Null_Unbounded_String, False);
-
-   function Str (Number : Positive; Dict : String; Data : String) return Extra is
-     (Number, To_Unbounded_String (Dict), To_Unbounded_String (Data), True);
-
-   --  One page (MediaBox 200 x 100) whose /Font resources are Fonts and
-   --  whose content is Content; Objects are added from number 5.
-   function File (Content : String; Fonts : String; Objects : Extra_List; Other_Resources : String := "")
-                  return Byte_Array is
-      W    : Writer.Writer;
-      Size : Positive := 5;
-   begin
-      W.Header;
-      W.Object (1, "<< /Type /Catalog /Pages 2 0 R >>");
-      W.Object (2, "<< /Type /Pages /Kids [3 0 R] /Count 1 >>");
-      W.Object (3, "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 100] /Resources << /Font << " & Fonts
-                & " >> " & Other_Resources & " >> /Contents 4 0 R >>");
-      W.Stream (4, "", Content);
-      for O of Objects loop
-         if O.Is_Stream then
-            W.Stream (O.Number, To_String (O.Dict), To_String (O.Data));
-         else
-            W.Object (O.Number, To_String (O.Dict));
-         end if;
-         Size := Positive'Max (Size, O.Number + 1);
-      end loop;
-      W.Classic_Xref ("<< /Size " & Writer.Img (Long_Long_Integer (Size)) & " /Root 1 0 R >>");
-      return W.Bytes;
-   end File;
-
-   function Fonts_Dir return String is
-     (Ada.Directories.Full_Name (Internal.Test_Support.Fixture_Dir & "/../../share/fonts/urw-base35"));
-
-   procedure Build
-     (Data       : Byte_Array;
-      List       : in out DL.Display_List;
-      Messages   : out Diag.Diagnostic_List;
-      Result     : out Status;
-      Mode       : DL.Build_Mode := DL.Strict;
-      Profile    : Limits.Limit_Profile := Limits.Default_Profile;
-      Font_Dir   : String := "")
-   is
-      Doc : Documents.Document;
-   begin
-      Documents.Open_Memory (Doc, Data, Profile, Result);
-      Assert (Result = Success, "open: " & Result'Image);
-      Documents.Set_Standard_Font_Directory (Doc, Font_Dir, Result);
-      Assert (Result = Success, "font directory: " & Result'Image);
-      DL.Build (List, Doc, 1, Messages, Result, Mode);
-   end Build;
-
-   --  Width array for codes 32 .. 97 of the test fonts.
-   function Widths return String is
-      Result : Unbounded_String := To_Unbounded_String ("[250");
-   begin
-      for Code in 33 .. 97 loop
-         Append (Result, (case Code is
-                             when 65 => " 700", when 66 => " 600", when 67 => " 1300", when 68 => " 500",
-                             when 97 => " 200", when others => " 0"));
-      end loop;
-      return To_String (Result) & "]";
-   end Widths;
-
-   Descriptor_Tail : constant String :=
-     " /FontBBox [0 0 1300 500] /ItalicAngle 0 /Ascent 800 /Descent -200 /CapHeight 500 /StemV 80";
-
-   --  /F1 5 0 R: a simple TrueType font, with Flags and Encoding as given.
-   function TrueType_Objects
-     (Maps : FB.Cmap_Kind := FB.Unicode_And_Mac; Flags : Natural := 32; Encoding : String := "/WinAnsiEncoding";
-      Corrupt : Natural := 0) return Extra_List is
-     (Extra_List'[Obj (5, "<< /Type /Font /Subtype /TrueType /BaseFont /TestTT /FirstChar 32 /LastChar 97 /Widths "
-           & Widths
-           & (if Encoding'Length > 0 then " /Encoding " & Encoding else "") & " /FontDescriptor 6 0 R >>"),
-      Obj (6, "<< /Type /FontDescriptor /FontName /TestTT /Flags" & Flags'Image & Descriptor_Tail
-           & " /FontFile2 7 0 R >>"),
-      Str (7, "", FB.TrueType (Maps, Corrupt))]);
-
-   --  /F1 5 0 R: a simple Type1 font with a bare CFF program.
-   function CFF_Objects (Encoding : String := "") return Extra_List is
-     (Extra_List'[Obj (5, "<< /Type /Font /Subtype /Type1 /BaseFont /TestCFF /FirstChar 32 /LastChar 97 /Widths "
-           & Widths
-           & (if Encoding'Length > 0 then " /Encoding " & Encoding else "") & " /FontDescriptor 6 0 R >>"),
-      Obj (6, "<< /Type /FontDescriptor /FontName /TestCFF /Flags 4" & Descriptor_Tail & " /FontFile3 7 0 R >>"),
-      Str (7, "/Subtype /Type1C", FB.Name_Keyed_CFF)]);
-
-   --  /F1 5 0 R: a Type0 font with the CID-keyed CFF program.
-   function CID_Objects (Encoding : String := "/Identity-H"; Metrics : String := "/DW 1000";
-                         Extra_Objects : Extra_List := [1 .. 0 => Obj (1, "")]) return Extra_List is
-     (Extra_List'[Obj (5, "<< /Type /Font /Subtype /Type0 /BaseFont /TestCID /Encoding " & Encoding
-           & " /DescendantFonts [8 0 R] >>"),
-      Obj (8, "<< /Type /Font /Subtype /CIDFontType0 /BaseFont /TestCID /CIDSystemInfo << /Registry (Adobe)"
-           & " /Ordering (Identity) /Supplement 0 >> /FontDescriptor 6 0 R " & Metrics & " >>"),
-      Obj (6, "<< /Type /FontDescriptor /FontName /TestCID /Flags 4" & Descriptor_Tail & " /FontFile3 7 0 R >>"),
-      Str (7, "/Subtype /CIDFontType0C", FB.CID_Keyed_CFF)] & Extra_Objects);
-
-   --  /F1 5 0 R: a Type0 font over a CIDFontType2 TrueType program.
-   function CID_TrueType_Objects (Maps : FB.Cmap_Kind; Map : String := "/Identity";
-                                  Extra_Objects : Extra_List := [1 .. 0 => Obj (1, "")]) return Extra_List is
-     (Extra_List'[Obj (5, "<< /Type /Font /Subtype /Type0 /BaseFont /TestCT /Encoding /Identity-H"
-           & " /DescendantFonts [8 0 R] >>"),
-      Obj (8, "<< /Type /Font /Subtype /CIDFontType2 /BaseFont /TestCT /CIDSystemInfo << /Registry (Adobe)"
-           & " /Ordering (Identity) /Supplement 0 >> /FontDescriptor 6 0 R /CIDToGIDMap " & Map
-           & " /W [1 [700 600 1300 500 250]] >>"),
-      Obj (6, "<< /Type /FontDescriptor /FontName /TestCT /Flags 4" & Descriptor_Tail & " /FontFile2 7 0 R >>"),
-      Str (7, "", FB.TrueType (Maps))] & Extra_Objects);
 
    ---------------------------------------------------------------------------
    --  Inspection
@@ -710,7 +591,8 @@ package body Pdflib.Testing.Test_Fonts is
                           and then Item.Placement.A = 10.0, "cluster" & K'Image & " placement");
                   Assert (abs (Item.Advance.X - Expected_Advance (K)) < 1.0E-9 and then Item.Advance.Y = 0.0,
                           "cluster" & K'Image & " advance");
-                  Assert (Item.Unicode = Expected_Unicode (K) and then Item.Code_Length = 1, "cluster mapping");
+                  Assert (Item.Text_Count = 1 and then Snap.Scalars (Item.Text_First) = Expected_Unicode (K)
+                          and then Item.Code_Length = 1, "cluster mapping");
                   Assert (DL.Element (List, Item.Run).Kind = DC.Text_Run, "cluster run");
                   Assert (Snap.Bytes (Item.Code_First) = Byte (Expected_Unicode (K)), "cluster code bytes");
                   Assert (Item.Visible = (K /= 4), "invisible mode 3 kept, marked invisible");

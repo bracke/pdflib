@@ -1,3 +1,4 @@
+with Ada.Strings.Fixed;
 with Ada.Containers.Generic_Array_Sort;
 with Ada.Unchecked_Deallocation;
 with Pdflib.Diagnostics;
@@ -30,10 +31,25 @@ package body Pdflib.Internal.CMaps is
       return Item;
    end Identity;
 
-   function Find_Predefined (Name : String) return Natural is
+   --  The bundled collection-to-Unicode maps are named Adobe-<Ordering>-UCS2;
+   --  they are no encoding CMaps.
+   function Is_Collection_Map (Name : String) return Boolean is
+     (Name'Length > 6 and then Name (Name'First .. Name'First + 5) = "Adobe-");
+
+   function Find_Map (Name : String) return Natural is
    begin
       for I in PCD.Maps'Range loop
          if PCD.Maps (I).Name.all = Name then
+            return I;
+         end if;
+      end loop;
+      return 0;
+   end Find_Map;
+
+   function Find_Predefined (Name : String) return Natural is
+   begin
+      for I in PCD.Maps'Range loop
+         if not Is_Collection_Map (Name) and then PCD.Maps (I).Name.all = Name then
             return I;
          end if;
       end loop;
@@ -44,6 +60,11 @@ package body Pdflib.Internal.CMaps is
      (Name in "Identity-H" | "Identity-V" or else Find_Predefined (Name) /= 0);
 
    function Writing_Mode (Item : CMap) return Natural is (Item.WMode);
+
+   function Unicode_Codes (Item : CMap) return Boolean is (Item.Unicode_Coded);
+
+   function Has_Collection (Ordering : String) return Boolean is
+     (Ordering in "GB1" | "CNS1" | "Japan1" | "Korea1" and then Find_Map ("Adobe-" & Ordering & "-UCS2") /= 0);
 
    function Code_Space_Count (Item : CMap) return Natural is (Natural (Item.Spaces.Length));
 
@@ -284,7 +305,8 @@ package body Pdflib.Internal.CMaps is
       Data   : Byte_Array;
       Item   : in out CMap;
       Result : out Status;
-      Depth  : Natural := 0)
+      Depth  : Natural := 0;
+      Text_Map : Boolean := False)
    is
       Copy   : constant Byte_Array_Access := new Byte_Array'(Data);
       Source : aliased Sources.Source;
@@ -612,7 +634,7 @@ package body Pdflib.Internal.CMaps is
       if Result /= Success then
          return;
       end if;
-      if Item.Kind = Table and then Item.Spaces.Is_Empty then
+      if Item.Kind = Table and then Item.Spaces.Is_Empty and then not Text_Map then
          Fail ("no code space");
          return;
       end if;
@@ -662,24 +684,15 @@ package body Pdflib.Internal.CMaps is
 
    Flate_Name : constant Byte_Array := [70, 108, 97, 116, 101, 68, 101, 99, 111, 100, 101];   --  "FlateDecode"
 
-   procedure Load_Predefined
+   --  Decodes and parses bundled map Index.
+   procedure Load_Bundled
      (Op     : in out Budgets.Operation;
-      Name   : String;
-      Item   : out CMap;
+      Index  : Positive;
+      Item   : in out CMap;
       Result : out Status;
-      Depth  : Natural := 0)
+      Depth  : Natural)
    is
-      Index : constant Natural := Find_Predefined (Name);
    begin
-      Item := (others => <>);
-      if Name = "Identity-H" or else Name = "Identity-V" then
-         Item := Identity (Name = "Identity-V");
-         Result := Success;
-         return;
-      elsif Index = 0 then
-         Op.Fail (Diag.CMap_Invalid, Unsupported_Feature, Result);
-         return;
-      end if;
       declare
          Packed  : constant Byte_Array := Decode_Base64 (PCD.Maps (Index).Data.all);
          Encoded : Byte_Buffers.Owned;
@@ -706,6 +719,42 @@ package body Pdflib.Internal.CMaps is
          end if;
          Parse (Op, Output.Data.all, Item, Result, Depth);
       end;
+   end Load_Bundled;
+
+   procedure Load_Predefined
+     (Op     : in out Budgets.Operation;
+      Name   : String;
+      Item   : out CMap;
+      Result : out Status;
+      Depth  : Natural := 0)
+   is
+      Index : constant Natural := Find_Predefined (Name);
+   begin
+      Item := (others => <>);
+      if Name = "Identity-H" or else Name = "Identity-V" then
+         Item := Identity (Name = "Identity-V");
+         Result := Success;
+         return;
+      elsif Index = 0 then
+         Op.Fail (Diag.CMap_Invalid, Unsupported_Feature, Result);
+         return;
+      end if;
+      Load_Bundled (Op, Index, Item, Result, Depth);
+      --  The Uni... -UCS2 and -UTF16 maps take UTF-16BE codes.
+      Item.Unicode_Coded :=
+        Result = Success and then Name'Length > 3 and then Name (Name'First .. Name'First + 2) = "Uni"
+        and then (Ada.Strings.Fixed.Index (Name, "-UCS2-") /= 0 or else Ada.Strings.Fixed.Index (Name, "-UTF16-") /= 0);
    end Load_Predefined;
+
+   procedure Load_Collection
+     (Op       : in out Budgets.Operation;
+      Ordering : String;
+      Item     : out CMap;
+      Result   : out Status)
+   is
+   begin
+      Item := (others => <>);
+      Load_Bundled (Op, Find_Map ("Adobe-" & Ordering & "-UCS2"), Item, Result, 0);
+   end Load_Collection;
 
 end Pdflib.Internal.CMaps;

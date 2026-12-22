@@ -1,9 +1,7 @@
 with Ada.Streams;
-with Pdflib.Diagnostics;
 with Pdflib.Internal.Byte_Buffers;
 with Pdflib.Internal.Encodings;
 with Pdflib.Internal.Filters;
-with Pdflib.Internal.Glyph_Names;
 with Pdflib.Internal.Sources;
 with Pdflib.Internal.Standard_Font_Data;
 
@@ -36,6 +34,14 @@ package body Pdflib.Internal.Fonts is
      (Item.Composite and then CMaps.Writing_Mode (Item.Encoding) = 1);
 
    function Is_Composite (Item : Font) return Boolean is (Item.Composite);
+
+   function Has_Program (Item : Font) return Boolean is (Item.Kind /= No_Program);
+
+   function Missing_Program (Item : Font) return Diag.Code is (Item.Reason);
+
+   function Ascent (Item : Font) return Long_Float is (Item.Ascent_Value);
+
+   function Descent (Item : Font) return Long_Float is (Item.Descent_Value);
 
    ---------------------------------------------------------------------------
    --  Standard 14 fonts
@@ -263,6 +269,110 @@ package body Pdflib.Internal.Fonts is
       return 0;
    end Cmap_Lookup;
 
+   --  Inverts the Unicode cmap subtable Sub of F: Inverse (G) becomes the
+   --  one scalar mapping to glyph G, -1 when none does and -2 when several
+   --  do. At most Limit codes are read; False when the subtable is larger
+   --  or malformed (Inverse is then empty).
+   function Invert (F : TF.Font; Sub : Natural; Limit : Natural; Inverse : out Integer_Vectors.Vector)
+                    return Boolean
+   is
+      Glyph_Count : constant Natural := TF.Num_Glyphs (F);
+      Read        : Natural := 0;
+      Format      : constant Natural := TF.U16 (F, Sub);
+
+      function Note (Code, G : Natural) return Boolean is
+      begin
+         Read := Read + 1;
+         if Read > Limit then
+            return False;
+         end if;
+         if G /= 0 and then G < Glyph_Count and then Code not in 16#D800# .. 16#DFFF# and then Code <= 16#10FFFF# then
+            declare
+               Old : constant Integer := Inverse (G);
+            begin
+               Inverse (G) := (if Old = -1 or else Old = Code then Code else -2);
+            end;
+         end if;
+         return True;
+      end Note;
+   begin
+      Inverse := Integer_Vectors.To_Vector (-1, Ada.Containers.Count_Type (Glyph_Count));
+      case Format is
+         when 4 =>
+            if not TF.Has_Bytes (F, Sub, 14) then
+               Inverse.Clear;
+               return False;
+            end if;
+            declare
+               Seg_X2 : constant Natural := TF.U16 (F, Sub + 6);
+               Ends   : constant Natural := Sub + 14;
+               Starts : constant Natural := Ends + Seg_X2 + 2;
+               Deltas : constant Natural := Starts + Seg_X2;
+               Ranges : constant Natural := Deltas + Seg_X2;
+            begin
+               if Seg_X2 mod 2 /= 0 or else not TF.Has_Bytes (F, Ends, 4 * Seg_X2 + 2) then
+                  Inverse.Clear;
+                  return False;
+               end if;
+               for S in 0 .. Seg_X2 / 2 - 1 loop
+                  declare
+                     First       : constant Natural := TF.U16 (F, Starts + 2 * S);
+                     Last        : constant Natural := TF.U16 (F, Ends + 2 * S);
+                     Delta_Value : constant Natural := TF.U16 (F, Deltas + 2 * S);
+                     Offset      : constant Natural := TF.U16 (F, Ranges + 2 * S);
+                     G           : Natural;
+                  begin
+                     for Code in First .. Natural'Min (Last, 16#FFFE#) loop
+                        if Offset = 0 then
+                           G := (Code + Delta_Value) mod 65_536;
+                        else
+                           declare
+                              Address : constant Natural := Ranges + 2 * S + Offset + 2 * (Code - First);
+                           begin
+                              G := (if TF.Has_Bytes (F, Address, 2) then TF.U16 (F, Address) else 0);
+                              G := (if G = 0 then 0 else (G + Delta_Value) mod 65_536);
+                           end;
+                        end if;
+                        if not Note (Code, G) then
+                           Inverse.Clear;
+                           return False;
+                        end if;
+                     end loop;
+                  end;
+               end loop;
+            end;
+         when 12 =>
+            if not TF.Has_Bytes (F, Sub, 16) or else TF.U16 (F, Sub + 12) /= 0 then
+               Inverse.Clear;
+               return False;
+            end if;
+            for Group in 0 .. TF.U16 (F, Sub + 14) - 1 loop
+               declare
+                  Rec : constant Natural := Sub + 16 + 12 * Group;
+               begin
+                  if not TF.Has_Bytes (F, Rec, 12) or else TF.U16 (F, Rec) >= 32_768
+                    or else TF.U16 (F, Rec + 4) >= 32_768 or else TF.U16 (F, Rec + 8) >= 32_768
+                    or else U32 (F, Rec + 4) < U32 (F, Rec)
+                    or else U32 (F, Rec + 4) - U32 (F, Rec) >= Limit
+                  then
+                     Inverse.Clear;
+                     return False;
+                  end if;
+                  for Code in U32 (F, Rec) .. U32 (F, Rec + 4) loop
+                     if not Note (Code, U32 (F, Rec + 8) + (Code - U32 (F, Rec))) then
+                        Inverse.Clear;
+                        return False;
+                     end if;
+                  end loop;
+               end;
+            end loop;
+         when others =>
+            Inverse.Clear;
+            return False;
+      end case;
+      return True;
+   end Invert;
+
    ---------------------------------------------------------------------------
    --  Programs without a cmap
 
@@ -373,6 +483,88 @@ package body Pdflib.Internal.Fonts is
       function Number (Value : Objects.Object; Default : Long_Float) return Long_Float is
         (if Objects.Is_Number (Value) then Objects.Number_Value (Value) else Default);
 
+      --  The font has no drawable program after an Unsupported_Feature
+      --  failure since Before: its error is withdrawn and kept as Reason.
+      procedure Without_Program (Before : Diag.Diagnostic_List) is
+      begin
+         Item.Reason := Op.Messages.Primary_Failure.Id;
+         Op.Messages.all := Before;
+         Item.Kind := No_Program;
+         Item.Substitute := False;
+         Result := Success;
+      end Without_Program;
+
+      --  The FontDescriptor's /Ascent and /Descent, when sensible.
+      procedure Load_Extent (Descriptor : Objects.Object) is
+      begin
+         if Objects.Kind (Descriptor) /= Objects.Dictionary_Object then
+            return;
+         end if;
+         declare
+            A : constant Long_Float := Number (Get (Descriptor, "Ascent"), 0.0);
+            D : constant Long_Float := Number (Get (Descriptor, "Descent"), 0.0);
+         begin
+            if Result = Success and then A > 0.0 and then A <= 3_000.0 and then D <= 0.0 and then D >= -3_000.0 then
+               Item.Ascent_Value := A;
+               Item.Descent_Value := D;
+            end if;
+         end;
+      end Load_Extent;
+
+      --  /ToUnicode: a map that cannot be read is ignored with a warning
+      --  (text then falls back to the verified sources); limits propagate.
+      procedure Load_To_Unicode is
+         Map    : constant Objects.Object := Get (Dictionary, "ToUnicode");
+         Before : constant Diag.Diagnostic_List := Op.Messages.all;
+         Data   : Byte_Buffers.Owned;
+      begin
+         if Result /= Success or else Objects.Is_Null (Map) then
+            return;
+         end if;
+         if Objects.Kind (Map) /= Objects.Stream_Object then
+            Op.Messages.Add (Diag.CMap_Invalid, Diag.Warning);
+            return;
+         end if;
+         Filters.Decode_Stream (Op.all, Walk.Owner.Source.all, Map, Data, Result);
+         if Result = Success and then not Data.Is_Empty then
+            CMaps.Parse (Op.all, Data.Data.all, Item.To_Unicode, Result, Text_Map => True);
+         end if;
+         if Result = Success and then not Data.Is_Empty then
+            Item.Has_To_Unicode := True;
+         elsif Result in Success | Invalid_Document | Unsupported_Feature then
+            Op.Messages.all := Before;
+            Op.Messages.Add (Diag.CMap_Invalid, Diag.Warning);
+            declare
+               Empty : CMaps.CMap;
+            begin
+               Item.To_Unicode := Empty;
+            end;
+            Result := Success;
+         end if;
+      end Load_To_Unicode;
+
+      --  Inverts the program's Unicode cmap when nothing else maps text.
+      procedure Load_Inverse is
+         Face : TF.Font renames Item.Program.Face;
+         Sub  : Natural;
+      begin
+         if Item.Kind = No_Program or else Item.No_Cmap or else Item.Has_To_Unicode then
+            return;
+         end if;
+         Sub := Find_Subtable (Face, 3, 10);
+         if Sub = 0 then
+            Sub := Find_Subtable (Face, 3, 1);
+         end if;
+         if Sub = 0 then
+            return;
+         end if;
+         Op.Charge (Byte_Count (TF.Num_Glyphs (Face)) + 1, Result);
+         if Result /= Success then
+            return;
+         end if;
+         Item.Has_Inverse := Invert (Face, Sub, Natural (Op.Profile.CMap_Entries), Item.Inverse);
+      end Load_Inverse;
+
       --  Loads font program bytes into Item.Program.
       procedure Load_Sfnt (Data : Byte_Array; Bare_CFF : Boolean);
 
@@ -451,7 +643,19 @@ package body Pdflib.Internal.Fonts is
       end Load_Embedded;
 
       --  Reads substitute Index from the caller's directory.
+      procedure Load_Substitute_Program (Index : Positive);
+
+      --  A substitute, or no program when none can be read.
       procedure Load_Substitute (Index : Positive) is
+         Before : constant Diag.Diagnostic_List := Op.Messages.all;
+      begin
+         Load_Substitute_Program (Index);
+         if Result = Unsupported_Feature then
+            Without_Program (Before);
+         end if;
+      end Load_Substitute;
+
+      procedure Load_Substitute_Program (Index : Positive) is
          File   : Sources.Source;
          Length : Byte_Count;
       begin
@@ -493,7 +697,7 @@ package body Pdflib.Internal.Fonts is
             Op.Messages.Add (Diag.Font_Substituted_Note, Diag.Warning);
             Op.Messages.Flag (Diag.Font_Substituted);
          end if;
-      end Load_Substitute;
+      end Load_Substitute_Program;
 
       --  Loads the descriptor's embedded program, if any. Embedded is False
       --  when the font has none.
@@ -551,7 +755,7 @@ package body Pdflib.Internal.Fonts is
       ------------------------------------------------------------------
       --  Simple fonts
 
-      procedure Load_Simple is
+      procedure Load_Simple (Type3 : Boolean) is
          Base_Font  : constant Objects.Object := Get (Dictionary, "BaseFont");
          Descriptor : constant Objects.Object := Get (Dictionary, "FontDescriptor");
          Name       : constant String :=
@@ -594,12 +798,66 @@ package body Pdflib.Internal.Fonts is
             end;
          end if;
          Symbolic := (Flags / 4) mod 2 = 1;
-         Load_Descriptor_Program (Descriptor, Composite => False, Embedded => Embedded);
-         if Result = Unsupported_Feature and then Embedded and then Standard /= 0 then
-            --  An embedded Type 1 program of a standard font: its substitute.
-            Op.Messages.Add (Diag.Font_Unsupported, Diag.Warning);
-            Result := Success;
-            Embedded := False;
+         Load_Extent (Descriptor);
+         if Result /= Success then
+            return;
+         end if;
+         if Standard /= 0 then
+            Item.Ascent_Value := Long_Float (SFD.Fonts (Standard).Ascent);
+            Item.Descent_Value := Long_Float (SFD.Fonts (Standard).Descent);
+         end if;
+         if Type3 then
+            --  Glyphs are content streams, which are not run: no program.
+            Item.Kind := No_Program;
+            Item.Reason := Diag.Font_Unsupported;
+            Embedded := True;
+            declare
+               M : constant Objects.Object := Get (Dictionary, "FontMatrix");
+               V : array (1 .. 6) of Long_Float;
+            begin
+               if Result /= Success then
+                  return;
+               end if;
+               if Objects.Kind (M) /= Objects.Array_Object or else Objects.Length (M) /= 6 then
+                  Fail (Diag.Font_Invalid);
+                  return;
+               end if;
+               for K in 1 .. 6 loop
+                  declare
+                     E : Objects.Object;
+                  begin
+                     Walk.Direct (Objects.Element (M, K), E, Result);
+                     if Result /= Success then
+                        return;
+                     end if;
+                     if not Objects.Is_Number (E) or else abs Objects.Number_Value (E) > 1.0E6 then
+                        Fail (Diag.Font_Invalid);
+                        return;
+                     end if;
+                     V (K) := Objects.Number_Value (E);
+                  end;
+               end loop;
+               if V (1) = 0.0 or else V (4) = 0.0 then
+                  Fail (Diag.Font_Invalid);
+                  return;
+               end if;
+               Item.Matrix := (V (1), V (2), V (3), V (4), V (5), V (6));
+            end;
+         else
+            declare
+               Before : constant Diag.Diagnostic_List := Op.Messages.all;
+            begin
+               Load_Descriptor_Program (Descriptor, Composite => False, Embedded => Embedded);
+               if Result = Unsupported_Feature and then Embedded and then Standard /= 0 then
+                  --  An embedded Type 1 program of a standard font: its substitute.
+                  Op.Messages.all := Before;
+                  Op.Messages.Add (Diag.Font_Unsupported, Diag.Warning);
+                  Result := Success;
+                  Embedded := False;
+               elsif Result = Unsupported_Feature then
+                  Without_Program (Before);
+               end if;
+            end;
          end if;
          if Result /= Success then
             return;
@@ -667,7 +925,9 @@ package body Pdflib.Internal.Fonts is
                --  The font's own encoding: a CFF program's built-in one; a
                --  substitute's standard one (Symbol and ZapfDingbats their
                --  own); StandardEncoding for a nonsymbolic TrueType font.
-               if Item.Substitute or else Item.Kind = No_Program then
+               if Type3 then
+                  null;   --  only Differences name glyphs
+               elsif Item.Substitute or else Item.Kind = No_Program then
                   Base := (if Standard = 13 then Encodings.Symbol_Builtin
                            elsif Standard = 14 then Encodings.Zapf_Dingbats_Builtin else Encodings.Standard);
                   Has_Base := True;
@@ -724,7 +984,9 @@ package body Pdflib.Internal.Fonts is
                   N : constant String := Code_Name (C);
                   U : constant Integer := (if N'Length > 0 then Glyph_Names.Single_Scalar (N) else -1);
                begin
-                  Item.Unicode (C) := U;
+                  if N'Length > 0 then
+                     Glyph_Names.To_Unicode (N, Item.Names (C).Values, Item.Names (C).Count);
+                  end if;
                   case Item.Kind is
                      when CFF_Program =>
                         if N'Length > 0 then
@@ -737,6 +999,10 @@ package body Pdflib.Internal.Fonts is
                         elsif Builtin then
                            if not TF.Glyph_Of_Code (Face, Natural (C), G) then
                               G := 0;
+                           elsif G /= 0 then
+                              --  The text of a built-in code: its charset name.
+                              Glyph_Names.To_Unicode (TF.Glyph_Name (Face, G), Item.Names (C).Values,
+                                                      Item.Names (C).Count);
                            end if;
                         end if;
                      when TrueType_Program =>
@@ -771,7 +1037,7 @@ package body Pdflib.Internal.Fonts is
                   end case;
                end;
                Item.Glyphs (C) := G;
-               Item.Mapped (C) := G /= 0 and then G < TF.Num_Glyphs (Face);
+               Item.Mapped (C) := Item.Kind /= No_Program and then G /= 0 and then G < TF.Num_Glyphs (Face);
             end loop;
          end;
          --  Widths.
@@ -796,7 +1062,7 @@ package body Pdflib.Internal.Fonts is
                            Item.Widths (C) := W;
                         end if;
                      end;
-                  elsif Item.Mapped (C) then
+                  elsif Item.Mapped (C) and then Item.Kind /= No_Program then
                      Item.Widths (C) :=
                        Long_Float (TF.Advance_Width (Item.Program.Face, Item.Glyphs (C))) * 1000.0
                        / Long_Float (TF.Units_Per_Em (Item.Program.Face));
@@ -819,15 +1085,57 @@ package body Pdflib.Internal.Fonts is
                      if Result /= Success then
                         return;
                      end if;
-                     if not Objects.Is_Number (W) then
+                     if not Objects.Is_Number (W) or else abs Objects.Number_Value (W) > 1.0E9 then
                         Fail (Diag.Font_Invalid);
                         return;
                      end if;
-                     Item.Widths (Byte (Code)) := Objects.Number_Value (W);
+                     --  Type3 widths are in glyph space.
+                     Item.Widths (Byte (Code)) :=
+                       (if Type3 then Objects.Number_Value (W) * Item.Matrix.A * 1000.0 else Objects.Number_Value (W));
                   end;
                end loop;
             end if;
          end;
+         if Type3 then
+            --  The extent from /FontBBox, in glyph space.
+            declare
+               Box : constant Objects.Object := Get (Dictionary, "FontBBox");
+            begin
+               if Result /= Success then
+                  return;
+               end if;
+               if Objects.Kind (Box) = Objects.Array_Object and then Objects.Length (Box) = 4
+                 and then Objects.Is_Number (Objects.Element (Box, 2))
+                 and then Objects.Is_Number (Objects.Element (Box, 4))
+               then
+                  declare
+                     Scale : constant Long_Float := Item.Matrix.D * 1000.0;
+                     Low   : constant Long_Float := Objects.Number_Value (Objects.Element (Box, 2)) * Scale;
+                     High  : constant Long_Float := Objects.Number_Value (Objects.Element (Box, 4)) * Scale;
+                  begin
+                     if Long_Float'Max (Low, High) > 0.0 and then Long_Float'Max (Low, High) <= 3_000.0
+                       and then Long_Float'Min (Low, High) <= 0.0 and then Long_Float'Min (Low, High) >= -3_000.0
+                     then
+                        Item.Ascent_Value := Long_Float'Max (Low, High);
+                        Item.Descent_Value := Long_Float'Min (Low, High);
+                     end if;
+                  end;
+               end if;
+            end;
+         end if;
+         Load_To_Unicode;
+         if Result /= Success then
+            return;
+         end if;
+         --  The program's cmap gives text only to codes without a name.
+         if not Item.Has_To_Unicode
+           and then (for some C in Byte => Item.Mapped (C) and then Item.Names (C).Count = 0)
+         then
+            Load_Inverse;
+            if Result /= Success then
+               return;
+            end if;
+         end if;
          Item.Loaded := True;
          Result := Success;
       end Load_Simple;
@@ -1036,14 +1344,44 @@ package body Pdflib.Internal.Fonts is
             if Result /= Success then
                return;
             end if;
-            Load_Descriptor_Program (Descriptor, Composite => True, Embedded => Embedded);
+            Load_Extent (Descriptor);
             if Result /= Success then
                return;
-            elsif not Embedded then
-               --  No CID-keyed substitutes are bundled.
-               Fail (Diag.Font_Unsupported, Unsupported_Feature);
-               return;
             end if;
+            declare
+               Before : constant Diag.Diagnostic_List := Op.Messages.all;
+            begin
+               Load_Descriptor_Program (Descriptor, Composite => True, Embedded => Embedded);
+               if Result = Unsupported_Feature then
+                  Without_Program (Before);
+               elsif Result /= Success then
+                  return;
+               elsif not Embedded then
+                  --  No CID-keyed substitutes are bundled.
+                  Item.Kind := No_Program;
+                  Item.Reason := Diag.Font_Unsupported;
+               end if;
+            end;
+            --  The collection, for text without /ToUnicode.
+            declare
+               Info : constant Objects.Object := Get (CID_Font, "CIDSystemInfo");
+               Registry, Ordering : Objects.Object;
+               function Text (Value : Objects.Object) return String is
+                 (if Objects.Kind (Value) = Objects.String_Object and then Objects.Bytes (Value)'Length <= 32
+                  then [for B of Objects.Bytes (Value) => Character'Val (B)] else "");
+            begin
+               if Result /= Success then
+                  return;
+               end if;
+               if Objects.Kind (Info) = Objects.Dictionary_Object then
+                  Registry := Get (Info, "Registry");
+                  Ordering := Get (Info, "Ordering");
+                  if Result /= Success then
+                     return;
+                  end if;
+                  Item.Ordering_Name := To_Ordering (Text (Registry), Text (Ordering));
+               end if;
+            end;
             Item.CID_Keyed := Item.Kind = CFF_Program and then TF.Is_CID_Keyed (Item.Program.Face);
             if Objects.Is_Name (Sub, "CIDFontType2") then
                declare
@@ -1111,6 +1449,24 @@ package body Pdflib.Internal.Fonts is
          if Result /= Success then
             return;
          end if;
+         Load_To_Unicode;
+         if Result /= Success then
+            return;
+         end if;
+         if not Item.Has_To_Unicode and then not CMaps.Unicode_Codes (Item.Encoding) then
+            if Item.Ordering_Name /= No_Ordering then
+               CMaps.Load_Collection (Op.all, Ordering_Text (Item.Ordering_Name), Item.Collection, Result);
+               if Result /= Success then
+                  return;
+               end if;
+               Item.Has_Collection := True;
+            else
+               Load_Inverse;
+               if Result /= Success then
+                  return;
+               end if;
+            end if;
+         end if;
          Item.Loaded := True;
       end Load_Composite;
 
@@ -1133,11 +1489,11 @@ package body Pdflib.Internal.Fonts is
       if Objects.Is_Name (Sub, "Type1") or else Objects.Is_Name (Sub, "MMType1")
         or else Objects.Is_Name (Sub, "TrueType")
       then
-         Load_Simple;
+         Load_Simple (Type3 => False);
       elsif Objects.Is_Name (Sub, "Type0") then
          Load_Composite;
       elsif Objects.Is_Name (Sub, "Type3") then
-         Fail (Diag.Font_Unsupported, Unsupported_Feature);
+         Load_Simple (Type3 => True);
       else
          Fail (Diag.Font_Invalid);
       end if;
@@ -1185,7 +1541,6 @@ package body Pdflib.Internal.Fonts is
             Glyph.Glyph := Item.Glyphs (C);
             Glyph.Found := Item.Mapped (C);
             Glyph.Width := Item.Widths (C);
-            Glyph.Unicode := Item.Unicode (C);
          end;
          return;
       end if;
@@ -1200,7 +1555,9 @@ package body Pdflib.Internal.Fonts is
          if not Matched then
             CID := 0;
          end if;
-         if Item.CID_Keyed then
+         if Item.Kind = No_Program then
+            G := 0;
+         elsif Item.CID_Keyed then
             if not TF.Glyph_Of_CID (Item.Program.Face, CID, G) then
                G := 0;
             end if;
@@ -1210,7 +1567,9 @@ package body Pdflib.Internal.Fonts is
             G := CID;
          end if;
          Glyph.Glyph := G;
-         Glyph.Found := Found and then G /= 0 and then G < TF.Num_Glyphs (Item.Program.Face);
+         Glyph.CID := CID;
+         Glyph.Found := Found and then Item.Kind /= No_Program and then G /= 0
+           and then G < TF.Num_Glyphs (Item.Program.Face);
          declare
             K : constant Natural := Find_Width (Item.W, CID);
             V : constant Natural := Find_Vertical (Item.W2, CID);
@@ -1228,6 +1587,88 @@ package body Pdflib.Internal.Fonts is
          end;
       end;
    end Next;
+
+   procedure Map_Text (Item : Font; Glyph : Glyph_Code; Mapping : out Text_Mapping) is
+      use type Interfaces.Unsigned_32;
+
+      --  UTF-16 units to scalars; an unpaired surrogate makes the text invalid.
+      procedure From_Units (Units : CMaps.Unit_Array; Count : Natural; Source : Text_Source) is
+         K : Positive := 1;
+      begin
+         Mapping := (Source => Source, others => <>);
+         while K <= Count loop
+            declare
+               U : constant Natural := Natural (Units (K));
+            begin
+               if U in 16#D800# .. 16#DBFF# and then K < Count and then Natural (Units (K + 1)) in 16#DC00# .. 16#DFFF#
+               then
+                  Mapping.Count := Mapping.Count + 1;
+                  Mapping.Scalars (Mapping.Count) :=
+                    16#1_0000# + (U - 16#D800#) * 1_024 + (Natural (Units (K + 1)) - 16#DC00#);
+                  K := K + 2;
+               elsif U in 16#D800# .. 16#DFFF# then
+                  Mapping := (Source => Invalid_Text, others => <>);
+                  return;
+               else
+                  Mapping.Count := Mapping.Count + 1;
+                  Mapping.Scalars (Mapping.Count) := U;
+                  K := K + 1;
+               end if;
+            end;
+         end loop;
+      end From_Units;
+
+      Units : CMaps.Unit_Array;
+      Count : Natural;
+   begin
+      Mapping := (others => <>);
+      if Item.Has_To_Unicode then
+         CMaps.Lookup_Unicode (Item.To_Unicode, Glyph.Code, Glyph.Length, Units, Count);
+         if Count > 0 then
+            From_Units (Units, Count, From_To_Unicode);
+            return;
+         end if;
+      end if;
+      if Item.Composite then
+         if CMaps.Unicode_Codes (Item.Encoding) and then Glyph.Length in 2 | 4 then
+            Units := [others => 0];
+            if Glyph.Length = 2 then
+               Units (1) := Interfaces.Unsigned_16 (Glyph.Code);
+            else
+               Units (1) := Interfaces.Unsigned_16 (Interfaces.Shift_Right (Glyph.Code, 16));
+               Units (2) := Interfaces.Unsigned_16 (Glyph.Code and 16#FFFF#);
+            end if;
+            From_Units (Units, Glyph.Length / 2, From_Unicode_Encoding);
+            if Mapping.Source = Invalid_Text or else Mapping.Count /= 1 then
+               Mapping := (Source => Invalid_Text, others => <>);   --  a code is one character
+            end if;
+            return;
+         end if;
+         if Item.Has_Collection and then Glyph.CID <= 16#FFFF# then
+            CMaps.Lookup_Unicode (Item.Collection, Interfaces.Unsigned_32 (Glyph.CID), 2, Units, Count);
+            if Count > 0 then
+               From_Units (Units, Count, From_Collection);
+               return;
+            end if;
+         end if;
+      elsif Item.Names (Byte (Glyph.Code)).Count > 0 then
+         declare
+            N : Name_Text renames Item.Names (Byte (Glyph.Code));
+         begin
+            Mapping := (Source => From_Glyph_Name, Count => N.Count, others => <>);
+            for K in 1 .. N.Count loop
+               Mapping.Scalars (K) := N.Values (K);
+            end loop;
+         end;
+         return;
+      end if;
+      if Item.Has_Inverse and then Glyph.Found and then Glyph.Glyph < Natural (Item.Inverse.Length)
+        and then Item.Inverse (Glyph.Glyph) >= 0
+      then
+         Mapping := (Source => From_Font_Cmap, Count => 1, others => <>);
+         Mapping.Scalars (1) := Item.Inverse (Glyph.Glyph);
+      end if;
+   end Map_Text;
 
    procedure Outline
      (Item      : Font;

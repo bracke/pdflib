@@ -438,20 +438,36 @@ procedure Import_Assets is
    ---------------------------------------------------------------------------
    --  Predefined CMaps
 
-   Map_Names : constant array (1 .. 24) of Unbounded_String :=
-     [To_Unbounded_String ("Adobe-GB1-5/UniGB-UCS2-H"), To_Unbounded_String ("Adobe-GB1-5/UniGB-UCS2-V"),
-      To_Unbounded_String ("Adobe-GB1-5/UniGB-UTF16-H"), To_Unbounded_String ("Adobe-GB1-5/UniGB-UTF16-V"),
-      To_Unbounded_String ("Adobe-GB1-5/GB-EUC-H"), To_Unbounded_String ("Adobe-GB1-5/GB-EUC-V"),
-      To_Unbounded_String ("Adobe-CNS1-7/UniCNS-UCS2-H"), To_Unbounded_String ("Adobe-CNS1-7/UniCNS-UCS2-V"),
-      To_Unbounded_String ("Adobe-CNS1-7/UniCNS-UTF16-H"), To_Unbounded_String ("Adobe-CNS1-7/UniCNS-UTF16-V"),
-      To_Unbounded_String ("Adobe-CNS1-7/B5pc-H"), To_Unbounded_String ("Adobe-CNS1-7/B5pc-V"),
-      To_Unbounded_String ("Adobe-Japan1-7/UniJIS-UCS2-H"), To_Unbounded_String ("Adobe-Japan1-7/UniJIS-UCS2-V"),
-      To_Unbounded_String ("Adobe-Japan1-7/UniJIS-UTF16-H"),
-      To_Unbounded_String ("Adobe-Japan1-7/UniJIS-UTF16-V"),
-      To_Unbounded_String ("Adobe-Japan1-7/90ms-RKSJ-H"), To_Unbounded_String ("Adobe-Japan1-7/90ms-RKSJ-V"),
-      To_Unbounded_String ("Adobe-Korea1-2/UniKS-UCS2-H"), To_Unbounded_String ("Adobe-Korea1-2/UniKS-UCS2-V"),
-      To_Unbounded_String ("Adobe-Korea1-2/UniKS-UTF16-H"), To_Unbounded_String ("Adobe-Korea1-2/UniKS-UTF16-V"),
-      To_Unbounded_String ("Adobe-Korea1-2/KSC-EUC-H"), To_Unbounded_String ("Adobe-Korea1-2/KSC-EUC-V")];
+   --  Under share/data: the 24 predefined CMaps, then the four collection-to-Unicode maps.
+   Map_Names : constant array (1 .. 28) of Unbounded_String :=
+     [To_Unbounded_String ("cmap-resources/Adobe-GB1-5/CMap/UniGB-UCS2-H"),
+      To_Unbounded_String ("cmap-resources/Adobe-GB1-5/CMap/UniGB-UCS2-V"),
+      To_Unbounded_String ("cmap-resources/Adobe-GB1-5/CMap/UniGB-UTF16-H"),
+      To_Unbounded_String ("cmap-resources/Adobe-GB1-5/CMap/UniGB-UTF16-V"),
+      To_Unbounded_String ("cmap-resources/Adobe-GB1-5/CMap/GB-EUC-H"),
+      To_Unbounded_String ("cmap-resources/Adobe-GB1-5/CMap/GB-EUC-V"),
+      To_Unbounded_String ("cmap-resources/Adobe-CNS1-7/CMap/UniCNS-UCS2-H"),
+      To_Unbounded_String ("cmap-resources/Adobe-CNS1-7/CMap/UniCNS-UCS2-V"),
+      To_Unbounded_String ("cmap-resources/Adobe-CNS1-7/CMap/UniCNS-UTF16-H"),
+      To_Unbounded_String ("cmap-resources/Adobe-CNS1-7/CMap/UniCNS-UTF16-V"),
+      To_Unbounded_String ("cmap-resources/Adobe-CNS1-7/CMap/B5pc-H"),
+      To_Unbounded_String ("cmap-resources/Adobe-CNS1-7/CMap/B5pc-V"),
+      To_Unbounded_String ("cmap-resources/Adobe-Japan1-7/CMap/UniJIS-UCS2-H"),
+      To_Unbounded_String ("cmap-resources/Adobe-Japan1-7/CMap/UniJIS-UCS2-V"),
+      To_Unbounded_String ("cmap-resources/Adobe-Japan1-7/CMap/UniJIS-UTF16-H"),
+      To_Unbounded_String ("cmap-resources/Adobe-Japan1-7/CMap/UniJIS-UTF16-V"),
+      To_Unbounded_String ("cmap-resources/Adobe-Japan1-7/CMap/90ms-RKSJ-H"),
+      To_Unbounded_String ("cmap-resources/Adobe-Japan1-7/CMap/90ms-RKSJ-V"),
+      To_Unbounded_String ("cmap-resources/Adobe-Korea1-2/CMap/UniKS-UCS2-H"),
+      To_Unbounded_String ("cmap-resources/Adobe-Korea1-2/CMap/UniKS-UCS2-V"),
+      To_Unbounded_String ("cmap-resources/Adobe-Korea1-2/CMap/UniKS-UTF16-H"),
+      To_Unbounded_String ("cmap-resources/Adobe-Korea1-2/CMap/UniKS-UTF16-V"),
+      To_Unbounded_String ("cmap-resources/Adobe-Korea1-2/CMap/KSC-EUC-H"),
+      To_Unbounded_String ("cmap-resources/Adobe-Korea1-2/CMap/KSC-EUC-V"),
+      To_Unbounded_String ("mapping-resources-pdf/pdf2unicode/Adobe-GB1-UCS2"),
+      To_Unbounded_String ("mapping-resources-pdf/pdf2unicode/Adobe-CNS1-UCS2"),
+      To_Unbounded_String ("mapping-resources-pdf/pdf2unicode/Adobe-Japan1-UCS2"),
+      To_Unbounded_String ("mapping-resources-pdf/pdf2unicode/Adobe-Korea1-UCS2")];
 
    Alphabet : constant String := "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 
@@ -482,8 +498,10 @@ procedure Import_Assets is
       Sums     : Unbounded_String;
    begin
       Append (Out_Text, Header
-              & "--  Source: share/data/cmap-resources (Adobe cmap-resources, Copyright 1990-2019 Adobe," & LF
-              & "--  BSD 3-Clause, share/data/cmap-resources/LICENSE.md). Each map is the CMap file with" & LF
+              & "--  Sources: share/data/cmap-resources (Adobe cmap-resources) and" & LF
+              & "--  share/data/mapping-resources-pdf (Adobe mapping-resources-pdf, the collection-to-Unicode" & LF
+              & "--  maps), Copyright 1990-2019 Adobe, BSD 3-Clause (LICENSE.md, LICENSE.txt). Each map is the" & LF
+              & "--  file with" & LF
               & "--  its comment lines (those starting with %) removed, zlib-deflated and Base64-encoded;" & LF
               & "--  pdflib parses it at run time with its restricted CMap parser. SHA-256 of the sources:"
               & LF & "@SUMS@" & LF
@@ -492,14 +510,12 @@ procedure Import_Assets is
       for M in Map_Names'Range loop
          declare
             Spec   : constant String := To_String (Map_Names (M));
-            Slash  : constant Natural := Ada.Strings.Fixed.Index (Spec, "/");
-            Name   : constant String := Spec (Slash + 1 .. Spec'Last);
-            Path   : constant String :=
-              "share/data/cmap-resources/" & Spec (Spec'First .. Slash - 1) & "/CMap/" & Name;
+            Path   : constant String := "share/data/" & Spec;
             Source : constant String := Read (Path);
             Text   : Unbounded_String;
          begin
-            Append (Sums, "--    " & Spec & " " & Hex_Digest (Source) & LF);
+            Append (Sums, "--    " & Spec (Ada.Strings.Fixed.Index (Spec, "/", Ada.Strings.Backward) + 1 .. Spec'Last)
+                    & " " & Hex_Digest (Source) & LF);
             for L of Lines (Source) loop
                if Length (L) > 0 and then Element (L, 1) /= '%' then
                   Append (Text, L);
@@ -533,7 +549,7 @@ procedure Import_Assets is
       for M in Map_Names'Range loop
          declare
             Spec  : constant String := To_String (Map_Names (M));
-            Slash : constant Natural := Ada.Strings.Fixed.Index (Spec, "/");
+            Slash : constant Natural := Ada.Strings.Fixed.Index (Spec, "/", Ada.Strings.Backward);
          begin
             Append (Out_Text, "   Name_" & Image (M) & " : aliased constant String := """
                     & Spec (Slash + 1 .. Spec'Last) & """;" & LF);

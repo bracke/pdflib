@@ -4,6 +4,7 @@ with Ada.Containers.Ordered_Sets;
 with Ada.Containers.Vectors;
 with Ada.Finalization;
 with Ada.Strings.Unbounded;
+with Ada.Strings.Wide_Wide_Unbounded;
 with Ada.Unchecked_Deallocation;
 with Pdflib.Diagnostics;
 with Pdflib.Display_Commands;
@@ -18,6 +19,7 @@ with Pdflib.Internal.Shadings;
 with Pdflib.Internal.Lexer;
 with Pdflib.Internal.Parser;
 with Pdflib.Internal.Sources;
+with Pdflib.Metadata;
 
 package body Pdflib.Internal.Content is
 
@@ -153,6 +155,15 @@ package body Pdflib.Internal.Content is
       Item.Items.Clear;
    end Finalize;
 
+   --  One open marked-content sequence: its MCID (-1: none) and the
+   --  ActualText span it begins (0: none).
+   type Mark is record
+      Marked_Id : Integer := -1;
+      Span      : Natural := 0;
+   end record;
+
+   package Mark_Vectors is new Ada.Containers.Vectors (Positive, Mark);
+
    type Context_Kind is (Page_Level, Path_Object, Text_Object);
    type Clip_Kind is (No_Clip, Clip_Nonzero, Clip_Even_Odd);
 
@@ -173,6 +184,7 @@ package body Pdflib.Internal.Content is
       Matrix_Known : Boolean := True;
       Base         : Natural := 0;   --  stack depth at the start of the current content
       Marked       : Natural := 0;
+      Marks        : Mark_Vectors.Vector;   --  one per open marked-content sequence (BMC/BDC)
       Hidden_At    : Natural := 0;     --  marked-content level that hid content, 0: visible
       Visibility   : Optional_Content.Configuration;
       Compat       : Natural := 0;
@@ -1138,6 +1150,57 @@ package body Pdflib.Internal.Content is
          end if;
       end Store_Segments;
 
+      --  Opens the marked-content sequence of a BDC with Properties: its
+      --  /MCID and, outside any other, its /ActualText span.
+      procedure Open_Mark (Properties : Objects.Object) is
+         M     : Mark;
+         Value : Objects.Object;
+      begin
+         Result := Success;
+         if Objects.Kind (Properties) = Objects.Dictionary_Object then
+            Walk.Direct (Objects.Get (Properties, "MCID"), Value, Result);
+            if Result /= Success then
+               return;
+            end if;
+            if Objects.Kind (Value) = Objects.Integer_Object and then Objects.Integer_Value (Value) in 0 .. 2 ** 31 - 1
+            then
+               M.Marked_Id := Integer (Objects.Integer_Value (Value));
+            end if;
+            Walk.Direct (Objects.Get (Properties, "ActualText"), Value, Result);
+            if Result /= Success then
+               return;
+            end if;
+            if Objects.Kind (Value) = Objects.String_Object
+              and then not (for some Open of C.Marks => Open.Span /= 0)
+            then
+               declare
+                  Text : constant Metadata.Text_Value := Metadata.Decode_Text (Objects.Bytes (Value));
+                  Wide : constant Wide_Wide_String :=
+                    Ada.Strings.Wide_Wide_Unbounded.To_Wide_Wide_String (Text.Text);
+               begin
+                  Reserve (DD.Span_Bytes + DD.Scalar_Bytes * Byte_Count (Wide'Length));
+                  if Result /= Success then
+                     return;
+                  end if;
+                  Target.Spans.Append
+                    (DD.Span'(Text_First => Natural (Target.Scalars.Length) + 1,
+                              Text_Count => Wide'Length,
+                              Valid      => Text.Valid,
+                              Before     => Natural (Target.Clusters.Length),
+                              Hidden     => C.Hidden_At > 0,
+                              In_Program => not C.Sub.Is_Empty));
+                  for Ch of Wide loop
+                     Target.Scalars.Append (Wide_Wide_Character'Pos (Ch));
+                  end loop;
+                  M.Span := Natural (Target.Spans.Length);
+               end;
+            elsif Objects.Kind (Value) not in Objects.String_Object | Objects.Null_Object then
+               Op.Messages.Add (Diag.Object_Malformed, Diag.Warning, Long_Long_Integer (C.Offset));
+            end if;
+         end if;
+         C.Marks.Append (M);
+      end Open_Mark;
+
       --  Shows a string (ISO 32000-2 §9.4.3, §9.4.4): each glyph's outline
       --  through the text rendering matrix, painted by the rendering mode;
       --  clipping modes add the outlines to the text clip applied at ET.
@@ -1206,6 +1269,9 @@ package body Pdflib.Internal.Content is
                return;
             end if;
             C.Matrix_Known := False;   --  advances depend on the unavailable widths
+            if C.Hidden_At = 0 and then C.Sub.Is_Empty then
+               Target.Text_Complete := False;   --  its codes cannot be read
+            end if;
             return;
          end if;
          declare
@@ -1213,20 +1279,59 @@ package body Pdflib.Internal.Content is
             Vertical : constant Boolean := Fonts.Vertical (F);
             Position : Natural := Bytes'First;
             G        : Fonts.Glyph_Code;
-            Draw     : constant Boolean := Clip or else (Paint and then C.Hidden_At = 0);
+            Draw     : Boolean := Clip or else (Paint and then C.Hidden_At = 0);
+            Ascent   : constant Long_Float := Fonts.Ascent (F) / 1000.0;
+            Descent  : constant Long_Float := Fonts.Descent (F) / 1000.0;
+            Marked_Id : Integer := -1;
+            Span      : Natural := 0;
          begin
+            --  The innermost MCID and the outermost ActualText span.
+            for M of C.Marks loop
+               if M.Marked_Id >= 0 then
+                  Marked_Id := M.Marked_Id;
+               end if;
+               if Span = 0 then
+                  Span := M.Span;
+               end if;
+            end loop;
+            if Draw and then not Fonts.Has_Program (F) then
+               --  Placed and extracted, but its glyphs cannot be drawn.
+               if Clip then
+                  Fail (Fonts.Missing_Program (F), Unsupported_Feature);
+                  return;
+               elsif C.Mode = Strict then
+                  Fail (Fonts.Missing_Program (F), Unsupported_Feature);
+                  return;
+               end if;
+               declare
+                  E : Font_Entry renames C.Font_Set.Items.Reference (Index);
+               begin
+                  if not E.Reported then
+                     E.Reported := True;
+                     Op.Messages.Add (Fonts.Missing_Program (F), Diag.Warning, Long_Long_Integer (C.Offset));
+                     Op.Messages.Flag (Diag.Unsupported_Visible_Content);
+                  end if;
+               end;
+               C.Complete := False;
+               Draw := False;
+            end if;
             if Adjustment /= 0.0 then
                Advance (-Adjustment / 1000.0 * T.Size * (if Vertical then 1.0 else Scale), Vertical);
             end if;
             while Position <= Bytes'Last loop
                declare
                   Code_At : constant Positive := Position;
+                  Mapping : Fonts.Text_Mapping;
                begin
                   Fonts.Next (F, Bytes, Position, G);
-                  Reserve (DD.Cluster_Bytes);
+                  Fonts.Map_Text (F, G, Mapping);
+                  Reserve (DD.Cluster_Bytes + DD.Scalar_Bytes * Byte_Count (Mapping.Count));
                   if Result /= Success then
                      return;
                   end if;
+                  for K in 1 .. Mapping.Count loop
+                     Target.Scalars.Append (Mapping.Scalars (K));
+                  end loop;
                   Target.Clusters.Append
                     (DD.Cluster'(Run         => Run,
                       Code_First  => Bytes_At + (Code_At - Bytes'First),
@@ -1234,15 +1339,29 @@ package body Pdflib.Internal.Content is
                       Code        => G.Code,
                       Font        => Index,
                       Glyph       => (if G.Found then G.Glyph else 0),
-                      Unicode     => G.Unicode,
+                      Text_First  => Natural (Target.Scalars.Length) - Mapping.Count + 1,
+                      Text_Count  => Mapping.Count,
+                      Source      => DD.Text_Source'Val (Fonts.Text_Source'Pos (Mapping.Source)),
                       Placement   => Geometry.Multiply
-                        ((if Vertical
-                          then (T.Size * Scale, 0.0, 0.0, T.Size, -G.Origin_X / 1000.0 * T.Size * Scale,
-                                -G.Origin_Y / 1000.0 * T.Size + T.Rise)
-                          else (T.Size * Scale, 0.0, 0.0, T.Size, 0.0, T.Rise)),
-                         C.Text_Matrix),
+                        (Geometry.Multiply
+                           ((if Vertical
+                             then (T.Size * Scale, 0.0, 0.0, T.Size, -G.Origin_X / 1000.0 * T.Size * Scale,
+                                   -G.Origin_Y / 1000.0 * T.Size + T.Rise)
+                             else (T.Size * Scale, 0.0, 0.0, T.Size, 0.0, T.Rise)),
+                            C.Text_Matrix),
+                         C.GS.CTM),
                       Advance     => (0.0, 0.0),
-                      Visible     => Paint));
+                      Width       => G.Width / 1000.0,
+                      Ascent      => Ascent,
+                      Descent     => Descent,
+                      Ink         => ((0.0, 0.0), (0.0, 0.0)),
+                      Has_Ink     => False,
+                      Visible     => Paint,
+                      Hidden      => C.Hidden_At > 0,
+                      In_Program  => not C.Sub.Is_Empty,
+                      Vertical    => Vertical,
+                      Marked_Id   => Marked_Id,
+                      Span        => Span));
                end;
                C.Glyphs := C.Glyphs + 1;
                if C.Glyphs > Natural (Op.Profile.Glyphs_Per_Page) then
@@ -1273,7 +1392,46 @@ package body Pdflib.Internal.Content is
                      end if;
                      case Outcome is
                         when Fonts.Complete =>
-                           null;
+                           --  The ink: the outline's points, control points included.
+                           if Glyph_Path.Length > Mark then
+                              declare
+                                 Low  : Geometry.Point := (Long_Float'Last, Long_Float'Last);
+                                 High : Geometry.Point := (Long_Float'First, Long_Float'First);
+
+                                 --  In canonical space.
+                                 procedure Cover (User : Geometry.Point) is
+                                    P : constant Geometry.Point := Geometry.Apply (C.GS.CTM, User);
+                                 begin
+                                    Low := (Long_Float'Min (Low.X, P.X), Long_Float'Min (Low.Y, P.Y));
+                                    High := (Long_Float'Max (High.X, P.X), Long_Float'Max (High.Y, P.Y));
+                                 end Cover;
+                              begin
+                                 for K in Natural (Mark) + 1 .. Natural (Glyph_Path.Length) loop
+                                    declare
+                                       S : constant DC.Segment := Glyph_Path (K);
+                                    begin
+                                       case S.Kind is
+                                          when DC.Move_To | DC.Line_To =>
+                                             Cover (S.P1);
+                                          when DC.Curve_To =>
+                                             Cover (S.P1);
+                                             Cover (S.P2);
+                                             Cover (S.P3);
+                                          when DC.Close_Path =>
+                                             null;
+                                       end case;
+                                    end;
+                                 end loop;
+                                 if Low.X <= High.X then
+                                    declare
+                                       Last : DD.Cluster renames Target.Clusters.Reference (Target.Clusters.Last_Index);
+                                    begin
+                                       Last.Ink := (Low, High);
+                                       Last.Has_Ink := True;
+                                    end;
+                                 end if;
+                              end;
+                           end if;
                         when Fonts.Budget_Exhausted | Fonts.Limit_Exceeded =>
                            Fail (Diag.Limit_Exceeded, Resource_Limit_Exceeded);
                            return;
@@ -1302,8 +1460,12 @@ package body Pdflib.Internal.Content is
                   else
                      Advance ((G.Width / 1000.0 * T.Size + T.Character_Spacing + Space) * Scale, False);
                   end if;
-                  Target.Clusters.Reference (Target.Clusters.Last_Index).Advance :=
-                    (C.Text_Matrix.E - Before.E, C.Text_Matrix.F - Before.F);
+                  declare
+                     From : constant Geometry.Point := Geometry.Apply (C.GS.CTM, (Before.E, Before.F));
+                     To   : constant Geometry.Point := Geometry.Apply (C.GS.CTM, (C.Text_Matrix.E, C.Text_Matrix.F));
+                  begin
+                     Target.Clusters.Reference (Target.Clusters.Last_Index).Advance := (To.X - From.X, To.Y - From.Y);
+                  end;
                end;
             end loop;
          end;
@@ -1452,6 +1614,7 @@ package body Pdflib.Internal.Content is
          Saved_Off   : constant Byte_Count := C.Offset;
          Saved_Hidden : constant Natural := C.Hidden_At;
          Saved_Marked : constant Natural := C.Marked;
+         Saved_Marks  : constant Mark_Vectors.Vector := C.Marks;
       begin
          Program := (First => 1, Count => 0);
          if C.Programs.Contains (Number) then
@@ -1490,6 +1653,7 @@ package body Pdflib.Internal.Content is
          C.Default_Space := Initial;
          C.Hidden_At := 0;   --  a program is drawn wherever it is used
          C.Marked := 0;
+         C.Marks.Clear;
          Begin_Program;
          if BBox_Clip then
             declare
@@ -1532,6 +1696,7 @@ package body Pdflib.Internal.Content is
          C.Offset := Saved_Off;
          C.Hidden_At := Saved_Hidden;
          C.Marked := Saved_Marked;
+         C.Marks := Saved_Marks;
          Result := Success;
       end Compile_Program;
 
@@ -2557,6 +2722,7 @@ package body Pdflib.Internal.Content is
                      return;
                   end if;
                   C.Marked := C.Marked + 1;
+                  C.Marks.Append (Mark'(others => <>));
                end if;
                declare
                   Item : DC.Command :=
@@ -2604,6 +2770,10 @@ package body Pdflib.Internal.Content is
                      if not Visible then
                         C.Hidden_At := C.Marked;
                      end if;
+                     Open_Mark (Properties);
+                     if Result /= Success then
+                        return;
+                     end if;
                   end if;
                end;
                declare
@@ -2626,6 +2796,9 @@ package body Pdflib.Internal.Content is
                   C.Hidden_At := 0;
                end if;
                C.Marked := C.Marked - 1;
+               if not C.Marks.Is_Empty then
+                  C.Marks.Delete_Last;
+               end if;
                Emit (Base_Command (DC.End_Marked_Content));
             when Op_BX =>
                if Count /= 0 then
@@ -3184,6 +3357,8 @@ package body Pdflib.Internal.Content is
          end if;
          declare
             Saved_Length   : constant Natural := Natural (Target.Commands.Length);
+            Saved_Clusters : constant Ada.Containers.Count_Type := Target.Clusters.Length;
+            Saved_Spans    : constant Ada.Containers.Count_Type := Target.Spans.Length;
             Saved_Messages : constant Diagnostics.Diagnostic_List := Op.Messages.all;
 
             --  Maps the appearance's transformed bounding box onto /Rect.
@@ -3251,6 +3426,11 @@ package body Pdflib.Internal.Content is
             if Result in Unsupported_Feature | Invalid_Document and then C.Mode = Best_Effort then
                --  Only this annotation is affected: drop its commands and report it.
                Target.Commands.Set_Length (Ada.Containers.Count_Type (Saved_Length));
+               if Target.Clusters.Length /= Saved_Clusters then
+                  Target.Text_Complete := False;   --  the text it showed is gone
+               end if;
+               Target.Clusters.Set_Length (Saved_Clusters);
+               Target.Spans.Set_Length (Saved_Spans);
                declare
                   Failure : constant Diagnostics.Diagnostic := Op.Messages.Primary_Failure;
                begin
@@ -3267,6 +3447,7 @@ package body Pdflib.Internal.Content is
                C.Pending := No_Clip;
                C.Base := 0;
                C.Marked := 0;
+               C.Marks.Clear;
                C.Hidden_At := 0;
                C.Compat := 0;
                C.Form := 0;
