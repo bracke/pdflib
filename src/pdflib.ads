@@ -1,0 +1,141 @@
+with Interfaces;
+private with Ada.Finalization;
+
+--  @summary
+--  Root of pdflib: common status, byte and count types, version and
+--  capability query.
+--
+--  @description
+--  pdflib is a read-only native Ada PDF reader and software renderer. This
+--  package declares the scalar types shared by every public child package.
+--  Byte data is always Interfaces.Unsigned_8; offsets and lengths in a source
+--  are Byte_Count, a nonnegative 64-bit range checked at every adapter.
+--  No operation in pdflib executes document content as code; see
+--  docs/SECURITY.md.
+package Pdflib
+  with Preelaborate
+is
+
+   --  One octet of PDF source or decoded data.
+   subtype Byte is Interfaces.Unsigned_8;
+
+   --  An in-memory byte buffer. Indexing starts wherever the caller chooses;
+   --  pdflib never assumes 'First = 1 on a caller buffer.
+   type Byte_Array is array (Positive range <>) of Byte;
+
+   --  A nonnegative byte count or source offset. Converted to Natural only
+   --  after a bounds check against the target buffer capacity.
+   type Byte_Count is range 0 .. 2 ** 62;
+
+   --  Outcome of a public operation. Success means fully supported semantics,
+   --  subject to the quality flags returned with the result.
+   --
+   --  @value Success The operation completed with fully supported semantics.
+   --  @value Invalid_Argument A caller argument was outside its documented domain.
+   --  @value Invalid_State The object was not in a state that permits the call.
+   --  @value IO_Error Reading the caller-authorized source failed.
+   --  @value Invalid_Document The document violates the PDF syntax or structure rules.
+   --  @value Unsupported_Version The header version is outside the supported profile.
+   --  @value Unsupported_Feature A feature outside the V1 subset is required.
+   --  @value Encrypted_Document The effective trailer declares encryption.
+   --  @value Resource_Limit_Exceeded A configured resource or work limit was reached.
+   --  @value Cancelled The caller's cancellation token or deadline stopped the operation.
+   --  @value Internal_Error An internal consistency check failed; please report it.
+   --  @value Incomplete_Rendering Best-effort rendering omitted reported content.
+   --  @value Incomplete_Text Text mapping is ambiguous or incomplete.
+   --  @value Output_Too_Small A caller-supplied buffer cannot hold the result.
+   --  @value Truncated_Results More results exist than the requested maximum.
+   type Status is
+     (Success,
+      Invalid_Argument,
+      Invalid_State,
+      IO_Error,
+      Invalid_Document,
+      Unsupported_Version,
+      Unsupported_Feature,
+      Encrypted_Document,
+      Resource_Limit_Exceeded,
+      Cancelled,
+      Internal_Error,
+      Incomplete_Rendering,
+      Incomplete_Text,
+      Output_Too_Small,
+      Truncated_Results);
+
+   --  True when Value is Success.
+   --  @param Value The status to test.
+   --  @return Whether the operation fully succeeded.
+   function Succeeded (Value : Status) return Boolean is (Value = Success);
+
+   --  Semantic version of this library build.
+   --  @return The version string, for example "0.1.0-dev".
+   function Version return String is ("0.1.0-dev");
+
+   --  An opaque reference to a context's accounting state. Holding one keeps
+   --  the account alive; it has no public operations. Documents, snapshots
+   --  and owned outputs retain one internally.
+   type Session_Handle is private;
+
+private
+
+   --  Shared accounting session. One exists per context (shared or
+   --  document-private); documents, snapshots and owned outputs each retain
+   --  a Session_Handle, so the accounting state outlives the caller's
+   --  context object. The state is a protected object completed in the body.
+   --  Session_Handle is reference counted and task-safe to copy.
+
+   type Account_State;
+   type Account_Access is access Account_State;
+
+   type Session_Handle is new Ada.Finalization.Controlled with record
+      State : Account_Access;
+   end record;
+
+   overriding procedure Adjust (Handle : in out Session_Handle);
+   overriding procedure Finalize (Handle : in out Session_Handle);
+
+   --  Creates a session with the given byte and operation ceilings.
+   function New_Session (Total_Bytes : Byte_Count; Max_Operations : Positive) return Session_Handle;
+
+   function Is_Null (Handle : Session_Handle) return Boolean is (Handle.State = null);
+
+   --  Reserves Bytes against the session total; Granted is False and
+   --  nothing is charged when the total would be exceeded.
+   procedure Reserve (Handle : Session_Handle; Bytes : Byte_Count; Granted : out Boolean)
+   with Pre => not Is_Null (Handle);
+
+   --  Releases bytes previously reserved. Releasing more than is live is an
+   --  internal error and raises Program_Error.
+   procedure Release (Handle : Session_Handle; Bytes : Byte_Count)
+   with Pre => not Is_Null (Handle);
+
+   --  Admits one more concurrent operation; Granted is False when the cap
+   --  is reached. Closed admission does not stop operations of retained holders.
+   procedure Begin_Operation (Handle : Session_Handle; Granted : out Boolean)
+   with Pre => not Is_Null (Handle);
+
+   procedure End_Operation (Handle : Session_Handle)
+   with Pre => not Is_Null (Handle);
+
+   --  Stops admission of new documents; existing holders keep working.
+   procedure Close_Admission (Handle : Session_Handle)
+   with Pre => not Is_Null (Handle);
+
+   function Admission_Open (Handle : Session_Handle) return Boolean
+   with Pre => not Is_Null (Handle);
+
+   function Live_Bytes (Handle : Session_Handle) return Byte_Count
+   with Pre => not Is_Null (Handle);
+
+   function Peak_Bytes (Handle : Session_Handle) return Byte_Count
+   with Pre => not Is_Null (Handle);
+
+   function Active_Operations (Handle : Session_Handle) return Natural
+   with Pre => not Is_Null (Handle);
+
+   function Total_Bytes_Limit (Handle : Session_Handle) return Byte_Count
+   with Pre => not Is_Null (Handle);
+
+   No_Session : constant Session_Handle := (Ada.Finalization.Controlled with State => null);
+
+end Pdflib;

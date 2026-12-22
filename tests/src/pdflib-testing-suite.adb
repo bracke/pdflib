@@ -1,0 +1,17 @@
+with AUnit.Test_Cases;
+with Pdflib.Testing.Test_Foundation;
+
+package body Pdflib.Testing.Suite is
+
+   procedure Add (Suite : AUnit.Test_Suites.Access_Test_Suite; Item : AUnit.Test_Cases.Test_Case_Access) is
+   begin
+      Suite.Add_Test (Item);
+   end Add;
+
+   function All_Tests return AUnit.Test_Suites.Access_Test_Suite is
+      Result : constant AUnit.Test_Suites.Access_Test_Suite := AUnit.Test_Suites.New_Suite;
+   begin
+      Add (Result, new Pdflib.Testing.Test_Foundation.Test);
+      return Result;
+   end All_Tests;
+end Pdflib.Testing.Suite;

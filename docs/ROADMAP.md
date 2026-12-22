@@ -1,0 +1,27 @@
+# Roadmap and phase status
+
+Phases are defined in §18 of `pdflib_implementation_plan.md`. A phase is "complete" only when every
+acceptance ID passes; otherwise its state and blockers are listed.
+
+| Phase | Title | State |
+|---|---|---|
+| 1 | Foundation, dependency audit, contracts | in progress |
+| 2 | Source, lexer, typed objects | not started |
+| 3 | Byte stream filters | not started |
+| 4 | Cross references and revisions | not started |
+| 5 | Catalog, page tree, metadata | not started |
+| 6 | Content compiler and display lists | not started |
+| 7 | Software path renderer | not started |
+| 8 | Fonts and text rendering | blocked on textrender upstream extension (docs/DEPENDENCIES.md) |
+| 9 | Text extraction | not started (depends on 8) |
+| 10 | Raster images | not started |
+| 11 | Colour, functions, patterns, transparency | not started |
+| 12 | Navigation, annotations, forms, optional content | not started |
+| 13 | Search and selection | not started |
+| 14 | Tasking, cache, tile hardening | not started |
+| 15 | Security, corpus, robustness | not started |
+| 16 | Documentation and release | not started |
+
+## Known blockers
+
+- B1 (phase 8): textrender lacks memory loading, raw CFF, CID mapping and completion-aware outlines.

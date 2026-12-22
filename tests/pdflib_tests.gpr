@@ -1,0 +1,21 @@
+with "../pdflib.gpr";
+with "aunit";
+
+project Pdflib_Tests is
+   for Languages use ("Ada");
+   for Source_Dirs use ("src");
+   for Main use ("pdflib_tests.adb");
+   for Object_Dir use "obj";
+   for Exec_Dir use "bin";
+   for Create_Missing_Dirs use "True";
+
+   package Compiler is
+      for Default_Switches ("Ada") use
+        ("-gnat2022", "-gnatyM120", "-gnatX", "-gnata", "-gnato", "-gnatVa", "-gnatwa", "-g");
+   end Compiler;
+
+   --  Bytes out as bytes in: see jpeglib/tests for why -Wb is needed.
+   package Binder is
+      for Switches ("Ada") use ("-Wb", "-E");
+   end Binder;
+end Pdflib_Tests;

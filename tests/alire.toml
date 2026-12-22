@@ -1,0 +1,25 @@
+name = "pdflib_tests"
+description = "AUnit test suite for pdflib"
+version = "0.1.0-dev"
+executables = ["pdflib_tests"]
+
+authors = ["Bent Bracke"]
+maintainers = ["Bent Bracke <bent@bracke.dk>"]
+maintainers-logins = ["bracke"]
+licenses = "MIT"
+tags = ["pdf", "tests", "aunit"]
+
+[[depends-on]]
+gnat_native = "=15.2.1"
+
+[[depends-on]]
+pdflib = "*"
+
+[[depends-on]]
+aunit = "^26.0.0"
+
+[[pins]]
+pdflib = { path = ".." }
+
+[build-profiles]
+"*" = "development"

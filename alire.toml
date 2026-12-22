@@ -1,0 +1,27 @@
+name = "pdflib"
+description = "Native Ada read-only PDF reader and software renderer"
+version = "0.1.0-dev"
+
+authors = ["Bent Bracke"]
+maintainers = ["Bent Bracke <bent@bracke.dk>"]
+maintainers-logins = ["bracke"]
+licenses = "MIT"
+website = ""
+long-description = "pdflib is a native Ada 2022 library for reading PDF documents: it opens local files or memory, inspects pages, metadata and navigation, renders pages with a CPU software rasterizer, and extracts, searches and selects Unicode text. It is read-only, executes no scripts and binds no foreign PDF, font, codec or rasterization engine."
+tags = ["pdf", "render", "text", "document"]
+
+[[depends-on]]
+gnat_native = "=15.2.1"
+
+[build-profiles]
+"*" = "development"
+
+# alr test builds the AUnit suite and runs it; a failing test makes the
+# runner exit nonzero, which alr propagates.
+[[actions]]
+type = "test"
+command = ["alr", "--chdir", "tests", "build"]
+
+[[actions]]
+type = "test"
+command = ["tests/bin/pdflib_tests"]
