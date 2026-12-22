@@ -9,7 +9,7 @@ used through a `Pdflib.Internal.*` adapter that maps status and accounts resourc
 | zlib | b381bd8ad764761f0469e6ec3cd80513d8e459f2 (0.1.0) | FlateDecode (phase 3) | usable through streaming API; see notes |
 | cryptolib | transitive via zlib | Adler-32/CRC32 only | pure Ada |
 | jpeglib | 9d80be43fdd5348f83acfa5433b8f545744c119b (0.1.0-dev, 2 uncommitted files) | DCTDecode (phase 10) | usable; see notes |
-| textrender | d59165ce9717f9fec090cfd794e8394f94b75276 (1.1.0) | glyph outlines (phase 8) | **blocked: upstream extension required** |
+| textrender | d0d72bf (1.1.0 + upstream extension for pdflib) | glyph outlines (phase 8) | extension done upstream; not yet pinned (phase 8) |
 | i18n | 7e942449656da48f208d2982eea7b31a7e1fbe73 (1.1.0) | not adopted | see notes |
 | project_tools | f52d6857c2fb7da97329105a1d34769b1e479d25 (0.1.0) | tools crate only | not a runtime dependency |
 | aunit | 26.0.0 (Alire index) | tests crate only | |
@@ -61,26 +61,30 @@ versions without paths (checked by `check_all` in the release lane, phase 16).
 - Options are fixed at `Initialize`, so the adapter reads the header, then re-opens the memory source
   and re-initializes with the chosen options.
 
-## textrender — blocker for phase 8
+## textrender — phase 8 font outlines
 
-Pure Ada; no hinting bytecode is executed (hints are ignored). Gaps against §4/§13:
+Pure Ada; no hinting bytecode is executed (hints are ignored). The gaps found against §4/§13 at
+d59165c were closed upstream, in textrender's own project with the user's authorization, by commit
+d0d72bf ("fonts from memory, bare CFF, CFF charsets, outline status"):
 
-1. `Font.Load` accepts only a path; there is **no load from bounded memory**. pdflib must not write
-   temporary font files.
-2. **No raw CFF** (bare `FontFile3/Type1C` or `CIDFontType0C`) loading; CFF is parsed only as an sfnt
-   table, and the parser package is private.
-3. **No CFF charset / CID→GID mapping API.**
-4. `Glyph_Outline` can stop early without reporting failure (budget exhaustion, and a blanket
-   `exception when others => null`), so an incomplete glyph looks complete.
-5. `Font` is a non-controlled record with an owned buffer; copying aliases it (pdflib wraps it in a
-   limited controlled owner).
-6. No choice of cmap subtable ((3,0) symbol, (1,0) Mac Roman) for PDF simple-font rules; raw table
-   access (`Table_Offset`, `U16`, …) exists and is enough for pdflib to parse cmap itself.
+1. Memory loading: `Textrender.Fonts.Load_From_Memory (F, Data, Face_Index)` (bytes are copied;
+   no temporary files).
+2. Raw CFF: `Load_CFF (F, Data)` for bare `FontFile3 /Type1C` and `/CIDFontType0C`, name-keyed and
+   CID-keyed; `Font_Matrix` gives the FontMatrix (units per em follow from it).
+3. Charsets: `Glyph_Of_Name`, `Glyph_Name`, `Glyph_Of_CID`, `CID_Of_Glyph`, `CFF_Encoding`,
+   `Glyph_Of_Code` (StandardEncoding and custom encodings with supplements; the predefined Expert
+   encoding and Expert charsets are not mapped).
+4. Completion: a `Glyph_Outline` overload with `Outline_Status` (`Outline_Complete`,
+   `Outline_No_Such_Glyph`, `Outline_Budget_Exhausted`, `Outline_Limit_Exceeded`,
+   `Outline_Malformed`); an exception raised by the caller's `Emit` propagates.
 
-Required upstream work (to be done in textrender's own project, with authorization): a
-`Load_From_Memory` overload, a raw CFF loader (name-keyed and CID-keyed) with charset/CID mapping, and a
-completion-aware `Glyph_Outline` variant returning an explicit status. Until it exists, phase 8
-acceptance is blocked per §4.1 step 6; no temporary-file or C fallback is used.
+Still handled on the pdflib side:
+
+5. `Font` is a non-controlled record with an owned buffer; copying aliases it, so pdflib wraps it in
+   a limited controlled owner and never copies it.
+6. No choice of cmap subtable ((3,0) symbol, (1,0) Mac Roman) for PDF simple-font rules; pdflib parses
+   cmap itself through `Table_Offset`, `Table_Length` and `Byte_At`.
+7. Bare CFF fonts have no hmtx; pdflib places glyphs by the PDF widths (as §13.2 requires anyway).
 
 ## i18n
 

@@ -12,7 +12,7 @@ acceptance ID passes; otherwise its state and blockers are listed.
 | 5 | Catalog, page tree, metadata | complete (P05-01..05) |
 | 6 | Content compiler and display lists | complete (P06-01..05; text glyph placement is gated to phase 8; images were enabled in phase 10, colour, shadings and transparency in phase 11) |
 | 7 | Software path renderer | complete (P07-01..05; transparency groups, blend modes and soft masks were added in phase 11) |
-| 8 | Fonts and text rendering | blocked on textrender upstream extension (docs/DEPENDENCIES.md) |
+| 8 | Fonts and text rendering | not started; the textrender extension (B1) is done upstream (d0d72bf). Needs the font-asset decision of §13.1 (B3) |
 | 9 | Text extraction | not started (depends on 8) |
 | 10 | Raster images | complete (P10-01..05; JPX and JBIG2 deferred, reported as Unsupported_Feature) |
 | 11 | Colour, functions, patterns, transparency | implemented; P11-01..05 pass, except the font-path part of P11-05 (text inside groups, masks and patterns), which waits on phase 8 (B1). Not marked complete until then |
@@ -24,9 +24,14 @@ acceptance ID passes; otherwise its state and blockers are listed.
 
 ## Known blockers
 
-- B1 (phase 8): textrender lacks memory loading, raw CFF, CID mapping and completion-aware outlines.
-  It also holds back the font-path element of P11-05 and, through phase 9, the extraction part of P12-04,
-  and the text parts of P14-01, P14-03 and P14-04.
+- B1 (phase 8), resolved upstream: textrender gained memory loading, raw CFF, CFF charset/CID mapping
+  and completion-aware outlines in its commit d0d72bf. The work it held back (phase 8, then 9 and 13;
+  the font-path element of P11-05, the extraction part of P12-04 and the text parts of P14-01, P14-03
+  and P14-04) can now proceed once phase 8 is built.
+- B3 (phase 8): §13.1 requires deciding the font assets before phase 8: redistributable
+  metric-compatible substitutes for the standard 14 fonts (Helvetica, Times, Courier families, Symbol,
+  ZapfDingbats), and the licensed Adobe Glyph List and predefined CJK CMap data, with sources, licenses
+  and checksums recorded. This is the user's decision.
 - B2 (phase 14, minor): jpeglib decodes an image in one call with no cooperative cancellation, so
   cancellation latency during a DCT decode is the whole decode (bounded by `Image_Pixels`). Bounding it
   further needs a jpeglib extension (scanline callback or cancel hook), an upstream change that needs the
