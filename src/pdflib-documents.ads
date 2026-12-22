@@ -2,8 +2,6 @@ with Pdflib.Cancellation;
 with Pdflib.Contexts;
 with Pdflib.Diagnostics;
 with Pdflib.Limits;
-private with Ada.Finalization;
-private with Pdflib.Internal.Resolver;
 
 --  @summary
 --  Opening and closing PDF documents from caller-supplied files or memory.
@@ -12,8 +10,9 @@ private with Pdflib.Internal.Resolver;
 --  A Document is a limited, controlled owner of one opened PDF: its source,
 --  cross-reference index and object cache. Opening reads the header, the
 --  tail, every cross-reference revision and the trailer, rejects encryption,
---  and resolves the document catalog; no other object is parsed until it is
---  needed. A file source is read in bounded chunks, never loaded whole. A
+--  resolves the document catalog and builds the ordered page index (page
+--  dictionaries and their inherited attributes); no other object is parsed
+--  until it is needed. A file source is read in bounded chunks, never loaded whole. A
 --  memory source is copied after its size has been reserved.
 --
 --  Opening requires a closed document. A failed open leaves it closed with
@@ -29,7 +28,7 @@ private with Pdflib.Internal.Resolver;
 --  must not run concurrently with any other call on the same document.
 package Pdflib.Documents is
 
-   type Document is tagged limited private;
+   type Document is new Pdflib.Document_Base with private;
 
    --  Opens a caller-supplied file within a shared context.
    --  @param Item A closed document.
@@ -133,10 +132,7 @@ package Pdflib.Documents is
 
 private
 
-   type Document is new Ada.Finalization.Limited_Controlled with record
-      Session  : Session_Handle;
-      Settings : Limits.Limit_Profile := Limits.Default_Profile;
-      State    : Internal.Resolver.Store_Access;
+   type Document is new Pdflib.Document_Base with record
       Messages : Diagnostics.Diagnostic_List;
    end record;
 

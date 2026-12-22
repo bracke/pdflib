@@ -1,0 +1,211 @@
+with Ada.Containers.Ordered_Sets;
+with Pdflib.Diagnostics;
+with Pdflib.Internal.Budgets;
+with Pdflib.Limits;
+
+package body Pdflib.Internal.Page_Tree is
+
+   use type Objects.Object_Kind;
+   use type Objects.Reference;
+
+   package Diag renames Pdflib.Diagnostics;
+
+   package Number_Sets is new Ada.Containers.Ordered_Sets (Objects.Object_Number, Objects."<", Objects."=");
+
+   --  Accounted bytes per recorded page, besides its dictionary's footprint.
+   Entry_Bytes : constant := 160;
+
+   type Frame is record
+      Ref        : Objects.Reference;
+      Kids       : Objects.Object;
+      Next       : Positive := 1;
+      First_Page : Positive := 1;      --  index of the first page recorded under this node
+      Declared   : Objects.Object;      --  its /Count
+      Resources  : Objects.Object;
+      Media_Box  : Objects.Object;
+      Crop_Box   : Objects.Object;
+      Rotate     : Objects.Object;
+   end record;
+
+   package Frame_Vectors is new Ada.Containers.Vectors (Positive, Frame);
+
+   function Count (Index : Page_Index) return Natural is (Natural (Index.Pages.Length));
+
+   function Element (Index : Page_Index; Position : Positive) return Page_Entry is (Index.Pages (Position));
+
+   --  The node's own value for Key when present, else the inherited one.
+   function Inherit (Node : Objects.Object; Key : String; Inherited : Objects.Object) return Objects.Object is
+     (if Objects.Has_Key (Node, Key) then Objects.Get (Node, Key) else Inherited);
+
+   procedure Build
+     (Walk    : in out Resolver.Traversal;
+      Catalog : Objects.Object;
+      Index   : in out Page_Index;
+      Bytes   : out Byte_Count;
+      Result  : out Status)
+   is
+      Op      : constant not null access Budgets.Operation := Walk.Op;
+      Limits_Of : constant Pdflib.Limits.Limit_Profile := Op.Profile;
+      Stack   : Frame_Vectors.Vector;
+      Visited : Number_Sets.Set;
+      Root    : constant Objects.Object := Objects.Get (Catalog, "Pages");
+
+      procedure Bad (Id : Diag.Code; Ref : Objects.Reference) is
+      begin
+         Op.Fail (Id, Invalid_Document, Result, Long_Long_Integer (Ref.Number));
+      end Bad;
+
+      --  Resolves a kid reference to its dictionary and checks the type,
+      --  uniqueness and /Parent link. Is_Tree is True for /Pages.
+      procedure Visit
+        (Ref : Objects.Reference; Parent : Objects.Reference; Has_Parent : Boolean; Node : out Objects.Object;
+         Is_Tree : out Boolean)
+      is
+      begin
+         Is_Tree := False;
+         Node := Objects.Null_Value;
+         Op.Charge (1, Result);
+         if Result /= Success then
+            return;
+         end if;
+         if Visited.Contains (Ref.Number) then
+            Bad (Diag.Page_Tree_Invalid, Ref);   --  cycle or node shared by two parents
+            return;
+         end if;
+         Visited.Insert (Ref.Number);
+         Walk.Resolve (Ref, Node, Result);
+         if Result /= Success then
+            return;
+         end if;
+         if Objects.Kind (Node) /= Objects.Dictionary_Object then
+            Bad (Diag.Page_Tree_Invalid, Ref);
+            return;
+         end if;
+         if Objects.Is_Name (Objects.Get (Node, "Type"), "Pages") then
+            Is_Tree := True;
+         elsif not Objects.Is_Name (Objects.Get (Node, "Type"), "Page") then
+            Bad (Diag.Page_Tree_Invalid, Ref);
+            return;
+         end if;
+         if Has_Parent then
+            declare
+               Link : constant Objects.Object := Objects.Get (Node, "Parent");
+            begin
+               if Objects.Is_Null (Link) then
+                  Op.Messages.Add (Diag.Page_Tree_Invalid, Diag.Warning, Long_Long_Integer (Ref.Number));
+               elsif Objects.Kind (Link) /= Objects.Reference_Object or else Objects.Reference_Value (Link) /= Parent
+               then
+                  Bad (Diag.Page_Tree_Invalid, Ref);
+                  return;
+               end if;
+            end;
+         end if;
+         if Is_Tree and then Objects.Kind (Objects.Get (Node, "Kids")) /= Objects.Array_Object then
+            Bad (Diag.Page_Tree_Invalid, Ref);
+            return;
+         end if;
+         Result := Success;
+      end Visit;
+
+      procedure Push (Ref : Objects.Reference; Node : Objects.Object; Above : Frame) is
+      begin
+         if Natural (Stack.Length) >= Natural (Limits_Of.Page_Tree_Depth) then
+            Op.Fail (Diag.Limit_Exceeded, Resource_Limit_Exceeded, Result, Long_Long_Integer (Ref.Number));
+            return;
+         end if;
+         Stack.Append (Frame'
+           (Ref        => Ref,
+             Kids       => Objects.Get (Node, "Kids"),
+             Next       => 1,
+             First_Page => Natural (Index.Pages.Length) + 1,
+             Declared   => Objects.Get (Node, "Count"),
+             Resources  => Inherit (Node, "Resources", Above.Resources),
+             Media_Box  => Inherit (Node, "MediaBox", Above.Media_Box),
+             Crop_Box   => Inherit (Node, "CropBox", Above.Crop_Box),
+             Rotate     => Inherit (Node, "Rotate", Above.Rotate)));
+         Result := Success;
+      end Push;
+
+      --  Compares a finished node's /Count with the pages found under it.
+      procedure Check_Count (Done : Frame) is
+         Found : constant Long_Long_Integer :=
+           Long_Long_Integer (Index.Pages.Length) - Long_Long_Integer (Done.First_Page) + 1;
+      begin
+         if Objects.Kind (Done.Declared) /= Objects.Integer_Object
+           or else Objects.Integer_Value (Done.Declared) /= Found
+         then
+            Op.Messages.Add (Diag.Page_Count_Mismatch, Diag.Warning, Long_Long_Integer (Done.Ref.Number));
+         end if;
+      end Check_Count;
+
+      Node    : Objects.Object;
+      Is_Tree : Boolean;
+      Total   : Byte_Count := 0;
+   begin
+      Bytes := 0;
+      if Objects.Kind (Root) /= Objects.Reference_Object then
+         Op.Fail (Diag.Catalog_Invalid, Invalid_Document, Result);
+         return;
+      end if;
+      Visit (Objects.Reference_Value (Root), (0, 0), False, Node, Is_Tree);
+      if Result /= Success then
+         return;
+      end if;
+      if not Is_Tree then
+         Op.Fail (Diag.Catalog_Invalid, Invalid_Document, Result);
+         return;
+      end if;
+      Push (Objects.Reference_Value (Root), Node, (others => <>));
+      if Result /= Success then
+         return;
+      end if;
+      while not Stack.Is_Empty loop
+         declare
+            Top : constant Frame := Stack.Last_Element;
+         begin
+            if Top.Next > Objects.Length (Top.Kids) then
+               Check_Count (Top);
+               Stack.Delete_Last;
+            else
+               Stack.Reference (Stack.Last_Index).Next := Top.Next + 1;
+               declare
+                  Kid : constant Objects.Object := Objects.Element (Top.Kids, Top.Next);
+               begin
+                  --  Kids are indirect references (ISO 32000-1 Table 29).
+                  if Objects.Kind (Kid) /= Objects.Reference_Object then
+                     Bad (Diag.Page_Tree_Invalid, Top.Ref);
+                     return;
+                  end if;
+                  Visit (Objects.Reference_Value (Kid), Top.Ref, True, Node, Is_Tree);
+                  if Result /= Success then
+                     return;
+                  end if;
+                  if Is_Tree then
+                     Push (Objects.Reference_Value (Kid), Node, Top);
+                     if Result /= Success then
+                        return;
+                     end if;
+                  else
+                     if Natural (Index.Pages.Length) >= Natural (Limits_Of.Page_Count) then
+                        Op.Fail (Diag.Limit_Exceeded, Resource_Limit_Exceeded, Result,
+                                 Long_Long_Integer (Objects.Reference_Value (Kid).Number));
+                        return;
+                     end if;
+                     Index.Pages.Append (Page_Entry'
+                       (Ref        => Objects.Reference_Value (Kid),
+                         Dictionary => Node,
+                         Resources  => Inherit (Node, "Resources", Top.Resources),
+                         Media_Box  => Inherit (Node, "MediaBox", Top.Media_Box),
+                         Crop_Box   => Inherit (Node, "CropBox", Top.Crop_Box),
+                         Rotate     => Inherit (Node, "Rotate", Top.Rotate)));
+                     Total := Total + Entry_Bytes + Objects.Footprint (Node);
+                  end if;
+               end;
+            end if;
+         end;
+      end loop;
+      Bytes := Total;
+      Result := Success;
+   end Build;
+
+end Pdflib.Internal.Page_Tree;

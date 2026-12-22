@@ -5,6 +5,9 @@ with Pdflib.Contexts;
 with Pdflib.Diagnostics;
 with Pdflib.Documents;
 with Pdflib.Limits;
+with Pdflib.Metadata;
+with Pdflib.Pages;
+with Ada.Strings.Wide_Wide_Unbounded;
 
 --  An external consumer: it withs only public pdflib packages (a with of
 --  Pdflib.Internal.* would not compile here, because this unit is not a
@@ -40,18 +43,24 @@ begin
       LF   : constant Character := Character'Val (10);
       Head : constant String := "%PDF-1.7" & LF;
       O1   : constant String := "1 0 obj" & LF & "<< /Type /Catalog /Pages 2 0 R >>" & LF & "endobj" & LF;
-      O2   : constant String := "2 0 obj" & LF & "<< /Type /Pages /Kids [] /Count 0 >>" & LF & "endobj" & LF;
+      O2   : constant String := "2 0 obj" & LF & "<< /Type /Pages /Kids [3 0 R] /Count 1 >>" & LF & "endobj" & LF;
+      O3   : constant String := "3 0 obj" & LF & "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Rotate 90 >>"
+        & LF & "endobj" & LF;
+      O4   : constant String := "4 0 obj" & LF & "<< /Title (Smoke) /CreationDate (D:20240102) >>" & LF & "endobj"
+        & LF;
       function Pad (N : Natural) return String is
          S : constant String := Natural'Image (N);
       begin
          return [1 .. 11 - S'Length => '0'] & S (2 .. S'Last);
       end Pad;
-      Xref : constant Natural := Head'Length + O1'Length + O2'Length;
-      Text : constant String := Head & O1 & O2 & "xref" & LF & "0 3" & LF
+      Xref : constant Natural := Head'Length + O1'Length + O2'Length + O3'Length + O4'Length;
+      Text : constant String := Head & O1 & O2 & O3 & O4 & "xref" & LF & "0 5" & LF
         & "0000000000 65535 f" & Character'Val (13) & LF
         & Pad (Head'Length) & " 00000 n" & Character'Val (13) & LF
         & Pad (Head'Length + O1'Length) & " 00000 n" & Character'Val (13) & LF
-        & "trailer" & LF & "<< /Size 3 /Root 1 0 R >>" & LF & "startxref" & LF & Natural'Image (Xref) & LF
+        & Pad (Head'Length + O1'Length + O2'Length) & " 00000 n" & Character'Val (13) & LF
+        & Pad (Head'Length + O1'Length + O2'Length + O3'Length) & " 00000 n" & Character'Val (13) & LF
+        & "trailer" & LF & "<< /Size 5 /Root 1 0 R /Info 4 0 R >>" & LF & "startxref" & LF & Natural'Image (Xref) & LF
         & "%%EOF" & LF;
       Data : Pdflib.Byte_Array (1 .. Text'Length);
       Doc  : Pdflib.Documents.Document;
@@ -61,6 +70,22 @@ begin
       end loop;
       Pdflib.Documents.Open_Memory (Doc, Data, Context, Result);
       Check (Result = Pdflib.Success and then Doc.Is_Open and then Doc.Minor_Version = 7, "document open");
+      Check (Pdflib.Pages.Count (Doc) = 1, "page count");
+      declare
+         Page          : Pdflib.Pages.Page_Descriptor;
+         Width, Height : Natural;
+         Info          : Pdflib.Metadata.Document_Info;
+         Messages      : Pdflib.Diagnostics.Diagnostic_List;
+      begin
+         Pdflib.Pages.Get (Doc, 1, Page, Result);
+         Check (Result = Pdflib.Success and then Page.Rotation = 90 and then Page.Width = 792.0, "page descriptor");
+         Pdflib.Pages.Pixel_Size (Page, 72.0, Width, Height, Result);
+         Check (Width = 792 and then Height = 612, "pixel size");
+         Pdflib.Metadata.Get_Info (Doc, Info, Messages, Result);
+         Check (Result = Pdflib.Success and then Info.Creation_Date.Year = 2024
+                and then Ada.Strings.Wide_Wide_Unbounded.Length (Info.Texts (Pdflib.Metadata.Title).Text) = 5,
+                "metadata");
+      end;
       Doc.Close;
       Check (not Doc.Is_Open and then Context.Live_Bytes = 0, "document close");
       Data (1) := 0;

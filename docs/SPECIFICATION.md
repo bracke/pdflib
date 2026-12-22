@@ -23,3 +23,16 @@ during implementation that refine it.
 - D7 (phase 4): any `/Encrypt` in the effective trailer is `Encrypted_Document`
   (`pdf.syntax.encryption_present`), decided before the catalog or any other ordinary object is
   parsed. No decryption is implemented.
+- D8 (phase 5): page tree. Every node is an indirect /Type /Pages or /Page dictionary reached once
+  (a second visit, whether a cycle or a shared node, is `Invalid_Document`); a /Parent naming another node
+  is an error and a missing /Parent a warning; /Count mismatches are warnings and the index holds the pages
+  actually found (never allocated from /Count). The catalog must have /Type /Catalog.
+- D9 (phase 5): page geometry. MediaBox is required (inherited); CropBox is intersected with MediaBox and
+  an empty intersection is `Invalid_Document`; BleedBox/TrimBox/ArtBox default to CropBox, are clipped to
+  MediaBox, and an invalid one is a warning that takes the default. Rotate must be an integer multiple of
+  90 (a real such as 90.0 is rejected). UserUnit must be in (0, 75000]. Canonical page space is the
+  rotated crop box (§7.3). Pixel sizes round outward except within 1e-9 relative of an integer.
+- D10 (phase 5): metadata. Info dates accept a missing `D:` prefix and missing final apostrophe;
+  absent components are reported by `Precision` and `Zone = Unspecified`, never filled in. UTF-16 language
+  escapes are removed. XMP is returned as raw bytes bounded by `Decoded_Stream_Bytes` (which also bounds
+  unfiltered streams) and is never parsed.

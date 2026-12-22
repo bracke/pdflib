@@ -108,7 +108,8 @@ package body Pdflib.Testing.Test_Filters is
    begin
       Assert (Decode_With (Filters.ASCII_Hex_Decode'Access, To_Bytes ("48656C6C6F>"), R) = "Hello" and then R = Success,
               "hex");
-      Assert (Decode_With (Filters.ASCII_Hex_Decode'Access, To_Bytes ("4 8" & LF & "6>"), R) = "H`", "odd nibble and space");
+      Assert (Decode_With (Filters.ASCII_Hex_Decode'Access, To_Bytes ("4 8" & LF & "6>"), R) = "H`",
+              "odd nibble and space");
       Assert (Decode_With (Filters.ASCII_Hex_Decode'Access, To_Bytes ("41>  " & LF), R) = "A", "whitespace after EOD");
       Assert (Decode_With (Filters.ASCII_Hex_Decode'Access, To_Bytes (">"), R) = "" and then R = Success, "empty");
       Assert (Decode_With (Filters.ASCII_Hex_Decode'Access, To_Bytes ("4G>"), R) = "" and then R = Invalid_Document,
@@ -126,9 +127,11 @@ package body Pdflib.Testing.Test_Filters is
       Assert (Decode_With (Filters.ASCII_85_Decode'Access,
                    To_Bytes ("87cURD_*#-6q/;CDfTZ)+Ws<eCi""#@+AbHq+EqaECh+\30JP==1c70M3&p~>"), R) = Message,
               "reference vector");
-      Assert (Decode_With (Filters.ASCII_85_Decode'Access, To_Bytes ("z@:E^~>"), R) = [1 .. 4 => Character'Val (0)] & "abc",
+      Assert (Decode_With (Filters.ASCII_85_Decode'Access, To_Bytes ("z@:E^~>"), R)
+              = [1 .. 4 => Character'Val (0)] & "abc",
               "z group and partial group");
-      Assert (Decode_With (Filters.ASCII_85_Decode'Access, To_Bytes ("87c" & LF & "URD]~>"), R) /= "" and then R = Success,
+      Assert (Decode_With (Filters.ASCII_85_Decode'Access, To_Bytes ("87c" & LF & "URD]~>"), R) /= ""
+              and then R = Success,
               "whitespace inside groups");
       Assert (Decode_With (Filters.ASCII_85_Decode'Access, To_Bytes ("8z7cU~>"), R) = "" and then R = Invalid_Document,
               "z inside a group accepted");

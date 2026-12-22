@@ -15,7 +15,7 @@ phase), **prohibited** (never), **deferred** (not V1).
 | Filters ASCIIHex, ASCII85, RunLength, Flate (strict zlib), LZW, TIFF/PNG predictors, chains | implemented | 3 | P03-* |
 | Header/tail (D6), classic tables, xref streams (W, Index, default type), hybrid /XRefStm (D4), /Prev revisions, free entries, generations, object streams, indirect /Length, linearized files read as ordinary files, `Documents.Open_File`/`Open_Memory`/`Close` | implemented | 4 | P04-* |
 | Encryption detection (rejection, D7) | implemented | 4 | P04-04 |
-| Catalog, page tree, boxes, rotation, UserUnit, Info, XMP bytes | not yet | 5 | |
+| Catalog, page tree (D8), inherited Resources/MediaBox/CropBox/Rotate, boxes, rotation, UserUnit (D9), canonical/device transforms, Info text strings (PDFDocEncoding, UTF-16BE, UTF-8), dates, raw XMP bytes (D10), catalog /Version | implemented | 5 | P05-* |
 | Content operators §11.1, Form XObjects, display lists | not yet | 6 | |
 | Software rasterizer: fill, stroke, clip, surfaces, tiles | not yet | 7 | |
 | Fonts TrueType/CFF/Type0/CID, encodings, CMaps, text rendering | not yet (blocked B1) | 8 | |

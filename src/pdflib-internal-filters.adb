@@ -909,6 +909,12 @@ package body Pdflib.Internal.Filters is
             return;
       end case;
 
+      --  Unfiltered data is itself the decoded result and obeys the same
+      --  per-stream ceiling.
+      if Count = 0 and then Byte_Count (Encoded.Length) > Op.Profile.Decoded_Stream_Bytes then
+         Op.Fail (Diag.Limit_Exceeded, Resource_Limit_Exceeded, Result);
+         return;
+      end if;
       Byte_Buffers.Move (Output, Encoded);
       for Index in 1 .. Count loop
          declare

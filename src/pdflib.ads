@@ -76,6 +76,12 @@ is
    --  and owned outputs retain one internally.
    type Session_Handle is private;
 
+   --  Common ancestor of Pdflib.Documents.Document. It has no public
+   --  operations; it lets the library's facade packages (pages, metadata and
+   --  later layers) reach an open document's internal state without making
+   --  that state visible to clients.
+   type Document_Base is abstract tagged limited private;
+
 private
 
    --  Shared accounting session. One exists per context (shared or
@@ -137,5 +143,14 @@ private
    with Pre => not Is_Null (Handle);
 
    No_Session : constant Session_Handle := (Ada.Finalization.Controlled with State => null);
+
+   --  Internal state of an open document (Pdflib.Internal.Document_State
+   --  derives from this); null while the document is closed.
+   type Document_Core is abstract tagged limited null record;
+   type Document_Core_Access is access all Document_Core'Class;
+
+   type Document_Base is abstract new Ada.Finalization.Limited_Controlled with record
+      Core : Document_Core_Access;
+   end record;
 
 end Pdflib;

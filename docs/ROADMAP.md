@@ -9,7 +9,7 @@ acceptance ID passes; otherwise its state and blockers are listed.
 | 2 | Source, lexer, typed objects | complete (P02-01..05) |
 | 3 | Byte stream filters | complete (P03-01..05) |
 | 4 | Cross references and revisions | complete (P04-01..05) |
-| 5 | Catalog, page tree, metadata | not started |
+| 5 | Catalog, page tree, metadata | complete (P05-01..05) |
 | 6 | Content compiler and display lists | not started |
 | 7 | Software path renderer | not started |
 | 8 | Fonts and text rendering | blocked on textrender upstream extension (docs/DEPENDENCIES.md) |

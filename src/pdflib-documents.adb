@@ -1,18 +1,22 @@
 with Ada.Unchecked_Deallocation;
 with Pdflib.Internal.Budgets;
 with Pdflib.Internal.Cross_References;
+with Pdflib.Internal.Document_State;
 with Pdflib.Internal.Objects;
+with Pdflib.Internal.Page_Tree;
+with Pdflib.Internal.Resolver;
 
 package body Pdflib.Documents is
 
-   use type Internal.Resolver.Store_Access;
    use type Internal.Objects.Object_Kind;
 
    package Budgets renames Internal.Budgets;
    package Resolver renames Internal.Resolver;
    package Objects renames Internal.Objects;
 
-   procedure Free is new Ada.Unchecked_Deallocation (Resolver.Store, Resolver.Store_Access);
+   package State_Of renames Internal.Document_State;
+
+   procedure Free is new Ada.Unchecked_Deallocation (Pdflib.Document_Core'Class, Pdflib.Document_Core_Access);
 
    --  Accounted size of one index entry (map node and record).
    Index_Entry_Bytes : constant := 96;
@@ -30,12 +34,14 @@ package body Pdflib.Documents is
       Result  : out Status)
    is
       Op    : aliased Budgets.Operation;
+      Core  : Pdflib.Document_Core_Access;
+      Doc   : State_Of.State_Access;
       State : Resolver.Store_Access;
 
       procedure Abandon is
       begin
          Item.Messages := Op.Messages.all;
-         Free (State);
+         Free (Core);
       end Abandon;
    begin
       Op.Start (Session, Profile, Cancel, Result => Result);
@@ -43,7 +49,9 @@ package body Pdflib.Documents is
          Item.Messages := Op.Messages.all;
          return;
       end if;
-      State := new Resolver.Store;
+      Core := new State_Of.State;
+      Doc := State_Of.State (Core.all)'Unchecked_Access;
+      State := Doc.Store'Unchecked_Access;
       State.Initialize (Session, Profile.Document_Live_Bytes, Profile.Cache_Bytes);
       case Kind is
          when File_Input =>
@@ -72,25 +80,34 @@ package body Pdflib.Documents is
          Abandon;
          return;
       end if;
-      --  The catalog must resolve to a dictionary (validated in depth by the
-      --  page layer).
       declare
-         Walk    : Resolver.Traversal (State, Op'Access);
-         Catalog : Objects.Object;
+         Walk       : Resolver.Traversal (State, Op'Access);
+         Page_Bytes : Byte_Count;
       begin
-         Walk.Resolve (Objects.Reference_Value (Objects.Get (State.Index.Trailer, "Root")), Catalog, Result);
-         if Result = Success and then Objects.Kind (Catalog) /= Objects.Dictionary_Object then
+         Walk.Resolve (Objects.Reference_Value (Objects.Get (State.Index.Trailer, "Root")), Doc.Catalog, Result);
+         if Result = Success and then (Objects.Kind (Doc.Catalog) /= Objects.Dictionary_Object
+                                       or else not Objects.Is_Name (Objects.Get (Doc.Catalog, "Type"), "Catalog"))
+         then
             Op.Fail (Diagnostics.Catalog_Invalid, Invalid_Document, Result);
+         end if;
+         if Result = Success then
+            Internal.Page_Tree.Build (Walk, Doc.Catalog, Doc.Pages, Page_Bytes, Result);
+         end if;
+         if Result = Success then
+            State.Account.Reserve (Page_Bytes, Result);
+            if Result /= Success then
+               Op.Fail (Diagnostics.Limit_Exceeded, Result, Result);
+            end if;
          end if;
       end;
       if Result /= Success then
          Abandon;
          return;
       end if;
+      Doc.Session := Session;
+      Doc.Settings := Profile;
       Item.Messages := Op.Messages.all;
-      Item.State := State;
-      Item.Session := Session;
-      Item.Settings := Profile;
+      Item.Core := Core;
    end Open;
 
    procedure Shared_Open
@@ -185,24 +202,26 @@ package body Pdflib.Documents is
 
    procedure Close (Item : in out Document) is
    begin
-      Free (Item.State);
-      Item.Session := No_Session;
+      Free (Item.Core);
    end Close;
 
-   function Is_Open (Item : Document) return Boolean is (Item.State /= null);
+   function Is_Open (Item : Document) return Boolean is (Item.Core /= null);
 
-   function Major_Version (Item : Document) return Natural is (Item.State.Index.Version.Major);
+   function Store (Item : Document) return not null access Resolver.Store is
+     (State_Of.Get (Item).Store'Access);
 
-   function Minor_Version (Item : Document) return Natural is (Item.State.Index.Version.Minor);
+   function Major_Version (Item : Document) return Natural is (Store (Item).Index.Version.Major);
 
-   function Revision_Count (Item : Document) return Positive is (Item.State.Index.Revisions);
+   function Minor_Version (Item : Document) return Natural is (Store (Item).Index.Version.Minor);
 
-   function Indexed_Objects (Item : Document) return Natural is (Item.State.Index.Count);
+   function Revision_Count (Item : Document) return Positive is (Store (Item).Index.Revisions);
+
+   function Indexed_Objects (Item : Document) return Natural is (Store (Item).Index.Count);
 
    function Open_Diagnostics (Item : Document) return Diagnostics.Diagnostic_List is (Item.Messages);
 
    function Live_Bytes (Item : Document) return Byte_Count is
-     (Item.State.Account.Reserved + Item.State.Cached_Bytes);
+     (Store (Item).Account.Reserved + Store (Item).Cached_Bytes);
 
    overriding procedure Finalize (Item : in out Document) is
    begin
