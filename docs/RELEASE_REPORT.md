@@ -112,5 +112,6 @@ The measurement could not be obtained.
   layouts can read in the wrong order.
 - Timing assumptions remain in one cross-task cancellation test and in the fuzzer's 60 s hang limit. Both
   have wide margins.
-- Upstream defects are recorded in `docs/DEPENDENCIES.md`: zlib level-9 compression speed and the
-  project_tools gcov total line.
+- The two upstream defects found here (zlib level-9 speed and size, the project_tools gcov total line)
+  are fixed in those projects (zlib 64325f2, project_tools 7cecd4c); `docs/DEPENDENCIES.md` records
+  them. A release must use versions containing those commits.

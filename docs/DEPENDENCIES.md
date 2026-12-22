@@ -49,11 +49,14 @@ versions without paths (checked by `check_all` in the release lane, phase 16).
   native zlib must be published where pdflib's users resolve it; the community index's `zlib` name
   belongs to that external, so publishing there needs its maintainer, and how Alire combines one crate
   name from two configured indexes is not yet checked.
-- **Finding (phase 15), upstream defect, not fixed here:** `Zlib.Deflate` at level 9 is very slow on
-  repetitive input (10 KB in 2.9 s, 100 KB in 8.8 s, 400 KB in 26 s, against 0.05 s at level 6), and its
-  output is larger than level 6's. pdflib only inflates at run time, so the library is unaffected; the
-  fuzz seeds and directed bombs compress at level 6. `tools/import_assets` uses level 9 on its data
-  (still acceptable there). To be reported to the zlib project.
+- **Finding (phase 15), fixed upstream in zlib 64325f2:** `Zlib.Deflate` at levels 8-9 was quadratic on
+  repetitive input (100 KB with a 37-byte period took 64 s), and its output was larger than level 6's
+  (100 KB of zeros: 313 bytes against 245). The causes were a match-chain walk that only stopped early
+  at distances up to 4, and a Huffman length builder that ignored frequencies. Both are fixed: the
+  same input now takes 0.17 s, and level 9 is never larger than level 6 on the inputs measured (every
+  level is smaller: 197 bytes for those zeros). Level 9 still searches up to 8,192 candidates per
+  position, so on large source text it remains slower than level 8 (490 KB of Ada: 7.8 s against
+  2.9 s). pdflib only inflates at run time, so the library was never affected.
 
 ## jpeglib
 
@@ -128,11 +131,12 @@ License v3; checksums in `share/ASSETS.md`). They are byte-identical to the copi
 
 Used only by the tools crate (`Project_Tools.Processes`, `Files`, `Ada_Source`, `Tree_Checks`, `Gcov`,
 `AUnit_Checks`, `Alire_Manifests`). Not a runtime dependency.
-**Finding (phase 15), upstream defect, worked around here:** `Project_Tools.Gcov.Parse_Lines_Executed_Output`
-credits gcov's closing overall "Lines executed" line, which follows no "File" line, to the last file
-read; with a source prefix that file can be a library unit, inflating its total (34.56 % instead of
-90.30 % was reported). `tools/check_coverage` passes only File/Lines pairs to it. To be reported to
-the project_tools project.
+**Finding (phase 15), fixed upstream in project_tools 7cecd4c:** `Project_Tools.Gcov.Parse_Lines_Executed_Output`
+credited gcov's closing overall "Lines executed" line, which follows no "File" line, to the last file
+read; with a source prefix that file could be a library unit, inflating its total (34.56 % instead of
+90.30 % was reported). Each file now contributes only the first "Lines executed" line after its "File"
+line, and `tools/check_coverage` passes gcov's raw output to it. Its own per-file report still reads
+only File/Lines pairs.
 
 The tools crate also names `jpeglib` (pdflib's own dependency) because `fuzz_pdf` links the shared test
 sources, which build JPEG seeds.

@@ -71,8 +71,9 @@ procedure Check_Coverage is
    end Notes;
 
    --  Only the "File '...'" line and the "Lines executed:" line that follows
-   --  it. gcov ends with an overall "Lines executed:" line of its own, which
-   --  follows no File line and must not be credited to the last file.
+   --  it, for the per-file report below. gcov ends with an overall "Lines
+   --  executed:" line of its own, which follows no File line and must not be
+   --  read as the last file's. (Project_Tools.Gcov handles this itself.)
    function Pairs (Text : String) return String is
       Result  : Unbounded_String;
       Pending : Unbounded_String;
@@ -187,7 +188,8 @@ begin
    end if;
    declare
       Measured : constant String := Pairs (To_String (Output));
-      Summary  : constant Gcov.Coverage_Summary := Gcov.Parse_Lines_Executed_Output (Measured, Root & "/src/");
+      Summary  : constant Gcov.Coverage_Summary :=
+        Gcov.Parse_Lines_Executed_Output (To_String (Output), Root & "/src/");
    begin
       Ada.Text_IO.Put_Line ("check_coverage: src/" & Gcov.Covered_Lines (Summary)'Image & " of"
                             & Gcov.Total_Lines (Summary)'Image & " executable lines, " & Gcov.Percent_Image (Summary)
