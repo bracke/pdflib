@@ -4,6 +4,7 @@ with Pdflib.Testing.Test_Syntax;
 with Pdflib.Testing.Test_Filters;
 with Pdflib.Testing.Test_Structure;
 with Pdflib.Testing.Test_Pages;
+with Pdflib.Testing.Test_Content;
 
 package body Pdflib.Testing.Suite is
 
@@ -20,6 +21,7 @@ package body Pdflib.Testing.Suite is
       Add (Result, new Pdflib.Testing.Test_Filters.Test);
       Add (Result, new Pdflib.Testing.Test_Structure.Test);
       Add (Result, new Pdflib.Testing.Test_Pages.Test);
+      Add (Result, new Pdflib.Testing.Test_Content.Test);
       return Result;
    end All_Tests;
 end Pdflib.Testing.Suite;

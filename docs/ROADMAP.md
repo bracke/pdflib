@@ -10,7 +10,7 @@ acceptance ID passes; otherwise its state and blockers are listed.
 | 3 | Byte stream filters | complete (P03-01..05) |
 | 4 | Cross references and revisions | complete (P04-01..05) |
 | 5 | Catalog, page tree, metadata | complete (P05-01..05) |
-| 6 | Content compiler and display lists | not started |
+| 6 | Content compiler and display lists | complete (P06-01..05; text glyph placement, images, shadings and non-device colour are gated to phases 8, 10, 11) |
 | 7 | Software path renderer | not started |
 | 8 | Fonts and text rendering | blocked on textrender upstream extension (docs/DEPENDENCIES.md) |
 | 9 | Text extraction | not started (depends on 8) |

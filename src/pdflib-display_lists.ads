@@ -1,0 +1,158 @@
+with Pdflib.Cancellation;
+with Pdflib.Diagnostics;
+with Pdflib.Display_Commands;
+with Pdflib.Documents;
+with Pdflib.Geometry;
+private with Ada.Finalization;
+private with Pdflib.Internal.Display_Data;
+
+--  @summary
+--  Immutable, detached display lists of compiled page content.
+--
+--  @description
+--  Build compiles one page's content into typed commands (see
+--  Pdflib.Display_Commands) in paint order. The result is a self-contained
+--  snapshot: it keeps no reference to the document, so it stays valid after
+--  Documents.Close, and its memory is accounted to the document's context
+--  until the Display_List is cleared or finalized. A failed build leaves
+--  the list empty and releases everything it reserved.
+--
+--  In Strict mode (the default) a page that uses a feature not implemented
+--  yet fails with Unsupported_Feature. Best_Effort records or omits such
+--  operations only when the graphics state stays known, returns
+--  Incomplete_Rendering and leaves Is_Complete False; it is never reported
+--  as complete.
+--
+--  Task safety: a built list is immutable; any number of tasks may read or
+--  visit it concurrently. Build and Clear must not run concurrently with
+--  other calls on the same list.
+package Pdflib.Display_Lists is
+
+   package DC renames Pdflib.Display_Commands;
+
+   type Build_Mode is (Strict, Best_Effort);
+
+   type Display_List is tagged limited private;
+
+   --  Compiles a page.
+   --  @param List The list; previous content is released first.
+   --  @param Doc An open document.
+   --  @param Page 1-based page number.
+   --  @param Messages Diagnostics of the build.
+   --  @param Result Success (complete); Incomplete_Rendering (Best_Effort
+   --  with omissions); Invalid_Argument (page out of range);
+   --  Invalid_Document; Unsupported_Feature; Resource_Limit_Exceeded;
+   --  Cancelled; Invalid_State.
+   --  @param Mode Strict or Best_Effort.
+   --  @param Cancel Optional cancellation token.
+   procedure Build
+     (List     : in out Display_List;
+      Doc      : Documents.Document;
+      Page     : Positive;
+      Messages : out Diagnostics.Diagnostic_List;
+      Result   : out Status;
+      Mode     : Build_Mode := Strict;
+      Cancel   : Cancellation.Token_Access := null)
+   with Pre => Doc.Is_Open;
+
+   --  Releases the snapshot. Idempotent.
+   --  @param List The list.
+   procedure Clear (List : in out Display_List);
+
+   --  @param List The list.
+   --  @return Whether it holds a built snapshot.
+   function Is_Built (List : Display_List) return Boolean;
+
+   --  @param List A built list.
+   --  @return Whether every operation was represented (Strict builds always).
+   function Is_Complete (List : Display_List) return Boolean
+   with Pre => Is_Built (List);
+
+   --  @param List A built list.
+   --  @return The page number it was built from.
+   function Page_Index (List : Display_List) return Positive
+   with Pre => Is_Built (List);
+
+   --  @param List A built list.
+   --  @return Canonical page width in points.
+   function Page_Width (List : Display_List) return Long_Float
+   with Pre => Is_Built (List);
+
+   --  @param List A built list.
+   --  @return Canonical page height in points.
+   function Page_Height (List : Display_List) return Long_Float
+   with Pre => Is_Built (List);
+
+   --  @param List A built list.
+   --  @return Number of commands.
+   function Length (List : Display_List) return Natural
+   with Pre => Is_Built (List);
+
+   --  @param List A built list.
+   --  @param Index 1 .. Length.
+   --  @return The command.
+   function Element (List : Display_List; Index : Positive) return DC.Command
+   with Pre => Is_Built (List) and then Index <= Length (List);
+
+   type Segment_Array is array (Positive range <>) of DC.Segment;
+
+   --  @param List A built list.
+   --  @param Path A command's Path range.
+   --  @return The path's segments in order.
+   function Segments (List : Display_List; Path : DC.Item_Range) return Segment_Array
+   with Pre => Is_Built (List);
+
+   type Length_Array is array (Positive range <>) of Long_Float;
+
+   --  @param List A built list.
+   --  @param Dash A Stroke_Style's Dash range.
+   --  @return The dash lengths.
+   function Dash_Lengths (List : Display_List; Dash : DC.Item_Range) return Length_Array
+   with Pre => Is_Built (List);
+
+   --  @param List A built list.
+   --  @param Bytes A text run's Bytes range.
+   --  @return The raw string bytes.
+   function Text_Bytes (List : Display_List; Bytes : DC.Item_Range) return Byte_Array
+   with Pre => Is_Built (List);
+
+   --  @param List A built list.
+   --  @param Name A stored name identifier.
+   --  @return The name's text ("" for No_Name).
+   function Name (List : Display_List; Name : DC.Name_Id) return String
+   with Pre => Is_Built (List);
+
+   --  Read-only visitor of commands in paint order. Visit holds no lock while
+   --  calling it; the list stays valid during the call.
+   type Visitor is limited interface;
+
+   --  Called once per command, in order.
+   --  @param Self The visitor.
+   --  @param List The list being visited.
+   --  @param Index Position of Item.
+   --  @param Item The command.
+   procedure Visit_Command
+     (Self : in out Visitor; List : Display_List'Class; Index : Positive; Item : DC.Command) is abstract;
+
+   --  Calls Self.Visit_Command for every command in order.
+   --  @param List A built list.
+   --  @param Self The visitor.
+   procedure Visit (List : Display_List; Self : in out Visitor'Class)
+   with Pre => Is_Built (List);
+
+   --  Point in a command's user space mapped to canonical page space.
+   --  @param Item A command.
+   --  @param Value A point in its user space.
+   --  @return The canonical point.
+   function To_Canonical (Item : DC.Command; Value : Geometry.Point) return Geometry.Point is
+     (Geometry.Apply (Item.Transform, Value));
+
+private
+
+   type Display_List is new Ada.Finalization.Limited_Controlled with record
+      Data : Internal.Display_Data.Snapshot_Access;
+   end record;
+
+   overriding procedure Finalize (List : in out Display_List);
+
+end Pdflib.Display_Lists;

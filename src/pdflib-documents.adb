@@ -90,6 +90,22 @@ package body Pdflib.Documents is
          then
             Op.Fail (Diagnostics.Catalog_Invalid, Invalid_Document, Result);
          end if;
+         --  Actions and scripts are recognized and never run (§5).
+         if Result = Success then
+            declare
+               Names : Objects.Object;
+            begin
+               Walk.Direct (Objects.Get (Doc.Catalog, "Names"), Names, Result);
+               if Result = Success
+                 and then (Objects.Has_Key (Doc.Catalog, "OpenAction") or else Objects.Has_Key (Doc.Catalog, "AA")
+                           or else (Objects.Kind (Names) = Objects.Dictionary_Object
+                                    and then Objects.Has_Key (Names, "JavaScript")))
+               then
+                  Op.Messages.Add (Diagnostics.Active_Content_Present, Diagnostics.Warning);
+                  Op.Messages.Flag (Diagnostics.Active_Content_Ignored);
+               end if;
+            end;
+         end if;
          if Result = Success then
             Internal.Page_Tree.Build (Walk, Doc.Catalog, Doc.Pages, Page_Bytes, Result);
          end if;

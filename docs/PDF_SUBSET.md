@@ -16,7 +16,9 @@ phase), **prohibited** (never), **deferred** (not V1).
 | Header/tail (D6), classic tables, xref streams (W, Index, default type), hybrid /XRefStm (D4), /Prev revisions, free entries, generations, object streams, indirect /Length, linearized files read as ordinary files, `Documents.Open_File`/`Open_Memory`/`Close` | implemented | 4 | P04-* |
 | Encryption detection (rejection, D7) | implemented | 4 | P04-04 |
 | Catalog, page tree (D8), inherited Resources/MediaBox/CropBox/Rotate, boxes, rotation, UserUnit (D9), canonical/device transforms, Info text strings (PDFDocEncoding, UTF-16BE, UTF-8), dates, raw XMP bytes (D10), catalog /Version | implemented | 5 | P05-* |
-| Content operators §11.1, Form XObjects, display lists | not yet | 6 | |
+| Content compiler: all §11.1 operators parsed with exact arity, types and contexts; graphics state (CTM, line style, dash, device colours, alpha), paths (m l c v y h re), all painting operators, W/W* pending clips, q/Q with clip restore, ExtGState allowlist (LW LC LJ ML D CA ca; BM Normal/Compatible, SMask None, TR Identity), device colour spaces direct or by resource, Form XObjects (Matrix, BBox clip, Resources inheritance, cycle and depth checks), marked content (BMC BDC EMC MP DP), BX/EX, concatenated Contents streams; detached `Display_Lists` snapshots with visitor | implemented | 6 | P06-* |
+| Content features of later phases: text showing (recorded as raw `Text_Run` only in Best_Effort), images and inline images, shadings, non-device colour spaces, patterns, blend modes, soft masks, transparency groups, optional content, clipping text modes | partial: Unsupported_Feature in Strict; Best_Effort omits/records and reports Incomplete_Rendering, never complete | 8, 10–12 | P06-02 |
+| Actions (OpenAction, AA, JavaScript name tree) and PostScript XObjects detected and never run (`Active_Content_Ignored`) | implemented | 6 | P06-04 |
 | Software rasterizer: fill, stroke, clip, surfaces, tiles | not yet | 7 | |
 | Fonts TrueType/CFF/Type0/CID, encodings, CMaps, text rendering | not yet (blocked B1) | 8 | |
 | Text extraction | not yet | 9 | |

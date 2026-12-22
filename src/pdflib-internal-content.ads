@@ -1,0 +1,74 @@
+with Pdflib.Geometry;
+with Pdflib.Internal.Display_Data;
+with Pdflib.Internal.Objects;
+with Pdflib.Internal.Resolver;
+
+--  @summary
+--  Content-stream compiler: the closed operator set of ISO 32000-1 into
+--  display-list commands (plan §11).
+--
+--  @description
+--  The page's content streams are decoded and concatenated, separated by a
+--  line feed, and read as one token sequence, so graphics and text state
+--  continue across stream boundaries. Each keyword is looked up in a fixed
+--  operator table; operands are typed objects collected on a bounded stack
+--  (Content_Operands) and checked for exact arity, types and numeric domains.
+--  Operators are checked against the current context (page description,
+--  path object, text object, compatibility section). Nothing in a stream can
+--  call a function, start a process, read a file or run code.
+--
+--  Operators of later phases (text glyph placement, images, shadings,
+--  patterns, non-device colour spaces, advanced ExtGState entries, optional
+--  content, transparency groups) are Unsupported_Feature in Strict mode. In
+--  Best_Effort mode an operator whose omission leaves the graphics state
+--  known is recorded (text runs) or omitted, a warning is issued and the
+--  list is marked incomplete; others still fail.
+package Pdflib.Internal.Content is
+
+   type Build_Mode is (Strict, Best_Effort);
+
+   --  Compiles one page into Target.
+   --  @param Walk Resolution state of the build operation.
+   --  @param Page_Dictionary The page dictionary (for Contents).
+   --  @param Resources The page's effective (inherited) /Resources.
+   --  @param To_Canonical Default user space to canonical page space.
+   --  @param Mode Strict or Best_Effort.
+   --  @param Target An empty snapshot whose pool is bound.
+   --  @param Complete Whether every operator was fully represented.
+   --  @param Result Success, Invalid_Document, Unsupported_Feature,
+   --  Resource_Limit_Exceeded or Cancelled.
+   procedure Compile_Page
+     (Walk            : in out Resolver.Traversal;
+      Page_Dictionary : Objects.Object;
+      Resources       : Objects.Object;
+      To_Canonical    : Geometry.Matrix;
+      Mode            : Build_Mode;
+      Target          : in out Display_Data.Snapshot;
+      Complete        : out Boolean;
+      Result          : out Status);
+
+   --  The operator table, in a fixed order; exposed for the operator
+   --  inventory tests.
+   type Operator is
+     (Op_q, Op_Q_Restore, Op_cm, Op_w, Op_J_Cap, Op_j_Join, Op_M_Miter, Op_d, Op_ri, Op_i, Op_gs,
+      Op_m, Op_l, Op_c, Op_v, Op_y, Op_h, Op_re,
+      Op_S_Stroke, Op_s_Close_Stroke, Op_f, Op_F_Fill, Op_f_Star, Op_B_Fill_Stroke, Op_B_Star, Op_b_Close,
+      Op_b_Star_Close, Op_n, Op_W_Clip, Op_W_Star,
+      Op_BT, Op_ET, Op_Tc, Op_Tw, Op_Tz, Op_TL, Op_Tf, Op_Tr, Op_Ts, Op_Td, Op_TD_Lead, Op_Tm, Op_T_Star,
+      Op_Tj, Op_TJ_Array, Op_Quote, Op_Double_Quote,
+      Op_CS_Stroke, Op_cs, Op_SC_Stroke, Op_sc, Op_SCN_Stroke, Op_scn, Op_G_Stroke, Op_g, Op_RG_Stroke, Op_rg,
+      Op_K_Stroke, Op_k, Op_sh, Op_Do, Op_BI, Op_ID, Op_EI,
+      Op_BMC, Op_BDC, Op_EMC, Op_MP, Op_DP, Op_BX, Op_EX, Op_d0, Op_d1);
+
+   --  The operator's spelling in content streams.
+   --  @param Item An operator.
+   --  @return Its case-sensitive keyword.
+   function Spelling (Item : Operator) return String;
+
+   --  Looks up a keyword.
+   --  @param Word A content-stream keyword.
+   --  @param Item The operator when Found.
+   --  @param Found Whether Word is an operator.
+   procedure Lookup (Word : String; Item : out Operator; Found : out Boolean);
+
+end Pdflib.Internal.Content;

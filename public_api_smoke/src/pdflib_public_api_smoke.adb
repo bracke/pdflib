@@ -3,6 +3,7 @@ with Ada.Text_IO;
 with Pdflib;
 with Pdflib.Contexts;
 with Pdflib.Diagnostics;
+with Pdflib.Display_Lists;
 with Pdflib.Documents;
 with Pdflib.Limits;
 with Pdflib.Metadata;
@@ -86,7 +87,15 @@ begin
                 and then Ada.Strings.Wide_Wide_Unbounded.Length (Info.Texts (Pdflib.Metadata.Title).Text) = 5,
                 "metadata");
       end;
-      Doc.Close;
+      declare
+         List     : Pdflib.Display_Lists.Display_List;
+         Messages : Pdflib.Diagnostics.Diagnostic_List;
+      begin
+         Pdflib.Display_Lists.Build (List, Doc, 1, Messages, Result);
+         Check (Result = Pdflib.Success and then List.Is_Complete and then List.Length = 0, "display list");
+         Doc.Close;
+         Check (List.Is_Built and then List.Page_Width = 792.0, "display list survives close");
+      end;
       Check (not Doc.Is_Open and then Context.Live_Bytes = 0, "document close");
       Data (1) := 0;
       Pdflib.Documents.Open_Memory (Doc, Data, Context, Result);

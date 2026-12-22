@@ -1,0 +1,575 @@
+with Ada.Strings.Unbounded;
+with AUnit.Assertions;
+with Pdflib.Contexts;
+with Pdflib.Diagnostics;
+with Pdflib.Display_Commands;
+with Pdflib.Display_Lists;
+with Pdflib.Documents;
+with Pdflib.Geometry;
+with Pdflib.Internal.Content;
+with Pdflib.Limits;
+with Pdflib.Testing.Writer;
+
+package body Pdflib.Testing.Test_Content is
+   use AUnit.Assertions;
+   use Pdflib.Testing.Writer;
+   use type Pdflib.Display_Commands.Command_Kind;
+   use type Pdflib.Display_Commands.Fill_Rule;
+   use type Pdflib.Display_Commands.Segment_Kind;
+   use type Pdflib.Display_Commands.Command;
+   use type Pdflib.Geometry.Point;
+   use type Pdflib.Display_Commands.Colour_Space_Kind;
+   use type Pdflib.Display_Commands.Item_Range;
+   use type Pdflib.Display_Lists.Build_Mode;
+   use type Pdflib.Diagnostics.Code;
+   use Ada.Strings.Unbounded;
+
+   package DC renames Pdflib.Display_Commands;
+   package DL renames Pdflib.Display_Lists;
+   package Diag renames Pdflib.Diagnostics;
+
+   overriding function Name (T : Test) return AUnit.Message_String is
+      pragma Unreferenced (T);
+   begin
+      return AUnit.Format ("P06 content compiler and display lists");
+   end Name;
+
+   --  Resources shared by most test pages.
+   Standard_Resources : constant String :=
+     "<< /ExtGState << /G1 << /Type /ExtGState /LW 2 /CA 0.5 >> /T4 << /TR 30 0 R >> >>"
+     & " /Font << /F1 31 0 R >> /XObject << /Fm1 20 0 R /Ps 32 0 R >>"
+     & " /Properties << /P1 << /MCID 1 >> >>"
+     & " /ColorSpace << /CS1 /DeviceRGB /CS2 [/Indexed /DeviceRGB 1 <000000FFFFFF>] >>"
+     & " /Shading << /Sh1 << /ShadingType 2 >> >> >>";
+
+   type String_Access is access constant String;
+   type Text_List is array (Positive range <>) of String_Access;
+
+   function S (Text : String) return String_Access is (new String'(Text));
+
+   --  One page (MediaBox 200 x 100) with Contents streams 10, 11, ...;
+   --  Extra holds additional raw object text appended verbatim.
+   function Page_File
+     (Contents  : Text_List;
+      Resources : String := Standard_Resources;
+      Forms     : Boolean := True;
+      Catalog   : String := "";
+      Page      : String := "") return Byte_Array
+   is
+      W : Writer.Writer;
+      Refs : Unbounded_String;
+   begin
+      W.Header;
+      W.Object (1, "<< /Type /Catalog /Pages 2 0 R " & Catalog & " >>");
+      W.Object (2, "<< /Type /Pages /Kids [3 0 R] /Count 1 >>");
+      for K in Contents'Range loop
+         Append (Refs, Img (Long_Long_Integer (9 + K)) & " 0 R ");
+      end loop;
+      W.Object (3, "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 100] /Resources " & Resources
+                & " /Contents [" & To_String (Refs) & "] " & Page & " >>");
+      for K in Contents'Range loop
+         W.Stream (9 + K, "", Contents (K).all);
+      end loop;
+      if Forms then
+         --  Fm1: matrix scale 2, draws Fm2; Fm2: translate 5 5, fills a rectangle.
+         W.Stream (20, "/Type /XObject /Subtype /Form /BBox [0 0 50 50] /Matrix [2 0 0 2 0 0]"
+                   & " /Resources << /XObject << /Fm2 21 0 R >> >>", "/Fm2 Do");
+         W.Stream (21, "/Type /XObject /Subtype /Form /BBox [0 0 10 10] /Matrix [1 0 0 1 5 5]",
+                   "0 0 1 1 re f");
+         W.Stream (22, "/Type /XObject /Subtype /Form /BBox [0 0 1 1] /Resources << /XObject << /Me 22 0 R >> >>",
+                   "/Me Do");
+         W.Stream (23, "/Type /XObject /Subtype /Form /BBox [0 0 1 1]", "q");
+         W.Stream (24, "/Type /XObject /Subtype /Form /BBox [0 0 1 1]", "Q");
+         W.Stream (30, "/FunctionType 4 /Domain [0 1] /Range [0 1]", "{ dup mul }");
+         W.Object (31, "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>");
+         W.Stream (32, "/Type /XObject /Subtype /PS", "showpage");
+      end if;
+      W.Classic_Xref ("<< /Size 40 /Root 1 0 R >>");
+      return W.Bytes;
+   end Page_File;
+
+   procedure Build
+     (Data     : Byte_Array;
+      List     : in out DL.Display_List;
+      Result   : out Status;
+      Mode     : DL.Build_Mode := DL.Strict;
+      Profile  : Limits.Limit_Profile := Limits.Default_Profile)
+   is
+      Doc      : Documents.Document;
+      Messages : Diagnostics.Diagnostic_List;
+   begin
+      Documents.Open_Memory (Doc, Data, Profile, Result);
+      Assert (Result = Success, "open: " & Result'Image);
+      DL.Build (List, Doc, 1, Messages, Result, Mode);
+   end Build;
+
+   function Build_Status (Content : String; Mode : DL.Build_Mode := DL.Strict) return Status is
+      List : DL.Display_List;
+      R    : Status;
+   begin
+      Build (Page_File ([S (Content)]), List, R, Mode);
+      Assert (DL.Is_Built (List) = (R in Success | Incomplete_Rendering), "built state disagrees with status");
+      return R;
+   end Build_Status;
+
+   function Near (A, B : Geometry.Matrix) return Boolean is
+     (abs (A.A - B.A) < 1.0E-9 and then abs (A.B - B.B) < 1.0E-9 and then abs (A.C - B.C) < 1.0E-9
+      and then abs (A.D - B.D) < 1.0E-9 and then abs (A.E - B.E) < 1.0E-9 and then abs (A.F - B.F) < 1.0E-9);
+
+   --  Kinds of the commands of a list, for compact sequence checks.
+   type Kind_Array is array (Positive range <>) of DC.Command_Kind;
+
+   function Kinds (List : DL.Display_List) return Kind_Array is
+      Result : Kind_Array (1 .. DL.Length (List));
+   begin
+      for K in Result'Range loop
+         Result (K) := DL.Element (List, K).Kind;
+      end loop;
+      return Result;
+   end Kinds;
+
+   ------------------------------------------------------------------
+
+   procedure Paths_And_Order (T : in out AUnit.Test_Cases.Test_Case'Class) is
+      pragma Unreferenced (T);
+      R : Status;
+   begin
+      declare
+         List : DL.Display_List;
+      begin
+         Build (Page_File ([S ("0 0 m 10 0 l 10 10 l h f")]), List, R);
+         Assert (R = Success and then DL.Is_Complete (List) and then Kinds (List) = [1 => DC.Fill_Path], "fill");
+         declare
+            Item : constant DC.Command := DL.Element (List, 1);
+            Path : constant DL.Segment_Array := DL.Segments (List, Item.Path);
+         begin
+            Assert (Item.Rule = DC.Nonzero and then Near (Item.Transform, Geometry.Identity), "rule and transform");
+            Assert (Path'Length = 4 and then Path (1).Kind = DC.Move_To and then Path (2).P1 = (10.0, 0.0)
+                    and then Path (4).Kind = DC.Close_Path, "segments preserved");
+            Assert (Item.Offset = 23, "operator offset" & Item.Offset'Image);
+         end;
+      end;
+      declare
+         List : DL.Display_List;
+      begin
+         Build (Page_File ([S ("q 2 0 0 2 5 5 cm 0 0 10 10 re S Q 1 0 0 rg 0 0 1 1 re f*")]), List, R);
+         Assert (R = Success and then Kinds (List) = [DC.Stroke_Path, DC.Fill_Path], "paint order");
+         Assert (Near (DL.Element (List, 1).Transform, (2.0, 0.0, 0.0, 2.0, 5.0, 5.0)), "cm applied in stroke");
+         Assert (Near (DL.Element (List, 2).Transform, Geometry.Identity), "Q restored CTM");
+         Assert (DL.Element (List, 2).Fill_Colour.Space = DC.Device_RGB
+                 and then DL.Element (List, 2).Fill_Colour.Components (1) = 1.0, "fill colour");
+         Assert (DL.Element (List, 2).Rule = DC.Even_Odd, "even-odd rule");
+      end;
+      declare
+         List : DL.Display_List;
+      begin
+         --  The clip takes effect after the painting operator.
+         Build (Page_File ([S ("q 0 0 50 50 re W* f 0 0 5 5 re W n Q 0 0 1 1 re f")]), List, R);
+         Assert (R = Success and then Kinds (List) = [DC.Fill_Path, DC.Push_Clip, DC.Push_Clip, DC.Pop_Clip,
+                                                      DC.Fill_Path], "clip order");
+         Assert (DL.Element (List, 2).Rule = DC.Even_Odd and then DL.Element (List, 2).Path = DL.Element (List, 1).Path,
+                 "clip uses the painted path");
+         Assert (DL.Element (List, 4).Count = 2, "Q restores both clips");
+      end;
+      declare
+         List : DL.Display_List;
+      begin
+         --  Signed rectangle sizes keep their orientation; v and y controls.
+         Build (Page_File ([S ("10 10 -5 -5 re 1 1 m 2 2 3 3 v 4 4 5 5 y S")]), List, R);
+         declare
+            Path : constant DL.Segment_Array := DL.Segments (List, DL.Element (List, 1).Path);
+         begin
+            Assert (Path (2).P1 = (5.0, 10.0) and then Path (3).P1 = (5.0, 5.0) and then Path (4).P1 = (10.0, 5.0),
+                    "rectangle orientation");
+            Assert (Path (7).P1 = (1.0, 1.0) and then Path (7).P2 = (2.0, 2.0) and then Path (7).P3 = (3.0, 3.0),
+                    "v uses the current point");
+            Assert (Path (8).P2 = (5.0, 5.0) and then Path (8).P3 = (5.0, 5.0), "y uses the end point");
+         end;
+      end;
+      --  q/Q do not save the path; painting ends the path object.
+      Assert (Build_Status ("0 0 m q 1 1 l S Q") = Invalid_Document, "q inside a path accepted");
+      Assert (Build_Status ("0 0 m 1 1 l S 2 2 l S") = Invalid_Document, "path survived painting");
+      Assert (Build_Status ("0 0 1 1 re W 0 0 2 2 re n") = Success, "re continues a path with a pending clip");
+      Assert (Build_Status ("0 0 m 1 1 l") = Invalid_Document, "unterminated path accepted");
+      --  Rotated page: commands carry the page's canonical transform.
+      declare
+         W    : Writer.Writer;
+         List : DL.Display_List;
+      begin
+         W.Header;
+         W.Object (1, "<< /Type /Catalog /Pages 2 0 R >>");
+         W.Object (2, "<< /Type /Pages /Kids [3 0 R] /Count 1 >>");
+         W.Object (3, "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 100] /Rotate 90 /Contents 4 0 R >>");
+         W.Stream (4, "", "0 0 1 1 re f");
+         W.Classic_Xref ("<< /Size 5 /Root 1 0 R >>");
+         Build (W.Bytes, List, R);
+         Assert (R = Success and then Near (DL.Element (List, 1).Transform, (0.0, -1.0, 1.0, 0.0, 0.0, 200.0)),
+                 "rotated canonical transform");
+         Assert (DL.Page_Width (List) = 100.0 and then DL.Page_Height (List) = 200.0, "rotated page size");
+      end;
+   end Paths_And_Order;
+
+   --  One operator-inventory row: a snippet that must succeed and one that
+   --  must fail with Failure.
+   type Inventory_Row is record
+      Code     : Internal.Content.Operator;
+      Positive : String_Access;   --  null when the operator has no valid use yet
+      Expected : Status;
+      Mode     : DL.Build_Mode;
+      Negative : String_Access;
+      Failure  : Status;
+   end record;
+
+   procedure Operator_Rules (T : in out AUnit.Test_Cases.Test_Case'Class) is
+      pragma Unreferenced (T);
+      use Internal.Content;
+      ID : constant Status := Invalid_Document;
+      UF : constant Status := Unsupported_Feature;
+      OK : constant Status := Success;
+      IR : constant Status := Incomplete_Rendering;
+      St : constant DL.Build_Mode := DL.Strict;
+      BE : constant DL.Build_Mode := DL.Best_Effort;
+      Rows : constant array (Positive range <>) of Inventory_Row :=
+        [(Op_q, S ("q Q"), OK, St, S ("q"), ID),
+         (Op_Q_Restore, S ("q Q"), OK, St, S ("Q"), ID),
+         (Op_cm, S ("1 0 0 1 5 5 cm"), OK, St, S ("1 0 0 1 5 cm"), ID),
+         (Op_w, S ("2 w"), OK, St, S ("-2 w"), ID),
+         (Op_J_Cap, S ("1 J"), OK, St, S ("3 J"), ID),
+         (Op_j_Join, S ("2 j"), OK, St, S ("1.5 j"), ID),
+         (Op_M_Miter, S ("4 M"), OK, St, S ("0.5 M"), ID),
+         (Op_d, S ("[3 2] 1 d [] 0 d"), OK, St, S ("[0 0] 0 d"), ID),
+         (Op_ri, S ("/Perceptual ri"), OK, St, S ("1 ri"), ID),
+         (Op_i, S ("50 i"), OK, St, S ("-1 i"), ID),
+         (Op_gs, S ("/G1 gs"), OK, St, S ("/Missing gs"), ID),
+         (Op_m, S ("0 0 m n"), OK, St, S ("0 m n"), ID),
+         (Op_l, S ("0 0 m 1 1 l S"), OK, St, S ("1 1 l"), ID),
+         (Op_c, S ("0 0 m 1 1 2 2 3 3 c S"), OK, St, S ("0 0 m 1 1 2 2 c S"), ID),
+         (Op_v, S ("0 0 m 1 1 2 2 v S"), OK, St, S ("1 1 2 2 v"), ID),
+         (Op_y, S ("0 0 m 1 1 2 2 y S"), OK, St, S ("0 0 m 1 1 y S"), ID),
+         (Op_h, S ("0 0 m 1 1 l h S"), OK, St, S ("h"), ID),
+         (Op_re, S ("0 0 1 1 re f"), OK, St, S ("0 0 1 re f"), ID),
+         (Op_S_Stroke, S ("0 0 1 1 re S"), OK, St, S ("S"), ID),
+         (Op_s_Close_Stroke, S ("0 0 1 1 re s"), OK, St, S ("s"), ID),
+         (Op_f, S ("0 0 1 1 re f"), OK, St, S ("f"), ID),
+         (Op_F_Fill, S ("0 0 1 1 re F"), OK, St, S ("1 F"), ID),
+         (Op_f_Star, S ("0 0 1 1 re f*"), OK, St, S ("f*"), ID),
+         (Op_B_Fill_Stroke, S ("0 0 1 1 re B"), OK, St, S ("B"), ID),
+         (Op_B_Star, S ("0 0 1 1 re B*"), OK, St, S ("B*"), ID),
+         (Op_b_Close, S ("0 0 1 1 re b"), OK, St, S ("b"), ID),
+         (Op_b_Star_Close, S ("0 0 1 1 re b*"), OK, St, S ("b*"), ID),
+         (Op_n, S ("0 0 1 1 re n"), OK, St, S ("n"), ID),
+         (Op_W_Clip, S ("0 0 1 1 re W n"), OK, St, S ("W"), ID),
+         (Op_W_Star, S ("0 0 1 1 re W* n"), OK, St, S ("W* n"), ID),
+         (Op_BT, S ("BT ET"), OK, St, S ("BT"), ID),
+         (Op_ET, S ("BT ET"), OK, St, S ("ET"), ID),
+         (Op_Tc, S ("1 Tc BT 2 Tc ET"), OK, St, S ("/A Tc"), ID),
+         (Op_Tw, S ("1 Tw"), OK, St, S ("Tw"), ID),
+         (Op_Tz, S ("90 Tz"), OK, St, S ("(x) Tz"), ID),
+         (Op_TL, S ("12 TL"), OK, St, S ("1 2 TL"), ID),
+         (Op_Tf, S ("/F1 12 Tf"), OK, St, S ("/F9 12 Tf"), ID),
+         (Op_Tr, S ("3 Tr"), OK, St, S ("8 Tr"), ID),
+         (Op_Ts, S ("2 Ts"), OK, St, S ("/x Ts"), ID),
+         (Op_Td, S ("BT 1 2 Td ET"), OK, St, S ("1 2 Td"), ID),
+         (Op_TD_Lead, S ("BT 1 2 TD ET"), OK, St, S ("BT 1 TD ET"), ID),
+         (Op_Tm, S ("BT 1 0 0 1 0 0 Tm ET"), OK, St, S ("BT 1 0 0 1 0 Tm ET"), ID),
+         (Op_T_Star, S ("BT T* ET"), OK, St, S ("T*"), ID),
+         (Op_Tj, S ("BT /F1 1 Tf (a) Tj ET"), IR, BE, S ("BT 1 Tj ET"), ID),
+         (Op_TJ_Array, S ("BT /F1 1 Tf [(a) -5 (b)] TJ ET"), IR, BE, S ("BT [/x] TJ ET"), ID),
+         (Op_Quote, S ("BT /F1 1 Tf (a) ' ET"), IR, BE, S ("BT 1 ' ET"), ID),
+         (Op_Double_Quote, S ("BT /F1 1 Tf 1 2 (a) "" ET"), IR, BE, S ("BT 1 (a) "" ET"), ID),
+         (Op_CS_Stroke, S ("/DeviceRGB CS"), OK, St, S ("/Nope CS"), ID),
+         (Op_cs, S ("/CS1 cs"), OK, St, S ("/CS2 cs"), UF),
+         (Op_SC_Stroke, S ("/DeviceRGB CS 1 0 0 SC"), OK, St, S ("/DeviceRGB CS 1 SC"), ID),
+         (Op_sc, S ("/DeviceCMYK cs 0 0 0 1 sc"), OK, St, S ("1 0 sc"), ID),
+         (Op_SCN_Stroke, S ("0.5 SCN"), OK, St, S ("/P SCN"), ID),
+         (Op_scn, S ("/DeviceRGB cs 1 1 1 scn"), OK, St, S ("/Pattern cs /P1 scn"), UF),
+         (Op_G_Stroke, S ("0.5 G"), OK, St, S ("0.5 0.5 G"), ID),
+         (Op_g, S ("2 g"), OK, St, S ("g"), ID),
+         (Op_RG_Stroke, S ("1 0 0 RG"), OK, St, S ("1 0 RG"), ID),
+         (Op_rg, S ("1 0 0 rg"), OK, St, S ("1 0 0 0 rg"), ID),
+         (Op_K_Stroke, S ("0 0 0 1 K"), OK, St, S ("0 0 0 K"), ID),
+         (Op_k, S ("0 0 0 1 k"), OK, St, S ("(c) 0 0 1 k"), ID),
+         (Op_sh, S ("/Sh1 sh"), IR, BE, S ("1 sh"), ID),
+         (Op_Do, S ("/Fm1 Do"), OK, St, S ("/Fm9 Do"), ID),
+         (Op_BI, null, OK, St, S ("BI /W 1 /H 1 ID x EI"), UF),
+         (Op_ID, null, OK, St, S ("ID"), UF),
+         (Op_EI, null, OK, St, S ("EI"), UF),
+         (Op_BMC, S ("/T BMC EMC"), OK, St, S ("/T BMC"), ID),
+         (Op_BDC, S ("/T /P1 BDC EMC /T << /MCID 0 >> BDC EMC"), OK, St, S ("/T /P9 BDC EMC"), ID),
+         (Op_EMC, S ("/T BMC EMC"), OK, St, S ("EMC"), ID),
+         (Op_MP, S ("/T MP"), OK, St, S ("MP"), ID),
+         (Op_DP, S ("/T << >> DP /T /P1 DP"), OK, St, S ("/T DP"), ID),
+         (Op_BX, S ("BX EX"), OK, St, S ("BX"), ID),
+         (Op_EX, S ("BX BX EX EX"), OK, St, S ("EX"), ID),
+         (Op_d0, null, OK, St, S ("1 0 d0"), ID),
+         (Op_d1, null, OK, St, S ("1 0 0 0 1 1 d1"), ID)];
+      Covered : array (Operator) of Boolean := [others => False];
+   begin
+      for Row of Rows loop
+         Covered (Row.Code) := True;
+         if Row.Positive /= null then
+            Assert (Build_Status (Row.Positive.all, Row.Mode) = Row.Expected,
+                    Spelling (Row.Code) & " positive: " & Row.Positive.all);
+            if Row.Mode = DL.Best_Effort then
+               Assert (Build_Status (Row.Positive.all) = Unsupported_Feature,
+                       Spelling (Row.Code) & " is not yet complete in Strict mode");
+            end if;
+         end if;
+         Assert (Build_Status (Row.Negative.all) = Row.Failure, Spelling (Row.Code) & " negative: " & Row.Negative.all);
+      end loop;
+      for Code in Operator loop
+         Assert (Covered (Code), "operator without inventory row: " & Spelling (Code));
+         declare
+            Found : Boolean;
+            Back  : Operator;
+         begin
+            Lookup (Spelling (Code), Back, Found);
+            Assert (Found and then Back = Code, "lookup of " & Spelling (Code));
+         end;
+      end loop;
+      --  Contexts and operand rules beyond the inventory.
+      Assert (Build_Status ("BT 0 0 m ET") = Invalid_Document, "path inside text object accepted");
+      Assert (Build_Status ("0 0 m 1 0 0 1 0 0 cm") = Invalid_Document, "cm inside path accepted");
+      Assert (Build_Status ("BT q ET") = Invalid_Document, "q inside text accepted");
+      Assert (Build_Status ("BT BT ET ET") = Invalid_Document, "nested BT accepted");
+      Assert (Build_Status ("1 0 R w") = Invalid_Document, "indirect reference operand accepted");
+      Assert (Build_Status ("1 2") = Invalid_Document, "trailing operands accepted");
+      Assert (Build_Status ("q BT Q ET") = Invalid_Document, "Q inside text accepted");
+      Assert (Build_Status ("/T BMC q EMC Q") = Success, "marked content and q need not nest");
+      Assert (Build_Status ("/G1 gs") = Success, "ExtGState accepted");
+      Assert (Build_Status ("BT /F1 1 Tf 7 Tr (a) Tj ET", DL.Best_Effort) = Unsupported_Feature,
+              "clipping text mode omitted although it changes the clip");
+      Assert (Build_Status ("/T4 gs") = Unsupported_Feature, "transfer function used");
+      --  Unknown operators.
+      Assert (Build_Status ("foo") = Unsupported_Feature, "unknown operator outside BX accepted");
+      Assert (Build_Status ("0 0 1 1 r e f") = Unsupported_Feature, "unknown r");
+      declare
+         List : DL.Display_List;
+         R    : Status;
+      begin
+         Build (Page_File ([S ("BX 9 9 9 foo 0 0 1 1 re f EX")]), List, R);
+         Assert (R = Success and then Kinds (List) = [1 => DC.Fill_Path], "unknown inside BX discarded");
+         Build (Page_File ([S ("BX 0.5 setgray foo EX 0 0 1 1 re f")]), List, R);
+         Assert (R = Success and then DL.Element (List, 1).Fill_Colour.Components (1) = 0.0,
+                 "unknown operator did not change state");
+      end;
+      --  Limits.
+      declare
+         P    : Limits.Limit_Profile := Limits.Default_Profile;
+         List : DL.Display_List;
+         R    : Status;
+      begin
+         P.Graphics_State_Depth := 2;
+         Build (Page_File ([S ("q q q Q Q Q")]), List, R, Profile => P);
+         Assert (R = Resource_Limit_Exceeded, "q depth limit");
+         P := Limits.Default_Profile;
+         P.Content_Operations := 3;
+         Build (Page_File ([S ("q Q q Q")]), List, R, Profile => P);
+         Assert (R = Resource_Limit_Exceeded, "operation limit");
+         P := Limits.Default_Profile;
+         P.Content_Operands := 3;
+         Build (Page_File ([S ("1 2 3 4 5 6 cm")]), List, R, Profile => P);
+         Assert (R = Resource_Limit_Exceeded, "operand limit");
+         P := Limits.Default_Profile;
+         P.Path_Segments := 4;
+         Build (Page_File ([S ("0 0 1 1 re f")]), List, R, Profile => P);
+         Assert (R = Resource_Limit_Exceeded, "segment limit");
+      end;
+   end Operator_Rules;
+
+   procedure Streams_And_Forms (T : in out AUnit.Test_Cases.Test_Case'Class) is
+      pragma Unreferenced (T);
+      R : Status;
+   begin
+      declare
+         List : DL.Display_List;
+      begin
+         Build (Page_File ([S ("q 1 0 0 rg 0 0 m"), S ("10 10 l 0 10 l f Q")]), List, R);
+         Assert (R = Success and then Kinds (List) = [1 => DC.Fill_Path], "path across streams");
+         Assert (DL.Element (List, 1).Fill_Colour.Components (1) = 1.0, "colour across streams");
+         Assert (DL.Element (List, 1).Offset > 18, "offsets in the concatenated content");
+      end;
+      Assert (Build_Status ("0 0 1 1 r") = Unsupported_Feature, "precondition");
+      declare
+         List : DL.Display_List;
+      begin
+         --  Streams are separated: "r" + "e" never become "re".
+         Build (Page_File ([S ("0 0 1 1 r"), S ("e f")]), List, R);
+         Assert (R = Unsupported_Feature, "tokens joined across streams");
+         Build (Page_File ([S ("BT /F1 9 Tf 10 20 Td"), S ("(x) Tj ET")]), List, R, DL.Best_Effort);
+         Assert (R = Incomplete_Rendering and then Kinds (List) = [1 => DC.Text_Run], "text across streams");
+         declare
+            Run : constant DC.Text_Parameters := DL.Element (List, 1).Text;
+         begin
+            Assert (Run.Size = 9.0 and then DL.Name (List, Run.Font) = "F1"
+                    and then Near (Run.Text_Matrix, (1.0, 0.0, 0.0, 1.0, 10.0, 20.0)), "text state");
+            Assert (DL.Text_Bytes (List, Run.Bytes) = [Character'Pos ('x')], "text bytes");
+         end;
+      end;
+      declare
+         List : DL.Display_List;
+      begin
+         Build (Page_File ([S ("1 0 0 1 3 4 cm /Fm1 Do 0 0 1 1 re f")]), List, R);
+         Assert (R = Success, "nested forms: " & R'Image);
+         Assert (Kinds (List) = [DC.Begin_Form, DC.Push_Clip, DC.Begin_Form, DC.Push_Clip, DC.Fill_Path, DC.Pop_Clip,
+                                 DC.End_Form, DC.Pop_Clip, DC.End_Form, DC.Fill_Path], "form command sequence");
+         Assert (DL.Element (List, 1).Form = 20 and then DL.Element (List, 3).Form = 21, "form numbers");
+         Assert (Near (DL.Element (List, 2).Transform, (2.0, 0.0, 0.0, 2.0, 3.0, 4.0)), "outer BBox clip transform");
+         Assert (Near (DL.Element (List, 5).Transform, (2.0, 0.0, 0.0, 2.0, 13.0, 14.0)), "nested form transform");
+         Assert (DL.Element (List, 5).Form = 21, "command attributed to its form");
+         Assert (Near (DL.Element (List, 10).Transform, (1.0, 0.0, 0.0, 1.0, 3.0, 4.0)), "state restored after form");
+         declare
+            Clip : constant DL.Segment_Array := DL.Segments (List, DL.Element (List, 2).Path);
+         begin
+            Assert (Clip (3).P1 = (50.0, 50.0), "BBox clip path in form space");
+         end;
+         Build (Page_File ([S ("/Fm1 Do /Fm1 Do")]), List, R);
+         Assert (R = Success and then DL.Length (List) = 18, "shared form drawn twice");
+      end;
+      declare
+         Self_Ref : constant String :=
+           "<< /XObject << /Me 22 0 R /Open 23 0 R /Close 24 0 R /Fm1 20 0 R >> /Font << >> >>";
+         P        : Limits.Limit_Profile := Limits.Default_Profile;
+         List     : DL.Display_List;
+      begin
+         Build (Page_File ([S ("/Me Do")], Self_Ref), List, R);
+         Assert (R = Invalid_Document, "form cycle accepted");
+         Build (Page_File ([S ("/Open Do")], Self_Ref), List, R);
+         Assert (R = Invalid_Document, "unbalanced q in a form accepted");
+         Build (Page_File ([S ("q /Close Do Q")], Self_Ref), List, R);
+         Assert (R = Invalid_Document, "form popped its caller's state");
+         P.Nested_Forms := 1;
+         Build (Page_File ([S ("/Fm1 Do")]), List, R, Profile => P);
+         Assert (R = Resource_Limit_Exceeded, "form depth limit");
+      end;
+   end Streams_And_Forms;
+
+   procedure No_Execution (T : in out AUnit.Test_Cases.Test_Case'Class) is
+      pragma Unreferenced (T);
+      Data : constant Byte_Array :=
+        Page_File ([S ("/Ps Do 0 0 1 1 re f")],
+                   Catalog => "/OpenAction << /S /JavaScript /JS (app.alert(1)) >>"
+                              & " /Names << /JavaScript << /Names [(a) << /S /JavaScript /JS (x) >>] >> >>",
+                   Page => "/AA << /O << /S /Launch /F (calc.exe) >> >>");
+      Doc      : Documents.Document;
+      List     : DL.Display_List;
+      Messages : Diagnostics.Diagnostic_List;
+      R        : Status;
+   begin
+      Documents.Open_Memory (Doc, Data, Limits.Default_Profile, R);
+      Assert (R = Success, "open: " & R'Image);
+      Assert (Documents.Open_Diagnostics (Doc).Contains (Diag.Active_Content_Present)
+              and then Documents.Open_Diagnostics (Doc).Flags (Diag.Active_Content_Ignored), "catalog actions noted");
+      DL.Build (List, Doc, 1, Messages, R);
+      Assert (R = Success and then DL.Is_Complete (List), "static content complete: " & R'Image);
+      Assert (Kinds (List) = [1 => DC.Fill_Path], "PostScript XObject not executed, rectangle kept");
+      Assert (Messages.Flags (Diag.Active_Content_Ignored), "active content flag");
+      --  A Type 4 transfer function is never evaluated.
+      Assert (Build_Status ("/T4 gs 0 0 1 1 re f") = Unsupported_Feature, "Type 4 function evaluated");
+      --  An external stream reference is never read.
+      declare
+         W : Writer.Writer;
+      begin
+         W.Header;
+         W.Object (1, "<< /Type /Catalog /Pages 2 0 R >>");
+         W.Object (2, "<< /Type /Pages /Kids [3 0 R] /Count 1 >>");
+         W.Object (3, "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 1 1] /Contents 4 0 R >>");
+         W.Stream (4, "/F (/etc/passwd)", "");
+         W.Classic_Xref ("<< /Size 5 /Root 1 0 R >>");
+         Build (W.Bytes, List, R);
+         Assert (R = Unsupported_Feature, "external content stream: " & R'Image);
+      end;
+   end No_Execution;
+
+   type Counting_Visitor is new DL.Visitor with record
+      Seen   : Natural := 0;
+      Fills  : Natural := 0;
+      Last   : Natural := 0;
+      Ordered : Boolean := True;
+   end record;
+
+   overriding procedure Visit_Command
+     (Self : in out Counting_Visitor; List : DL.Display_List'Class; Index : Positive; Item : DC.Command)
+   is
+      pragma Unreferenced (List);
+   begin
+      Self.Ordered := Self.Ordered and then Index = Self.Last + 1;
+      Self.Last := Index;
+      Self.Seen := Self.Seen + 1;
+      if Item.Kind = DC.Fill_Path then
+         Self.Fills := Self.Fills + 1;
+      end if;
+   end Visit_Command;
+
+   procedure Snapshots (T : in out AUnit.Test_Cases.Test_Case'Class) is
+      pragma Unreferenced (T);
+      Data     : constant Byte_Array := Page_File ([S ("/Fm1 Do 0 0 1 1 re f 1 0 0 rg 2 2 3 3 re B")]);
+      Ctx      : Contexts.Context;
+      Doc      : Documents.Document;
+      First    : DL.Display_List;
+      Second   : DL.Display_List;
+      Messages : Diagnostics.Diagnostic_List;
+      R        : Status;
+      Before   : Byte_Count;
+   begin
+      Contexts.Create (Ctx, Limits.Default_Profile, R);
+      Documents.Open_Memory (Doc, Data, Ctx, R);
+      Before := Contexts.Live_Bytes (Ctx);
+      DL.Build (First, Doc, 1, Messages, R);
+      DL.Build (Second, Doc, 1, Messages, R);
+      Assert (R = Success and then DL.Length (First) = DL.Length (Second), "deterministic length");
+      for K in 1 .. DL.Length (First) loop
+         Assert (DL.Element (First, K) = DL.Element (Second, K), "deterministic command" & K'Image);
+      end loop;
+      Assert (Contexts.Live_Bytes (Ctx) > Before, "snapshots are accounted");
+      Documents.Close (Doc);
+      --  The snapshot is detached: it survives the document.
+      declare
+         V : Counting_Visitor;
+      begin
+         DL.Visit (First, V);
+         Assert (V.Seen = DL.Length (First) and then V.Fills = 2 and then V.Ordered, "visitor after close");
+         Assert (DL.Segments (First, DL.Element (First, DL.Length (First)).Path)'Length = 5, "segments after close");
+      end;
+      DL.Clear (First);
+      DL.Clear (Second);
+      Assert (Contexts.Live_Bytes (Ctx) = 0, "clear released everything");
+      --  A failed build leaves the list empty and releases its reservations.
+      Documents.Open_Memory (Doc, Page_File ([S ("0 0 1 1 re f /Missing gs")]), Ctx, R);
+      DL.Build (First, Doc, 1, Messages, R);   --  warms the object cache, which is document state
+      Before := Contexts.Live_Bytes (Ctx);
+      DL.Build (First, Doc, 1, Messages, R);
+      Assert (R = Invalid_Document and then not DL.Is_Built (First), "failed build is empty");
+      Assert (Contexts.Live_Bytes (Ctx) = Before, "failed build released its reservations");
+      Assert (Messages.Has_Error and then Messages.Primary_Failure.Id = Diag.Resource_Missing, "failure diagnostic");
+      Documents.Close (Doc);
+      --  Snapshot memory obeys the document limit.
+      declare
+         P   : Limits.Limit_Profile := Limits.Default_Profile;
+         Big : Unbounded_String;
+      begin
+         for K in 1 .. 200 loop
+            Append (Big, "0 0 1 1 re f ");
+         end loop;
+         P.Document_Live_Bytes := 80_000;
+         P.Cache_Bytes := 8_000;
+         P.Memory_Source_Bytes := 40_000;
+         Documents.Open_Memory (Doc, Page_File ([S (To_String (Big))]), P, R);
+         Assert (R = Success, "open small: " & R'Image);
+         DL.Build (First, Doc, 1, Messages, R);
+         Assert (R = Resource_Limit_Exceeded and then not DL.Is_Built (First), "snapshot limit: " & R'Image);
+      end;
+   end Snapshots;
+
+   overriding procedure Register_Tests (T : in out Test) is
+      use AUnit.Test_Cases.Registration;
+   begin
+      Register_Routine (T, Paths_And_Order'Access, "P06-01 paths, transforms, paint order and clip pending state");
+      Register_Routine (T, Operator_Rules'Access,
+                        "P06-02 operator inventory, arity, types, contexts, BX/EX and limits");
+      Register_Routine (T, Streams_And_Forms'Access, "P06-03 concatenated streams, nested and shared forms, cycles");
+      Register_Routine (T, No_Execution'Access, "P06-04 actions, PostScript, Type 4 and external streams never run");
+      Register_Routine (T, Snapshots'Access, "P06-05 deterministic detached snapshots, accounting and cleanup");
+   end Register_Tests;
+
+end Pdflib.Testing.Test_Content;
