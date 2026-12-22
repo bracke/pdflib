@@ -9,7 +9,7 @@ used through a `Pdflib.Internal.*` adapter that maps status and accounts resourc
 | zlib | b381bd8ad764761f0469e6ec3cd80513d8e459f2 (0.1.0) | FlateDecode (phase 3) | usable through streaming API; see notes |
 | cryptolib | transitive via zlib | Adler-32/CRC32 only | pure Ada |
 | jpeglib | 55dd4db (0.1.0-dev + upstream extension for pdflib: 55dd4db, cooperative cancellation) | DCTDecode (phase 10) | usable; see notes |
-| textrender | b688ae4 (1.1.0 + upstream extensions for pdflib: d0d72bf, b688ae4) | glyph outlines (phase 8) | pinned by path (`../textrender`, all crates); used by `Pdflib.Internal.Fonts` only |
+| textrender | 3a4fba5 (1.1.0 + upstream extensions for pdflib: d0d72bf, b688ae4, 3a4fba5) | glyph outlines (phase 8) | pinned by path (`../textrender`, all crates); used by `Pdflib.Internal.Fonts` only |
 | i18n | 7e942449656da48f208d2982eea7b31a7e1fbe73 (1.1.0) | not adopted | see notes |
 | project_tools | f52d6857c2fb7da97329105a1d34769b1e479d25 (0.1.0) | tools crate only | not a runtime dependency |
 | aunit | 26.0.0 (Alire index) | tests crate only | |
@@ -115,6 +115,16 @@ Closed upstream later, by textrender commit b688ae4 ("caller-supplied CFF charst
 9. A `Glyph_Outline` variant taking `Charstring_Bounds` (operators of the whole glyph, seac components
    included, and subroutine nesting up to `Max_Allowed_Nesting` = 64); pdflib passes the profile's
    `Glyph_Operations` and `Glyph_Subroutine_Depth` (at most 10 in `Maximum_Profile`).
+
+Added upstream by textrender commit 3a4fba5 ("Type 1 fonts from memory"), with the user's authorization
+(SPECIFICATION D13):
+
+10. `Load_Type1 (F, Data, Clear_Length)` reads a PFB, a PFA or a PDF FontFile stream: binary or
+    hexadecimal eexec, the clear-text /Length1 when it ends at eexec. Only /FontMatrix, /Encoding,
+    /lenIV, /Subrs and /CharStrings are read; no PostScript is run. Its glyphs draw from Type 1
+    charstrings under the same `Charstring_Bounds` and point budget as CFF, with the flex and
+    hint-replacement OtherSubrs handled natively; any other OtherSubr returns its arguments. On the
+    URW base35 fonts every glyph of the text faces equals the same font's OpenType CFF outline.
 
 ## i18n
 

@@ -174,6 +174,17 @@ package body Pdflib.Testing.Test_Fonts is
       Assert (Near (Fill_Bounds ("BT /F1 10 Tf 20 30 Td (A) Tj ET", CFF_Objects), Square), "bare CFF square");
       Assert (Near (Fill_Bounds ("BT /F1 10 Tf 20 30 Td (a) Tj ET", CFF_Objects), (20.5, 30.0, 21.5, 31.0)),
               "built-in encoding code 97");
+      --  Embedded Type 1 (FontFile) through its built-in encoding, binary or
+      --  hexadecimal, with or without /Length1.
+      Assert (Near (Fill_Bounds ("BT /F1 10 Tf 20 30 Td (A) Tj ET", Type1_Objects), Square), "Type 1 square");
+      Assert (Near (Fill_Bounds ("BT /F1 10 Tf 20 30 Td (a) Tj ET", Type1_Objects), (20.5, 30.0, 21.5, 31.0)),
+              "Type 1 built-in encoding code 97");
+      Assert (Near (Fill_Bounds ("BT /F1 10 Tf 20 30 Td (A) Tj ET", Type1_Objects (Hexadecimal => True)), Square),
+              "hexadecimal eexec");
+      Assert (Near (Fill_Bounds ("BT /F1 10 Tf 20 30 Td (A) Tj ET", Type1_Objects (Length1 => False)), Square),
+              "without /Length1");
+      Assert (Near (Fill_Bounds ("BT /F1 10 Tf 20 30 Td (A) Tj ET", Type1_Objects ("/WinAnsiEncoding")), Square),
+              "Type 1 through a named encoding");
       --  CID-keyed CFF: CID 100 is glyph 1.
       Assert (Near (Fill_Bounds ("BT /F1 10 Tf 20 30 Td <0064> Tj ET", CID_Objects), Square), "CID-keyed CFF");
       --  OpenType (CFF) through FontFile3 /OpenType.
@@ -205,6 +216,11 @@ package body Pdflib.Testing.Test_Fonts is
                                Expect => Diag.Limit_Exceeded) = Resource_Limit_Exceeded, "outline points bounded");
          Assert (Build_Status ("BT /F1 10 Tf (A) Tj ET", CFF_Objects, Profile => Small_Points)
                  = Resource_Limit_Exceeded, "CFF outline points bounded");
+         Assert (Build_Status ("BT /F1 10 Tf (A) Tj ET", Type1_Objects, Profile => Small_Points)
+                 = Resource_Limit_Exceeded, "Type 1 outline points bounded");
+         Assert (Build_Status ("BT /F1 10 Tf (A) Tj ET", Type1_Objects, Profile => Small_Font,
+                               Expect => Diag.Limit_Exceeded) = Resource_Limit_Exceeded,
+                 "Type 1 program bytes bounded");
       end;
       --  No path ever comes from a document: substitutes have fixed file
       --  names, and a hostile base font name is no standard name.
@@ -303,6 +319,9 @@ package body Pdflib.Testing.Test_Fonts is
       Assert (Near (Fill_Bounds ("BT /F1 10 Tf 20 30 Td (B) Tj ET",
                                  CFF_Objects ("<< /Differences [66 /A 98 /custom.glyph] >>")), Square),
               "CFF Differences by glyph name");
+      Assert (Near (Fill_Bounds ("BT /F1 10 Tf 20 30 Td (B) Tj ET",
+                                 Type1_Objects ("<< /Differences [66 /A 98 /custom.glyph] >>")), Square),
+              "Type 1 Differences by glyph name");
       --  Symbolic TrueType: the (3,0) map at F000 + code.
       Assert (Near (Fill_Bounds ("BT /F1 10 Tf 20 30 Td (A) Tj ET",
                                  TrueType_Objects (FB.Symbol_Only, Flags => 4, Encoding => "")), Square),
@@ -469,7 +488,8 @@ package body Pdflib.Testing.Test_Fonts is
               = Unsupported_Feature, "missing glyph: strict");
       Assert (Build_Status ("BT /F1 10 Tf (AZ) Tj ET", TrueType_Objects, DL.Best_Effort, Expect => Diag.Glyph_Missing)
               = Incomplete_Rendering, "missing glyph: best effort");
-      --  An unknown predefined CMap, Type3 and an embedded Type 1 program.
+      --  An unknown predefined CMap, a Type3 code without a procedure and an
+      --  unreadable embedded Type 1 program.
       Assert (Build_Status ("BT /F1 10 Tf <0001> Tj ET", CID_Objects ("/Adobe-Unknown-H"), Expect => Diag.CMap_Invalid)
               = Unsupported_Feature, "unknown CMap");
       Assert (Build_Status ("BT /F1 10 Tf (A) Tj ET",
@@ -481,8 +501,8 @@ package body Pdflib.Testing.Test_Fonts is
                             [Obj (5, "<< /Type /Font /Subtype /Type1 /BaseFont /Custom /FontDescriptor 6 0 R >>"),
                              Obj (6, "<< /Type /FontDescriptor /FontName /Custom /Flags 32" & Descriptor_Tail
                                   & " /FontFile 7 0 R >>"),
-                             Str (7, "/Length1 3 /Length2 0 /Length3 0", "%!P")], Expect => Diag.Font_Unsupported)
-              = Unsupported_Feature, "embedded Type 1 unsupported");
+                             Str (7, "/Length1 3 /Length2 0 /Length3 0", "%!P")], Expect => Diag.Font_Invalid)
+              = Invalid_Document, "an unreadable embedded Type 1 program");
       --  A font shown but never selected, and one selected but never shown.
       Assert (Build_Status ("BT (A) Tj ET", TrueType_Objects, Expect => Diag.Font_Invalid) = Invalid_Document,
               "show before Tf");
@@ -699,6 +719,15 @@ package body Pdflib.Testing.Test_Fonts is
                  "a glyph without calls is within any depth");
          Assert (Near (Fill_Bounds ("BT /F1 10 Tf 20 30 Td (C) Tj ET", CFF_Objects), (20.0, 30.0, 25.0, 33.0)),
                  "nested subroutines drawn under the default depth");
+         Assert (Build_Status ("BT /F1 10 Tf (A) Tj ET", Type1_Objects, Profile => One_Op,
+                               Expect => Diag.Limit_Exceeded) = Resource_Limit_Exceeded, "Type 1 Glyph_Operations");
+         Assert (Build_Status ("BT /F1 10 Tf (C) Tj ET", Type1_Objects, Profile => Shallow,
+                               Expect => Diag.Limit_Exceeded) = Resource_Limit_Exceeded,
+                 "Type 1 Glyph_Subroutine_Depth");
+         Assert (Build_Status ("BT /F1 10 Tf (A) Tj ET", Type1_Objects, Profile => Shallow) = Success,
+                 "a Type 1 glyph without calls is within any depth");
+         Assert (Near (Fill_Bounds ("BT /F1 10 Tf 20 30 Td (C) Tj ET", Type1_Objects), (20.0, 30.0, 25.0, 33.0)),
+                 "Type 1 nested subroutines drawn under the default depth");
       end;
       --  Glyph placements bounded.
       declare

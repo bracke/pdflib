@@ -21,7 +21,7 @@ Recorded 2026-12-22 on Linux 7.0.0 x86-64.
 | pdflib | 0.1.0-dev, the commit that adds this report (parent 1dc9f3c) |
 | zlib (native Ada, local pin) | 0.1.0 at b381bd8 |
 | jpeglib (local pin) | 0.1.0-dev at 55dd4db (includes `Decoding.Options.Continue`); the working tree has only two untracked alire test logs |
-| textrender (local pin) | 1.1.0 at b688ae4 (includes caller-supplied CFF bounds) |
+| textrender (local pin) | 1.1.0 at 3a4fba5 (includes caller-supplied CFF bounds and Type 1 fonts) |
 | cryptolib (transitive, local pin) | 0.1.0-dev at 2e5c415 |
 | project_tools (tools crate only) | 0.1.0 at f52d685 |
 | Toolchain | Alire 2.1.0, gnat_native 15.2.1 (GNATLS 15.2.0), GPRbuild 25.0.0, GNATprove FSF 15 (Why3 1.7.1), GNATdoc 25.2.0 |
@@ -66,9 +66,8 @@ Six documents, seven pages, each with a reviewed status, reasons, text and a 24 
 
 | Page | Best_Effort / Strict / text | Why |
 |---|---|---|
-| book-pdflatex 1 | Incomplete_Rendering / Unsupported_Feature / Success | embedded Type 1 fonts are not drawn |
-| office-calc 1, office-writer 1, scanned-ocr 1, unicode-xelatex 1 | Success / Success / Success | — |
-| technical-lualatex 1 | Incomplete_Rendering / Unsupported_Feature / Incomplete_Text | Type 1 fonts; a widget without appearance |
+| book-pdflatex 1, office-calc 1, office-writer 1, scanned-ocr 1, unicode-xelatex 1 | Success / Success / Success | — (book-pdflatex's Computer Modern Type 1 fonts are drawn since D13) |
+| technical-lualatex 1 | Incomplete_Rendering / Unsupported_Feature / Incomplete_Text | a widget without appearance; the Type 1 math fonts have no ToUnicode |
 | technical-lualatex 2 | Incomplete_Rendering / Unsupported_Feature / Success | a widget without appearance; TikZ's page-level `n` is only a warning (D11) |
 
 ## Measurements
@@ -97,7 +96,7 @@ The measurement could not be obtained.
 `docs/PDF_SUBSET.md` lists them exhaustively:
 - encryption;
 - JPX and JBIG2 images;
-- drawing embedded Type 1 and CFF2 glyphs (their text is still extracted);
+- drawing CFF2 glyphs (their text is still extracted);
 - Separation and DeviceN colour;
 - ICC profiles (approximated, flagged);
 - appearance synthesis for annotations without appearance streams;

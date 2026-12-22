@@ -62,3 +62,15 @@ during implementation that refine it.
   procedure shows is drawn but marked as program text and not extracted. Malformed procedures fail the
   build in both modes, as malformed forms do. No PostScript or other code is run: the procedures use the
   fixed content operator set.
+- D13 (after phase 16, user decision 2026-12-22, deviates from the plan's "Deferred, not part of V1:
+  ... embedded legacy Type 1/PFB/PFA" and its font table "No PFA/PFB interpreter or embedded Type1
+  FontFile"): embedded Type 1 programs (FontFile) of simple fonts are drawn, read by textrender's
+  `Load_Type1` (added upstream with the user's authorization). Only fixed tokens are read: /FontMatrix and
+  /Encoding of the clear text, /lenIV, /Subrs and /CharStrings of the decrypted private part. Charstrings
+  run with no PostScript: OtherSubrs 0–2 (flex) and 3 (hint replacement, which selects subroutine 3, as no
+  hints are applied) are native; any other OtherSubr returns its arguments to `pop`, as a renderer without
+  that procedure does. The program's built-in encoding is used when /Encoding names no base. The stream's
+  /Length1 locates the encrypted part when the clear text ends at `eexec`; otherwise `eexec` is found.
+  Glyph_Operations, Glyph_Subroutine_Depth and Glyph_Outline_Points bound each glyph as for CFF; Font_Bytes
+  bounds the program, and four times its size plus 512 bytes is reserved for textrender's rebuilt copy. An
+  unreadable program is Font_Invalid. A Type 1 program in a composite font stays Font_Unsupported.

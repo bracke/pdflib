@@ -12,7 +12,7 @@ acceptance ID passes; otherwise its state and blockers are listed.
 | 5 | Catalog, page tree, metadata | complete (P05-01..05) |
 | 6 | Content compiler and display lists | complete (P06-01..05; text glyphs were added in phase 8, images in phase 10, colour, shadings and transparency in phase 11) |
 | 7 | Software path renderer | complete (P07-01..05; transparency groups, blend modes and soft masks were added in phase 11) |
-| 8 | Fonts and text rendering | complete (P08-01..05; Type3 glyphs drawn since D12; embedded Type 1 and CFF2 programs are reported as Font_Unsupported) |
+| 8 | Fonts and text rendering | complete (P08-01..05; Type3 glyphs drawn since D12, embedded Type 1 since D13; CFF2 programs are reported as Font_Unsupported) |
 | 9 | Text extraction | complete (P09-01..04; reading order is a documented heuristic) |
 | 10 | Raster images | complete (P10-01..05; JPX and JBIG2 deferred, reported as Unsupported_Feature) |
 | 11 | Colour, functions, patterns, transparency | complete (P11-01..05; P11-05 includes font paths in groups, soft masks, patterns and text clips) |
@@ -58,7 +58,7 @@ acceptance ID passes; otherwise its state and blockers are listed.
     there needs its maintainer); a private index is possible, but how Alire combines one crate name from
     two configured indexes is not yet checked;
   - release versions that contain the commits pdflib needs: jpeglib `Decoding.Options.Continue` (55dd4db)
-    and textrender caller-supplied CFF bounds (b688ae4).
+    and textrender caller-supplied CFF bounds (b688ae4) and Type 1 fonts (3a4fba5).
 
   Then replace the remaining `*` constraints (jpeglib, textrender) in `alire.toml` with those versions.
 - B8 (phase 16), open: ada_quality measurement not obtained. The user's ada_quality database is reported

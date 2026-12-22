@@ -142,6 +142,7 @@ package body Pdflib.Testing.Directed is
 
    function Cases return Case_List is
       CFF : constant String := Font_Builder.Name_Keyed_CFF;
+      T1  : constant String := Font_Builder.Type1;
    begin
       return
         [C ("xref /Prev cycle", Prev_Cycle, At_Open, Invalid_Document, D.Xref_Cycle),
@@ -186,6 +187,9 @@ package body Pdflib.Testing.Directed is
             Invalid_Document, D.Font_Invalid),
          C ("truncated CFF", Font ("/Subtype /Type1 /BaseFont /X", "FontFile3", "/Subtype /Type1C",
                                   CFF (CFF'First .. CFF'First + CFF'Length / 3)), At_Build, Invalid_Document,
+            D.Font_Invalid),
+         C ("truncated Type 1", Font ("/Subtype /Type1 /BaseFont /X", "FontFile", "",
+                                     T1 (T1'First .. T1'First + T1'Length / 3)), At_Build, Invalid_Document,
             D.Font_Invalid),
          C ("Type3 procedure without d0 or d1", Type3 ("0 0 1000 1000 re f"), At_Build, Invalid_Document,
             D.Font_Invalid),

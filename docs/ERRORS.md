@@ -51,7 +51,7 @@ diagnostic and that Success never does.
 | Cause | Status | Examples (diagnostic) |
 |---|---|---|
 | The bytes break ISO 32000 | Invalid_Document | xref or page-tree cycle (`xref_cycle`, `page_tree_invalid`), form recursion (`object_cycle`), number overflow (`number_out_of_range`), short image data (`image_invalid`), corrupt JPEG (`filter_data_corrupt`), a malformed glyph program in a Strict build (`font_invalid`), an operator outside its context (`operator_context_invalid`; a page-level `n` is only a warning, SPECIFICATION D11) |
-| Valid PDF that pdflib does not implement | Unsupported_Feature | JPX (`filter_unsupported`), unknown filter (`filter_unknown`), Separation/DeviceN (`colour_space_unsupported`), drawing embedded Type 1 glyphs (`font_unsupported`), Type 4 functions (`function_invalid`) |
+| Valid PDF that pdflib does not implement | Unsupported_Feature | JPX (`filter_unsupported`), unknown filter (`filter_unknown`), Separation/DeviceN (`colour_space_unsupported`), drawing CFF2 glyphs (`font_unsupported`), Type 4 functions (`function_invalid`) |
 | A configured limit, however valid the document | Resource_Limit_Exceeded | decompression bomb, nesting, graphics-state depth, operator count, image dimensions, a finite page box or coordinate beyond `Page_Coordinate_Magnitude` (`limit_exceeded`) |
 | The caller's token or deadline | Cancelled | `operation_cancelled` |
 | /Encrypt in the effective trailer | Encrypted_Document | `encryption_present` |

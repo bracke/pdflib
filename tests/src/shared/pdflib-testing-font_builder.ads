@@ -44,6 +44,16 @@ package Pdflib.Testing.Font_Builder is
    --  @return The CFF bytes.
    function CID_Keyed_CFF return String;
 
+   --  A Type 1 font as a PDF FontFile stream (clear text, eexec part,
+   --  trailer) with the glyphs and built-in encoding of Name_Keyed_CFF; C's
+   --  arch is drawn by subroutine 5, which subroutine 6 calls (nesting 2).
+   --  @param Hexadecimal Whether the eexec part is hexadecimal.
+   --  @return The program.
+   function Type1 (Hexadecimal : Boolean := False) return String;
+
+   --  @return The length of Type1's clear text, its /Length1.
+   function Type1_Clear_Length return Natural;
+
    --  The same CFF wrapped as an OpenType font with a (3,1) cmap.
    --  @param CFF A bare CFF from this package.
    --  @return The OpenType font file.

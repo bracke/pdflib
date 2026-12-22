@@ -29,8 +29,9 @@ private with Textrender.Fonts;
 --    /CIDToGIDMap (CIDFontType2) or the CFF charset (CIDFontType0), widths
 --    from /W and /DW, vertical metrics from /W2 and /DW2.
 --
---  Embedded programs: FontFile2 (TrueType), FontFile3 /Type1C,
---  /CIDFontType0C and /OpenType. A font with no embedded program uses a
+--  Embedded programs: FontFile (Type 1, read by textrender's Load_Type1 with
+--  the stream's /Length1; no PostScript is run), FontFile2 (TrueType),
+--  FontFile3 /Type1C, /CIDFontType0C and /OpenType. A font with no embedded program uses a
 --  substitute from the caller's standard font directory (the URW base35
 --  OpenType files under their own names); the document never chooses a
 --  path. The substitute's glyphs are placed by the PDF's widths.
@@ -39,8 +40,9 @@ private with Textrender.Fonts;
 --  names; the content compiler runs that procedure (Is_Type3, Procedure_Of,
 --  Type3_Resources, Font_Matrix). Their widths are in glyph space.
 --
---  A font whose glyphs cannot be drawn (an embedded Type 1 or
---  CFF2 program, no substitute, a CID font without a program) still loads
+--  A font whose glyphs cannot be drawn (an embedded CFF2 program, a Type 1
+--  program in a composite font, no substitute, a CID font without a
+--  program) still loads
 --  without a program (Has_Program is False): its codes, widths and text
 --  mapping work, so text is placed and extracted, and the caller reports
 --  the glyphs it cannot draw.
@@ -61,8 +63,8 @@ package Pdflib.Internal.Fonts is
    --  @param Item The font, which must not be loaded yet. It holds a work
    --  reservation of Walk's operation and must be finalized before that
    --  operation finishes.
-   --  @param Result Success; Unsupported_Feature with Font_Unsupported (an
-   --  embedded Type 1 program, a font with neither program nor substitute)
+   --  @param Result Success; Unsupported_Feature with Font_Unsupported (a
+   --  font with neither a drawable program nor a substitute)
    --  or CMap_Invalid (a predefined CMap that is not bundled);
    --  Invalid_Document with Font_Invalid or CMap_Invalid; a limit, I/O or
    --  cancellation status.
@@ -223,7 +225,7 @@ private
 
    overriding procedure Finalize (Item : in out Holder);
 
-   type Program_Kind is (No_Program, TrueType_Program, CFF_Program, Type3_Program);
+   type Program_Kind is (No_Program, TrueType_Program, CFF_Program, Type1_Program, Type3_Program);
 
    type Glyph_Table is array (Byte) of Natural;
    type Flag_Table is array (Byte) of Boolean;

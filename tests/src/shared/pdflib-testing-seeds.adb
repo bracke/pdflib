@@ -306,12 +306,13 @@ package body Pdflib.Testing.Seeds is
 
    function Fonts return Model is
       Item : Model := Page
-        ("/Font << /F1 5 0 R /F2 8 0 R /F3 11 0 R /F4 15 0 R /F5 17 0 R /F6 18 0 R /F7 21 0 R >>",
+        ("/Font << /F1 5 0 R /F2 8 0 R /F3 11 0 R /F4 15 0 R /F5 17 0 R /F6 18 0 R /F7 21 0 R /F8 23 0 R >>",
          "BT /F1 12 Tf 10 150 Td 1 Tc 2 Tw 110 Tz 14 TL 1 Ts (ABC) Tj T* [(A) -200 (B) 50 (D)] TJ (D) '"
          & " 1 2 (A) "" /F2 10 Tf 10 120 Td (AB) Tj /F3 10 Tf 0 -12 Td <0001006400C8012C> Tj"
          & " /F4 10 Tf 1 0 0 1 10 90 Tm (a) Tj /F5 10 Tf 3 Tr 0 -12 TD (Hello) Tj /F1 10 Tf 7 Tr (A) Tj 0 Tr"
          & " /Span << /ActualText (fi) >> BDC /F6 10 Tf (AB) Tj EMC /F7 10 Tf 2 Tr (BA) Tj 4 Tr (C) Tj ET"
-         & " BT /F1 8 Tf 0.5 0 0 0.5 100 20 Tm 1 Tr (ABCD) Tj 5 Tr (AB) Tj 6 Tr (CD) Tj 0 Tr ET");
+         & " BT /F1 8 Tf 0.5 0 0 0.5 100 20 Tm 1 Tr (ABCD) Tj 5 Tr (AB) Tj 6 Tr (CD) Tj 0 Tr ET"
+         & " BT /F8 9 Tf 10 30 Td (ABCa ) Tj ET");
    begin
       Add (Item, 5, "<< /Type /Font /Subtype /TrueType /BaseFont /TestTT /FirstChar 32 /LastChar 97 /Widths "
            & Widths & " /Encoding /WinAnsiEncoding /FontDescriptor 6 0 R /ToUnicode 20 0 R >>");
@@ -350,6 +351,12 @@ package body Pdflib.Testing.Seeds is
            & " << /Registry (Adobe) /Ordering (Japan1) /Supplement 2 >> /FontDescriptor 6 0 R /CIDToGIDMap"
            & " /Identity /DW2 [880 -1000] /W2 [1 [-1000 300 880]] >>] >>");
       Add_Stream (Item, 22, "/Subtype /OpenType", FB.OpenType (FB.Name_Keyed_CFF), Binary => True);
+      Add (Item, 23, "<< /Type /Font /Subtype /Type1 /BaseFont /TestT1 /FirstChar 32 /LastChar 97 /Widths "
+           & Widths & " /FontDescriptor 24 0 R >>");
+      Add (Item, 24, "<< /Type /FontDescriptor /FontName /TestT1 /Flags 4" & Descriptor_Tail
+           & " /FontFile 25 0 R >>");
+      Add_Stream (Item, 25, "/Length1" & FB.Type1_Clear_Length'Image & " /Length2 0 /Length3 0", FB.Type1,
+                  Binary => True);
       return Item;
    end Fonts;
 

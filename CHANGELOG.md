@@ -31,3 +31,5 @@
   (`docs/ERRORS.md`).
 - Type3 glyphs are drawn: their glyph procedures run as content, with d0/d1 rules, the font's or the
   content's resources and Nested_Forms bounding nesting (SPECIFICATION D12).
+- Embedded Type 1 fonts (FontFile) are drawn through textrender's new Type 1 reader; no PostScript is
+  run (SPECIFICATION D13).

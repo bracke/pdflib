@@ -631,6 +631,70 @@ package body Pdflib.Internal.Fonts is
          Result := Success;
       end Load_Sfnt;
 
+      --  Decodes and loads an embedded Type 1 program (FontFile). textrender
+      --  rebuilds it, decrypted, with tables of at most 16 bytes a glyph and
+      --  8 a subroutine, each taking at least 8 bytes of the program: four
+      --  times the program and 512 bytes are reserved.
+      procedure Load_Type1 (Stream : Objects.Object) is
+         Data    : Byte_Buffers.Owned;
+         Clear   : Objects.Object;
+         Outcome : TF.Load_Result;
+      begin
+         if Objects.Kind (Stream) /= Objects.Stream_Object then
+            Fail (Diag.Font_Invalid);
+            return;
+         end if;
+         Clear := Get (Objects.Stream_Dictionary (Stream), "Length1");
+         if Result /= Success then
+            return;
+         end if;
+         Filters.Decode_Stream (Op.all, Walk.Owner.Source.all, Stream, Data, Result);
+         if Result /= Success then
+            return;
+         end if;
+         if Data.Is_Empty then
+            Fail (Diag.Font_Invalid);
+            return;
+         end if;
+         declare
+            Program : Byte_Array renames Data.Data.all;
+            Copy    : Ada.Streams.Stream_Element_Array (1 .. Ada.Streams.Stream_Element_Offset (Program'Length));
+            Length1 : constant Natural :=
+              (if Objects.Kind (Clear) = Objects.Integer_Object
+                 and then Objects.Integer_Value (Clear) in 1 .. Long_Long_Integer (Program'Length)
+               then Natural (Objects.Integer_Value (Clear)) else 0);
+         begin
+            if Byte_Count (Program'Length) > Op.Profile.Font_Bytes then
+               Fail (Diag.Limit_Exceeded, Resource_Limit_Exceeded);
+               return;
+            end if;
+            Op.Reserve_Work (4 * Byte_Count (Program'Length) + 512, Result);
+            if Result /= Success then
+               Fail (Diag.Limit_Exceeded, Resource_Limit_Exceeded);
+               return;
+            end if;
+            --  The font is finalized before the operation ends (see Load).
+            Item.Program.Op := Op.all'Unchecked_Access;
+            Item.Program.Reserved := 4 * Byte_Count (Program'Length) + 512;
+            for I in Program'Range loop
+               Copy (Ada.Streams.Stream_Element_Offset (I - Program'First + 1)) :=
+                 Ada.Streams.Stream_Element (Program (I));
+            end loop;
+            Outcome := TF.Load_Type1 (Item.Program.Face, Copy, Length1);
+         end;
+         if Outcome /= TF.Loaded then
+            Fail (Diag.Font_Invalid);
+            return;
+         end if;
+         Item.Kind := Type1_Program;
+         declare
+            M : constant TF.Outline_Matrix := TF.Font_Matrix (Item.Program.Face);
+         begin
+            Item.Matrix := (M.A, M.B, M.C, M.D, M.E, M.F);
+         end;
+         Result := Success;
+      end Load_Type1;
+
       --  Decodes and loads an embedded program stream.
       procedure Load_Embedded (Stream : Objects.Object; Bare_CFF : Boolean) is
          Data : Byte_Buffers.Owned;
@@ -754,9 +818,13 @@ package body Pdflib.Internal.Fonts is
          if Result /= Success then
             return;
          elsif not Objects.Is_Null (File) then
-            --  An embedded Type 1 (PFA/PFB) program: not interpreted.
             Embedded := True;
-            Fail (Diag.Font_Unsupported, Unsupported_Feature);
+            if Composite then
+               --  A Type 1 program is not a CIDFont's (ISO 32000-2 Table 120).
+               Fail (Diag.Font_Unsupported, Unsupported_Feature);
+            else
+               Load_Type1 (File);
+            end if;
          end if;
       end Load_Descriptor_Program;
 
@@ -869,7 +937,7 @@ package body Pdflib.Internal.Fonts is
             begin
                Load_Descriptor_Program (Descriptor, Composite => False, Embedded => Embedded);
                if Result = Unsupported_Feature and then Embedded and then Standard /= 0 then
-                  --  An embedded Type 1 program of a standard font: its substitute.
+                  --  An embedded program that cannot be drawn, of a standard font: its substitute.
                   Op.Messages.all := Before;
                   Op.Note (Diag.Font_Unsupported, Diag.Warning);
                   Result := Success;
@@ -951,8 +1019,10 @@ package body Pdflib.Internal.Fonts is
                   Base := (if Standard = 13 then Encodings.Symbol_Builtin
                            elsif Standard = 14 then Encodings.Zapf_Dingbats_Builtin else Encodings.Standard);
                   Has_Base := True;
-               elsif Item.Kind = CFF_Program and then TF.CFF_Encoding (Item.Program.Face) /= TF.No_Encoding then
-                  Builtin := True;
+               elsif Item.Kind in CFF_Program | Type1_Program
+                 and then TF.CFF_Encoding (Item.Program.Face) /= TF.No_Encoding
+               then
+                  Builtin := True;   --  a CFF or Type 1 program's built-in encoding
                elsif Item.Kind = TrueType_Program and then not Symbolic then
                   Base := Encodings.Standard;
                   Has_Base := True;
@@ -1016,7 +1086,7 @@ package body Pdflib.Internal.Fonts is
                      Glyph_Names.To_Unicode (N, Item.Names (C).Values, Item.Names (C).Count);
                   end if;
                   case Item.Kind is
-                     when CFF_Program =>
+                     when CFF_Program | Type1_Program =>
                         if N'Length > 0 then
                            if not TF.Glyph_Of_Name (Face, N, G) then
                               G := 0;
@@ -1084,7 +1154,7 @@ package body Pdflib.Internal.Fonts is
                  (case Item.Kind is
                      when Type3_Program => not Objects.Is_Null (Item.Procedures (C)),
                      when No_Program => False,
-                     when TrueType_Program | CFF_Program => G /= 0 and then G < TF.Num_Glyphs (Face));
+                     when TrueType_Program | CFF_Program | Type1_Program => G /= 0 and then G < TF.Num_Glyphs (Face));
                if Item.Kind = Type3_Program then
                   Item.Glyphs (C) := Natural (C);   --  the glyph is named by its code
                end if;
@@ -1763,7 +1833,7 @@ package body Pdflib.Internal.Fonts is
          end if;
       end Step;
    begin
-      if Item.Kind not in TrueType_Program | CFF_Program then
+      if Item.Kind not in TrueType_Program | CFF_Program | Type1_Program then
          Outcome := Missing;   --  no outlines: no program, or Type3 procedures
          return;
       end if;

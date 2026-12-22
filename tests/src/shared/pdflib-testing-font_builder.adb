@@ -341,4 +341,156 @@ package body Pdflib.Testing.Font_Builder is
             [Make ("head", Head), Make ("hhea", Hhea (6)), Make ("maxp", U32 (16#0000_5000#) & U16 (6)),
              Make ("hmtx", Hmtx), Make ("cmap", Cmap (Unicode_And_Mac)), Make ("CFF ", CFF)]));
 
+   ---------------------------------------------------------------------------
+   --  Type 1
+
+   --  A Type 1 charstring number in its shortest encoding.
+   function T1_Number (Value : Integer) return String is
+   begin
+      if Value in -107 .. 107 then
+         return U8 (Value + 139);
+      elsif Value in 108 .. 1131 then
+         return U8 (247 + (Value - 108) / 256) & U8 ((Value - 108) mod 256);
+      elsif Value in -1131 .. -108 then
+         return U8 (251 + (-Value - 108) / 256) & U8 ((-Value - 108) mod 256);
+      elsif Value >= 0 then
+         return U8 (255) & U32 (Value);
+      end if;
+      raise Program_Error with "large negative Type 1 numbers are not built";
+   end T1_Number;
+
+   type Integer_List is array (Positive range <>) of Integer;
+
+   function T1 (Values : Integer_List) return String is
+      Result : Unbounded_String;
+   begin
+      for V of Values loop
+         Append (Result, T1_Number (V));
+      end loop;
+      return To_String (Result);
+   end T1;
+
+   --  Type 1 operators beyond those CFF shares (rmoveto, rlineto, rrcurveto, endchar, return).
+   Closepath : constant String := U8 (9);
+   Callsubr  : constant String := U8 (10);
+   Ret       : String renames Return_Op;
+   Hsbw      : constant String := U8 (13);
+   Othersubr : constant String := U8 (12) & U8 (16);
+   Pop       : constant String := U8 (12) & U8 (17);
+   Setpoint  : constant String := U8 (12) & U8 (33);
+
+   --  Type 1 encryption of Plain after four zero bytes.
+   function Encrypt (Plain : String; Key : Natural) return String is
+      Text   : constant String := [1 .. 4 => Character'Val (0)] & Plain;
+      Result : String (Text'Range);
+      R      : Long_Long_Integer := Long_Long_Integer (Key);
+   begin
+      for I in Text'Range loop
+         declare
+            P : constant Long_Long_Integer := Long_Long_Integer (Character'Pos (Text (I)));
+            M : constant Long_Long_Integer := R / 256;
+            C : Long_Long_Integer := 0;
+         begin
+            for Bit in 0 .. 7 loop   --  P xor M, bit by bit
+               if ((P / 2 ** Bit) mod 2) /= ((M / 2 ** Bit) mod 2) then
+                  C := C + 2 ** Bit;
+               end if;
+            end loop;
+            Result (I) := Character'Val (Natural (C));
+            R := ((C + R) * 52_845 + 22_719) mod 65_536;
+         end;
+      end loop;
+      return Result;
+   end Encrypt;
+
+   Type1_Clear : constant String :=
+     "%!PS-AdobeFont-1.0: TestT1 001.000" & ASCII.LF
+     & "11 dict begin" & ASCII.LF
+     & "/FontName /TestT1 def" & ASCII.LF
+     & "/PaintType 0 def" & ASCII.LF
+     & "/FontType 1 def" & ASCII.LF
+     & "/FontMatrix [0.001 0 0 0.001 0 0] readonly def" & ASCII.LF
+     & "/Encoding 256 array" & ASCII.LF
+     & "0 1 255 {1 index exch /.notdef put} for" & ASCII.LF
+     & "dup 32 /space put" & ASCII.LF
+     & "dup 65 /A put" & ASCII.LF
+     & "dup 66 /B put" & ASCII.LF
+     & "dup 67 /C put" & ASCII.LF
+     & "dup 97 /custom.glyph put" & ASCII.LF
+     & "readonly def" & ASCII.LF
+     & "/FontBBox {0 0 1300 500} readonly def" & ASCII.LF
+     & "currentdict end" & ASCII.LF
+     & "currentfile eexec" & ASCII.CR;
+
+   function Type1_Private return String is
+      type Entry_Text is record
+         Name, Program : Unbounded_String;
+      end record;
+      Subrs : constant String_List :=
+        [+(T1 ([3, 0]) & Othersubr & Pop & Pop & Setpoint & Ret),
+         +(T1 ([0, 1]) & Othersubr & Ret),
+         +(T1 ([0, 2]) & Othersubr & Ret),
+         +Ret,
+         +(T1 ([3]) & Callsubr & Ret),
+         --  5: the arch; 6 calls it, so C nests two deep.
+         +(T1 ([0, 0]) & Rmoveto & T1 ([0, 300, 500, 0, 0, -300]) & Rrcurveto & Closepath & Ret),
+         +(T1 ([5]) & Callsubr & Ret)];
+      Glyphs : constant array (1 .. 6) of Entry_Text :=
+        [(+".notdef", +(T1 ([0, 500]) & Hsbw & Endchar)),
+         (+"A", +(T1 ([0, 700]) & Hsbw & T1 ([100, 0]) & Rmoveto & T1 ([500, 0]) & Rlineto & T1 ([0, 500])
+                  & Rlineto & T1 ([-500, 0]) & Rlineto & Closepath & Endchar)),
+         (+"B", +(T1 ([0, 600]) & Hsbw & T1 ([0, 0]) & Rmoveto & T1 ([500, 0]) & Rlineto & T1 ([-250, 500])
+                  & Rlineto & Closepath & Endchar)),
+         (+"C", +(T1 ([0, 500]) & Hsbw & T1 ([6]) & Callsubr & Endchar)),
+         (+"custom.glyph", +(T1 ([0, 200]) & Hsbw & T1 ([50, 0]) & Rmoveto & T1 ([100, 0]) & Rlineto
+                             & T1 ([0, 100]) & Rlineto & T1 ([-100, 0]) & Rlineto & Closepath & Endchar)),
+         (+"space", +(T1 ([0, 250]) & Hsbw & Endchar))];
+      Text : Unbounded_String :=
+        +("dup /Private 8 dict dup begin" & ASCII.LF
+          & "/RD {string currentfile exch readstring pop} executeonly def" & ASCII.LF
+          & "/ND {noaccess def} executeonly def" & ASCII.LF
+          & "/NP {noaccess put} executeonly def" & ASCII.LF
+          & "/lenIV 4 def" & ASCII.LF
+          & "/Subrs" & Subrs'Length'Image & " array" & ASCII.LF);
+   begin
+      for I in Subrs'Range loop
+         declare
+            P : constant String := Encrypt (To_String (Subrs (I)), 4_330);
+         begin
+            Append (Text, "dup" & Natural'Image (I - Subrs'First) & P'Length'Image & " RD " & P & " NP" & ASCII.LF);
+         end;
+      end loop;
+      Append (Text, "ND" & ASCII.LF & "2 index /CharStrings" & Glyphs'Length'Image & " dict dup begin" & ASCII.LF);
+      for G of Glyphs loop
+         declare
+            P : constant String := Encrypt (To_String (G.Program), 4_330);
+         begin
+            Append (Text, "/" & To_String (G.Name) & P'Length'Image & " RD " & P & " ND" & ASCII.LF);
+         end;
+      end loop;
+      Append (Text, "end" & ASCII.LF & "end" & ASCII.LF & "readonly put" & ASCII.LF & "noaccess put" & ASCII.LF
+              & "dup /FontName get exch definefont pop" & ASCII.LF & "mark currentfile closefile" & ASCII.LF);
+      return To_String (Text);
+   end Type1_Private;
+
+   function Type1 (Hexadecimal : Boolean := False) return String is
+      Cipher  : constant String := Encrypt (Type1_Private, 55_665);
+      Digit   : constant String := "0123456789abcdef";
+      Trailer : constant String := [1 .. 512 => '0'] & ASCII.LF & "cleartomark" & ASCII.LF;
+      Hex     : Unbounded_String;
+   begin
+      if not Hexadecimal then
+         return Type1_Clear & Cipher & Trailer;
+      end if;
+      for I in Cipher'Range loop
+         Append (Hex, Digit (Character'Pos (Cipher (I)) / 16 + 1) & Digit (Character'Pos (Cipher (I)) mod 16 + 1));
+         if (I - Cipher'First) mod 32 = 31 then
+            Append (Hex, ASCII.LF);
+         end if;
+      end loop;
+      return Type1_Clear & To_String (Hex) & ASCII.LF & Trailer;
+   end Type1;
+
+   function Type1_Clear_Length return Natural is (Type1_Clear'Length);
+
 end Pdflib.Testing.Font_Builder;

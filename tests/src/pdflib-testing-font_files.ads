@@ -80,6 +80,16 @@ package Pdflib.Testing.Font_Files is
       Obj (6, "<< /Type /FontDescriptor /FontName /TestCFF /Flags 4" & Descriptor_Tail & " /FontFile3 7 0 R >>"),
       Str (7, "/Subtype /Type1C", FB.Name_Keyed_CFF)]);
 
+   --  /F1 5 0 R: a simple Type1 font with an embedded Type 1 (FontFile) program.
+   function Type1_Objects (Encoding : String := ""; Hexadecimal : Boolean := False; Length1 : Boolean := True)
+     return Extra_List is
+     (Extra_List'[Obj (5, "<< /Type /Font /Subtype /Type1 /BaseFont /TestT1 /FirstChar 32 /LastChar 97 /Widths "
+           & Widths
+           & (if Encoding'Length > 0 then " /Encoding " & Encoding else "") & " /FontDescriptor 6 0 R >>"),
+      Obj (6, "<< /Type /FontDescriptor /FontName /TestT1 /Flags 4" & Descriptor_Tail & " /FontFile 7 0 R >>"),
+      Str (7, (if Length1 then "/Length1" & FB.Type1_Clear_Length'Image & " /Length2 0 /Length3 0" else ""),
+           FB.Type1 (Hexadecimal))]);
+
    --  /F1 5 0 R: a Type0 font with the CID-keyed CFF program.
    function CID_Objects (Encoding : String := "/Identity-H"; Metrics : String := "/DW 1000";
                          Extra_Objects : Extra_List := [1 .. 0 => Obj (1, "")]) return Extra_List is

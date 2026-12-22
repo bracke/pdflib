@@ -1,13 +1,13 @@
 package body Pdflib.Testing.Corpus is
 
    function Outcomes return Outcome_List is
-     [(+"book-pdflatex.pdf", 1, Incomplete_Rendering, Unsupported_Feature, Success,
-       +"pdf.graphics.font_unsupported",
+     [(+"book-pdflatex.pdf", 1, Success, Success, Success,
+       +"",
        +"Chapter 1|The first chapter|It was a quiet morning in the reading room.|office, flight, affine, difficult."
        & "|Numbers 0123456789, punctuation " & Character'Val (16#E2#) & Character'Val (16#80#)
        & Character'Val (16#9C#),
-       +"pdfTeX embeds Computer Modern as Type 1 programs (FontFile), which pdflib does not draw: the page is"
-       & " blank with Font_Unsupported; text is complete (ligatures, quotes, accents through the encoding)."),
+       +"pdfTeX embeds Computer Modern as Type 1 programs (FontFile), drawn since SPECIFICATION D13: matches"
+       & " the independent render; text is complete (ligatures, quotes, accents through the encoding)."),
       (+"office-calc.pdf", 1, Success, Success, Success, +"",
        +"sheet|Item|Paper|Quantity Unit price Total|10 4.50|2 79.90|50 0.80|244.80|Seite 1",
        +"LibreOffice Calc, TrueType subset: matches the independent render; table columns are read as"
@@ -23,11 +23,12 @@ package body Pdflib.Testing.Corpus is
        +"Tesseract: a grayscale JPEG page with an invisible (Tr 3) GlyphLessFont text layer, each line at"
        & " its own skew angle: image matches the independent render; OCR text read title first."),
       (+"technical-lualatex.pdf", 1, Incomplete_Rendering, Unsupported_Feature, Incomplete_Text,
-       +"pdf.graphics.font_unsupported pdf.navigation.annotation_appearance_missing",
+       +"pdf.navigation.annotation_appearance_missing",
        +"Technical note: bounded rendering|Contents|1 Introduction|A renderer for untrusted documents must"
        & " bound every resource.|Parsing is linear in the input size.|2 Cost model",
-       +"LuaLaTeX: body text in Latin Modern OpenType (CFF) draws; amsmath uses Computer Modern Type 1"
-       & " programs, not drawn (Font_Unsupported) and without ToUnicode (Incomplete_Text); ocgx2's"
+       +"LuaLaTeX: body text in Latin Modern OpenType (CFF) and amsmath's Computer Modern Type 1 programs"
+       & " (SPECIFICATION D13) draw as in the independent render; the Type 1 math has no ToUnicode"
+       & " (Incomplete_Text); ocgx2's"
        & " 3x3 pt widget has no appearance (pdflib synthesizes none); hyperref link borders are not drawn"
        & " because the links have no appearance stream."),
       (+"technical-lualatex.pdf", 2, Incomplete_Rendering, Unsupported_Feature, Success,
