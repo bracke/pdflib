@@ -67,7 +67,8 @@ package body Pdflib.Display_Lists is
             (if Mode = Strict then Internal.Content.Strict else Internal.Content.Best_Effort),
             State.Catalog,
             (if Intent = View then Internal.Optional_Content.View else Internal.Optional_Content.Print),
-            Annotations, Descriptor.Rotation /= 0, State.Images'Access, Snapshot.all, Complete, Result);
+            Annotations, Descriptor.Rotation /= 0, State.Images'Access, State.Fonts.Get,
+            Snapshot.all, Complete, Result);
       end;
       Messages := Op.Messages.all;
       if Result /= Success then

@@ -31,3 +31,10 @@ test "P04-01 P04-05 frozen generated fixtures" fail on any drift.
 | structure/hybrid.pdf | classic table hiding object 3, supplied by /XRefStm | 4ddb38ce0a96689e8442b1a648da35667ec6fbc74f8e4f05ed4785e78b67ce9e |
 | structure/incremental.pdf | two revisions: object 3 replaced (43), object 4 freed | a0a54ce0110ff3dcd01e0fc553d75bfafed663c1f2fdfceab24d8707d3886ad0 |
 | structure/linearized.pdf | linearized layout: first-page section newest, main section last | abcea9ecf15262c2e486dc4cd8a2cbe9ae2635d2530e667870e5b5223b4220fb |
+
+## Font programs (phase 8)
+
+No font binaries are committed. The P08 tests build their TrueType, bare CFF (name-keyed and
+CID-keyed) and OpenType (CFF) programs in memory with `tests/src/pdflib-testing-font_builder.adb`,
+whose specification lists every glyph's exact outline. Substitution tests read the URW base35 files of
+`share/fonts/urw-base35` (provenance and checksums in `share/ASSETS.md`).

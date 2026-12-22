@@ -19,6 +19,9 @@ zlib = "*"
 [[depends-on]]
 jpeglib = "*"
 
+[[depends-on]]
+textrender = "*"
+
 # Local sibling development pins (docs/DEPENDENCIES.md); the staged release
 # manifest replaces them with released versions.
 [[pins]]
@@ -29,6 +32,9 @@ cryptolib = { path = "../cryptolib" }
 
 [[pins]]
 jpeglib = { path = "../jpeglib" }
+
+[[pins]]
+textrender = { path = "../textrender" }
 
 [build-profiles]
 "*" = "development"

@@ -1,3 +1,4 @@
+with Ada.Directories;
 with Ada.Unchecked_Deallocation;
 with Pdflib.Internal.Budgets;
 with Pdflib.Internal.Cross_References;
@@ -224,6 +225,30 @@ package body Pdflib.Documents is
    end Close;
 
    function Is_Open (Item : Document) return Boolean is (Item.Core /= null);
+
+   procedure Set_Standard_Font_Directory (Item : in out Document; Path : String; Result : out Status) is
+      use type Ada.Directories.File_Kind;
+   begin
+      if Item.Core = null then
+         Result := Invalid_State;
+         return;
+      end if;
+      if Path'Length > 0 then
+         begin
+            if not Ada.Directories.Exists (Path) or else Ada.Directories.Kind (Path) /= Ada.Directories.Directory
+            then
+               Result := Invalid_Argument;
+               return;
+            end if;
+         exception
+            when Ada.Directories.Name_Error | Ada.Directories.Use_Error =>
+               Result := Invalid_Argument;
+               return;
+         end;
+      end if;
+      State_Of.Get (Item).Fonts.Set (Path);
+      Result := Success;
+   end Set_Standard_Font_Directory;
 
    function Store (Item : Document) return not null access Resolver.Store is
      (State_Of.Get (Item).Store'Access);

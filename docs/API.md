@@ -18,7 +18,22 @@ Generated reference: `alr exec -- gnatdoc -P docs/public_docs.gpr` (phase 16). I
 | `Pdflib.Navigation` | (all queries take an optional cancellation token) `Find_Destination`, `Get_Outline`, `Get_Page_Label`, `Get_Links` (canonical rects and quads), `Get_Features` (active content and attachments, never run); inert `Destination` and `Link_Target` values |
 | `Pdflib.Annotations` | `Get_Annotations`: subtype, canonical rectangle, flags, text, appearance state, actions |
 | `Pdflib.Forms` | `Get_Fields`: AcroForm hierarchy, inherited type/flags/values (passwords withheld), widget counts, signature presence; `Form_Info` |
-| `Pdflib.Documents` | `Document`: `Open_File`, `Open_Memory` (shared context or private limits), `Close`, version, revisions, open diagnostics, live bytes |
+| `Pdflib.Documents` | `Document`: `Open_File`, `Open_Memory` (shared context or private limits), `Close`, `Set_Standard_Font_Directory`, version, revisions, open diagnostics, live bytes |
+
+## Fonts and text (phase 8)
+
+- Text is drawn from the fonts a document embeds (TrueType, CFF, OpenType CFF). A font it does not
+  embed is drawn from a substitute only when the caller names a directory with
+  `Documents.Set_Standard_Font_Directory`: pdflib then reads, under fixed file names, the 14 URW base35
+  OpenType fonts that it distributes as separate files in `share/fonts/urw-base35` (AGPL-3 with a font
+  exception; they are not part of the MIT library). Any directory holding those files works; the
+  document never selects a path. Each substitution sets the `Font_Substituted` quality flag; the PDF's
+  widths (or the standard 14 metrics) place the glyphs, never the substitute's.
+- Without a usable font, a Strict build fails with `Unsupported_Feature` (`Font_Unsupported`, or
+  `Glyph_Missing` for a code without a glyph); a Best_Effort build leaves the text out and returns
+  `Incomplete_Rendering`. Text in a clipping render mode always needs its font (the clip would be unknown).
+- Glyphs appear in display lists as `Fill_Path`, `Stroke_Path` or `Fill_And_Stroke_Path` commands (one
+  per shown string) after the string's `Text_Run`; clipping modes add a `Push_Clip` at `ET`.
 
 ## Concurrency, caching and cancellation (phase 14)
 

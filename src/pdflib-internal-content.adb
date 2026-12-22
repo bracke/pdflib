@@ -2,13 +2,16 @@ with Interfaces;
 with Ada.Containers.Ordered_Maps;
 with Ada.Containers.Ordered_Sets;
 with Ada.Containers.Vectors;
+with Ada.Finalization;
 with Ada.Strings.Unbounded;
+with Ada.Unchecked_Deallocation;
 with Pdflib.Diagnostics;
 with Pdflib.Display_Commands;
 with Pdflib.Internal.Budgets;
 with Pdflib.Internal.Byte_Buffers;
 with Pdflib.Internal.Colour_Spaces;
 with Pdflib.Internal.Filters;
+with Pdflib.Internal.Fonts;
 with Pdflib.Internal.Functions;
 with Pdflib.Internal.Images;
 with Pdflib.Internal.Shadings;
@@ -24,6 +27,10 @@ package body Pdflib.Internal.Content is
    use type Optional_Content.Intent_Kind;
    use type Display_Commands.Colour_Space_Kind;
    use type Ada.Containers.Count_Type;
+   use type Interfaces.Unsigned_32;
+   use type Objects.Object_Number;
+   use type Pdflib.Diagnostics.Severity;
+   use type Pdflib.Internal.Fonts.Outline_Result;
 
    package DC renames Pdflib.Display_Commands;
    package Diag renames Pdflib.Diagnostics;
@@ -78,6 +85,7 @@ package body Pdflib.Internal.Content is
       Size              : Long_Float := 0.0;
       Render_Mode       : Natural range 0 .. 7 := 0;
       Rise              : Long_Float := 0.0;
+      Font_Entry        : Natural := 0;   --  entry of the compiler's font cache, 0: no Tf yet
    end record;
 
    type Graphics_State is record
@@ -107,6 +115,43 @@ package body Pdflib.Internal.Content is
      (Objects.Object_Number, DC.Item_Range, Objects."<", DC."=");
    package Program_Stacks is new Ada.Containers.Vectors
      (Positive, DD.Command_Vectors.Vector, DD.Command_Vectors."=");
+
+   --  Fonts used by one build, loaded on their first shown string.
+   type Font_Access is access Fonts.Font;
+
+   procedure Free is new Ada.Unchecked_Deallocation (Fonts.Font, Font_Access);
+
+   --  @field Number Object number of an indirect font dictionary (0: direct).
+   --  @field Dictionary The font dictionary.
+   --  @field Font The loaded font, null until loaded or when loading failed.
+   --  @field Outcome Success, or why loading failed.
+   --  @field Reason The failure's diagnostic code.
+   --  @field Reported Whether the failure was reported (Best_Effort).
+   type Font_Entry is record
+      Number     : Objects.Object_Number := 0;
+      Dictionary : Objects.Object;
+      Font       : Font_Access;
+      Tried      : Boolean := False;
+      Outcome    : Status := Success;
+      Reason     : Diag.Code := Diag.Font_Invalid;
+      Reported   : Boolean := False;
+   end record;
+
+   package Font_Vectors is new Ada.Containers.Vectors (Positive, Font_Entry);
+
+   type Font_Cache is new Ada.Finalization.Limited_Controlled with record
+      Items : Font_Vectors.Vector;
+   end record;
+
+   overriding procedure Finalize (Item : in out Font_Cache);
+
+   overriding procedure Finalize (Item : in out Font_Cache) is
+   begin
+      for E of Item.Items loop
+         Free (E.Font);
+      end loop;
+      Item.Items.Clear;
+   end Finalize;
 
    type Context_Kind is (Page_Level, Path_Object, Text_Object);
    type Clip_Kind is (No_Clip, Clip_Nonzero, Clip_Even_Odd);
@@ -141,6 +186,10 @@ package body Pdflib.Internal.Content is
       Empty_Pattern : Natural := 0;    --  the pattern that paints nothing (Pattern space, no scn)
       Operations   : Natural := 0;
       Segments     : Natural := 0;
+      Glyphs       : Natural := 0;     --  glyph placements of the page
+      Font_Set     : Font_Cache;
+      Text_Clip    : Segment_Vectors.Vector;   --  glyph outlines of clipping text modes
+      Clip_Text    : Boolean := False;          --  a clipping mode was used in this text object
       Resources    : Objects.Object;
       Offset       : Byte_Count := 0;
    end record;
@@ -156,6 +205,7 @@ package body Pdflib.Internal.Content is
       Annotations     : Boolean;
       Rotated         : Boolean;
       Cache           : access Image_Cache.Cache;
+      Font_Directory  : String;
       Target          : in out Display_Data.Snapshot;
       Complete        : out Boolean;
       Result          : out Status)
@@ -795,6 +845,33 @@ package body Pdflib.Internal.Content is
       --  SMask dictionary of an ExtGState (body after Run).
       procedure Set_Soft_Mask (Value : Objects.Object);
 
+      --  Makes the font dictionary Font (Raw: its reference or itself) the
+      --  current font; it is loaded when a string is first shown.
+      procedure Select_Font (Font, Raw : Objects.Object) is
+         Number : constant Objects.Object_Number :=
+           (if Objects.Kind (Raw) = Objects.Reference_Object then Objects.Reference_Value (Raw).Number else 0);
+         Found  : Natural := 0;
+      begin
+         if Number /= 0 then
+            for K in 1 .. Natural (C.Font_Set.Items.Length) loop
+               if C.Font_Set.Items (K).Number = Number then
+                  Found := K;
+                  exit;
+               end if;
+            end loop;
+         end if;
+         if Found = 0 then
+            if Natural (C.Font_Set.Items.Length) >= Natural (Op.Profile.Font_Count) then
+               Fail (Diag.Limit_Exceeded, Resource_Limit_Exceeded);
+               return;
+            end if;
+            C.Font_Set.Items.Append (Font_Entry'(Number => Number, Dictionary => Font, others => <>));
+            Found := Natural (C.Font_Set.Items.Length);
+         end if;
+         C.GS.Text.Font_Entry := Found;
+         Result := Success;
+      end Select_Font;
+
       procedure Apply_Graphics_State is
          Dict : Objects.Object;
          Raw  : Objects.Object;
@@ -944,10 +1021,31 @@ package body Pdflib.Internal.Content is
                      end if;
                   end if;
                elsif Key = "Font" then
-                  Later_Phase;
-                  if Result /= Success then
+                  --  [font size]: as Tf, with the font by reference.
+                  if Objects.Kind (Value) /= Objects.Array_Object or else Objects.Length (Value) /= 2
+                    or else not Objects.Is_Number (Objects.Element (Value, 2))
+                  then
+                     Fail (Diag.Resource_Invalid);
                      return;
                   end if;
+                  declare
+                     Font : Objects.Object;
+                  begin
+                     Walk.Direct (Objects.Element (Value, 1), Font, Result);
+                     if Result /= Success then
+                        return;
+                     end if;
+                     if Objects.Kind (Font) /= Objects.Dictionary_Object then
+                        Fail (Diag.Resource_Invalid);
+                        return;
+                     end if;
+                     Select_Font (Font, Objects.Element (Value, 1));
+                     if Result /= Success then
+                        return;
+                     end if;
+                     C.GS.Text.Font := DC.No_Name;
+                     C.GS.Text.Size := Objects.Number_Value (Objects.Element (Value, 2));
+                  end;
                else
                   Op.Messages.Add (Diag.Resource_Invalid, Diag.Warning, Long_Long_Integer (C.Offset));
                end if;
@@ -959,46 +1057,281 @@ package body Pdflib.Internal.Content is
       ------------------------------------------------------------------
       --  Text
 
-      procedure Show (Bytes : Byte_Array; Adjustment : Long_Float) is
-         Item : DC.Command;
+      --  Moves the text matrix along the writing direction by Distance
+      --  (text space units).
+      procedure Advance (Distance : Long_Float; Vertical : Boolean) is
       begin
-         if C.GS.Text.Render_Mode >= 4 then
-            --  Clipping text modes: the clip after ET depends on glyph
-            --  outlines, so the graphics state would become unknown.
-            Fail (Diag.Feature_Unsupported, Unsupported_Feature);
+         C.Text_Matrix := Geometry.Multiply
+           ((1.0, 0.0, 0.0, 1.0, (if Vertical then 0.0 else Distance), (if Vertical then Distance else 0.0)),
+            C.Text_Matrix);
+      end Advance;
+
+      --  The loaded font of the current text state, loading it on first use.
+      --  Index is 0 when there is none usable (Best_Effort, reported).
+      procedure Current_Font (Index : out Natural) is
+         Entry_Index : constant Natural := C.GS.Text.Font_Entry;
+      begin
+         Index := 0;
+         Result := Success;
+         if Entry_Index = 0 then
+            --  A string shown before any Tf.
+            if C.Mode = Strict then
+               Fail (Diag.Font_Invalid);
+            else
+               Op.Messages.Add (Diag.Font_Invalid, Diag.Warning, Long_Long_Integer (C.Offset));
+               C.Complete := False;
+            end if;
             return;
          end if;
-         if C.Hidden_At > 0 then
-            Result := Success;   --  hidden: nothing is painted
-            return;
+         declare
+            E : Font_Entry renames C.Font_Set.Items.Reference (Entry_Index);
+         begin
+            if not E.Tried then
+               E.Tried := True;
+               declare
+                  Saved   : constant Diag.Diagnostic_List := Op.Messages.all;
+                  Outcome : Status;
+               begin
+                  E.Font := new Fonts.Font;
+                  Fonts.Load (Walk, E.Dictionary, Font_Directory, E.Font.all, Outcome);
+                  if Outcome /= Success then
+                     Free (E.Font);
+                     E.Outcome := Outcome;
+                     for K in reverse 1 .. Op.Messages.Length loop
+                        if Op.Messages.Element (K).Level = Diag.Error then
+                           E.Reason := Op.Messages.Element (K).Id;
+                           exit;
+                        end if;
+                     end loop;
+                     if C.Mode = Strict or else Outcome not in Unsupported_Feature | Invalid_Document then
+                        Result := Outcome;
+                        return;
+                     end if;
+                     Op.Messages.all := Saved;   --  reported below as a warning
+                  end if;
+               end;
+            end if;
+            if E.Outcome /= Success then
+               if C.Mode = Strict then
+                  Fail (E.Reason, E.Outcome);
+                  return;
+               end if;
+               if not E.Reported then
+                  E.Reported := True;
+                  Op.Messages.Add (E.Reason, Diag.Warning, Long_Long_Integer (C.Offset));
+                  Op.Messages.Flag (Diag.Unsupported_Visible_Content);
+               end if;
+               C.Complete := False;
+               return;
+            end if;
+         end;
+         Index := Entry_Index;
+      end Current_Font;
+
+      --  Stores Path in the snapshot.
+      procedure Store_Segments (Path : Segment_Vectors.Vector; Stored : out DC.Item_Range) is
+      begin
+         Stored := (First => Natural (Target.Segments.Length) + 1, Count => Natural (Path.Length));
+         Reserve (DD.Segment_Bytes * Byte_Count (Path.Length));
+         if Result = Success then
+            Target.Segments.Append (Path);
          end if;
-         Later_Phase;   --  glyph placement arrives with fonts (phase 8)
-         if Result /= Success then
-            return;
+      end Store_Segments;
+
+      --  Shows a string (ISO 32000-2 §9.4.3, §9.4.4): each glyph's outline
+      --  through the text rendering matrix, painted by the rendering mode;
+      --  clipping modes add the outlines to the text clip applied at ET.
+      procedure Show (Bytes : Byte_Array; Adjustment : Long_Float) is
+         T          : Text_State renames C.GS.Text;
+         Paint      : constant Boolean := T.Render_Mode not in 3 | 7;
+         Clip       : constant Boolean := T.Render_Mode >= 4;
+         Scale      : constant Long_Float := T.Horizontal_Scale / 100.0;
+         Glyph_Path : Segment_Vectors.Vector;
+         Overflow   : Boolean := False;
+         Index      : Natural;
+         Item       : DC.Command;
+         Run        : Natural := 0;
+         Bytes_At   : constant Positive := Natural (Target.Bytes.Length) + 1;   --  where the run's bytes go
+
+         procedure Add_Glyph_Segment (Segment : DC.Segment) is
+         begin
+            if Overflow then
+               return;
+            end if;
+            C.Segments := C.Segments + 1;
+            if C.Segments > Natural (Op.Profile.Path_Segments) then
+               Overflow := True;
+               return;
+            end if;
+            Glyph_Path.Append (Segment);
+         end Add_Glyph_Segment;
+      begin
+         if Clip then
+            C.Clip_Text := True;
          end if;
+         --  The raw run, kept for text extraction.
          Reserve (Byte_Count (Bytes'Length));
          if Result /= Success then
             return;
          end if;
          Item := Base_Command (DC.Text_Run);
          Item.Text :=
-           (Font              => C.GS.Text.Font,
-            Size              => C.GS.Text.Size,
+           (Font              => T.Font,
+            Size              => T.Size,
             Text_Matrix       => C.Text_Matrix,
             Matrix_Known      => C.Matrix_Known,
             Adjustment        => Adjustment,
-            Character_Spacing => C.GS.Text.Character_Spacing,
-            Word_Spacing      => C.GS.Text.Word_Spacing,
-            Horizontal_Scale  => C.GS.Text.Horizontal_Scale,
-            Leading           => C.GS.Text.Leading,
-            Rise              => C.GS.Text.Rise,
-            Render_Mode       => C.GS.Text.Render_Mode,
+            Character_Spacing => T.Character_Spacing,
+            Word_Spacing      => T.Word_Spacing,
+            Horizontal_Scale  => T.Horizontal_Scale,
+            Leading           => T.Leading,
+            Rise              => T.Rise,
+            Render_Mode       => T.Render_Mode,
             Bytes             => (First => Natural (Target.Bytes.Length) + 1, Count => Bytes'Length));
          for B of Bytes loop
             Target.Bytes.Append (B);
          end loop;
          Emit (Item);
-         C.Matrix_Known := False;   --  advances depend on glyph widths
+         if Result /= Success then
+            return;
+         end if;
+         Run := (if C.Sub.Is_Empty and then C.Hidden_At = 0 then Natural (Target.Commands.Length) else 0);
+         Current_Font (Index);
+         if Result /= Success then
+            return;
+         elsif Index = 0 then
+            if Clip then
+               --  The clip after ET would depend on the missing outlines.
+               Fail (Diag.Feature_Unsupported, Unsupported_Feature);
+               return;
+            end if;
+            C.Matrix_Known := False;   --  advances depend on the unavailable widths
+            return;
+         end if;
+         declare
+            F        : Fonts.Font renames C.Font_Set.Items (Index).Font.all;
+            Vertical : constant Boolean := Fonts.Vertical (F);
+            Position : Natural := Bytes'First;
+            G        : Fonts.Glyph_Code;
+            Draw     : constant Boolean := Clip or else (Paint and then C.Hidden_At = 0);
+         begin
+            if Adjustment /= 0.0 then
+               Advance (-Adjustment / 1000.0 * T.Size * (if Vertical then 1.0 else Scale), Vertical);
+            end if;
+            while Position <= Bytes'Last loop
+               declare
+                  Code_At : constant Positive := Position;
+               begin
+                  Fonts.Next (F, Bytes, Position, G);
+                  Reserve (DD.Cluster_Bytes);
+                  if Result /= Success then
+                     return;
+                  end if;
+                  Target.Clusters.Append
+                    (DD.Cluster'(Run         => Run,
+                      Code_First  => Bytes_At + (Code_At - Bytes'First),
+                      Code_Length => G.Length,
+                      Code        => G.Code,
+                      Font        => Index,
+                      Glyph       => (if G.Found then G.Glyph else 0),
+                      Unicode     => G.Unicode,
+                      Placement   => Geometry.Multiply
+                        ((if Vertical
+                          then (T.Size * Scale, 0.0, 0.0, T.Size, -G.Origin_X / 1000.0 * T.Size * Scale,
+                                -G.Origin_Y / 1000.0 * T.Size + T.Rise)
+                          else (T.Size * Scale, 0.0, 0.0, T.Size, 0.0, T.Rise)),
+                         C.Text_Matrix),
+                      Advance     => (0.0, 0.0),
+                      Visible     => Paint));
+               end;
+               C.Glyphs := C.Glyphs + 1;
+               if C.Glyphs > Natural (Op.Profile.Glyphs_Per_Page) then
+                  Fail (Diag.Limit_Exceeded, Resource_Limit_Exceeded);
+                  return;
+               end if;
+               Op.Charge (1, Result);
+               if Result /= Success then
+                  return;
+               end if;
+               if Draw and then G.Found then
+                  declare
+                     Placement : constant Geometry.Matrix :=
+                       Geometry.Multiply
+                         ((if Vertical
+                           then (T.Size * Scale, 0.0, 0.0, T.Size, -G.Origin_X / 1000.0 * T.Size * Scale,
+                                 -G.Origin_Y / 1000.0 * T.Size + T.Rise)
+                           else (T.Size * Scale, 0.0, 0.0, T.Size, 0.0, T.Rise)),
+                          C.Text_Matrix);
+                     Mark    : constant Ada.Containers.Count_Type := Glyph_Path.Length;
+                     Budget  : Natural := Natural (Op.Profile.Glyph_Outline_Points);
+                     Outcome : Fonts.Outline_Result;
+                  begin
+                     Fonts.Outline (F, G.Glyph, Placement, Budget, Add_Glyph_Segment'Access, Outcome);
+                     if Overflow then
+                        Fail (Diag.Limit_Exceeded, Resource_Limit_Exceeded);
+                        return;
+                     end if;
+                     case Outcome is
+                        when Fonts.Complete =>
+                           null;
+                        when Fonts.Budget_Exhausted | Fonts.Limit_Exceeded =>
+                           Fail (Diag.Limit_Exceeded, Resource_Limit_Exceeded);
+                           return;
+                        when Fonts.Missing | Fonts.Malformed =>
+                           --  Never show part of a glyph as if it were whole.
+                           Glyph_Path.Set_Length (Mark);
+                           Later_Phase (if Outcome = Fonts.Missing then Diag.Glyph_Missing else Diag.Font_Invalid);
+                           if Result /= Success then
+                              return;
+                           end if;
+                     end case;
+                  end;
+               elsif Draw then
+                  Later_Phase (Diag.Glyph_Missing);
+                  if Result /= Success then
+                     return;
+                  end if;
+               end if;
+               declare
+                  Space : constant Long_Float :=
+                    (if G.Length = 1 and then G.Code = 32 then T.Word_Spacing else 0.0);
+                  Before : constant Geometry.Matrix := C.Text_Matrix;
+               begin
+                  if Vertical then
+                     Advance (G.Vertical_Advance / 1000.0 * T.Size + T.Character_Spacing + Space, True);
+                  else
+                     Advance ((G.Width / 1000.0 * T.Size + T.Character_Spacing + Space) * Scale, False);
+                  end if;
+                  Target.Clusters.Reference (Target.Clusters.Last_Index).Advance :=
+                    (C.Text_Matrix.E - Before.E, C.Text_Matrix.F - Before.F);
+               end;
+            end loop;
+         end;
+         if Paint and then not Glyph_Path.Is_Empty then
+            declare
+               Stored : DC.Item_Range;
+            begin
+               Store_Segments (Glyph_Path, Stored);
+               if Result /= Success then
+                  return;
+               end if;
+               Item := Base_Command ((case T.Render_Mode is
+                                        when 0 | 4 => DC.Fill_Path,
+                                        when 1 | 5 => DC.Stroke_Path,
+                                        when others => DC.Fill_And_Stroke_Path));
+               Item.Path := Stored;
+               Item.Rule := DC.Nonzero;
+               Emit (Item);
+               if Result /= Success then
+                  return;
+               end if;
+            end;
+         end if;
+         if Clip then
+            C.Text_Clip.Append (Glyph_Path);
+         end if;
+         C.Matrix_Known := True;
+         Result := Success;
       end Show;
 
       procedure Next_Line (Tx, Ty : Long_Float) is
@@ -2045,12 +2378,36 @@ package body Pdflib.Internal.Content is
                C.Text_Matrix := Geometry.Identity;
                C.Line_Matrix := Geometry.Identity;
                C.Matrix_Known := True;
+               C.Text_Clip.Clear;
+               C.Clip_Text := False;
             when Op_ET =>
                if Count /= 0 then
                   Bad_Operands;
                   return;
                end if;
                C.Context := Page_Level;
+               if C.Clip_Text then
+                  --  The accumulated glyph outlines become the clip (§9.3.6).
+                  declare
+                     Stored : DC.Item_Range;
+                     Item   : DC.Command;
+                  begin
+                     Store_Segments (C.Text_Clip, Stored);
+                     if Result /= Success then
+                        return;
+                     end if;
+                     Item := Base_Command (DC.Push_Clip);
+                     Item.Path := Stored;
+                     Item.Rule := DC.Nonzero;
+                     Emit (Item);
+                     if Result /= Success then
+                        return;
+                     end if;
+                     C.GS.Clips := C.GS.Clips + 1;
+                     C.Text_Clip.Clear;
+                     C.Clip_Text := False;
+                  end;
+               end if;
             when Op_Tc | Op_Tw | Op_Tz | Op_TL | Op_Ts =>
                if not Numbers (1) then
                   Bad_Operands;
@@ -2085,6 +2442,7 @@ package body Pdflib.Internal.Content is
                   end if;
                   C.GS.Text.Font := Add_Name (Objects.Name_Text (Arg (1)));
                   C.GS.Text.Size := Num (2);
+                  Select_Font (Font, Raw);
                end;
             when Op_Td | Op_TD_Lead =>
                if not Numbers (2) then

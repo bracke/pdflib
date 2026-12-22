@@ -167,13 +167,13 @@ procedure Check_All is
    --  unit named in the test binder file comes from an allowed hierarchy, and
    --  the only foreign entry points in the sibling dependencies are the
    --  allowlisted operating-system file primitives of Zlib.Native_Files
-   --  (jpeglib has none),
+   --  (jpeglib and textrender have none),
    --  which pdflib never calls (see docs/DEPENDENCIES.md).
    procedure Check_Link_Closure is
       Binder : constant String := Root & "/tests/obj/b__pdflib_tests.adb";
       Allowed_Prefixes : constant array (Positive range <>) of Unbounded_String :=
         [A ("Ada."), A ("System."), A ("Interfaces."), A ("GNAT."), A ("Pdflib"), A ("Zlib"), A ("Cryptolib"),
-         A ("CryptoLib"), A ("Jpeglib"), A ("Aunit"), A ("AUnit"), A ("Pdflib_Tests")];
+         A ("CryptoLib"), A ("Jpeglib"), A ("Textrender"), A ("Aunit"), A ("AUnit"), A ("Pdflib_Tests")];
       Allowed_Externals : constant array (Positive range <>) of Unbounded_String :=
         [A ("rename"), A ("utimes"), A ("fdopen"), A ("_wfopen"), A ("_wopen"), A ("GetFileAttributesW"),
          A ("GetFileAttributesExW"),
@@ -181,7 +181,8 @@ procedure Check_All is
          A ("MoveFileExW"), A ("SetFileTime"), A ("CreateFileW"), A ("CloseHandle"), A ("FindFirstFileW"),
          A ("FindNextFileW"), A ("FindClose"), A ("GetFullPathNameW"), A ("_wrename"), A ("_wremove")];
       Dependency_Sources : constant array (Positive range <>) of Unbounded_String :=
-        [A (Root & "/../zlib/src"), A (Root & "/../cryptolib/src"), A (Root & "/../jpeglib/src")];
+        [A (Root & "/../zlib/src"), A (Root & "/../cryptolib/src"), A (Root & "/../jpeglib/src"),
+         A (Root & "/../textrender/src")];
       Bad : Natural := 0;
 
       function Allowed_Unit (Name : String) return Boolean is
@@ -282,6 +283,9 @@ begin
    Command ("alr test (AUnit suite, exit status propagated)", Root, [A ("-n"), A ("test")]);
    Report ("structural fixtures match generate_fixtures (no drift)",
            Processes.Run_Status ("generate_fixtures --check", Root, Root & "/tools/bin/generate_fixtures",
+                                 Processes.Arguments ([A ("--check")]), Quiet => True) = 0);
+   Report ("share/ checksums match share/ASSETS.md; data units match import_assets (no drift)",
+           Processes.Run_Status ("import_assets --check", Root, Root & "/tools/bin/import_assets",
                                  Processes.Arguments ([A ("--check")]), Quiet => True) = 0);
    Check_Link_Closure;
    Command ("public API smoke build", Root & "/public_api_smoke", [A ("-n"), A ("build")]);

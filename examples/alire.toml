@@ -26,5 +26,8 @@ cryptolib = { path = "../../cryptolib" }
 [[pins]]
 jpeglib = { path = "../../jpeglib" }
 
+[[pins]]
+textrender = { path = "../../textrender" }
+
 [build-profiles]
 "*" = "development"

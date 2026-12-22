@@ -1,0 +1,855 @@
+with Ada.Directories;
+with Ada.Strings.Unbounded;
+with AUnit.Assertions;
+with Interfaces;
+with Pdflib.Diagnostics;
+with Pdflib.Display_Commands;
+with Pdflib.Display_Lists;
+with Pdflib.Documents;
+with Pdflib.Geometry;
+with Pdflib.Internal.CMaps;
+with Pdflib.Internal.Display_Data;
+with Pdflib.Internal.Encodings;
+with Pdflib.Internal.Fonts;
+with Pdflib.Internal.Glyph_Names;
+with Pdflib.Internal.Test_Support;
+with Pdflib.Limits;
+with Pdflib.Rendering;
+with Pdflib.Testing.Font_Builder;
+with Pdflib.Testing.Writer;
+
+package body Pdflib.Testing.Test_Fonts is
+   use AUnit.Assertions;
+   use Ada.Strings.Unbounded;
+   use type Interfaces.Unsigned_16;
+   use type Interfaces.Unsigned_32;
+   use type Pdflib.Display_Commands.Command_Kind;
+   use type Pdflib.Display_Commands.Segment_Kind;
+   use type Pdflib.Display_Lists.Build_Mode;
+   use type Pdflib.Byte;
+   use type Pdflib.Diagnostics.Code;
+
+   package DC renames Pdflib.Display_Commands;
+   package DL renames Pdflib.Display_Lists;
+   package Diag renames Pdflib.Diagnostics;
+   package FB renames Pdflib.Testing.Font_Builder;
+   package R renames Pdflib.Rendering;
+   package CMaps renames Pdflib.Internal.CMaps;
+   package Enc renames Pdflib.Internal.Encodings;
+
+   overriding function Name (T : Test) return AUnit.Message_String is
+      pragma Unreferenced (T);
+   begin
+      return AUnit.Format ("P08 fonts, encodings and text rendering");
+   end Name;
+
+   ---------------------------------------------------------------------------
+   --  Documents
+
+   type Extra is record
+      Number    : Positive;
+      Dict      : Unbounded_String;
+      Data      : Unbounded_String;
+      Is_Stream : Boolean;
+   end record;
+
+   type Extra_List is array (Positive range <>) of Extra;
+
+   function Obj (Number : Positive; Text : String) return Extra is
+     (Number, To_Unbounded_String (Text), Null_Unbounded_String, False);
+
+   function Str (Number : Positive; Dict : String; Data : String) return Extra is
+     (Number, To_Unbounded_String (Dict), To_Unbounded_String (Data), True);
+
+   --  One page (MediaBox 200 x 100) whose /Font resources are Fonts and
+   --  whose content is Content; Objects are added from number 5.
+   function File (Content : String; Fonts : String; Objects : Extra_List; Other_Resources : String := "")
+                  return Byte_Array is
+      W    : Writer.Writer;
+      Size : Positive := 5;
+   begin
+      W.Header;
+      W.Object (1, "<< /Type /Catalog /Pages 2 0 R >>");
+      W.Object (2, "<< /Type /Pages /Kids [3 0 R] /Count 1 >>");
+      W.Object (3, "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 100] /Resources << /Font << " & Fonts
+                & " >> " & Other_Resources & " >> /Contents 4 0 R >>");
+      W.Stream (4, "", Content);
+      for O of Objects loop
+         if O.Is_Stream then
+            W.Stream (O.Number, To_String (O.Dict), To_String (O.Data));
+         else
+            W.Object (O.Number, To_String (O.Dict));
+         end if;
+         Size := Positive'Max (Size, O.Number + 1);
+      end loop;
+      W.Classic_Xref ("<< /Size " & Writer.Img (Long_Long_Integer (Size)) & " /Root 1 0 R >>");
+      return W.Bytes;
+   end File;
+
+   function Fonts_Dir return String is
+     (Ada.Directories.Full_Name (Internal.Test_Support.Fixture_Dir & "/../../share/fonts/urw-base35"));
+
+   procedure Build
+     (Data       : Byte_Array;
+      List       : in out DL.Display_List;
+      Messages   : out Diag.Diagnostic_List;
+      Result     : out Status;
+      Mode       : DL.Build_Mode := DL.Strict;
+      Profile    : Limits.Limit_Profile := Limits.Default_Profile;
+      Font_Dir   : String := "")
+   is
+      Doc : Documents.Document;
+   begin
+      Documents.Open_Memory (Doc, Data, Profile, Result);
+      Assert (Result = Success, "open: " & Result'Image);
+      Documents.Set_Standard_Font_Directory (Doc, Font_Dir, Result);
+      Assert (Result = Success, "font directory: " & Result'Image);
+      DL.Build (List, Doc, 1, Messages, Result, Mode);
+   end Build;
+
+   --  Width array for codes 32 .. 97 of the test fonts.
+   function Widths return String is
+      Result : Unbounded_String := To_Unbounded_String ("[250");
+   begin
+      for Code in 33 .. 97 loop
+         Append (Result, (case Code is
+                             when 65 => " 700", when 66 => " 600", when 67 => " 1300", when 68 => " 500",
+                             when 97 => " 200", when others => " 0"));
+      end loop;
+      return To_String (Result) & "]";
+   end Widths;
+
+   Descriptor_Tail : constant String :=
+     " /FontBBox [0 0 1300 500] /ItalicAngle 0 /Ascent 800 /Descent -200 /CapHeight 500 /StemV 80";
+
+   --  /F1 5 0 R: a simple TrueType font, with Flags and Encoding as given.
+   function TrueType_Objects
+     (Maps : FB.Cmap_Kind := FB.Unicode_And_Mac; Flags : Natural := 32; Encoding : String := "/WinAnsiEncoding";
+      Corrupt : Natural := 0) return Extra_List is
+     (Extra_List'[Obj (5, "<< /Type /Font /Subtype /TrueType /BaseFont /TestTT /FirstChar 32 /LastChar 97 /Widths "
+           & Widths
+           & (if Encoding'Length > 0 then " /Encoding " & Encoding else "") & " /FontDescriptor 6 0 R >>"),
+      Obj (6, "<< /Type /FontDescriptor /FontName /TestTT /Flags" & Flags'Image & Descriptor_Tail
+           & " /FontFile2 7 0 R >>"),
+      Str (7, "", FB.TrueType (Maps, Corrupt))]);
+
+   --  /F1 5 0 R: a simple Type1 font with a bare CFF program.
+   function CFF_Objects (Encoding : String := "") return Extra_List is
+     (Extra_List'[Obj (5, "<< /Type /Font /Subtype /Type1 /BaseFont /TestCFF /FirstChar 32 /LastChar 97 /Widths "
+           & Widths
+           & (if Encoding'Length > 0 then " /Encoding " & Encoding else "") & " /FontDescriptor 6 0 R >>"),
+      Obj (6, "<< /Type /FontDescriptor /FontName /TestCFF /Flags 4" & Descriptor_Tail & " /FontFile3 7 0 R >>"),
+      Str (7, "/Subtype /Type1C", FB.Name_Keyed_CFF)]);
+
+   --  /F1 5 0 R: a Type0 font with the CID-keyed CFF program.
+   function CID_Objects (Encoding : String := "/Identity-H"; Metrics : String := "/DW 1000";
+                         Extra_Objects : Extra_List := [1 .. 0 => Obj (1, "")]) return Extra_List is
+     (Extra_List'[Obj (5, "<< /Type /Font /Subtype /Type0 /BaseFont /TestCID /Encoding " & Encoding
+           & " /DescendantFonts [8 0 R] >>"),
+      Obj (8, "<< /Type /Font /Subtype /CIDFontType0 /BaseFont /TestCID /CIDSystemInfo << /Registry (Adobe)"
+           & " /Ordering (Identity) /Supplement 0 >> /FontDescriptor 6 0 R " & Metrics & " >>"),
+      Obj (6, "<< /Type /FontDescriptor /FontName /TestCID /Flags 4" & Descriptor_Tail & " /FontFile3 7 0 R >>"),
+      Str (7, "/Subtype /CIDFontType0C", FB.CID_Keyed_CFF)] & Extra_Objects);
+
+   --  /F1 5 0 R: a Type0 font over a CIDFontType2 TrueType program.
+   function CID_TrueType_Objects (Maps : FB.Cmap_Kind; Map : String := "/Identity";
+                                  Extra_Objects : Extra_List := [1 .. 0 => Obj (1, "")]) return Extra_List is
+     (Extra_List'[Obj (5, "<< /Type /Font /Subtype /Type0 /BaseFont /TestCT /Encoding /Identity-H"
+           & " /DescendantFonts [8 0 R] >>"),
+      Obj (8, "<< /Type /Font /Subtype /CIDFontType2 /BaseFont /TestCT /CIDSystemInfo << /Registry (Adobe)"
+           & " /Ordering (Identity) /Supplement 0 >> /FontDescriptor 6 0 R /CIDToGIDMap " & Map
+           & " /W [1 [700 600 1300 500 250]] >>"),
+      Obj (6, "<< /Type /FontDescriptor /FontName /TestCT /Flags 4" & Descriptor_Tail & " /FontFile2 7 0 R >>"),
+      Str (7, "", FB.TrueType (Maps))] & Extra_Objects);
+
+   ---------------------------------------------------------------------------
+   --  Inspection
+
+   function Count (List : DL.Display_List; Kind : DC.Command_Kind) return Natural is
+      N : Natural := 0;
+   begin
+      for K in 1 .. DL.Length (List) loop
+         if DL.Element (List, K).Kind = Kind then
+            N := N + 1;
+         end if;
+      end loop;
+      return N;
+   end Count;
+
+   --  The Nth command of Kind (0 when none).
+   function Find (List : DL.Display_List; Kind : DC.Command_Kind; Nth : Positive := 1) return Natural is
+      N : Natural := 0;
+   begin
+      for K in 1 .. DL.Length (List) loop
+         if DL.Element (List, K).Kind = Kind then
+            N := N + 1;
+            if N = Nth then
+               return K;
+            end if;
+         end if;
+      end loop;
+      return 0;
+   end Find;
+
+   type Box is record
+      X0, Y0, X1, Y1 : Long_Float;
+   end record;
+
+   --  The bounds of every point of a path command's segments, in user space.
+   function Bounds (List : DL.Display_List; Index : Positive) return Box is
+      Result : Box := (Long_Float'Last, Long_Float'Last, Long_Float'First, Long_Float'First);
+      Path   : constant DL.Segment_Array := DL.Segments (List, DL.Element (List, Index).Path);
+
+      procedure Add (P : Geometry.Point) is
+      begin
+         Result := (Long_Float'Min (Result.X0, P.X), Long_Float'Min (Result.Y0, P.Y),
+                    Long_Float'Max (Result.X1, P.X), Long_Float'Max (Result.Y1, P.Y));
+      end Add;
+   begin
+      for S of Path loop
+         case S.Kind is
+            when DC.Move_To | DC.Line_To => Add (S.P1);
+            when DC.Curve_To =>
+               Add (S.P1);
+               Add (S.P2);
+               Add (S.P3);
+            when DC.Close_Path => null;
+         end case;
+      end loop;
+      return Result;
+   end Bounds;
+
+   function Near (A, B : Box; Tolerance : Long_Float := 1.0E-6) return Boolean is
+     (abs (A.X0 - B.X0) < Tolerance and then abs (A.Y0 - B.Y0) < Tolerance and then abs (A.X1 - B.X1) < Tolerance
+      and then abs (A.Y1 - B.Y1) < Tolerance);
+
+   function Image (B : Box) return String is
+     (B.X0'Image & B.Y0'Image & B.X1'Image & B.Y1'Image);
+
+   function Segment_Count (List : DL.Display_List; Index : Positive; Kind : DC.Segment_Kind) return Natural is
+      N : Natural := 0;
+   begin
+      for S of DL.Segments (List, DL.Element (List, Index).Path) loop
+         if S.Kind = Kind then
+            N := N + 1;
+         end if;
+      end loop;
+      return N;
+   end Segment_Count;
+
+   --  The fill bounds of Content with the given fonts, strict.
+   function Fill_Bounds (Content : String; Objects : Extra_List; Nth : Positive := 1;
+                         Kind : DC.Command_Kind := DC.Fill_Path) return Box
+   is
+      List     : DL.Display_List;
+      Messages : Diag.Diagnostic_List;
+      Result   : Status;
+   begin
+      Build (File (Content, "/F1 5 0 R", Objects), List, Messages, Result);
+      Assert (Result = Success, "build " & Content & ": " & Result'Image);
+      Assert (Find (List, Kind, Nth) /= 0, "no " & Kind'Image & " for " & Content);
+      return Bounds (List, Find (List, Kind, Nth));
+   end Fill_Bounds;
+
+   function Build_Status (Content : String; Objects : Extra_List; Mode : DL.Build_Mode := DL.Strict;
+                          Profile : Limits.Limit_Profile := Limits.Default_Profile;
+                          Expect  : Diag.Code := Diag.No_Code) return Status
+   is
+      List     : DL.Display_List;
+      Messages : Diag.Diagnostic_List;
+      Result   : Status;
+   begin
+      Build (File (Content, "/F1 5 0 R", Objects), List, Messages, Result, Mode, Profile);
+      if Expect /= Diag.No_Code then
+         Assert (Diag.Contains (Messages, Expect), Content & ": diagnostic " & Expect'Image & " missing");
+      end if;
+      return Result;
+   end Build_Status;
+
+   ---------------------------------------------------------------------------
+   --  P08-01
+
+   procedure Programs_And_Bounds (T : in out AUnit.Test_Cases.Test_Case'Class) is
+      pragma Unreferenced (T);
+      Square : constant Box := (21.0, 30.0, 26.0, 35.0);   --  (100,0)-(600,500) at size 10 from (20,30)
+   begin
+      --  Embedded TrueType: simple, composite and quadratic glyphs.
+      Assert (Near (Fill_Bounds ("BT /F1 10 Tf 20 30 Td (A) Tj ET", TrueType_Objects), Square), "TrueType square");
+      declare
+         List     : DL.Display_List;
+         Messages : Diag.Diagnostic_List;
+         Result   : Status;
+      begin
+         Build (File ("BT /F1 10 Tf 20 30 Td (C) Tj (D) Tj ET", "/F1 5 0 R", TrueType_Objects), List, Messages,
+                Result);
+         Assert (Result = Success, "composite: " & Result'Image);
+         Assert (Near (Bounds (List, Find (List, DC.Fill_Path)), (21.0, 30.0, 32.0, 35.0)),
+                 "composite placement: " & Image (Bounds (List, Find (List, DC.Fill_Path))));
+         Assert (Segment_Count (List, Find (List, DC.Fill_Path), DC.Move_To) = 2, "composite has two contours");
+         Assert (Segment_Count (List, Find (List, DC.Fill_Path, 2), DC.Curve_To) >= 1, "quadratic as a curve");
+         Assert (Bounds (List, Find (List, DC.Fill_Path, 2)).X0 >= 33.0 - 1.0E-6, "D placed after C's width");
+      end;
+      --  Bare CFF (Type1C) through its built-in encoding.
+      Assert (Near (Fill_Bounds ("BT /F1 10 Tf 20 30 Td (A) Tj ET", CFF_Objects), Square), "bare CFF square");
+      Assert (Near (Fill_Bounds ("BT /F1 10 Tf 20 30 Td (a) Tj ET", CFF_Objects), (20.5, 30.0, 21.5, 31.0)),
+              "built-in encoding code 97");
+      --  CID-keyed CFF: CID 100 is glyph 1.
+      Assert (Near (Fill_Bounds ("BT /F1 10 Tf 20 30 Td <0064> Tj ET", CID_Objects), Square), "CID-keyed CFF");
+      --  OpenType (CFF) through FontFile3 /OpenType.
+      Assert (Near (Fill_Bounds ("BT /F1 10 Tf 20 30 Td (A) Tj ET",
+                                 [Obj (5, "<< /Type /Font /Subtype /TrueType /BaseFont /TestOT /FirstChar 32"
+                                       & " /LastChar 97 /Widths " & Widths & " /Encoding /WinAnsiEncoding"
+                                       & " /FontDescriptor 6 0 R >>"),
+                                  Obj (6, "<< /Type /FontDescriptor /FontName /TestOT /Flags 32" & Descriptor_Tail
+                                       & " /FontFile3 7 0 R >>"),
+                                  Str (7, "/Subtype /OpenType", FB.OpenType (FB.Name_Keyed_CFF))]), Square),
+              "OpenType CFF");
+      --  CIDFontType2 without a cmap table, CIDToGIDMap Identity and a stream.
+      Assert (Near (Fill_Bounds ("BT /F1 10 Tf 20 30 Td <0001> Tj ET", CID_TrueType_Objects (FB.No_Cmap)), Square),
+              "CIDFontType2 without cmap");
+      Assert (Near (Fill_Bounds ("BT /F1 10 Tf 20 30 Td <0005> Tj ET",
+                                 CID_TrueType_Objects (FB.No_Cmap, "9 0 R",
+                                   [Str (9, "", [1 .. 11 => Character'Val (0), 12 => Character'Val (1)])])),
+                     Square), "CIDToGIDMap stream: CID 5 is glyph 1");
+      --  Bounded program bytes and outline points.
+      declare
+         Small_Font   : Limits.Limit_Profile := Limits.Default_Profile;
+         Small_Points : Limits.Limit_Profile := Limits.Default_Profile;
+      begin
+         Small_Font.Font_Bytes := 256;
+         Small_Points.Glyph_Outline_Points := 2;
+         Assert (Build_Status ("BT /F1 10 Tf (A) Tj ET", TrueType_Objects, Profile => Small_Font,
+                               Expect => Diag.Limit_Exceeded) = Resource_Limit_Exceeded, "font bytes bounded");
+         Assert (Build_Status ("BT /F1 10 Tf (A) Tj ET", TrueType_Objects, Profile => Small_Points,
+                               Expect => Diag.Limit_Exceeded) = Resource_Limit_Exceeded, "outline points bounded");
+         Assert (Build_Status ("BT /F1 10 Tf (A) Tj ET", CFF_Objects, Profile => Small_Points)
+                 = Resource_Limit_Exceeded, "CFF outline points bounded");
+      end;
+      --  No path ever comes from a document: substitutes have fixed file
+      --  names, and a hostile base font name is no standard name.
+      Assert (Internal.Fonts.Standard_Index ("../../etc/passwd") = 0, "path-like base font is not standard");
+      Assert (Internal.Fonts.Standard_Index ("ABCDEF+Helvetica-Bold") = 6, "subset prefix stripped");
+      Assert (Internal.Fonts.Standard_Index ("Arial,BoldItalic") = 8, "Arial alias");
+      Assert (Internal.Fonts.Standard_Index ("TimesNewRomanPS-ItalicMT") = 11, "Times New Roman alias");
+      Assert (Internal.Fonts.Standard_Index ("CourierNewPSMT") = 1, "Courier New alias");
+      for I in 1 .. 14 loop
+         declare
+            Name : constant String := Internal.Fonts.Substitute_File (I);
+         begin
+            Assert ((for all C of Name => C not in '/' | '\'), "substitute names are plain file names");
+         end;
+      end loop;
+      declare
+         Before : constant Natural := Natural (Ada.Directories.Size (Fonts_Dir & "/NimbusSans-Regular.otf"));
+         Result : Status;
+         List   : DL.Display_List;
+         Messages : Diag.Diagnostic_List;
+      begin
+         Build (File ("BT /F1 10 Tf (A) Tj ET",
+                      "/F1 << /Type /Font /Subtype /Type1 /BaseFont /..#2F..#2Fetc#2Fpasswd >>",
+                      [1 .. 0 => Obj (1, "")]), List, Messages, Result, Font_Dir => Fonts_Dir);
+         Assert (Result = Success and then Diag.Flags (Messages) (Diag.Font_Substituted),
+                 "unknown non-embedded font substituted from the descriptor: " & Result'Image);
+         Assert (Natural (Ada.Directories.Size (Fonts_Dir & "/NimbusSans-Regular.otf")) = Before,
+                 "substitute file untouched");
+      end;
+   end Programs_And_Bounds;
+
+   ---------------------------------------------------------------------------
+   --  P08-02
+
+   type Text_Array is array (Positive range <>) of Unbounded_String;
+
+   function "+" (Text : String) return Unbounded_String renames To_Unbounded_String;
+
+   Map_Names : constant Text_Array :=
+     [+"UniJIS-UTF16-V", +"90ms-RKSJ-H", +"UniGB-UCS2-V", +"UniKS-UTF16-H", +"B5pc-V", +"KSC-EUC-H",
+      +"UniCNS-UTF16-V", +"GB-EUC-V"];
+
+   Bad_CMaps : constant Text_Array :=
+     [+"2 begincodespacerange <00> <FF> endcodespacerange",
+      +("1 begincodespacerange <0000> <FFFF> endcodespacerange"
+        & " 2 begincidrange <0000> <00FF> 0 <0080> <0100> 1 endcidrange"),
+      +"1 begincodespacerange <0000000000> <FFFFFFFFFF> endcodespacerange",
+      +"1 begincodespacerange <00> <FF> endcodespacerange 1 begincidrange <0000> <00FF> 0 endcidrange",
+      +"1 begincodespacerange <00> <FF> endcodespacerange 1 begincidrange <20> <10> 0 endcidrange",
+      +"/WMode 2 def 1 begincodespacerange <00> <FF> endcodespacerange",
+      +"1 begincidrange <20> <30> 0 endcidrange",
+      +"1 begincodespacerange <00> <FF> endcodespacerange 101 begincidchar endcidchar"];
+
+   procedure Encodings_And_Maps (T : in out AUnit.Test_Cases.Test_Case'Class) is
+      pragma Unreferenced (T);
+      Square   : constant Box := (21.0, 30.0, 26.0, 35.0);
+      Triangle : constant Box := (20.0, 30.0, 25.0, 35.0);
+   begin
+      --  The Annex D tables.
+      Assert (Enc.Glyph_Name (Enc.Win_Ansi, 128) = "Euro" and then Enc.Glyph_Name (Enc.Win_Ansi, 127) = "bullet"
+              and then Enc.Glyph_Name (Enc.Win_Ansi, 39) = "quotesingle"
+              and then Enc.Glyph_Name (Enc.Win_Ansi, 160) = "space", "WinAnsiEncoding");
+      Assert (Enc.Glyph_Name (Enc.Standard, 16#A4#) = "fraction" and then Enc.Glyph_Name (Enc.Standard, 39)
+              = "quoteright" and then Enc.Glyph_Name (Enc.Standard, 128) = "", "StandardEncoding");
+      Assert (Enc.Glyph_Name (Enc.Mac_Roman, 219) = "currency" and then Enc.Glyph_Name (Enc.Mac_Roman, 173) = "",
+              "MacRomanEncoding");
+      Assert (Enc.Glyph_Name (Enc.Mac_Expert, 16#21#) = "exclamsmall"
+              and then Enc.Glyph_Name (Enc.Mac_Expert, 16#59#) = "ffi", "MacExpertEncoding");
+      Assert (Enc.Glyph_Name (Enc.Symbol_Builtin, 16#61#) = "alpha"
+              and then Enc.Glyph_Name (Enc.Zapf_Dingbats_Builtin, 16#21#) = "a1", "built-in encodings");
+      declare
+         Code : Byte;
+      begin
+         Assert (Enc.Mac_OS_Roman_Code ("notequal", Code) and then Code = 173, "Mac OS Roman extra");
+         Assert (Enc.Mac_OS_Roman_Code ("Adieresis", Code) and then Code = 128, "Mac OS Roman");
+      end;
+      --  Glyph names.
+      Assert (Internal.Glyph_Names.Single_Scalar ("A") = 65 and then Internal.Glyph_Names.Single_Scalar ("Euro")
+              = 16#20AC#, "AGL");
+      Assert (Internal.Glyph_Names.Single_Scalar ("uni20AC") = 16#20AC#
+              and then Internal.Glyph_Names.Single_Scalar ("u1F600") = 16#1F600#
+              and then Internal.Glyph_Names.Single_Scalar ("a.sc") = 97, "uniXXXX, uXXXXX, suffix");
+      Assert (Internal.Glyph_Names.Single_Scalar ("uniD800") = -1 and then Internal.Glyph_Names.Single_Scalar
+              ("uni20ac") = -1 and then Internal.Glyph_Names.Single_Scalar (".notdef") = -1, "invalid names");
+      declare
+         Values : Internal.Glyph_Names.Scalar_Array;
+         N      : Natural;
+      begin
+         Internal.Glyph_Names.To_Unicode ("uni00660069", Values, N);
+         Assert (N = 2 and then Values (1) = 16#66# and then Values (2) = 16#69#, "uni sequence");
+      end;
+      --  Differences over a base encoding: code A draws glyph B.
+      Assert (Near (Fill_Bounds ("BT /F1 10 Tf 20 30 Td (A) Tj ET",
+                                 TrueType_Objects (Encoding => "<< /BaseEncoding /WinAnsiEncoding /Differences"
+                                                   & " [65 /B] >>")), Triangle), "Differences");
+      Assert (Near (Fill_Bounds ("BT /F1 10 Tf 20 30 Td (B) Tj ET",
+                                 CFF_Objects ("<< /Differences [66 /A 98 /custom.glyph] >>")), Square),
+              "CFF Differences by glyph name");
+      --  Symbolic TrueType: the (3,0) map at F000 + code.
+      Assert (Near (Fill_Bounds ("BT /F1 10 Tf 20 30 Td (A) Tj ET",
+                                 TrueType_Objects (FB.Symbol_Only, Flags => 4, Encoding => "")), Square),
+              "symbolic (3,0)");
+      --  Nonsymbolic with only a (1,0) map: glyph name to Mac OS Roman code.
+      Assert (Near (Fill_Bounds ("BT /F1 10 Tf 20 30 Td (A) Tj ET", TrueType_Objects (FB.Mac_Only)), Square),
+              "(1,0) through Mac OS Roman");
+      --  Variable-length codes in an embedded CMap, W widths.
+      declare
+         CMap_Text : constant String :=
+           "/CIDInit /ProcSet findresource begin 12 dict begin begincmap /CMapName /Test-H def"
+           & " 2 begincodespacerange <00> <7F> <8000> <FFFF> endcodespacerange"
+           & " 2 begincidchar <41> 100 <8001> 200 endcidchar 1 begincidrange <8100> <8101> 300 endcidrange"
+           & " endcmap CMapName currentdict /CMap defineresource pop end end";
+         Objects : constant Extra_List :=
+           CID_Objects ("9 0 R", "/W [100 [500] 200 [600]]",
+                        [Str (9, "/Type /CMap /CMapName /Test-H /CIDSystemInfo << /Registry (Adobe) /Ordering"
+                              & " (Identity) /Supplement 0 >>", CMap_Text)]);
+      begin
+         Assert (Near (Fill_Bounds ("BT /F1 10 Tf 20 30 Td <41> Tj ET", Objects), Square), "1-byte code");
+         --  <41> (width 500) then <8001>: the triangle 5 units on.
+         Assert (Near (Fill_Bounds ("BT /F1 10 Tf 20 30 Td <418001> Tj ET", Objects), (21.0, 30.0, 30.0, 35.0)),
+                 "1- and 2-byte codes with W widths");
+         Assert (Near (Fill_Bounds ("BT /F1 10 Tf 20 30 Td <8100> Tj ET", Objects), (20.0, 30.0, 25.0, 33.0)),
+                 "cidrange: <8100> is CID 300, the cubic arch");
+         Assert (Build_Status ("BT /F1 10 Tf <8101> Tj ET", Objects, Expect => Diag.Glyph_Missing)
+                 = Unsupported_Feature, "cidrange: <8101> is CID 301, which the font lacks");
+      end;
+      --  CMap unit behaviour.
+      declare
+         Env  : Internal.Test_Support.Environment;
+         Map  : CMaps.CMap;
+         R    : Status;
+         CID  : Natural;
+         Units : CMaps.Unit_Array;
+         N    : Natural;
+         Pos  : Natural;
+         Code : Interfaces.Unsigned_32;
+         Len  : CMaps.Code_Length;
+         Hit  : Boolean;
+      begin
+         Internal.Test_Support.Start (Env);
+         CMaps.Parse (Env.Op, Internal.Test_Support.To_Bytes
+                        ("1 begincodespacerange <0000> <FFFF> endcodespacerange"
+                         & " 2 beginbfchar <0001> <0041> <0002> <D83DDE00> endbfchar"
+                         & " 2 beginbfrange <0010> <0012> <0061> <0020> <0021> [<00660069> <0066006C>] endbfrange"),
+                      Map, R);
+         Assert (R = Success, "ToUnicode parse: " & R'Image);
+         CMaps.Lookup_Unicode (Map, 1, 2, Units, N);
+         Assert (N = 1 and then Units (1) = 16#41#, "bfchar");
+         CMaps.Lookup_Unicode (Map, 2, 2, Units, N);
+         Assert (N = 2 and then Units (1) = 16#D83D# and then Units (2) = 16#DE00#, "surrogate pair");
+         CMaps.Lookup_Unicode (Map, 16#12#, 2, Units, N);
+         Assert (N = 1 and then Units (1) = 16#63#, "bfrange increments");
+         CMaps.Lookup_Unicode (Map, 16#21#, 2, Units, N);
+         Assert (N = 2 and then Units (1) = 16#66# and then Units (2) = 16#6C#, "bfrange array destination");
+         CMaps.Lookup_Unicode (Map, 16#30#, 2, Units, N);
+         Assert (N = 0, "unmapped");
+         --  Predefined maps, the V maps through usecmap of their H maps.
+         for Name of Map_Names loop
+            declare
+               M : CMaps.CMap;
+            begin
+               Assert (CMaps.Is_Predefined (To_String (Name)), To_String (Name) & " bundled");
+               CMaps.Load_Predefined (Env.Op, To_String (Name), M, R);
+               Assert (R = Success, To_String (Name) & ": " & R'Image);
+               Assert (CMaps.Entry_Count (M) > 100, To_String (Name) & " entries");
+            end;
+         end loop;
+         CMaps.Load_Predefined (Env.Op, "UniJIS-UTF16-V", Map, R);
+         Assert (CMaps.Writing_Mode (Map) = 1, "V map is vertical");
+         --  90ms-RKSJ: one-byte ASCII and two-byte Shift-JIS codes.
+         CMaps.Load_Predefined (Env.Op, "90ms-RKSJ-H", Map, R);
+         declare
+            Data : constant Byte_Array := [16#41#, 16#88#, 16#9F#];
+         begin
+            Pos := Data'First;
+            CMaps.Next_Code (Map, Data, Pos, Code, Len, Hit);
+            Assert (Hit and then Len = 1 and then Code = 16#41#, "RKSJ one-byte code");
+            Assert (CMaps.Lookup_CID (Map, Code, Len, CID) and then CID = 264, "RKSJ A is CID 231 + 16#21#");
+            CMaps.Next_Code (Map, Data, Pos, Code, Len, Hit);
+            Assert (Hit and then Len = 2 and then Code = 16#889F#, "RKSJ two-byte code");
+            Assert (CMaps.Lookup_CID (Map, Code, Len, CID) and then CID = 1125, "RKSJ 889F is CID 1125");
+         end;
+         Assert (not CMaps.Is_Predefined ("Adobe-Unknown-H"), "unknown map");
+      end;
+      --  Identity-V: vertical displacement and position vectors (DW2).
+      declare
+         Objects : constant Extra_List := CID_Objects ("/Identity-V", "/DW 1000 /DW2 [880 -1000]");
+         First   : constant Box := Fill_Bounds ("BT /F1 10 Tf 50 50 Td <00640064> Tj ET", Objects);
+      begin
+         --  Origin at (50 - 5, 50 - 8.8) for the first glyph, 10 lower for the second.
+         Assert (Near (First, (46.0, 31.2, 51.0, 46.2), 1.0E-6), "vertical text: " & Image (First));
+      end;
+      --  W2 overrides DW2 for CID 100.
+      declare
+         Objects : constant Extra_List :=
+           CID_Objects ("/Identity-V", "/DW 1000 /W2 [100 100 -500 0 500]");
+         B : constant Box := Fill_Bounds ("BT /F1 10 Tf 50 50 Td <00640064> Tj ET", Objects);
+      begin
+         Assert (Near (B, (51.0, 40.0, 56.0, 50.0), 1.0E-6), "W2 vertical metrics: " & Image (B));
+      end;
+   end Encodings_And_Maps;
+
+   ---------------------------------------------------------------------------
+   --  P08-03
+
+   function Dark (S : R.Surface; X, Y : Natural) return Boolean is (R.Pixel (S, X, Y).R < 128);
+
+   procedure Render_Fonts (T : in out AUnit.Test_Cases.Test_Case'Class) is
+      pragma Unreferenced (T);
+
+      procedure Draw (Data : Byte_Array; S : in out R.Surface; Font_Dir : String := "") is
+         List     : DL.Display_List;
+         Messages : Diag.Diagnostic_List;
+         Result   : Status;
+      begin
+         Build (Data, List, Messages, Result, Font_Dir => Font_Dir);
+         Assert (Result = Success, "build: " & Result'Image);
+         R.Render (List, 72.0, S, Messages, Result, (Samples => R.Aliased_1x1, others => <>));
+         Assert (Result = Success, "render: " & Result'Image);
+      end Draw;
+   begin
+      --  The embedded square at size 100 from (10, 10): x 20 .. 70, y 10 .. 60.
+      declare
+         S : R.Surface;
+      begin
+         Draw (File ("BT /F1 100 Tf 10 10 Td (A) Tj ET", "/F1 5 0 R", TrueType_Objects), S);
+         Assert (Dark (S, 45, 100 - 35) and then not Dark (S, 15, 100 - 35) and then not Dark (S, 75, 100 - 35)
+                 and then not Dark (S, 45, 100 - 65), "embedded TrueType glyph rendered");
+      end;
+      declare
+         S : R.Surface;
+      begin
+         Draw (File ("BT /F1 100 Tf 10 10 Td <0064> Tj ET", "/F1 5 0 R", CID_Objects), S);
+         Assert (Dark (S, 45, 100 - 35) and then not Dark (S, 75, 100 - 35), "embedded CFF glyph rendered");
+      end;
+      --  Standard fonts from the bundled substitutes, placed by the PDF widths.
+      declare
+         List     : DL.Display_List;
+         Messages : Diag.Diagnostic_List;
+         Result   : Status;
+      begin
+         Build (File ("BT /F1 20 Tf 10 10 Td (Hello) Tj /F2 20 Tf (World) Tj /F3 20 Tf (abc) Tj ET",
+                      "/F1 << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"
+                      & " /F2 << /Type /Font /Subtype /TrueType /BaseFont /Arial,Bold >>"
+                      & " /F3 << /Type /Font /Subtype /Type1 /BaseFont /Symbol >>",
+                      [1 .. 0 => Obj (1, "")]), List, Messages, Result, Font_Dir => Fonts_Dir);
+         Assert (Result = Success, "substitutes: " & Result'Image);
+         Assert (Diag.Flags (Messages) (Diag.Font_Substituted), "Font_Substituted reported");
+         Assert (Count (List, DC.Fill_Path) = 3, "three runs drawn");
+         --  Helvetica 'H' is 722 wide, "Hello" = 722+556+222+222+556 = 2278 -> 45.56 at size 20.
+         Assert (abs (Bounds (List, Find (List, DC.Fill_Path, 2)).X0 - (10.0 + 45.56)) < 2.5,
+                 "second run starts after the AFM widths of the first");
+      end;
+      --  Without the directory: unsupported (Strict), left out (Best_Effort).
+      Assert (Build_Status ("BT /F1 10 Tf (A) Tj ET", [Obj (5, "<< /Type /Font /Subtype /Type1 /BaseFont /Courier >>")],
+                            Expect => Diag.Font_Unsupported) = Unsupported_Feature, "no substitute: strict");
+      Assert (Build_Status ("BT /F1 10 Tf (A) Tj ET", [Obj (5, "<< /Type /Font /Subtype /Type1 /BaseFont /Courier >>")],
+                            DL.Best_Effort, Expect => Diag.Font_Unsupported) = Incomplete_Rendering,
+              "no substitute: best effort");
+      --  A code with no glyph.
+      Assert (Build_Status ("BT /F1 10 Tf (Z) Tj ET", TrueType_Objects, Expect => Diag.Glyph_Missing)
+              = Unsupported_Feature, "missing glyph: strict");
+      Assert (Build_Status ("BT /F1 10 Tf (AZ) Tj ET", TrueType_Objects, DL.Best_Effort, Expect => Diag.Glyph_Missing)
+              = Incomplete_Rendering, "missing glyph: best effort");
+      --  An unknown predefined CMap, Type3 and an embedded Type 1 program.
+      Assert (Build_Status ("BT /F1 10 Tf <0001> Tj ET", CID_Objects ("/Adobe-Unknown-H"), Expect => Diag.CMap_Invalid)
+              = Unsupported_Feature, "unknown CMap");
+      Assert (Build_Status ("BT /F1 10 Tf (A) Tj ET",
+                            [Obj (5, "<< /Type /Font /Subtype /Type3 /FontBBox [0 0 1 1] /FontMatrix [1 0 0 1 0 0]"
+                                  & " /CharProcs << >> /Encoding << /Differences [] >> /FirstChar 0 /LastChar 0"
+                                  & " /Widths [0] >>")], Expect => Diag.Font_Unsupported) = Unsupported_Feature,
+              "Type3 unsupported");
+      Assert (Build_Status ("BT /F1 10 Tf (A) Tj ET",
+                            [Obj (5, "<< /Type /Font /Subtype /Type1 /BaseFont /Custom /FontDescriptor 6 0 R >>"),
+                             Obj (6, "<< /Type /FontDescriptor /FontName /Custom /Flags 32" & Descriptor_Tail
+                                  & " /FontFile 7 0 R >>"),
+                             Str (7, "/Length1 3 /Length2 0 /Length3 0", "%!P")], Expect => Diag.Font_Unsupported)
+              = Unsupported_Feature, "embedded Type 1 unsupported");
+      --  A font shown but never selected, and one selected but never shown.
+      Assert (Build_Status ("BT (A) Tj ET", TrueType_Objects, Expect => Diag.Font_Invalid) = Invalid_Document,
+              "show before Tf");
+      Assert (Build_Status ("BT /F1 10 Tf ET", [Obj (5, "<< /Type /Font /Subtype /Type3 >>")]) = Success,
+              "a font that shows nothing is never loaded");
+   end Render_Fonts;
+
+   ---------------------------------------------------------------------------
+   --  P08-04
+
+   procedure Text_State (T : in out AUnit.Test_Cases.Test_Case'Class) is
+      pragma Unreferenced (T);
+      Objects : constant Extra_List := TrueType_Objects;
+
+      function Nth (Content : String; N : Positive; Kind : DC.Command_Kind := DC.Fill_Path) return Box is
+        (Fill_Bounds (Content, Objects, N, Kind));
+   begin
+      --  Rotation by Tm: (x, y) -> (50 - y, 20 + x).
+      Assert (Near (Nth ("BT /F1 10 Tf 0 1 -1 0 50 20 Tm (A) Tj ET", 1), (45.0, 21.0, 50.0, 26.0)), "rotated Tm");
+      --  Td, TL, T*, TD and the quote operators move by lines.
+      Assert (Near (Nth ("BT /F1 10 Tf 12 TL 10 80 Td (A) Tj T* (A) Tj ET", 2), (11.0, 68.0, 16.0, 73.0)), "T*");
+      Assert (Near (Nth ("BT /F1 10 Tf 10 80 Td 0 -20 TD (A) Tj T* (A) Tj ET", 2), (11.0, 40.0, 16.0, 45.0)),
+              "TD sets the leading");
+      Assert (Near (Nth ("BT /F1 10 Tf 12 TL 10 80 Td (A) Tj (A) ' ET", 2), (11.0, 68.0, 16.0, 73.0)), "quote");
+      Assert (Near (Nth ("BT /F1 10 Tf 12 TL 10 80 Td 3 1 (A) "" ET", 1), (11.0, 68.0, 16.0, 73.0)),
+              "double quote moves a line");
+      --  Advances: widths, TJ adjustments, Tc, Tw on code 32 only, Tz, Ts.
+      Assert (Near (Nth ("BT /F1 10 Tf 20 30 Td (AA) Tj ET", 1), (21.0, 30.0, 33.0, 35.0)), "width advance");
+      Assert (Near (Nth ("BT /F1 10 Tf 20 30 Td [(A) -1000 (A)] TJ ET", 2), (38.0, 30.0, 43.0, 35.0)),
+              "TJ adjustment");
+      Assert (Near (Nth ("BT /F1 10 Tf 2 Tc 20 30 Td (AA) Tj ET", 1), (21.0, 30.0, 35.0, 35.0)), "Tc");
+      Assert (Near (Nth ("BT /F1 10 Tf 3 Tw 20 30 Td (A A) Tj ET", 1), (21.0, 30.0, 38.5, 35.0)),
+              "Tw on the space: 7 + 2.5 + 3");
+      Assert (Near (Nth ("BT /F1 10 Tf 3 Tw 20 30 Td (AA) Tj ET", 1), (21.0, 30.0, 33.0, 35.0)),
+              "Tw not on other codes");
+      Assert (Near (Nth ("BT /F1 10 Tf 50 Tz 20 30 Td (AA) Tj ET", 1), (20.5, 30.0, 26.5, 35.0)), "Tz");
+      Assert (Near (Nth ("BT /F1 10 Tf 5 Ts 20 30 Td (A) Tj ET", 1), (21.0, 35.0, 26.0, 40.0)), "Ts");
+      Assert (Near (Nth ("BT /F1 10 Tf -1 0 0 1 50 30 Tm (A) Tj ET", 1), (44.0, 30.0, 49.0, 35.0)), "reflection");
+      --  Rendering modes: what each paints and whether it clips at ET.
+      declare
+         type Expectation is record
+            Fill, Stroke, Both, Clip : Natural;
+         end record;
+         Expected : constant array (0 .. 7) of Expectation :=
+           [(1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0), (0, 0, 0, 0),
+            (1, 0, 0, 1), (0, 1, 0, 1), (0, 0, 1, 1), (0, 0, 0, 1)];
+      begin
+         for Mode in Expected'Range loop
+            declare
+               List     : DL.Display_List;
+               Messages : Diag.Diagnostic_List;
+               Result   : Status;
+               Content  : constant String := "BT /F1 10 Tf" & Mode'Image & " Tr 20 30 Td (A) Tj ET";
+            begin
+               Build (File (Content, "/F1 5 0 R", Objects), List, Messages, Result);
+               Assert (Result = Success, Content & ": " & Result'Image);
+               Assert (Count (List, DC.Fill_Path) = Expected (Mode).Fill
+                       and then Count (List, DC.Stroke_Path) = Expected (Mode).Stroke
+                       and then Count (List, DC.Fill_And_Stroke_Path) = Expected (Mode).Both
+                       and then Count (List, DC.Push_Clip) = Expected (Mode).Clip, "mode" & Mode'Image);
+               if Expected (Mode).Clip = 1 then
+                  Assert (Near (Bounds (List, Find (List, DC.Push_Clip)), (21.0, 30.0, 26.0, 35.0)),
+                          "clip is the glyph outline");
+                  Assert (Find (List, DC.Push_Clip) > Find (List, DC.Text_Run), "clip applied at ET");
+               end if;
+            end;
+         end loop;
+      end;
+      --  A clip mode clips later painting; Q restores it.
+      declare
+         List     : DL.Display_List;
+         Messages : Diag.Diagnostic_List;
+         Result   : Status;
+         S        : R.Surface;
+      begin
+         Build (File ("q BT /F1 100 Tf 7 Tr 10 10 Td (A) Tj ET 0 0 200 100 re f Q 150 0 20 20 re f", "/F1 5 0 R",
+                      Objects), List, Messages, Result);
+         Assert (Result = Success, "clip text: " & Result'Image);
+         R.Render (List, 72.0, S, Messages, Result, (Samples => R.Aliased_1x1, others => <>));
+         Assert (Dark (S, 45, 100 - 35) and then not Dark (S, 80, 100 - 35) and then not Dark (S, 15, 100 - 35),
+                 "fill clipped to the glyph");
+         Assert (Dark (S, 160, 100 - 10), "clip restored by Q");
+      end;
+      --  Positioned clusters are kept for extraction: code bytes, glyph,
+      --  Unicode, placement and advance of every shown glyph.
+      declare
+         List     : DL.Display_List;
+         Messages : Diag.Diagnostic_List;
+         Result   : Status;
+      begin
+         Build (File ("BT /F1 10 Tf 3 Tw 20 30 Td (A A) Tj 3 Tr (B) Tj ET", "/F1 5 0 R", Objects), List, Messages,
+                Result);
+         Assert (Result = Success, "clusters: " & Result'Image);
+         declare
+            Snap : constant Internal.Display_Data.Snapshot_Access := Internal.Display_Data.Get (List);
+            Expected_X : constant array (1 .. 4) of Long_Float := [20.0, 27.0, 32.5, 39.5];
+            Expected_Advance : constant array (1 .. 4) of Long_Float := [7.0, 5.5, 7.0, 6.0];
+            Expected_Unicode : constant array (1 .. 4) of Integer := [65, 32, 65, 66];
+         begin
+            Assert (Natural (Snap.Clusters.Length) = 4, "one cluster per glyph");
+            for K in 1 .. 4 loop
+               declare
+                  Item : constant Internal.Display_Data.Cluster := Snap.Clusters (K);
+               begin
+                  Assert (abs (Item.Placement.E - Expected_X (K)) < 1.0E-9 and then Item.Placement.F = 30.0
+                          and then Item.Placement.A = 10.0, "cluster" & K'Image & " placement");
+                  Assert (abs (Item.Advance.X - Expected_Advance (K)) < 1.0E-9 and then Item.Advance.Y = 0.0,
+                          "cluster" & K'Image & " advance");
+                  Assert (Item.Unicode = Expected_Unicode (K) and then Item.Code_Length = 1, "cluster mapping");
+                  Assert (DL.Element (List, Item.Run).Kind = DC.Text_Run, "cluster run");
+                  Assert (Snap.Bytes (Item.Code_First) = Byte (Expected_Unicode (K)), "cluster code bytes");
+                  Assert (Item.Visible = (K /= 4), "invisible mode 3 kept, marked invisible");
+               end;
+            end loop;
+            Assert (Snap.Clusters (2).Glyph = 5 and then Snap.Clusters (1).Glyph = 1, "cluster glyphs");
+         end;
+      end;
+      --  ExtGState /Font selects a font and size as Tf does.
+      declare
+         List     : DL.Display_List;
+         Messages : Diag.Diagnostic_List;
+         Result   : Status;
+      begin
+         Build (File ("BT /G1 gs 20 30 Td (A) Tj ET", "/F1 5 0 R", Objects,
+                      "/ExtGState << /G1 << /Font [5 0 R 10] >> >>"), List, Messages, Result);
+         Assert (Result = Success, "ExtGState font: " & Result'Image);
+         Assert (Near (Bounds (List, Find (List, DC.Fill_Path)), (21.0, 30.0, 26.0, 35.0)), "ExtGState font size");
+         Build (File ("BT /G1 gs (A) Tj ET", "/F1 5 0 R", Objects, "/ExtGState << /G1 << /Font [5 0 R] >> >>"),
+                List, Messages, Result);
+         Assert (Result = Invalid_Document, "malformed ExtGState font");
+      end;
+      --  Stroked text uses the line width in user space.
+      declare
+         B : constant Box := Nth ("BT /F1 10 Tf 1 Tr 20 30 Td (A) Tj ET", 1, DC.Stroke_Path);
+      begin
+         Assert (Near (B, (21.0, 30.0, 26.0, 35.0)), "stroked outline");
+      end;
+   end Text_State;
+
+   ---------------------------------------------------------------------------
+   --  P08-05
+
+   procedure Hostile (T : in out AUnit.Test_Cases.Test_Case'Class) is
+      pragma Unreferenced (T);
+      TT : constant Extra_List := TrueType_Objects;
+   begin
+      --  A malformed glyph is never drawn in part.
+      Assert (Build_Status ("BT /F1 10 Tf (A) Tj ET", TrueType_Objects (Corrupt => 1), Expect => Diag.Font_Invalid)
+              = Unsupported_Feature, "malformed glyph: strict");
+      declare
+         List     : DL.Display_List;
+         Messages : Diag.Diagnostic_List;
+         Result   : Status;
+      begin
+         Build (File ("BT /F1 10 Tf 20 30 Td (AB) Tj ET", "/F1 5 0 R", TrueType_Objects (Corrupt => 1)), List,
+                Messages, Result, DL.Best_Effort);
+         Assert (Result = Incomplete_Rendering, "malformed glyph: best effort " & Result'Image);
+         Assert (Near (Bounds (List, Find (List, DC.Fill_Path)), (27.0, 30.0, 32.0, 35.0)),
+                 "only the whole glyph is drawn");
+      end;
+      --  Garbage programs and broken dictionaries.
+      Assert (Build_Status ("BT /F1 10 Tf (A) Tj ET",
+                            [Obj (5, "<< /Type /Font /Subtype /TrueType /BaseFont /X /FirstChar 65 /LastChar 65"
+                                  & " /Widths [500] /FontDescriptor 6 0 R >>"),
+                             Obj (6, "<< /Type /FontDescriptor /FontName /X /Flags 32" & Descriptor_Tail
+                                  & " /FontFile2 7 0 R >>"),
+                             Str (7, "", "not a font at all")], Expect => Diag.Font_Invalid) = Invalid_Document,
+              "garbage program");
+      Assert (Build_Status ("BT /F1 10 Tf (A) Tj ET",
+                            [Obj (5, "<< /Type /Font /Subtype /TrueType /BaseFont /TestTT /FirstChar 32"
+                                  & " /Widths [(x)] /FontDescriptor 6 0 R >>"), TT (2), TT (3)],
+                            Expect => Diag.Font_Invalid) = Invalid_Document,
+              "malformed Widths");
+      Assert (Build_Status ("BT /F1 10 Tf <0064> Tj ET", CID_Objects (Metrics => "/W [100 (x)]"),
+                            Expect => Diag.Font_Invalid) = Invalid_Document, "malformed W");
+      Assert (Build_Status ("BT /F1 10 Tf <0064> Tj ET", CID_Objects (Metrics => "/W2 [100 [1 2]]"),
+                            Expect => Diag.Font_Invalid) = Invalid_Document, "malformed W2");
+      --  Malformed CMaps.
+      for Text of Bad_CMaps
+      loop
+         Assert (Build_Status ("BT /F1 10 Tf <0064> Tj ET",
+                               CID_Objects ("9 0 R", Extra_Objects => [Str (9, "/Type /CMap", To_String (Text))]),
+                               Expect => Diag.CMap_Invalid) = Invalid_Document, "malformed CMap: " & To_String (Text));
+      end loop;
+      --  usecmap chains bounded, CMap entries bounded.
+      declare
+         Shallow : Limits.Limit_Profile := Limits.Default_Profile;
+         Few     : Limits.Limit_Profile := Limits.Default_Profile;
+      begin
+         Shallow.CMap_Use_Depth := 1;
+         Few.CMap_Entries := 3;
+         Assert (Build_Status ("BT /F1 10 Tf <0064> Tj ET",
+                               CID_Objects ("9 0 R", Extra_Objects =>
+                                 [Str (9, "/Type /CMap /UseCMap /UniJIS-UTF16-V",
+                                       "1 begincodespacerange <0000> <FFFF> endcodespacerange")]),
+                               Profile => Shallow, Expect => Diag.Limit_Exceeded) = Resource_Limit_Exceeded,
+                 "usecmap depth");
+         Assert (Build_Status ("BT /F1 10 Tf <0064> Tj ET", CID_Objects ("/UniJIS-UTF16-H"), Profile => Few,
+                               Expect => Diag.Limit_Exceeded) = Resource_Limit_Exceeded, "CMap entries");
+      end;
+      --  Glyph placements bounded.
+      declare
+         Two : Limits.Limit_Profile := Limits.Default_Profile;
+      begin
+         Two.Glyphs_Per_Page := 2;
+         Assert (Build_Status ("BT /F1 10 Tf (AAA) Tj ET", TrueType_Objects, Profile => Two,
+                               Expect => Diag.Limit_Exceeded) = Resource_Limit_Exceeded, "glyphs per page");
+      end;
+      --  The rendered glyph equals the independently expected shape: the
+      --  square (100,0)-(600,500) at size 100 from (10,20) covers exactly
+      --  the pixels of x 20 .. 69, y 20 .. 69.
+      declare
+         List     : DL.Display_List;
+         Messages : Diag.Diagnostic_List;
+         Result   : Status;
+         S        : R.Surface;
+         Wrong    : Natural := 0;
+      begin
+         Build (File ("BT /F1 100 Tf 10 20 Td (A) Tj ET", "/F1 5 0 R", TrueType_Objects), List, Messages, Result);
+         R.Render (List, 72.0, S, Messages, Result, (Samples => R.Aliased_1x1, others => <>));
+         for Y in 0 .. 99 loop
+            for X in 0 .. 199 loop
+               declare
+                  Inside : constant Boolean := X in 20 .. 69 and then (99 - Y) in 20 .. 69;
+               begin
+                  if Dark (S, X, Y) /= Inside then
+                     Wrong := Wrong + 1;
+                  end if;
+               end;
+            end loop;
+         end loop;
+         Assert (Wrong = 0, "glyph shape differs in" & Wrong'Image & " pixels");
+      end;
+   end Hostile;
+
+   overriding procedure Register_Tests (T : in out Test) is
+      use AUnit.Test_Cases.Registration;
+   begin
+      Register_Routine (T, Programs_And_Bounds'Access,
+                        "P08-01 bounded memory programs, no document paths; TrueType composite, CFF raw and CID");
+      Register_Routine (T, Encodings_And_Maps'Access,
+                        "P08-02 simple encodings, Differences, cmap rules, variable CMaps, Identity-V, W/W2");
+      Register_Routine (T, Render_Fonts'Access,
+                        "P08-03 embedded TrueType and CFF, standard substitutes, missing glyph and unknown map");
+      Register_Routine (T, Text_State'Access,
+                        "P08-04 text positioning and show operators, spacing, scale, rise, rotation, modes 0-7");
+      Register_Routine (T, Hostile'Access,
+                        "P08-05 hostile fonts and CMaps, limits, no partial glyphs, expected glyph shape");
+   end Register_Tests;
+
+end Pdflib.Testing.Test_Fonts;

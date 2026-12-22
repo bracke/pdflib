@@ -2,6 +2,7 @@ with AUnit.Test_Cases;
 with Pdflib.Testing.Test_Foundation;
 with Pdflib.Testing.Test_Syntax;
 with Pdflib.Testing.Test_Filters;
+with Pdflib.Testing.Test_Fonts;
 with Pdflib.Testing.Test_Structure;
 with Pdflib.Testing.Test_Pages;
 with Pdflib.Testing.Test_Content;
@@ -28,6 +29,7 @@ package body Pdflib.Testing.Suite is
       Add (Result, new Pdflib.Testing.Test_Pages.Test);
       Add (Result, new Pdflib.Testing.Test_Content.Test);
       Add (Result, new Pdflib.Testing.Test_Render.Test);
+      Add (Result, new Pdflib.Testing.Test_Fonts.Test);
       Add (Result, new Pdflib.Testing.Test_Images.Test);
       Add (Result, new Pdflib.Testing.Test_Transparency.Test);
       Add (Result, new Pdflib.Testing.Test_Navigation.Test);

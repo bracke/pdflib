@@ -1,0 +1,51 @@
+--  @summary
+--  Tiny font programs built in memory for the font tests.
+--
+--  @description
+--  Every font has units per em 1000 and these glyphs, whose outlines the
+--  tests know exactly:
+--
+--  * glyph 1: a square, (100,0)-(600,500), advance 700;
+--  * glyph 2: a triangle (0,0) (500,0) (250,500), advance 600;
+--  * glyph 3: a composite (TrueType) of glyph 1 and glyph 2 moved by
+--    (700, 0), advance 1300; in CFF a cubic arch over (0,0)-(500,0);
+--  * glyph 4: a quadratic arch (TrueType) through (250,500) off-curve; in
+--    CFF a small square (50,0)-(150,100) named "custom.glyph";
+--  * glyph 5: an empty space, advance 250.
+--
+--  The bytes are returned as a String of Latin-1 characters, as the PDF
+--  writer takes stream data.
+package Pdflib.Testing.Font_Builder is
+
+   --  Which character maps a TrueType font has.
+   --  @value Unicode_And_Mac (3,1) for U+0020 and U+0041 .. U+0044, and (1,0)
+   --  for the same codes.
+   --  @value Mac_Only Only the (1,0) map.
+   --  @value Symbol_Only Only a (3,0) map, for U+F020 and U+F041 .. U+F044.
+   --  @value No_Cmap No cmap table at all (as CIDFontType2 programs often are).
+   type Cmap_Kind is (Unicode_And_Mac, Mac_Only, Symbol_Only, No_Cmap);
+
+   --  A TrueType (glyf) font.
+   --  @param Maps Its character maps.
+   --  @param Corrupt_Glyph When nonzero, that glyph's contour end points
+   --  decrease (malformed).
+   --  @return The font file.
+   function TrueType (Maps : Cmap_Kind := Unicode_And_Mac; Corrupt_Glyph : Natural := 0) return String;
+
+   --  A bare name-keyed CFF font: glyphs .notdef, A, B, C, custom.glyph,
+   --  space, with a custom built-in encoding A=65, B=66, C=67, space=32,
+   --  custom.glyph=97.
+   --  @return The CFF bytes.
+   function Name_Keyed_CFF return String;
+
+   --  A bare CID-keyed CFF font (Adobe-Identity-0): glyph 1 is CID 100,
+   --  glyph 2 CID 200, glyph 3 CID 300, glyph 4 CID 400, glyph 5 CID 1.
+   --  @return The CFF bytes.
+   function CID_Keyed_CFF return String;
+
+   --  The same CFF wrapped as an OpenType font with a (3,1) cmap.
+   --  @param CFF A bare CFF from this package.
+   --  @return The OpenType font file.
+   function OpenType (CFF : String) return String;
+
+end Pdflib.Testing.Font_Builder;

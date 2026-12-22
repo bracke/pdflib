@@ -65,11 +65,39 @@ package Pdflib.Internal.Display_Data is
    package Name_Vectors is new Ada.Containers.Vectors
      (Positive, Ada.Strings.Unbounded.Unbounded_String, Ada.Strings.Unbounded."=");
 
+   --  One shown glyph, kept for text extraction (ISO 32000-2 §9.4.4).
+   --  @field Run The Text_Run command of its string (0: inside a pattern
+   --  cell or mask group, or hidden).
+   --  @field Code_First Index in Bytes of its code's first byte.
+   --  @field Code_Length Bytes of the code.
+   --  @field Code The code's value.
+   --  @field Font The build's font entry.
+   --  @field Glyph The glyph index (0 when unmapped).
+   --  @field Unicode The scalar its glyph name gives, or -1.
+   --  @field Placement Text space (an em) to user space at the glyph.
+   --  @field Advance User-space displacement to the next glyph.
+   --  @field Visible Whether the glyph paints (render mode 3 and 7 do not).
+   type Cluster is record
+      Run         : Natural := 0;
+      Code_First  : Positive := 1;
+      Code_Length : Natural := 0;
+      Code        : Interfaces.Unsigned_32 := 0;
+      Font        : Natural := 0;
+      Glyph       : Natural := 0;
+      Unicode     : Integer := -1;
+      Placement   : Geometry.Matrix := Geometry.Identity;
+      Advance     : Geometry.Point := (0.0, 0.0);
+      Visible     : Boolean := True;
+   end record;
+
+   package Cluster_Vectors is new Ada.Containers.Vectors (Positive, Cluster);
+
    --  Accounted sizes per stored element.
    Command_Bytes : constant := 512;
    Segment_Bytes : constant := 64;
    Float_Bytes   : constant := 8;
    Name_Bytes    : constant := 64;
+   Cluster_Bytes : constant := 160;
 
    type Snapshot is new Pdflib.Snapshot_Core with record
       Pool        : Budgets.Pool;
@@ -83,6 +111,7 @@ package Pdflib.Internal.Display_Data is
       Patterns    : Pattern_Vectors.Vector;
       Masks       : Mask_Vectors.Vector;
       Shadings    : Shading_Vectors.Vector;
+      Clusters    : Cluster_Vectors.Vector; --  shown glyphs in order
       Functions   : Pdflib.Internal.Functions.Store;
       Complete    : Boolean := False;
       Page_Index  : Positive := 1;

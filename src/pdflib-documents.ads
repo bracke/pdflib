@@ -90,6 +90,20 @@ package Pdflib.Documents is
    --  @param Item The document.
    procedure Close (Item : in out Document);
 
+   --  Names the directory holding the substitutes for fonts a document uses
+   --  without embedding them: the 14 URW base35 OpenType files that pdflib
+   --  distributes under share/fonts/urw-base35 (see share/ASSETS.md), under
+   --  their own file names. Only those names are read there; the document
+   --  never chooses a path. Without a directory, or when a file is missing,
+   --  text in such a font is unsupported (Strict) or left out and reported
+   --  (Best_Effort). Each substitution is reported with the Font_Substituted
+   --  quality flag.
+   --  @param Item An open document.
+   --  @param Path The directory, chosen by the caller; "" for none.
+   --  @param Result Success; Invalid_State when Item is closed;
+   --  Invalid_Argument when Path is not an existing directory.
+   procedure Set_Standard_Font_Directory (Item : in out Document; Path : String; Result : out Status);
+
    --  Whether the document is open.
    --  @param Item The document.
    --  @return True after a successful open and before Close.

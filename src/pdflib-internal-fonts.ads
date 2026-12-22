@@ -1,0 +1,193 @@
+with Interfaces;
+with Pdflib.Display_Commands;
+with Pdflib.Geometry;
+with Pdflib.Internal.CMaps;
+with Pdflib.Internal.Objects;
+with Pdflib.Internal.Resolver;
+private with Ada.Containers.Vectors;
+private with Ada.Finalization;
+private with Pdflib.Internal.Budgets;
+private with Textrender.Fonts;
+
+--  @summary
+--  PDF fonts: font dictionaries, glyph selection, widths and outlines.
+--
+--  @description
+--  A Font is loaded from a font dictionary (ISO 32000-2 §9.6, §9.7) and maps
+--  the character codes of shown strings to glyphs of a font program read by
+--  textrender from bounded memory:
+--
+--  * Simple fonts (Type1, MMType1, TrueType): one-byte codes through
+--    /Encoding (a base encoding and /Differences) or the program's built-in
+--    encoding; TrueType glyphs through the font's (3,1), (1,0) or (3,0) cmap
+--    following §9.6.5.4; widths from /Widths, else the standard 14 metrics,
+--    else /MissingWidth.
+--  * Composite fonts (Type0): codes through the /Encoding CMap (Identity-H/V,
+--    a bundled predefined map or an embedded stream), CIDs to glyphs through
+--    /CIDToGIDMap (CIDFontType2) or the CFF charset (CIDFontType0), widths
+--    from /W and /DW, vertical metrics from /W2 and /DW2.
+--
+--  Embedded programs: FontFile2 (TrueType), FontFile3 /Type1C,
+--  /CIDFontType0C and /OpenType. An embedded Type 1 program (FontFile) and
+--  Type3 fonts are not supported. A font with no embedded program uses a
+--  substitute from the caller's standard font directory (the URW base35
+--  OpenType files under their own names); the document never chooses a
+--  path. The substitute's glyphs are placed by the PDF's widths.
+package Pdflib.Internal.Fonts is
+
+   type Font is tagged limited private;
+
+   --  Loads a font dictionary.
+   --  @param Walk Resolver and operation (charged for decoding and tables).
+   --  @param Dictionary The font dictionary.
+   --  @param Font_Directory The caller's standard font directory, or "".
+   --  @param Item The font, which must not be loaded yet. It holds a work
+   --  reservation of Walk's operation and must be finalized before that
+   --  operation finishes.
+   --  @param Result Success; Unsupported_Feature with Font_Unsupported (Type3,
+   --  an embedded Type 1 program, a font with neither program nor substitute)
+   --  or CMap_Invalid (a predefined CMap that is not bundled);
+   --  Invalid_Document with Font_Invalid or CMap_Invalid; a limit, I/O or
+   --  cancellation status.
+   procedure Load
+     (Walk           : in out Resolver.Traversal;
+      Dictionary     : Objects.Object;
+      Font_Directory : String;
+      Item           : in out Font;
+      Result         : out Status);
+
+   --  @param Item A loaded font.
+   --  @return Whether its glyphs come from a substitute program.
+   function Substituted (Item : Font) return Boolean;
+
+   --  @param Item A loaded font.
+   --  @return Whether it is a composite font with a vertical CMap (WMode 1).
+   function Vertical (Item : Font) return Boolean;
+
+   --  @param Item A loaded font.
+   --  @return Whether it is a composite font.
+   function Is_Composite (Item : Font) return Boolean;
+
+   --  One character code of a shown string and its glyph.
+   --  @field Code The code's value.
+   --  @field Length Its length in bytes.
+   --  @field Glyph The glyph index in the font program.
+   --  @field Found Whether the code selects a glyph other than .notdef.
+   --  @field Width Horizontal displacement w0 in thousandths of text space.
+   --  @field Vertical_Advance Vertical displacement w1 (thousandths; negative is down).
+   --  @field Origin_X Vertical writing: position vector x (thousandths).
+   --  @field Origin_Y Vertical writing: position vector y (thousandths).
+   --  @field Unicode The scalar a glyph name gives the code, or -1.
+   type Glyph_Code is record
+      Code             : Interfaces.Unsigned_32 := 0;
+      Length           : CMaps.Code_Length := 1;
+      Glyph            : Natural := 0;
+      Found            : Boolean := False;
+      Width            : Long_Float := 0.0;
+      Vertical_Advance : Long_Float := -1000.0;
+      Origin_X         : Long_Float := 0.0;
+      Origin_Y         : Long_Float := 880.0;
+      Unicode          : Integer := -1;
+   end record;
+
+   --  Reads the next code of a shown string.
+   --  @param Item A loaded font.
+   --  @param Bytes The string.
+   --  @param Position Its first unread byte; advanced past the code.
+   --  @param Glyph The code and its glyph.
+   procedure Next
+     (Item     : Font;
+      Bytes    : Byte_Array;
+      Position : in out Natural;
+      Glyph    : out Glyph_Code)
+   with Pre => Position in Bytes'Range;
+
+   --  Why a glyph outline is not whole.
+   --  @value Complete Every segment was emitted.
+   --  @value Missing The program has no such glyph.
+   --  @value Budget_Exhausted Glyph_Outline_Points ran out.
+   --  @value Limit_Exceeded A structural bound of the outline reader.
+   --  @value Malformed The glyph's data is invalid.
+   type Outline_Result is (Complete, Missing, Budget_Exhausted, Limit_Exceeded, Malformed);
+
+   --  Emits a glyph's outline in the space Placement maps text space to.
+   --  @param Item A loaded font.
+   --  @param Glyph The glyph index.
+   --  @param Placement Text space (one unit an em) to the target space.
+   --  @param Budget Points that may still be read; reduced.
+   --  @param Emit Receives Move_To, Line_To, Curve_To and Close_Path segments.
+   --  @param Outcome Whether the outline is whole.
+   procedure Outline
+     (Item      : Font;
+      Glyph     : Natural;
+      Placement : Geometry.Matrix;
+      Budget    : in out Natural;
+      Emit      : not null access procedure (Segment : Display_Commands.Segment);
+      Outcome   : out Outline_Result);
+
+   --  Standard 14 font names, in the order of the bundled metrics.
+   function Standard_Index (Base_Font : String) return Natural;
+
+   --  The substitute file name of standard font Index (1 .. 14).
+   function Substitute_File (Index : Positive) return String
+   with Pre => Index <= 14;
+
+private
+
+   type Holder is new Ada.Finalization.Limited_Controlled with record
+      Face     : Textrender.Fonts.Font;
+      Op       : access Budgets.Operation;
+      Reserved : Byte_Count := 0;
+   end record;
+
+   overriding procedure Finalize (Item : in out Holder);
+
+   type Program_Kind is (No_Program, TrueType_Program, CFF_Program);
+
+   type Glyph_Table is array (Byte) of Natural;
+   type Flag_Table is array (Byte) of Boolean;
+   type Width_Table is array (Byte) of Long_Float;
+   type Scalar_Table is array (Byte) of Integer;
+
+   --  W: CIDs First .. Last have Width.
+   type Width_Range is record
+      First, Last : Natural := 0;
+      Width       : Long_Float := 0.0;
+   end record;
+
+   --  W2: CIDs First .. Last have vertical advance W1 and position (Vx, Vy).
+   type Vertical_Range is record
+      First, Last : Natural := 0;
+      W1, Vx, Vy  : Long_Float := 0.0;
+   end record;
+
+   package Width_Vectors is new Ada.Containers.Vectors (Positive, Width_Range);
+   package Vertical_Vectors is new Ada.Containers.Vectors (Positive, Vertical_Range);
+   package Natural_Vectors is new Ada.Containers.Vectors (Natural, Natural);
+
+   type Font is tagged limited record
+      Loaded        : Boolean := False;
+      Program       : Holder;
+      Kind          : Program_Kind := No_Program;
+      Composite     : Boolean := False;
+      Substitute    : Boolean := False;
+      No_Cmap       : Boolean := False;   --  the TrueType program had no cmap (an empty one was added)
+      Matrix        : Geometry.Matrix := (0.001, 0.0, 0.0, 0.001, 0.0, 0.0);
+      --  Simple fonts
+      Glyphs        : Glyph_Table := [others => 0];
+      Mapped        : Flag_Table := [others => False];
+      Widths        : Width_Table := [others => 0.0];
+      Unicode       : Scalar_Table := [others => -1];
+      --  Composite fonts
+      Encoding      : CMaps.CMap;
+      CID_Keyed     : Boolean := False;   --  CFF: glyph through the charset
+      Identity_GID  : Boolean := True;    --  CIDFontType2: CIDToGIDMap Identity
+      CID_To_GID    : Natural_Vectors.Vector;
+      Default_Width : Long_Float := 1000.0;
+      W             : Width_Vectors.Vector;
+      DW2_Vy        : Long_Float := 880.0;
+      DW2_W1        : Long_Float := -1000.0;
+      W2            : Vertical_Vectors.Vector;
+   end record;
+
+end Pdflib.Internal.Fonts;

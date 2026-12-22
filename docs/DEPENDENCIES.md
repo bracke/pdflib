@@ -9,7 +9,7 @@ used through a `Pdflib.Internal.*` adapter that maps status and accounts resourc
 | zlib | b381bd8ad764761f0469e6ec3cd80513d8e459f2 (0.1.0) | FlateDecode (phase 3) | usable through streaming API; see notes |
 | cryptolib | transitive via zlib | Adler-32/CRC32 only | pure Ada |
 | jpeglib | 9d80be43fdd5348f83acfa5433b8f545744c119b (0.1.0-dev, 2 uncommitted files) | DCTDecode (phase 10) | usable; see notes |
-| textrender | d0d72bf (1.1.0 + upstream extension for pdflib) | glyph outlines (phase 8) | extension done upstream; not yet pinned (phase 8) |
+| textrender | d0d72bf (1.1.0 + upstream extension for pdflib) | glyph outlines (phase 8) | pinned by path (`../textrender`, all crates); used by `Pdflib.Internal.Fonts` only |
 | i18n | 7e942449656da48f208d2982eea7b31a7e1fbe73 (1.1.0) | not adopted | see notes |
 | project_tools | f52d6857c2fb7da97329105a1d34769b1e479d25 (0.1.0) | tools crate only | not a runtime dependency |
 | aunit | 26.0.0 (Alire index) | tests crate only | |
@@ -85,6 +85,12 @@ Still handled on the pdflib side:
 6. No choice of cmap subtable ((3,0) symbol, (1,0) Mac Roman) for PDF simple-font rules; pdflib parses
    cmap itself through `Table_Offset`, `Table_Length` and `Byte_At`.
 7. Bare CFF fonts have no hmtx; pdflib places glyphs by the PDF widths (as §13.2 requires anyway).
+8. textrender refuses an sfnt without a cmap table, which CIDFontType2 programs often are; pdflib
+   adds an empty (3,1) cmap to its own copy before loading (the glyphs are chosen through the
+   CIDToGIDMap, or the code, never through that table).
+9. CFF charstring bounds are textrender constants (50,000 operators, nesting 10), equal to pdflib's
+   default `Glyph_Operations` and `Glyph_Subroutine_Depth`; other profile values are not applied (B4 in
+   docs/ROADMAP.md).
 
 ## i18n
 

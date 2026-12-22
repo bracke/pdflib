@@ -1,3 +1,4 @@
+with Ada.Strings.Unbounded;
 with Pdflib.Cancellation;
 with Pdflib.Internal.Budgets;
 with Pdflib.Internal.Image_Cache;
@@ -17,6 +18,14 @@ with Pdflib.Limits;
 --  Budgets.Operation started with Begin_Query.
 package Pdflib.Internal.Document_State is
 
+   --  The caller's standard font directory, set while builds may run.
+   protected type Font_Setting is
+      procedure Set (Path : String);
+      function Get return String;
+   private
+      Value : Ada.Strings.Unbounded.Unbounded_String;
+   end Font_Setting;
+
    type State is new Pdflib.Document_Core with record
       Store    : aliased Resolver.Store;
       Pages    : Page_Tree.Page_Index;
@@ -24,6 +33,7 @@ package Pdflib.Internal.Document_State is
       Session  : Session_Handle;
       Settings : Limits.Limit_Profile := Limits.Default_Profile;
       Images   : aliased Image_Cache.Cache;   --  decoded images shared by builds
+      Fonts    : Font_Setting;                --  standard font directory ("" none)
    end record;
 
    type State_Access is access all State;

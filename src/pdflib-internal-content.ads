@@ -46,6 +46,7 @@ package Pdflib.Internal.Content is
    --  @param Annotations Whether annotation appearances are appended.
    --  @param Rotated Whether the page has a non-zero /Rotate.
    --  @param Cache The document's image cache, or null for none.
+   --  @param Font_Directory The caller's standard font directory, or "".
    --  @param Target An empty snapshot whose pool is bound.
    --  @param Complete Whether every operator was fully represented.
    --  @param Result Success, Invalid_Document, Unsupported_Feature,
@@ -61,6 +62,7 @@ package Pdflib.Internal.Content is
       Annotations     : Boolean;
       Rotated         : Boolean;
       Cache           : access Image_Cache.Cache;
+      Font_Directory  : String;
       Target          : in out Display_Data.Snapshot;
       Complete        : out Boolean;
       Result          : out Status);
