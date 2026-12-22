@@ -10,12 +10,12 @@ acceptance ID passes; otherwise its state and blockers are listed.
 | 3 | Byte stream filters | complete (P03-01..05) |
 | 4 | Cross references and revisions | complete (P04-01..05) |
 | 5 | Catalog, page tree, metadata | complete (P05-01..05) |
-| 6 | Content compiler and display lists | complete (P06-01..05; text glyph placement, shadings and non-device colour are gated to phases 8, 11; images were enabled in phase 10) |
-| 7 | Software path renderer | complete (P07-01..05; transparency groups, blend modes and soft masks follow in phase 11) |
+| 6 | Content compiler and display lists | complete (P06-01..05; text glyph placement is gated to phase 8; images were enabled in phase 10, colour, shadings and transparency in phase 11) |
+| 7 | Software path renderer | complete (P07-01..05; transparency groups, blend modes and soft masks were added in phase 11) |
 | 8 | Fonts and text rendering | blocked on textrender upstream extension (docs/DEPENDENCIES.md) |
 | 9 | Text extraction | not started (depends on 8) |
 | 10 | Raster images | complete (P10-01..05; JPX and JBIG2 deferred, reported as Unsupported_Feature) |
-| 11 | Colour, functions, patterns, transparency | not started |
+| 11 | Colour, functions, patterns, transparency | implemented; P11-01..05 pass, except the font-path part of P11-05 (text inside groups, masks and patterns), which waits on phase 8 (B1). Not marked complete until then |
 | 12 | Navigation, annotations, forms, optional content | not started |
 | 13 | Search and selection | not started |
 | 14 | Tasking, cache, tile hardening | not started |
@@ -25,3 +25,4 @@ acceptance ID passes; otherwise its state and blockers are listed.
 ## Known blockers
 
 - B1 (phase 8): textrender lacks memory loading, raw CFF, CID mapping and completion-aware outlines.
+  It also holds back the font-path element of P11-05.

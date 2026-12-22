@@ -1,10 +1,13 @@
 with Ada.Containers.Vectors;
+with Ada.Numerics.Elementary_Functions;
 with Ada.Unchecked_Deallocation;
 with Interfaces;
 with Pdflib.Diagnostics;
 with Pdflib.Display_Commands;
+with Pdflib.Internal.Functions;
 with Pdflib.Internal.Images;
 with Pdflib.Internal.Paths;
+with Pdflib.Internal.Shadings;
 
 package body Pdflib.Internal.Render_Engine is
 
@@ -12,8 +15,15 @@ package body Pdflib.Internal.Render_Engine is
    use type Pdflib.Display_Commands.Command_Kind;
    use type Pdflib.Display_Commands.Colour_Space_Kind;
    use type Pdflib.Display_Commands.Line_Join;
+   use type Pdflib.Display_Commands.Blend_Mode;
+   use type Pdflib.Internal.Display_Data.Pattern_Kind;
+   use type Pdflib.Internal.Display_Data.Mask_Kind;
+   use type Pdflib.Internal.Functions.Function_Id;
+   use type Pdflib.Geometry.Matrix;
 
    package DC renames Pdflib.Display_Commands;
+   package DD renames Pdflib.Internal.Display_Data;
+   package Math renames Ada.Numerics.Elementary_Functions;
 
    procedure Free_Floats is new Ada.Unchecked_Deallocation (Float_Array, Float_Access);
 
@@ -31,6 +41,93 @@ package body Pdflib.Internal.Render_Engine is
      (Geometry.Is_Finite (M.A) and then Geometry.Is_Finite (M.B) and then Geometry.Is_Finite (M.C)
       and then Geometry.Is_Finite (M.D) and then Geometry.Is_Finite (M.E) and then Geometry.Is_Finite (M.F));
 
+   type RGB is record
+      R, G, B : Float := 0.0;
+   end record;
+
+   function Clip_Unit (V : Float) return Float is (Float'Max (0.0, Float'Min (1.0, V)));
+
+   ---------------------------------------------------------------------------
+   --  Separable blend functions (ISO 32000-2 11.3.5.2)
+
+   function Screen (Cb, Cs : Float) return Float is (Cb + Cs - Cb * Cs);
+
+   function Hard_Light (Cb, Cs : Float) return Float is
+     (if Cs <= 0.5 then Cb * 2.0 * Cs else Screen (Cb, 2.0 * Cs - 1.0));
+
+   function Blend (Mode : DC.Blend_Mode; Cb, Cs : Float) return Float is
+   begin
+      case Mode is
+         when DC.Normal =>
+            return Cs;
+         when DC.Multiply =>
+            return Cb * Cs;
+         when DC.Screen =>
+            return Screen (Cb, Cs);
+         when DC.Overlay =>
+            return Hard_Light (Cb => Cs, Cs => Cb);   --  Overlay is HardLight with the operands exchanged
+         when DC.Darken =>
+            return Float'Min (Cb, Cs);
+         when DC.Lighten =>
+            return Float'Max (Cb, Cs);
+         when DC.Color_Dodge =>
+            if Cb <= 0.0 then
+               return 0.0;
+            elsif Cs >= 1.0 then
+               return 1.0;
+            else
+               return Float'Min (1.0, Cb / (1.0 - Cs));
+            end if;
+         when DC.Color_Burn =>
+            if Cb >= 1.0 then
+               return 1.0;
+            elsif Cs <= 0.0 then
+               return 0.0;
+            else
+               return 1.0 - Float'Min (1.0, (1.0 - Cb) / Cs);
+            end if;
+         when DC.Hard_Light =>
+            return Hard_Light (Cb, Cs);
+         when DC.Soft_Light =>
+            if Cs <= 0.5 then
+               return Cb - (1.0 - 2.0 * Cs) * Cb * (1.0 - Cb);
+            else
+               declare
+                  D : constant Float :=
+                    (if Cb <= 0.25 then ((16.0 * Cb - 12.0) * Cb + 4.0) * Cb else Math.Sqrt (Cb));
+               begin
+                  return Cb + (2.0 * Cs - 1.0) * (D - Cb);
+               end;
+            end if;
+         when DC.Difference =>
+            return abs (Cb - Cs);
+         when DC.Exclusion =>
+            return Cb + Cs - 2.0 * Cb * Cs;
+      end case;
+   end Blend;
+
+   ---------------------------------------------------------------------------
+
+   type Layer is record
+      Pixels      : Float_Access;   --  premultiplied RGBA
+      Initial     : Float_Access;   --  backdrop at the group start (null: transparent)
+      Group_Alpha : Float_Access;   --  alpha of the group alone (null: Pixels alpha)
+      Knockout    : Boolean := False;
+      Alpha       : Float := 1.0;
+      Mode        : DC.Blend_Mode := DC.Normal;
+      Mask        : Float_Access;   --  borrowed from the mask cache
+   end record;
+
+   package Layer_Vectors is new Ada.Containers.Vectors (Positive, Layer);
+
+   type Cached_Mask is record
+      Id     : Positive := 1;
+      Device : Geometry.Matrix := Geometry.Identity;
+      Values : Float_Access;
+   end record;
+
+   package Mask_Caches is new Ada.Containers.Vectors (Positive, Cached_Mask);
+
    procedure Execute
      (Data       : Display_Data.Snapshot;
       Device     : Geometry.Matrix;
@@ -44,6 +141,8 @@ package body Pdflib.Internal.Render_Engine is
       Cells       : constant Natural := Area.Width * Area.Height;
       Mask_Bytes  : constant Byte_Count := Byte_Count (Cells) * 8;
       Samples     : constant Float := Float (Grid * Grid);
+      All_Samples : constant Unsigned_64 :=
+        (if Grid * Grid = 64 then Unsigned_64'Last else Shift_Left (1, Grid * Grid) - 1);
       Clips       : Mask_Stacks.Vector;
       Scratch     : Scan.Mask_Access;
       Touched     : Scan.Pixel_Box;
@@ -51,23 +150,40 @@ package body Pdflib.Internal.Render_Engine is
       Depth       : constant Natural := Natural (Op.Profile.Curve_Subdivision_Depth);
       Reserved    : Byte_Count := 0;
       Approximate : Boolean := False;
+      Layers      : Layer_Vectors.Vector;
+      Mask_Cache  : Mask_Caches.Vector;
+      Tiles_Used  : Long_Long_Integer := 0;
+      Current     : Geometry.Matrix := Device;   --  space of the running program to device
 
-      procedure Clean is
+      ------------------------------------------------------------------
+      --  Accounted buffers
+
+      procedure Limit is
       begin
-         Scan.Free (Scratch);
-         for M of Clips loop
-            declare
-               Item : Scan.Mask_Access := M;
-            begin
-               Scan.Free (Item);
-            end;
-         end loop;
-         Clips.Clear;
-         if Reserved > 0 then
-            Op.Release_Work (Reserved);
-            Reserved := 0;
+         Op.Fail (Diagnostics.Limit_Exceeded, Resource_Limit_Exceeded, Result);
+      end Limit;
+
+      procedure New_Floats (Length : Natural; Item : out Float_Access) is
+         Bytes : constant Byte_Count := Byte_Count (Length) * 4;
+      begin
+         Item := null;
+         Op.Reserve_Work (Bytes, Result);
+         if Result /= Success then
+            Limit;
+            return;
          end if;
-      end Clean;
+         Reserved := Reserved + Bytes;
+         Item := new Float_Array'(0 .. Length - 1 => 0.0);
+      end New_Floats;
+
+      procedure Dispose (Item : in out Float_Access) is
+      begin
+         if Item /= null then
+            Op.Release_Work (Byte_Count (Item'Length) * 4);
+            Reserved := Reserved - Byte_Count (Item'Length) * 4;
+            Free_Floats (Item);
+         end if;
+      end Dispose;
 
       procedure New_Mask (Item : out Scan.Mask_Access) is
       begin
@@ -76,6 +192,8 @@ package body Pdflib.Internal.Render_Engine is
          if Result = Success then
             Reserved := Reserved + Mask_Bytes;
             Item := new Scan.Mask_Array'(0 .. Cells - 1 => 0);
+         else
+            Limit;
          end if;
       end New_Mask;
 
@@ -88,63 +206,238 @@ package body Pdflib.Internal.Render_Engine is
          Reserved := Reserved - Mask_Bytes;
       end Drop_Mask;
 
+      procedure Clean is
+      begin
+         Scan.Free (Scratch);
+         for M of Clips loop
+            declare
+               Item : Scan.Mask_Access := M;
+            begin
+               Scan.Free (Item);
+            end;
+         end loop;
+         Clips.Clear;
+         for L of Layers loop
+            declare
+               Item : Layer := L;
+            begin
+               Free_Floats (Item.Pixels);
+               Free_Floats (Item.Initial);
+               Free_Floats (Item.Group_Alpha);
+            end;
+         end loop;
+         Layers.Clear;
+         for M of Mask_Cache loop
+            declare
+               Item : Cached_Mask := M;
+            begin
+               Free_Floats (Item.Values);
+            end;
+         end loop;
+         Mask_Cache.Clear;
+         if Reserved > 0 then
+            Op.Release_Work (Reserved);
+            Reserved := 0;
+         end if;
+      end Clean;
+
       function Cull_Box (Margin : Long_Float) return Paths.Box is
         ((X0 => Long_Float (Area.X0) - Margin, Y0 => Long_Float (Area.Y0) - Margin,
           X1 => Long_Float (Area.X0) + Long_Float (Area.Width) + Margin,
           Y1 => Long_Float (Area.Y0) + Long_Float (Area.Height) + Margin));
 
-      function To_Rgb (C : DC.Colour; Alpha : Long_Float) return Colour is
-         R, G, B : Long_Float;
-         A       : constant Float := Float (Alpha);
+      function To_Rgb (C : DC.Colour) return RGB is
       begin
          case C.Space is
             when DC.Device_Gray =>
-               R := C.Components (1);
-               G := R;
-               B := R;
+               return (Float (C.Components (1)), Float (C.Components (1)), Float (C.Components (1)));
             when DC.Device_RGB =>
-               R := C.Components (1);
-               G := C.Components (2);
-               B := C.Components (3);
+               return (Float (C.Components (1)), Float (C.Components (2)), Float (C.Components (3)));
             when DC.Device_CMYK =>
-               R := (1.0 - C.Components (1)) * (1.0 - C.Components (4));
-               G := (1.0 - C.Components (2)) * (1.0 - C.Components (4));
-               B := (1.0 - C.Components (3)) * (1.0 - C.Components (4));
                Approximate := True;
+               return (Float ((1.0 - C.Components (1)) * (1.0 - C.Components (4))),
+                       Float ((1.0 - C.Components (2)) * (1.0 - C.Components (4))),
+                       Float ((1.0 - C.Components (3)) * (1.0 - C.Components (4))));
          end case;
-         return (Float (R) * A, Float (G) * A, Float (B) * A, A);
       end To_Rgb;
 
-      --  Composites Paint (premultiplied, alpha included) over the pixels
-      --  covered by Scratch within Touched and the current clip.
-      procedure Paint (Source : Colour) is
-         Clip : constant Scan.Mask_Access := Clips.Last_Element;
-      begin
-         if Touched.Empty or else Source.A <= 0.0 then
-            return;
-         end if;
-         for Y in Touched.Y0 .. Touched.Y1 loop
-            for X in Touched.X0 .. Touched.X1 loop
+      ------------------------------------------------------------------
+      --  Compositing
+
+      --  Composites a source of colour Source, shape Shape (coverage) and
+      --  opacity Opacity at pixel Index of the top layer with Mode.
+      procedure Composite (Index : Natural; Shape, Opacity : Float; Source : RGB; Mode : DC.Blend_Mode) is
+
+         procedure Into (T : in out Float_Array; Init : Float_Access; Group : Float_Access; Knock : Boolean) is
+            Base : constant Natural := Index * 4;
+            S    : constant array (0 .. 2) of Float := [Source.R, Source.G, Source.B];
+         begin
+            if not Knock then
                declare
-                  Index : constant Natural := Y * Area.Width + X;
-                  Bits  : constant Unsigned_64 := Scratch (Index) and Clip (Index);
+                  As : constant Float := Shape * Opacity;
+                  Ab : constant Float := T (Base + 3);
                begin
-                  if Bits /= 0 then
+                  if As <= 0.0 then
+                     return;
+                  end if;
+                  for K in 0 .. 2 loop
                      declare
-                        Coverage : constant Float := Float (Scan.Population (Bits)) / Samples;
-                        Keep     : constant Float := 1.0 - Source.A * Coverage;
-                        Base     : constant Natural := Index * 4;
+                        Cb  : constant Float := (if Ab > 0.0 then Clip_Unit (T (Base + K) / Ab) else 0.0);
+                        Mix : constant Float := (1.0 - Ab) * S (K) + Ab * Blend (Mode, Cb, S (K));
                      begin
-                        Pixels (Base) := Source.R * Coverage + Pixels (Base) * Keep;
-                        Pixels (Base + 1) := Source.G * Coverage + Pixels (Base + 1) * Keep;
-                        Pixels (Base + 2) := Source.B * Coverage + Pixels (Base + 2) * Keep;
-                        Pixels (Base + 3) := Source.A * Coverage + Pixels (Base + 3) * Keep;
+                        T (Base + K) := (1.0 - As) * T (Base + K) + As * Mix;
                      end;
+                  end loop;
+                  T (Base + 3) := Ab + As - Ab * As;
+                  if Group /= null then
+                     Group (Index) := Group (Index) + As - Group (Index) * As;
                   end if;
                end;
+            else
+               --  Knockout: composite with the group's initial backdrop and
+               --  replace earlier group content in proportion to the shape.
+               declare
+                  A0 : constant Float := (if Init = null then 0.0 else Init (Base + 3));
+                  As : constant Float := Opacity;
+               begin
+                  if Shape <= 0.0 then
+                     return;
+                  end if;
+                  for K in 0 .. 2 loop
+                     declare
+                        P0  : constant Float := (if Init = null then 0.0 else Init (Base + K));
+                        C0  : constant Float := (if A0 > 0.0 then Clip_Unit (P0 / A0) else 0.0);
+                        Mix : constant Float := (1.0 - A0) * S (K) + A0 * Blend (Mode, C0, S (K));
+                        P1  : constant Float := (1.0 - As) * P0 + As * Mix;
+                     begin
+                        T (Base + K) := (1.0 - Shape) * T (Base + K) + Shape * P1;
+                     end;
+                  end loop;
+                  T (Base + 3) := (1.0 - Shape) * T (Base + 3) + Shape * (A0 + As - A0 * As);
+                  if Group /= null then
+                     Group (Index) := (1.0 - Shape) * Group (Index) + Shape * As;
+                  end if;
+               end;
+            end if;
+         end Into;
+      begin
+         if Layers.Is_Empty then
+            Into (Pixels, null, null, False);
+         else
+            declare
+               L : constant Layer := Layers.Last_Element;
+            begin
+               Into (L.Pixels.all, L.Initial, L.Group_Alpha, L.Knockout);
+            end;
+         end if;
+      end Composite;
+
+      --  Shape and opacity of a paint with constant alpha Alpha, soft mask
+      --  value Mask and the AIS flag.
+      procedure Split (Coverage, Alpha, Mask : Float; Shape_Alpha : Boolean; Shape, Opacity : out Float) is
+      begin
+         if Shape_Alpha then
+            Shape := Coverage * Alpha * Mask;
+            Opacity := 1.0;
+         else
+            Shape := Coverage;
+            Opacity := Alpha * Mask;
+         end if;
+      end Split;
+
+      procedure Push_Layer (Isolated, Knockout : Boolean; Alpha : Float; Mode : DC.Blend_Mode; Mask : Float_Access)
+      is
+         L : Layer;
+      begin
+         if Natural (Layers.Length) >= Natural (Op.Profile.Transparency_Group_Depth) then
+            Limit;
+            return;
+         end if;
+         New_Floats (Cells * 4, L.Pixels);
+         if Result /= Success then
+            return;
+         end if;
+         if not Isolated then
+            New_Floats (Cells * 4, L.Initial);
+            if Result = Success then
+               New_Floats (Cells, L.Group_Alpha);
+            end if;
+            if Result /= Success then
+               Dispose (L.Pixels);
+               Dispose (L.Initial);
+               return;
+            end if;
+            if Layers.Is_Empty then
+               L.Pixels.all := Pixels;
+            else
+               L.Pixels.all := Layers.Last_Element.Pixels.all;
+            end if;
+            L.Initial.all := L.Pixels.all;
+         end if;
+         L.Knockout := Knockout;
+         L.Alpha := Alpha;
+         L.Mode := Mode;
+         L.Mask := Mask;
+         Layers.Append (L);
+      end Push_Layer;
+
+      --  Pops the top layer and composites it onto the layer below.
+      procedure Pop_Layer (Paint : Boolean := True) is
+         L : Layer := Layers.Last_Element;
+      begin
+         Layers.Delete_Last;
+         if Paint then
+            for Y in 0 .. Area.Height - 1 loop
+               Op.Charge (Byte_Count (Area.Width), Result);
+               exit when Result /= Success;
+               for X in 0 .. Area.Width - 1 loop
+                  declare
+                     I    : constant Natural := Y * Area.Width + X;
+                     Base : constant Natural := I * 4;
+                     P    : Float_Array renames L.Pixels.all;
+                     As   : Float;
+                     C    : RGB;
+                  begin
+                     if L.Group_Alpha = null then
+                        As := P (Base + 3);
+                        if As > 0.0 then
+                           C := (Clip_Unit (P (Base) / As), Clip_Unit (P (Base + 1) / As),
+                                 Clip_Unit (P (Base + 2) / As));
+                        end if;
+                     else
+                        --  Non-isolated: remove the backdrop contribution.
+                        As := L.Group_Alpha (I);
+                        if As > 0.0 then
+                           declare
+                              An : constant Float := P (Base + 3);
+                              A0 : constant Float := L.Initial (Base + 3);
+                              F  : constant Float := A0 / As - A0;
+
+                              function Channel (K : Natural) return Float is
+                                 Cn : constant Float := (if An > 0.0 then P (Base + K) / An else 0.0);
+                                 C0 : constant Float := (if A0 > 0.0 then L.Initial (Base + K) / A0 else 0.0);
+                              begin
+                                 return Clip_Unit (Cn + (Cn - C0) * F);
+                              end Channel;
+                           begin
+                              C := (Channel (0), Channel (1), Channel (2));
+                           end;
+                        end if;
+                     end if;
+                     if As > 0.0 then
+                        Composite (I, 1.0, As * L.Alpha * (if L.Mask = null then 1.0 else L.Mask (I)), C, L.Mode);
+                     end if;
+                  end;
+               end loop;
             end loop;
-         end loop;
-      end Paint;
+         end if;
+         Dispose (L.Pixels);
+         Dispose (L.Initial);
+         Dispose (L.Group_Alpha);
+      end Pop_Layer;
+
+      ------------------------------------------------------------------
+      --  Geometry
 
       function Dash_List (Item : DC.Command) return Paths.Length_List is
          Result_List : Paths.Length_List (1 .. Item.Stroke.Dash.Count);
@@ -158,13 +451,13 @@ package body Pdflib.Internal.Render_Engine is
       --  Scan converts the command's path as filled (Stroking = False) or
       --  stroked into Scratch.
       procedure Coverage (Item : DC.Command; Stroking : Boolean; Rule : DC.Fill_Rule) is
-         M       : constant Geometry.Matrix := Geometry.Multiply (Item.Transform, Device);
+         M       : constant Geometry.Matrix := Geometry.Multiply (Item.Transform, Current);
          Lines   : Paths.Polygon_Set;
          Shapes  : Paths.Polygon_Set;
          Margin  : Long_Float := 1.0;
       begin
          if not Finite (M) then
-            Op.Fail (Diagnostics.Limit_Exceeded, Resource_Limit_Exceeded, Result);
+            Limit;
             return;
          end if;
          if Stroking then
@@ -183,13 +476,13 @@ package body Pdflib.Internal.Render_Engine is
             Budget    => Budget,
             Result    => Result);
          if Result /= Success then
-            Op.Fail (Diagnostics.Limit_Exceeded, Resource_Limit_Exceeded, Result);
+            Limit;
             return;
          end if;
          if Stroking then
             Paths.Stroke (Lines, Item.Stroke, Dash_List (Item), M, Tolerance, Shapes, Budget, Result);
             if Result /= Success then
-               Op.Fail (Diagnostics.Limit_Exceeded, Resource_Limit_Exceeded, Result);
+               Limit;
                return;
             end if;
          else
@@ -199,18 +492,355 @@ package body Pdflib.Internal.Render_Engine is
          Scan.Fill (Shapes, (if Stroking then DC.Nonzero else Rule), Area, Grid, Scratch.all, Touched, Op, Result);
       end Coverage;
 
+      --  Scan converts the parallelogram image of a rectangle under M into Scratch.
+      procedure Cover_Box (M : Geometry.Matrix; X0, Y0, X1, Y1 : Long_Float) is
+         Box : Paths.Polygon_Set;
+      begin
+         Box.Contours.Append (Paths.Contour'(First => 1, Count => 4, Closed => True));
+         Box.Points.Append (Geometry.Apply (M, (X0, Y0)));
+         Box.Points.Append (Geometry.Apply (M, (X1, Y0)));
+         Box.Points.Append (Geometry.Apply (M, (X1, Y1)));
+         Box.Points.Append (Geometry.Apply (M, (X0, Y1)));
+         Scan.Fill (Box, DC.Nonzero, Area, Grid, Scratch.all, Touched, Op, Result);
+      end Cover_Box;
+
+      --  Pushes Scratch AND the current clip as the new clip.
+      procedure Push_Scratch_Clip is
+         Fresh : Scan.Mask_Access;
+         Top   : constant Scan.Mask_Access := Clips.Last_Element;
+      begin
+         New_Mask (Fresh);
+         if Result /= Success then
+            return;
+         end if;
+         if not Touched.Empty then
+            for Y in Touched.Y0 .. Touched.Y1 loop
+               for X in Touched.X0 .. Touched.X1 loop
+                  Fresh (Y * Area.Width + X) := Scratch (Y * Area.Width + X) and Top (Y * Area.Width + X);
+               end loop;
+            end loop;
+         end if;
+         Clips.Append (Fresh);
+      end Push_Scratch_Clip;
+
+      ------------------------------------------------------------------
+      --  Programs (page content, pattern cells, soft-mask groups)
+
+      procedure Run (From_Main : Boolean; First, Count : Natural; Override : Boolean; Override_Colour : RGB);
+
+      --  The soft mask Id evaluated over the area for the current program
+      --  space (cached per Id and space); null for Id 0.
+      procedure Mask_For (Id : Natural; Values : out Float_Access) is
+      begin
+         Values := null;
+         Result := Success;
+         if Id = 0 then
+            return;
+         end if;
+         for Entry_Item of Mask_Cache loop
+            if Entry_Item.Id = Id and then Entry_Item.Device = Current then
+               Values := Entry_Item.Values;
+               return;
+            end if;
+         end loop;
+         declare
+            M     : constant DD.Soft_Mask := Data.Masks (Id);
+            Full  : Scan.Mask_Access;
+            Saved : constant Geometry.Matrix := Current;
+            Back  : constant RGB := To_Rgb (M.Backdrop);
+         begin
+            New_Floats (Cells, Values);
+            if Result /= Success then
+               return;
+            end if;
+            New_Mask (Full);
+            if Result /= Success then
+               Dispose (Values);
+               return;
+            end if;
+            Full.all := [others => All_Samples];
+            Clips.Append (Full);
+            Push_Layer (True, False, 1.0, DC.Normal, null);
+            if Result /= Success then
+               Drop_Mask;
+               Dispose (Values);
+               return;
+            end if;
+            Current := Geometry.Multiply (M.Matrix, Saved);
+            Run (False, M.Program.First, M.Program.Count, False, (0.0, 0.0, 0.0));
+            Current := Saved;
+            if Result /= Success then
+               Pop_Layer (Paint => False);
+               Drop_Mask;
+               Dispose (Values);
+               return;
+            end if;
+            declare
+               P : Float_Array renames Layers.Last_Element.Pixels.all;
+            begin
+               for I in 0 .. Cells - 1 loop
+                  declare
+                     A : constant Float := P (4 * I + 3);
+                     V : Float;
+                  begin
+                     if M.Kind = DD.Alpha_Mask then
+                        V := A;
+                     else
+                        --  The group over an opaque backdrop of BC, then its luminosity.
+                        V := 0.30 * (P (4 * I) + (1.0 - A) * Back.R) + 0.59 * (P (4 * I + 1) + (1.0 - A) * Back.G)
+                          + 0.11 * (P (4 * I + 2) + (1.0 - A) * Back.B);
+                     end if;
+                     V := Clip_Unit (V);
+                     if M.Transfer /= Functions.No_Function then
+                        declare
+                           Output : Functions.Value_Array (1 .. 1);
+                        begin
+                           Functions.Evaluate (Data.Functions, M.Transfer, [1 => Long_Float (V)], Output);
+                           V := Clip_Unit (Float (Output (1)));
+                        end;
+                     end if;
+                     Values (I) := V;
+                  end;
+               end loop;
+            end;
+            Pop_Layer (Paint => False);
+            Drop_Mask;
+            Mask_Cache.Append (Cached_Mask'(Id => Id, Device => Current, Values => Values));
+         end;
+      end Mask_For;
+
+      function Mask_Value (Mask : Float_Access; Index : Natural) return Float is
+        (if Mask = null then 1.0 else Mask (Index));
+
+      --  Paints Scratch AND clip in a solid colour.
+      procedure Paint_Solid (Source : RGB; Alpha : Float; Mask : Float_Access; Mode : DC.Blend_Mode; AIS : Boolean) is
+         Clip : constant Scan.Mask_Access := Clips.Last_Element;
+      begin
+         if Touched.Empty or else (Alpha <= 0.0 and then not AIS) then
+            return;
+         end if;
+         for Y in Touched.Y0 .. Touched.Y1 loop
+            for X in Touched.X0 .. Touched.X1 loop
+               declare
+                  Index : constant Natural := Y * Area.Width + X;
+                  Bits  : constant Unsigned_64 := Scratch (Index) and Clip (Index);
+                  Shape, Opacity : Float;
+               begin
+                  if Bits /= 0 then
+                     Split (Float (Scan.Population (Bits)) / Samples, Alpha, Mask_Value (Mask, Index), AIS,
+                            Shape, Opacity);
+                     Composite (Index, Shape, Opacity, Source, Mode);
+                  end if;
+               end;
+            end loop;
+         end loop;
+      end Paint_Solid;
+
+      --  Paints Scratch AND clip with shading S under M (shading space to device).
+      procedure Paint_Shaded
+        (S : Shadings.Shading; M : Geometry.Matrix; Alpha : Float; Mask : Float_Access; Mode : DC.Blend_Mode;
+         AIS : Boolean; Use_Background : Boolean; Whole_Clip : Boolean)
+      is
+         Clip  : constant Scan.Mask_Access := Clips.Last_Element;
+         Inv   : Geometry.Matrix;
+         Valid : Boolean;
+         Y0, Y1, X0, X1 : Integer;
+      begin
+         Geometry.Invert (M, Inv, Valid);
+         if not Valid then
+            return;   --  a singular space paints nothing
+         end if;
+         if Whole_Clip then
+            Y0 := 0;
+            Y1 := Area.Height - 1;
+            X0 := 0;
+            X1 := Area.Width - 1;
+         elsif Touched.Empty then
+            return;
+         else
+            Y0 := Touched.Y0;
+            Y1 := Touched.Y1;
+            X0 := Touched.X0;
+            X1 := Touched.X1;
+         end if;
+         for Y in Y0 .. Y1 loop
+            Op.Charge (Byte_Count (X1 - X0 + 1) * 4, Result);
+            exit when Result /= Success;
+            for X in X0 .. X1 loop
+               declare
+                  Index : constant Natural := Y * Area.Width + X;
+                  Bits  : constant Unsigned_64 :=
+                    (if Whole_Clip then Clip (Index) else Scratch (Index) and Clip (Index));
+               begin
+                  if Bits /= 0 then
+                     declare
+                        P       : constant Geometry.Point :=
+                          Geometry.Apply (Inv, (Long_Float (Area.X0 + X) + 0.5, Long_Float (Area.Y0 + Y) + 0.5));
+                        C       : DC.Colour;
+                        Defined : Boolean;
+                        Shape, Opacity : Float;
+                     begin
+                        Shadings.Colour_At (S, Data.Functions, P, C, Defined);
+                        if not Defined and then Use_Background and then S.Has_Background then
+                           C := S.Background;
+                           Defined := True;
+                        end if;
+                        if Defined then
+                           Split (Float (Scan.Population (Bits)) / Samples, Alpha, Mask_Value (Mask, Index), AIS,
+                                  Shape, Opacity);
+                           Composite (Index, Shape, Opacity, To_Rgb (C), Mode);
+                        end if;
+                     end;
+                  end if;
+               end;
+            end loop;
+         end loop;
+      end Paint_Shaded;
+
+      --  Fills or strokes Item in its colour or pattern.
+      procedure Paint_Path (Item : DC.Command; Stroking : Boolean; Override : Boolean; Override_Colour : RGB) is
+         Pattern_Id : constant Natural := (if Stroking then Item.Stroke_Pattern else Item.Fill_Pattern);
+         Alpha      : constant Float := Float (if Stroking then Item.Stroke_Alpha else Item.Fill_Alpha);
+         Colour     : constant DC.Colour := (if Stroking then Item.Stroke_Colour else Item.Fill_Colour);
+         Mask       : Float_Access;
+      begin
+         Mask_For (Item.Soft_Mask, Mask);
+         if Result /= Success then
+            return;
+         end if;
+         Coverage (Item, Stroking, (if Stroking then DC.Nonzero else Item.Rule));
+         if Result /= Success then
+            return;
+         end if;
+         if Pattern_Id = 0 then
+            Paint_Solid ((if Override then Override_Colour else To_Rgb (Colour)), Alpha, Mask, Item.Blend,
+                         Item.Alpha_Is_Shape);
+            return;
+         end if;
+         declare
+            P : constant DD.Pattern := Data.Patterns (Pattern_Id);
+         begin
+            if P.Kind = DD.Shaded then
+               Paint_Shaded (Data.Shadings (P.Shading), Geometry.Multiply (P.Matrix, Current), Alpha, Mask,
+                             Item.Blend, Item.Alpha_Is_Shape, Use_Background => True, Whole_Clip => False);
+               return;
+            end if;
+            if Touched.Empty then
+               return;
+            end if;
+            --  Tiling: the cells, clipped to the painted shape, form an
+            --  isolated group composited with the paint's alpha and mode.
+            declare
+               Cell_Base : constant Geometry.Matrix := Geometry.Multiply (P.Matrix, Current);
+               Inv       : Geometry.Matrix;
+               Valid     : Boolean;
+               Lo_X, Hi_X, Lo_Y, Hi_Y : Long_Float;
+               Box       : constant Scan.Pixel_Box := Touched;
+               Cell_Colour : constant RGB := To_Rgb (Colour);
+            begin
+               Geometry.Invert (Cell_Base, Inv, Valid);
+               if not Valid or else not Finite (Cell_Base) then
+                  return;
+               end if;
+               --  Pattern-space bounds of the painted device box.
+               declare
+                  Corners : constant array (1 .. 4) of Geometry.Point :=
+                    [Geometry.Apply (Inv, (Long_Float (Area.X0 + Box.X0), Long_Float (Area.Y0 + Box.Y0))),
+                     Geometry.Apply (Inv, (Long_Float (Area.X0 + Box.X1 + 1), Long_Float (Area.Y0 + Box.Y0))),
+                     Geometry.Apply (Inv, (Long_Float (Area.X0 + Box.X1 + 1), Long_Float (Area.Y0 + Box.Y1 + 1))),
+                     Geometry.Apply (Inv, (Long_Float (Area.X0 + Box.X0), Long_Float (Area.Y0 + Box.Y1 + 1)))];
+               begin
+                  Lo_X := Corners (1).X;
+                  Hi_X := Corners (1).X;
+                  Lo_Y := Corners (1).Y;
+                  Hi_Y := Corners (1).Y;
+                  for C of Corners loop
+                     Lo_X := Long_Float'Min (Lo_X, C.X);
+                     Hi_X := Long_Float'Max (Hi_X, C.X);
+                     Lo_Y := Long_Float'Min (Lo_Y, C.Y);
+                     Hi_Y := Long_Float'Max (Hi_Y, C.Y);
+                  end loop;
+               end;
+               declare
+                  --  Cells K with [B0 + K S, B1 + K S] meeting [Lo, Hi].
+                  procedure Span (B0, B1, S, Lo, Hi : Long_Float; First, Last : out Long_Float) is
+                  begin
+                     if S > 0.0 then
+                        First := Long_Float'Ceiling ((Lo - B1) / S);
+                        Last := Long_Float'Floor ((Hi - B0) / S);
+                     else
+                        First := Long_Float'Ceiling ((Hi - B0) / S);
+                        Last := Long_Float'Floor ((Lo - B1) / S);
+                     end if;
+                  end Span;
+                  I0, I1, J0, J1 : Long_Float;
+               begin
+                  Span (P.BBox (1), P.BBox (3), P.X_Step, Lo_X, Hi_X, I0, I1);
+                  Span (P.BBox (2), P.BBox (4), P.Y_Step, Lo_Y, Hi_Y, J0, J1);
+                  if I1 < I0 or else J1 < J0 then
+                     return;
+                  end if;
+                  if (I1 - I0 + 1.0) * (J1 - J0 + 1.0)
+                    > Long_Float (Op.Profile.Pattern_Tiles) - Long_Float (Tiles_Used)
+                  then
+                     Limit;
+                     return;
+                  end if;
+                  Tiles_Used := Tiles_Used + Long_Long_Integer ((I1 - I0 + 1.0) * (J1 - J0 + 1.0));
+                  Push_Scratch_Clip;
+                  if Result /= Success then
+                     return;
+                  end if;
+                  Push_Layer (True, False, Alpha, Item.Blend, Mask);
+                  if Result /= Success then
+                     Drop_Mask;
+                     return;
+                  end if;
+                  for J in Long_Long_Integer (J0) .. Long_Long_Integer (J1) loop
+                     for I in Long_Long_Integer (I0) .. Long_Long_Integer (I1) loop
+                        declare
+                           Cell  : constant Geometry.Matrix :=
+                             Geometry.Multiply ((1.0, 0.0, 0.0, 1.0, Long_Float (I) * P.X_Step,
+                                                 Long_Float (J) * P.Y_Step), Cell_Base);
+                           Saved : constant Geometry.Matrix := Current;
+                        begin
+                           Cover_Box (Cell, P.BBox (1), P.BBox (2), P.BBox (3), P.BBox (4));
+                           if Result = Success then
+                              Push_Scratch_Clip;
+                           end if;
+                           if Result = Success then
+                              Current := Cell;
+                              Run (False, P.Program.First, P.Program.Count, P.Uncoloured, Cell_Colour);
+                              Current := Saved;
+                              Drop_Mask;
+                           end if;
+                        end;
+                        exit when Result /= Success;
+                     end loop;
+                     exit when Result /= Success;
+                  end loop;
+                  if Result = Success then
+                     Pop_Layer (Paint => True);
+                  else
+                     Pop_Layer (Paint => False);
+                  end if;
+                  Drop_Mask;
+               end;
+            end;
+         end;
+      end Paint_Path;
+
       --  Paints an image over the unit square of the command's user space.
       --  Coverage of the square uses the ordinary sample grid; the colour of
       --  a pixel is the image sampled at the pixel center (nearest sample,
       --  or bilinear when /Interpolate is true), so tiles match whole renders.
-      procedure Draw_Image (Item : DC.Command) is
-         M     : constant Geometry.Matrix := Geometry.Multiply (Item.Transform, Device);
+      procedure Draw_Image (Item : DC.Command; Override : Boolean; Override_Colour : RGB) is
+         M     : constant Geometry.Matrix := Geometry.Multiply (Item.Transform, Current);
          Inv   : Geometry.Matrix;
          Valid : Boolean;
          Image : constant Images.Image_Access := Data.Images (Item.Image);
-         Clip  : constant Scan.Mask_Access := Clips.Last_Element;
-         Fill  : constant Colour := To_Rgb (Item.Fill_Colour, 1.0);
-         Square : Paths.Polygon_Set;
+         Fill  : constant RGB := (if Override then Override_Colour else To_Rgb (Item.Fill_Colour));
+         Mask  : Float_Access;
 
          --  Sample of a plane with Channels bytes per pixel at (U, V).
          function Sample
@@ -245,101 +875,143 @@ package body Pdflib.Internal.Render_Engine is
          end Sample;
       begin
          if not Finite (M) then
-            Op.Fail (Diagnostics.Limit_Exceeded, Resource_Limit_Exceeded, Result);
+            Limit;
             return;
          end if;
          Geometry.Invert (M, Inv, Valid);
          if not Valid then
             return;   --  a singular image matrix paints nothing
          end if;
-         Square.Contours.Append (Paths.Contour'(First => 1, Count => 4, Closed => True));
-         Square.Points.Append (Geometry.Apply (M, (0.0, 0.0)));
-         Square.Points.Append (Geometry.Apply (M, (1.0, 0.0)));
-         Square.Points.Append (Geometry.Apply (M, (1.0, 1.0)));
-         Square.Points.Append (Geometry.Apply (M, (0.0, 1.0)));
-         Scan.Fill (Square, DC.Nonzero, Area, Grid, Scratch.all, Touched, Op, Result);
+         Mask_For (Item.Soft_Mask, Mask);
+         if Result /= Success then
+            return;
+         end if;
+         Cover_Box (M, 0.0, 0.0, 1.0, 1.0);
          if Result /= Success or else Touched.Empty then
             return;
          end if;
-         for Y in Touched.Y0 .. Touched.Y1 loop
-            Op.Charge (Byte_Count (Touched.X1 - Touched.X0 + 1), Result);
-            if Result /= Success then
-               return;
-            end if;
-            for X in Touched.X0 .. Touched.X1 loop
-               declare
-                  Index : constant Natural := Y * Area.Width + X;
-                  Bits  : constant Unsigned_64 := Scratch (Index) and Clip (Index);
-               begin
-                  if Bits /= 0 then
-                     declare
-                        Center : constant Geometry.Point :=
-                          Geometry.Apply (Inv, (Long_Float (Area.X0 + X) + 0.5, Long_Float (Area.Y0 + Y) + 0.5));
-                        U      : constant Long_Float := Center.X;
-                        V      : constant Long_Float := Center.Y;
-                        Smooth : constant Boolean := Image.Interpolate;
-                        R, G, B : Float;
-                        A      : Float := Float (Item.Fill_Alpha);
-                     begin
-                        if Image.Stencil then
-                           R := Fill.R;
-                           G := Fill.G;
-                           B := Fill.B;
-                           A := A * Sample (Image.Alpha, Image.Width, Image.Height, 1, 1, U, V, Smooth);
-                        else
-                           R := Sample (Image.Colour, Image.Width, Image.Height, 3, 1, U, V, Smooth);
-                           G := Sample (Image.Colour, Image.Width, Image.Height, 3, 2, U, V, Smooth);
-                           B := Sample (Image.Colour, Image.Width, Image.Height, 3, 3, U, V, Smooth);
-                           if Image.Alpha /= null then
-                              A := A * Sample (Image.Alpha, Image.Width, Image.Height, 1, 1, U, V, Smooth);
+         declare
+            Clip : constant Scan.Mask_Access := Clips.Last_Element;
+         begin
+            for Y in Touched.Y0 .. Touched.Y1 loop
+               Op.Charge (Byte_Count (Touched.X1 - Touched.X0 + 1), Result);
+               if Result /= Success then
+                  return;
+               end if;
+               for X in Touched.X0 .. Touched.X1 loop
+                  declare
+                     Index : constant Natural := Y * Area.Width + X;
+                     Bits  : constant Unsigned_64 := Scratch (Index) and Clip (Index);
+                  begin
+                     if Bits /= 0 then
+                        declare
+                           Center : constant Geometry.Point :=
+                             Geometry.Apply (Inv, (Long_Float (Area.X0 + X) + 0.5, Long_Float (Area.Y0 + Y) + 0.5));
+                           U      : constant Long_Float := Center.X;
+                           V      : constant Long_Float := Center.Y;
+                           Smooth : constant Boolean := Image.Interpolate;
+                           C      : RGB;
+                           A      : Float := 1.0;
+                           Shape, Opacity : Float;
+                        begin
+                           if Image.Stencil then
+                              C := Fill;
+                              A := Sample (Image.Alpha, Image.Width, Image.Height, 1, 1, U, V, Smooth);
+                           else
+                              C := (Sample (Image.Colour, Image.Width, Image.Height, 3, 1, U, V, Smooth),
+                                    Sample (Image.Colour, Image.Width, Image.Height, 3, 2, U, V, Smooth),
+                                    Sample (Image.Colour, Image.Width, Image.Height, 3, 3, U, V, Smooth));
+                              if Image.Alpha /= null then
+                                 A := Sample (Image.Alpha, Image.Width, Image.Height, 1, 1, U, V, Smooth);
+                              end if;
                            end if;
-                        end if;
-                        if Image.Mask /= null then
-                           A := A * Sample (Image.Mask, Image.Mask_Width, Image.Mask_Height, 1, 1, U, V,
-                                            Image.Mask_Interpolate);
-                        end if;
-                        if A > 0.0 then
-                           declare
-                              Coverage : constant Float := Float (Scan.Population (Bits)) / Samples;
-                              Weight   : constant Float := A * Coverage;
-                              Keep     : constant Float := 1.0 - Weight;
-                              Base     : constant Natural := Index * 4;
-                           begin
-                              Pixels (Base) := R * Weight + Pixels (Base) * Keep;
-                              Pixels (Base + 1) := G * Weight + Pixels (Base + 1) * Keep;
-                              Pixels (Base + 2) := B * Weight + Pixels (Base + 2) * Keep;
-                              Pixels (Base + 3) := Weight + Pixels (Base + 3) * Keep;
-                           end;
-                        end if;
-                     end;
-                  end if;
-               end;
+                           if Image.Mask /= null then
+                              A := A * Sample (Image.Mask, Image.Mask_Width, Image.Mask_Height, 1, 1, U, V,
+                                               Image.Mask_Interpolate);
+                           end if;
+                           if A > 0.0 then
+                              Split (Float (Scan.Population (Bits)) / Samples, Float (Item.Fill_Alpha),
+                                     Mask_Value (Mask, Index), Item.Alpha_Is_Shape, Shape, Opacity);
+                              Composite (Index, Shape, Opacity * A, C, Item.Blend);
+                           end if;
+                        end;
+                     end if;
+                  end;
+               end loop;
             end loop;
-         end loop;
+         end;
       end Draw_Image;
 
       procedure Push_Clip (Item : DC.Command) is
-         Fresh : Scan.Mask_Access;
-         Top   : constant Scan.Mask_Access := Clips.Last_Element;
       begin
          Coverage (Item, False, Item.Rule);
          if Result /= Success then
             return;
          end if;
-         New_Mask (Fresh);
-         if Result /= Success then
-            Op.Fail (Diagnostics.Limit_Exceeded, Resource_Limit_Exceeded, Result);
-            return;
-         end if;
-         if not Touched.Empty then
-            for Y in Touched.Y0 .. Touched.Y1 loop
-               for X in Touched.X0 .. Touched.X1 loop
-                  Fresh (Y * Area.Width + X) := Scratch (Y * Area.Width + X) and Top (Y * Area.Width + X);
-               end loop;
-            end loop;
-         end if;
-         Clips.Append (Fresh);
+         Push_Scratch_Clip;
       end Push_Clip;
+
+      procedure Run (From_Main : Boolean; First, Count : Natural; Override : Boolean; Override_Colour : RGB) is
+         Clip_Depth : constant Natural := Natural (Clips.Length);
+      begin
+         for K in First .. First + Count - 1 loop
+            Op.Charge (16, Result);
+            exit when Result /= Success;
+            declare
+               Item : constant DC.Command := (if From_Main then Data.Commands (K) else Data.Programs (K));
+            begin
+               case Item.Kind is
+                  when DC.Fill_Path =>
+                     Paint_Path (Item, False, Override, Override_Colour);
+                  when DC.Stroke_Path =>
+                     Paint_Path (Item, True, Override, Override_Colour);
+                  when DC.Fill_And_Stroke_Path =>
+                     Paint_Path (Item, False, Override, Override_Colour);
+                     if Result = Success then
+                        Paint_Path (Item, True, Override, Override_Colour);
+                     end if;
+                  when DC.Push_Clip =>
+                     Push_Clip (Item);
+                  when DC.Pop_Clip =>
+                     for N in 1 .. Item.Count loop
+                        exit when Natural (Clips.Length) <= Clip_Depth;   --  never below the program's entry
+                        Drop_Mask;
+                     end loop;
+                  when DC.Draw_Image =>
+                     Draw_Image (Item, Override, Override_Colour);
+                  when DC.Paint_Shading =>
+                     declare
+                        Mask : Float_Access;
+                     begin
+                        Mask_For (Item.Soft_Mask, Mask);
+                        if Result = Success then
+                           Paint_Shaded (Data.Shadings (Item.Shading), Geometry.Multiply (Item.Transform, Current),
+                                         Float (Item.Fill_Alpha), Mask, Item.Blend, Item.Alpha_Is_Shape,
+                                         Use_Background => False, Whole_Clip => True);
+                        end if;
+                     end;
+                  when DC.Begin_Group =>
+                     declare
+                        Mask : Float_Access;
+                     begin
+                        Mask_For (Item.Soft_Mask, Mask);
+                        if Result = Success then
+                           Push_Layer (Item.Isolated, Item.Knockout, Float (Item.Fill_Alpha), Item.Blend, Mask);
+                        end if;
+                     end;
+                  when DC.End_Group =>
+                     Pop_Layer;
+                  when DC.Begin_Form | DC.End_Form | DC.Text_Run | DC.Begin_Marked_Content | DC.End_Marked_Content
+                     | DC.Marked_Point =>
+                     null;   --  structure only; text runs are not drawable before phase 8
+               end case;
+            end;
+            exit when Result /= Success;
+         end loop;
+         while Result = Success and then Natural (Clips.Length) > Clip_Depth loop
+            Drop_Mask;
+         end loop;
+      end Run;
 
    begin
       Result := Success;
@@ -355,75 +1027,27 @@ package body Pdflib.Internal.Render_Engine is
       end if;
       New_Mask (Scratch);
       if Result /= Success then
-         Op.Fail (Diagnostics.Limit_Exceeded, Resource_Limit_Exceeded, Result);
          Clean;
          return;
       end if;
       --  Initial clip: the canonical page rectangle.
       declare
-         Page  : Paths.Polygon_Set;
          First : Scan.Mask_Access;
       begin
-         Page.Contours.Append (Paths.Contour'(First => 1, Count => 4, Closed => True));
-         Page.Points.Append (Geometry.Apply (Device, (0.0, 0.0)));
-         Page.Points.Append (Geometry.Apply (Device, (Data.Page_Width, 0.0)));
-         Page.Points.Append (Geometry.Apply (Device, (Data.Page_Width, Data.Page_Height)));
-         Page.Points.Append (Geometry.Apply (Device, (0.0, Data.Page_Height)));
          New_Mask (First);
          if Result /= Success then
-            Op.Fail (Diagnostics.Limit_Exceeded, Resource_Limit_Exceeded, Result);
             Clean;
             return;
          end if;
          Clips.Append (First);
-         declare
-            Box : Scan.Pixel_Box;
-         begin
-            Scan.Fill (Page, DC.Nonzero, Area, Grid, First.all, Box, Op, Result);
-         end;
+         Cover_Box (Device, 0.0, 0.0, Data.Page_Width, Data.Page_Height);
          if Result /= Success then
             Clean;
             return;
          end if;
+         First.all := Scratch.all;
       end;
-      for Item of Data.Commands loop
-         Op.Charge (16, Result);
-         exit when Result /= Success;
-         case Item.Kind is
-            when DC.Fill_Path =>
-               Coverage (Item, False, Item.Rule);
-               if Result = Success then
-                  Paint (To_Rgb (Item.Fill_Colour, Item.Fill_Alpha));
-               end if;
-            when DC.Stroke_Path =>
-               Coverage (Item, True, DC.Nonzero);
-               if Result = Success then
-                  Paint (To_Rgb (Item.Stroke_Colour, Item.Stroke_Alpha));
-               end if;
-            when DC.Fill_And_Stroke_Path =>
-               Coverage (Item, False, Item.Rule);
-               if Result = Success then
-                  Paint (To_Rgb (Item.Fill_Colour, Item.Fill_Alpha));
-                  Coverage (Item, True, DC.Nonzero);
-               end if;
-               if Result = Success then
-                  Paint (To_Rgb (Item.Stroke_Colour, Item.Stroke_Alpha));
-               end if;
-            when DC.Push_Clip =>
-               Push_Clip (Item);
-            when DC.Pop_Clip =>
-               for N in 1 .. Item.Count loop
-                  exit when Natural (Clips.Length) <= 1;   --  the page clip stays
-                  Drop_Mask;
-               end loop;
-            when DC.Draw_Image =>
-               Draw_Image (Item);
-            when DC.Begin_Form | DC.End_Form | DC.Text_Run | DC.Begin_Marked_Content | DC.End_Marked_Content
-               | DC.Marked_Point =>
-               null;   --  structure only; text runs are not drawable before phase 8
-         end case;
-         exit when Result /= Success;
-      end loop;
+      Run (True, 1, Natural (Data.Commands.Length), False, (0.0, 0.0, 0.0));
       if Approximate then
          Op.Messages.Flag (Diagnostics.Approximate_Colour);
       end if;

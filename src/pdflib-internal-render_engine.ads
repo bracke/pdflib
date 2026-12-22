@@ -8,13 +8,20 @@ with Pdflib.Internal.Scan;
 --
 --  @description
 --  Pixels hold premultiplied RGBA in [0, 1], four Float values per pixel in
---  row-major order. Painting is source-over with coverage times constant
---  alpha; coverage is the fraction of the pixel's samples inside both the
---  painted shape and the current clip, so successive clips intersect per
---  sample and partial coverage is never applied twice. The initial clip is
---  the page rectangle. Device colours convert to RGB: gray is neutral, CMYK
---  uses the documented naive conversion R = (1 - C)(1 - K) and flags
---  Approximate_Colour.
+--  row-major order. Painting composites with the ISO 32000-2 general
+--  formula: shape is the fraction of the pixel's samples inside both the
+--  painted shape and the current clip (so successive clips intersect per
+--  sample and partial coverage is never applied twice), opacity is the
+--  constant alpha times the soft mask, and the separable blend mode mixes
+--  source and backdrop colour in straight RGB. Transparency groups are
+--  layers: isolated groups start transparent, non-isolated groups start
+--  from the backdrop, which is removed again when the group is composited;
+--  knockout groups composite each object against the group's initial
+--  backdrop. Soft masks are rendered lazily, once per mask and transform,
+--  into an isolated layer. Shadings are evaluated at pixel centres; tiling
+--  pattern cells are replayed for every cell touching the painted area,
+--  counted against Pattern_Tiles. Colours arrive in RGB (conversion is
+--  done by the compiler). The initial clip is the page rectangle.
 package Pdflib.Internal.Render_Engine is
 
    type Float_Array is array (Natural range <>) of Float;

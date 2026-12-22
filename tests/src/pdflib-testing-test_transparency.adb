@@ -1,0 +1,722 @@
+with Ada.Strings.Unbounded;
+with Interfaces;
+with AUnit.Assertions;
+with Pdflib.Diagnostics;
+with Pdflib.Display_Lists;
+with Pdflib.Documents;
+with Pdflib.Geometry;
+with Pdflib.Limits;
+with Pdflib.Rendering;
+with Pdflib.Testing.Writer;
+
+package body Pdflib.Testing.Test_Transparency is
+   use AUnit.Assertions;
+   use Ada.Strings.Unbounded;
+   use type Pdflib.Rendering.Pixel_Value;
+   use type Interfaces.Unsigned_8;
+
+   package DL renames Pdflib.Display_Lists;
+   package R renames Pdflib.Rendering;
+
+   overriding function Name (T : Test) return AUnit.Message_String is
+      pragma Unreferenced (T);
+   begin
+      return AUnit.Format ("P11 colour, functions, patterns and transparency");
+   end Name;
+
+   ------------------------------------------------------------------
+   --  Helpers
+
+   --  An extra object, numbered from 5 in list order.
+   type Extra is record
+      Dict   : Unbounded_String;
+      Data   : Unbounded_String;
+      Stream : Boolean := False;
+   end record;
+
+   type Extra_List is array (Positive range <>) of Extra;
+
+   function Obj (Dict : String) return Extra is ((To_Unbounded_String (Dict), Null_Unbounded_String, False));
+
+   function Str (Dict, Data : String) return Extra is
+     ((To_Unbounded_String (Dict), To_Unbounded_String (Data), True));
+
+   No_Extra : constant Extra_List (1 .. 0) := [others => <>];
+
+   function File
+     (Content   : String;
+      Width     : Positive;
+      Height    : Positive;
+      Resources : String := "";
+      Objects   : Extra_List := No_Extra) return Byte_Array
+   is
+      W : Writer.Writer;
+   begin
+      W.Header;
+      W.Object (1, "<< /Type /Catalog /Pages 2 0 R >>");
+      W.Object (2, "<< /Type /Pages /Kids [3 0 R] /Count 1 >>");
+      W.Object (3, "<< /Type /Page /Parent 2 0 R /MediaBox [0 0" & Width'Image & Height'Image & "]"
+                & " /Resources << " & Resources & " >> /Contents 4 0 R >>");
+      W.Stream (4, "", Content);
+      for K in Objects'Range loop
+         if Objects (K).Stream then
+            W.Stream (5 + K - Objects'First, To_String (Objects (K).Dict), To_String (Objects (K).Data));
+         else
+            W.Object (5 + K - Objects'First, To_String (Objects (K).Dict));
+         end if;
+      end loop;
+      W.Classic_Xref ("<< /Size" & Natural'Image (5 + Objects'Length) & " /Root 1 0 R >>");
+      return W.Bytes;
+   end File;
+
+   procedure Build
+     (Data     : Byte_Array;
+      List     : in out DL.Display_List;
+      Messages : in out Diagnostics.Diagnostic_List;
+      Result   : out Status;
+      Mode     : DL.Build_Mode := DL.Strict;
+      Profile  : Limits.Limit_Profile := Limits.Default_Profile)
+   is
+      Doc : Documents.Document;
+   begin
+      Documents.Open_Memory (Doc, Data, Profile, Result);
+      Assert (Result = Success, "open: " & Result'Image);
+      DL.Build (List, Doc, 1, Messages, Result, Mode);
+   end Build;
+
+   procedure Draw
+     (Data    : Byte_Array;
+      Target  : in out R.Surface;
+      Label   : String;
+      Options : R.Render_Options := R.Default_Options;
+      Profile : Limits.Limit_Profile := Limits.Default_Profile)
+   is
+      List     : DL.Display_List;
+      Messages : Diagnostics.Diagnostic_List;
+      Result   : Status;
+   begin
+      Build (Data, List, Messages, Result, Profile => Profile);
+      Assert (Result = Success, Label & " build: " & Result'Image & " " & Messages.Primary_Failure.Id'Image);
+      R.Render (List, 72.0, Target, Messages, Result, Options);
+      Assert (Result = Success, Label & " render: " & Result'Image & " " & Messages.Primary_Failure.Id'Image);
+   end Draw;
+
+   procedure Expect_Failure
+     (Data     : Byte_Array;
+      Expected : Status;
+      Id       : Diagnostics.Code;
+      Label    : String;
+      Profile  : Limits.Limit_Profile := Limits.Default_Profile)
+   is
+      List     : DL.Display_List;
+      Messages : Diagnostics.Diagnostic_List;
+      Result   : Status;
+   begin
+      Build (Data, List, Messages, Result, Profile => Profile);
+      Assert (Result = Expected, Label & ": " & Result'Image & " " & Messages.Primary_Failure.Id'Image);
+      Assert (Messages.Contains (Id),
+              Label & ": diagnostic " & Id'Image & ", got " & Messages.Primary_Failure.Id'Image);
+   end Expect_Failure;
+
+   --  Builds successfully but rendering fails with Expected.
+   procedure Expect_Render_Failure
+     (Data : Byte_Array; Expected : Status; Label : String; Profile : Limits.Limit_Profile)
+   is
+      List     : DL.Display_List;
+      Messages : Diagnostics.Diagnostic_List;
+      Result   : Status;
+      S        : R.Surface;
+   begin
+      Build (Data, List, Messages, Result, Profile => Profile);
+      Assert (Result = Success, Label & " build: " & Result'Image);
+      R.Render (List, 72.0, S, Messages, Result);
+      Assert (Result = Expected, Label & ": " & Result'Image);
+      Assert (R.Is_Empty (S), Label & ": no partial surface");
+   end Expect_Render_Failure;
+
+   procedure Check_Pixel
+     (S : R.Surface; X, Y : Natural; Red, Green, Blue : Natural; Tolerance : Natural; Label : String)
+   is
+      P : constant R.Pixel_Value := R.Pixel (S, X, Y);
+   begin
+      Assert (abs (Natural (P.R) - Red) <= Tolerance and then abs (Natural (P.G) - Green) <= Tolerance
+              and then abs (Natural (P.B) - Blue) <= Tolerance,
+              Label & " pixel" & X'Image & Y'Image & " =" & P.R'Image & P.G'Image & P.B'Image
+              & " expected" & Red'Image & Green'Image & Blue'Image);
+   end Check_Pixel;
+
+   procedure Check_Grey (S : R.Surface; X, Y : Natural; Value : Natural; Tolerance : Natural; Label : String) is
+   begin
+      Check_Pixel (S, X, Y, Value, Value, Value, Tolerance, Label);
+   end Check_Grey;
+
+   function Flags_Of (Data : Byte_Array) return Diagnostics.Quality_Flags is
+      List     : DL.Display_List;
+      Messages : Diagnostics.Diagnostic_List;
+      Result   : Status;
+   begin
+      Build (Data, List, Messages, Result);
+      Assert (Result = Success, "flags build: " & Result'Image);
+      return Messages.Flags;
+   end Flags_Of;
+
+   ------------------------------------------------------------------
+   --  P11-01 colour spaces
+
+   procedure Colour_Spaces (T : in out AUnit.Test_Cases.Test_Case'Class) is
+      pragma Unreferenced (T);
+      S : R.Surface;
+
+      --  A 1 x 1 page filled in colour space Space with operands Values.
+      function Swatch (Space, Values : String; Extra_Resources : String := "") return Byte_Array is
+        (File ("/CS0 cs " & Values & " sc 0 0 1 1 re f", 1, 1,
+               "/ColorSpace << /CS0 " & Space & " " & Extra_Resources & " >>"));
+
+      D65 : constant String := "/WhitePoint [0.9505 1 1.089]";
+      D50 : constant String := "/WhitePoint [0.9642 1 0.8249]";
+   begin
+      --  Lab (CIE formulas; references computed from the standard equations):
+      --  L* 50 is Y 0.1842, sRGB 119; L* 100 is white.
+      Draw (Swatch ("[/Lab << " & D65 & " >>]", "50 0 0"), S, "lab 50");
+      Check_Grey (S, 0, 0, 119, 1, "Lab L*50 D65");
+      Draw (Swatch ("[/Lab << " & D65 & " >>]", "100 0 0"), S, "lab 100");
+      Check_Grey (S, 0, 0, 255, 1, "Lab L*100");
+      Draw (Swatch ("[/Lab << " & D50 & " >>]", "50 0 0"), S, "lab D50");
+      Check_Grey (S, 0, 0, 119, 1, "Lab L*50 D50 (Bradford keeps neutrals neutral)");
+      Draw (Swatch ("[/Lab << " & D65 & " /Range [-10 10 -10 10] >>]", "50 0 -100"), S, "lab range");
+      Draw (Swatch ("[/Lab << " & D65 & " /Range [-10 10 -10 10] >>]", "50 0 -10"), S, "lab clamp ref");
+      declare
+         Clamped : constant R.Pixel_Value := R.Pixel (S, 0, 0);
+         Other   : R.Surface;
+      begin
+         Draw (Swatch ("[/Lab << " & D65 & " /Range [-10 10 -10 10] >>]", "50 0 -100"), Other, "lab clamp");
+         Assert (R.Pixel (Other, 0, 0) = Clamped, "Lab components clamped to Range");
+         Assert (Clamped.B > Clamped.R, "b* negative is blue");
+      end;
+      --  CalGray: Y = A ** Gamma; gamma 2.2 at 0.5 is sRGB 128, gamma 1 is 188.
+      Draw (Swatch ("[/CalGray << " & D65 & " /Gamma 2.2 >>]", "0.5"), S, "calgray");
+      Check_Grey (S, 0, 0, 128, 1, "CalGray gamma 2.2");
+      Draw (Swatch ("[/CalGray << " & D65 & " >>]", "0.5"), S, "calgray 1");
+      Check_Grey (S, 0, 0, 188, 1, "CalGray gamma 1");
+      --  CalRGB with the sRGB primaries and linear gamma: (1 0 0) is pure red.
+      Draw (Swatch ("[/CalRGB << " & D65 & " /Matrix [0.4124 0.2126 0.0193 0.3576 0.7152 0.1192 0.1805 0.0722"
+                    & " 0.9505] >>]", "1 0 0"), S, "calrgb");
+      Check_Pixel (S, 0, 0, 255, 0, 0, 2, "CalRGB sRGB primaries");
+      Draw (Swatch ("[/CalRGB << " & D65 & " /Matrix [0.4124 0.2126 0.0193 0.3576 0.7152 0.1192 0.1805 0.0722"
+                    & " 0.9505] >>]", "0.5 0.5 0.5"), S, "calrgb grey");
+      Check_Grey (S, 0, 0, 188, 1, "CalRGB linear grey");
+      --  Indexed over Lab: the lookup bytes map onto the component ranges.
+      Draw (Swatch ("[/Indexed [/Lab << " & D65 & " >>] 0 <808080>]", "0"), S, "indexed lab");
+      Check_Grey (S, 0, 0, 119, 1, "Indexed Lab lookup");
+      --  Lab image samples use the default Decode [0 100 amin amax bmin bmax].
+      Draw (File ("q 1 0 0 1 0 0 cm /Im Do Q", 1, 1, "/XObject << /Im 5 0 R >>",
+                  [Str ("/Type /XObject /Subtype /Image /Width 1 /Height 1 /BitsPerComponent 8 /ColorSpace [/Lab << "
+                        & D65 & " >>]", Character'Val (128) & Character'Val (128) & Character'Val (128))]),
+            S, "lab image");
+      Check_Grey (S, 0, 0, 119, 1, "Lab image default Decode");
+      --  Default spaces override device colour operators and spaces.
+      Draw (File ("0.5 g 0 0 1 1 re f", 1, 1, "/ColorSpace << /DefaultGray [/CalGray << " & D65 & " >>] >>"), S,
+            "default gray");
+      Check_Grey (S, 0, 0, 188, 1, "DefaultGray overrides g");
+      Draw (File ("/DeviceGray cs 0.5 sc 0 0 1 1 re f", 1, 1,
+                  "/ColorSpace << /DefaultGray [/CalGray << " & D65 & " >>] >>"), S, "default cs");
+      Check_Grey (S, 0, 0, 188, 1, "DefaultGray overrides cs");
+      Expect_Failure (File ("0.5 g 0 0 1 1 re f", 1, 1, "/ColorSpace << /DefaultGray /DeviceRGB >>"),
+                      Invalid_Document, Diagnostics.Resource_Invalid, "default with other component count");
+      Expect_Failure (File ("0.5 g 0 0 1 1 re f", 1, 1, "/ColorSpace << /DefaultGray /DefaultGray >>"),
+                      Invalid_Document, Diagnostics.Object_Cycle, "default refers to itself");
+      --  ICCBased: the alternate is used and the flags say the profile was not applied.
+      declare
+         Data : constant Byte_Array :=
+           File ("/CS0 cs 1 0 0 sc 0 0 1 1 re f", 1, 1, "/ColorSpace << /CS0 [/ICCBased 5 0 R] >>",
+                 [Str ("/N 3 /Alternate /DeviceRGB", "profile")]);
+         F    : constant Diagnostics.Quality_Flags := Flags_Of (Data);
+      begin
+         Assert (F (Diagnostics.ICC_Profile_Not_Applied) and then F (Diagnostics.Approximate_Colour), "ICC flags");
+         Draw (Data, S, "icc");
+         Check_Pixel (S, 0, 0, 255, 0, 0, 0, "ICC alternate RGB");
+      end;
+      Expect_Failure (File ("/CS0 cs 0 0 1 1 re f", 1, 1, "/ColorSpace << /CS0 [/ICCBased 5 0 R] >>",
+                            [Str ("/N 3 /Alternate /DeviceGray", "profile")]),
+                      Invalid_Document, Diagnostics.Resource_Invalid, "ICC alternate component count");
+      --  Spot colours are explicit failures, never silently mapped.
+      Expect_Failure (Swatch ("[/Separation /Spot /DeviceGray 5 0 R]", "1"), Unsupported_Feature,
+                      Diagnostics.Colour_Space_Unsupported, "Separation");
+      Expect_Failure (Swatch ("[/DeviceN [/A /B] /DeviceGray 5 0 R]", "1 1"), Unsupported_Feature,
+                      Diagnostics.Colour_Space_Unsupported, "DeviceN");
+      --  Parameter domains.
+      Expect_Failure (Swatch ("[/CalGray << /WhitePoint [0.9 0.5 1] >>]", "0.5"), Invalid_Document,
+                      Diagnostics.Resource_Invalid, "WhitePoint Y must be 1");
+      Expect_Failure (Swatch ("[/CalGray << " & D65 & " /Gamma -1 >>]", "0.5"), Invalid_Document,
+                      Diagnostics.Resource_Invalid, "negative gamma");
+      Expect_Failure (Swatch ("[/Lab << " & D65 & " /Range [10 -10 0 0] >>]", "50 0 0"), Invalid_Document,
+                      Diagnostics.Resource_Invalid, "reversed Lab range");
+      Expect_Failure (Swatch ("[/CalRGB << " & D65 & " /Matrix [1 0 0] >>]", "0 0 0"), Invalid_Document,
+                      Diagnostics.Resource_Invalid, "short CalRGB matrix");
+   end Colour_Spaces;
+
+   ------------------------------------------------------------------
+   --  P11-02 functions, shadings and patterns
+
+   --  A 100 x 1 page painted by an axial DeviceGray shading with Function.
+   function Ramp (Func : String; Coords : String := "[0 0 100 0]"; Extend : String := ""; Objects : Extra_List :=
+                    No_Extra) return Byte_Array
+   is (File ("/Sh sh", 100, 1, "/Shading << /Sh << /ShadingType 2 /ColorSpace /DeviceGray /Coords " & Coords
+             & " " & Extend & " /Function " & Func & " >> >>", Objects));
+
+   Linear : constant String := "<< /FunctionType 2 /Domain [0 1] /C0 [0] /C1 [1] /N 1 >>";
+
+   procedure Functions_Shadings_Patterns (T : in out AUnit.Test_Cases.Test_Case'Class) is
+      pragma Unreferenced (T);
+      S : R.Surface;
+
+      function Ramp_At (X : Natural) return Natural is (Natural (R.Pixel (S, X, 0).R));
+   begin
+      --  Exponential: t = (x + 0.5) / 100.
+      Draw (Ramp (Linear), S, "linear");
+      Check_Grey (S, 0, 0, 1, 1, "linear start");
+      Check_Grey (S, 49, 0, 126, 1, "linear middle");
+      Check_Grey (S, 99, 0, 254, 1, "linear end");
+      Draw (Ramp ("<< /FunctionType 2 /Domain [0 1] /C0 [0] /C1 [1] /N 2 >>"), S, "square");
+      Check_Grey (S, 49, 0, 63, 1, "N 2 at t 0.495");
+      --  Sampled (type 0): samples 0, 255, 0 interpolated linearly.
+      Draw (Ramp ("5 0 R", Objects => [Str ("/FunctionType 0 /Domain [0 1] /Range [0 1] /Size [3]"
+                                         & " /BitsPerSample 8", Character'Val (0) & Character'Val (255)
+                                         & Character'Val (0))]), S, "sampled");
+      Check_Grey (S, 25, 0, 130, 1, "sampled at e 0.51");
+      Check_Grey (S, 50, 0, 252, 1, "sampled at e 1.01");
+      Check_Grey (S, 99, 0, 3, 1, "sampled at e 1.99");
+      --  Sampled with Encode and Decode reversed.
+      Draw (Ramp ("5 0 R", Objects => [Str ("/FunctionType 0 /Domain [0 1] /Range [0 1] /Size [2]"
+                                         & " /BitsPerSample 8 /Decode [1 0]",
+                                         Character'Val (0) & Character'Val (255))]),
+            S, "sampled decode");
+      Check_Grey (S, 0, 0, 254, 1, "sampled Decode reversal");
+      --  Stitching with a discontinuity at the bound: f1 rises to 0.5, f2 starts at 1.
+      Draw (Ramp ("<< /FunctionType 3 /Domain [0 1] /Bounds [0.5] /Encode [0 1 0 1] /Functions ["
+                  & "<< /FunctionType 2 /Domain [0 1] /C0 [0] /C1 [0.5] /N 1 >>"
+                  & " << /FunctionType 2 /Domain [0 1] /C0 [1] /C1 [0] /N 1 >>] >>", "[0.5 0 100.5 0]"), S, "stitch");
+      Check_Grey (S, 49, 0, 125, 1, "stitching below the bound");
+      Check_Grey (S, 50, 0, 255, 0, "stitching at the bound uses the second function");
+      Check_Grey (S, 75, 0, 128, 1, "stitching second interval");
+      --  Axial Extend.
+      Draw (Ramp (Linear, "[25 0 75 0]"), S, "no extend");
+      Assert (Ramp_At (10) = 255 and then Ramp_At (90) = 255, "unextended axial paints nothing outside");
+      Draw (Ramp (Linear, "[25 0 75 0]", "/Extend [true true]"), S, "extend");
+      Assert (Ramp_At (10) = 0 and then Ramp_At (90) = 255, "extended axial uses the end colours");
+      Check_Grey (S, 50, 0, 130, 1, "axial interior");
+      --  Radial: concentric circles from white (center) to black (radius 50).
+      declare
+         Radial : constant String :=
+           "<< /ShadingType 3 /ColorSpace /DeviceGray /Coords [50 50 0 50 50 50] /Function"
+           & " << /FunctionType 2 /Domain [0 1] /C0 [1] /C1 [0] /N 1 >>";
+      begin
+         Draw (File ("/Sh sh", 100, 100, "/Shading << /Sh " & Radial & " >> >>"), S, "radial");
+         Check_Grey (S, 75, 50, 125, 1, "radial at distance 25.5");
+         Check_Grey (S, 0, 0, 255, 0, "outside the circles unpainted");
+         Draw (File ("/Sh sh", 100, 100, "/Shading << /Sh " & Radial & " /Extend [false true] >> >>"), S,
+               "radial extend");
+         Check_Grey (S, 0, 0, 0, 0, "radial extended beyond the outer circle");
+      end;
+      --  sh respects the clip and the shading BBox.
+      Draw (File ("0 0 50 1 re W n /Sh sh", 100, 1, "/Shading << /Sh << /ShadingType 2 /ColorSpace /DeviceGray"
+                  & " /Coords [0 0 100 0] /Function " & Linear & " >> >>"), S, "clip");
+      Assert (Ramp_At (70) = 255 and then Ramp_At (20) < 255, "sh clipped");
+      Draw (File ("/Sh sh", 100, 1, "/Shading << /Sh << /ShadingType 2 /ColorSpace /DeviceGray /BBox [0 0 30 1]"
+                  & " /Coords [0 0 100 0] /Function " & Linear & " >> >>"), S, "bbox");
+      Assert (Ramp_At (50) = 255 and then Ramp_At (20) < 255, "shading BBox");
+      --  Function validation: Type 4 is never run; bad domains and orders are explicit.
+      Expect_Failure (Ramp ("5 0 R", Objects => [Str ("/FunctionType 4 /Domain [0 1] /Range [0 1]", "{ }")]),
+                      Unsupported_Feature, Diagnostics.Function_Invalid, "Type 4");
+      Expect_Failure (Ramp ("5 0 R", Objects => [Str ("/FunctionType 0 /Domain [0 1] /Range [0 1] /Size [2]"
+                                                   & " /BitsPerSample 8 /Order 3", "ab")]),
+                      Unsupported_Feature, Diagnostics.Function_Invalid, "cubic sampled");
+      Expect_Failure (Ramp ("<< /FunctionType 2 /Domain [1 0] /C0 [0] /C1 [1] /N 1 >>"), Invalid_Document,
+                      Diagnostics.Function_Invalid, "reversed domain");
+      Expect_Failure (Ramp ("<< /FunctionType 2 /Domain [-1 1] /C0 [0] /C1 [1] /N 0.5 >>"), Invalid_Document,
+                      Diagnostics.Function_Invalid, "fractional exponent of negative input");
+      Expect_Failure (Ramp ("<< /FunctionType 3 /Domain [0 1] /Bounds [0.7 0.3] /Encode [0 1 0 1 0 1] /Functions ["
+                            & Linear & " " & Linear & " " & Linear & "] >>"),
+                      Invalid_Document, Diagnostics.Function_Invalid, "unordered bounds");
+      Expect_Failure (Ramp ("<< /FunctionType 2 /Domain [0 1] /C0 [0 0 0] /C1 [1 1 1] /N 1 >>"), Invalid_Document,
+                      Diagnostics.Function_Invalid, "output count mismatch");
+      Expect_Failure (Ramp ("5 0 R", Objects => [Str ("/FunctionType 0 /Domain [0 1] /Range [0 1] /Size [4]"
+                                                   & " /BitsPerSample 8", "ab")]),
+                      Invalid_Document, Diagnostics.Function_Invalid, "short sample table");
+      Expect_Failure (File ("/Sh sh", 1, 1, "/Shading << /Sh << /ShadingType 4 /ColorSpace /DeviceGray >> >>"),
+                      Unsupported_Feature, Diagnostics.Feature_Unsupported, "mesh shading");
+
+      --  Tiling patterns on a 40 x 40 page: 10-unit cells with a red 5 x 5 square.
+      declare
+         Cell : constant String := "/PatternType 1 /PaintType 1 /TilingType 1 /BBox [0 0 10 10] /XStep 10 /YStep 10"
+           & " /Resources << >>";
+         Res  : constant String := "/Pattern << /P1 5 0 R >>";
+      begin
+         Draw (File ("/Pattern cs /P1 scn 0 0 40 40 re f", 40, 40, Res, [Str (Cell, "1 0 0 rg 0 0 5 5 re f")]), S,
+               "tiling");
+         Check_Pixel (S, 2, 37, 255, 0, 0, 0, "cell (0, 0)");
+         Check_Pixel (S, 7, 37, 255, 255, 255, 0, "outside the square");
+         Check_Pixel (S, 12, 37, 255, 0, 0, 0, "cell (1, 0)");
+         Check_Pixel (S, 2, 32, 255, 255, 255, 0, "above the square");
+         Check_Pixel (S, 2, 27, 255, 0, 0, 0, "cell (0, 1)");
+         --  Pattern matrix scales the cells.
+         Draw (File ("/Pattern cs /P1 scn 0 0 40 40 re f", 40, 40, Res,
+                     [Str (Cell & " /Matrix [2 0 0 2 0 0]", "1 0 0 rg 0 0 5 5 re f")]), S, "matrix");
+         Check_Pixel (S, 7, 37, 255, 0, 0, 0, "scaled square");
+         Check_Pixel (S, 12, 37, 255, 255, 255, 0, "scaled gap");
+         --  Cell content is clipped to the BBox.
+         Draw (File ("/Pattern cs /P1 scn 0 0 40 40 re f", 40, 40, Res,
+                     [Str ("/PatternType 1 /PaintType 1 /TilingType 2 /BBox [0 0 5 5] /XStep 10 /YStep 10"
+                           & " /Resources << >>", "0 0 1 rg 0 0 20 20 re f")]), S, "bbox clip");
+         Check_Pixel (S, 2, 37, 0, 0, 255, 0, "inside the cell box");
+         Check_Pixel (S, 7, 37, 255, 255, 255, 0, "cell content clipped to BBox");
+         --  The painted shape and the clip bound the pattern.
+         Draw (File ("5 5 10 10 re W n /Pattern cs /P1 scn 0 0 40 40 re f", 40, 40, Res,
+                     [Str (Cell, "1 0 0 rg 0 0 5 5 re f")]), S, "clipped");
+         Check_Pixel (S, 2, 37, 255, 255, 255, 0, "outside the clip");
+         Check_Pixel (S, 12, 27, 255, 0, 0, 0, "inside the clip");
+         Draw (File ("/Pattern CS /P1 SCN 4 w 0 2 m 40 2 l S", 40, 40, Res, [Str (Cell, "1 0 0 rg 0 0 5 5 re f")]),
+               S, "stroke");
+         Check_Pixel (S, 2, 37, 255, 0, 0, 0, "stroked with a pattern");
+         Check_Pixel (S, 2, 27, 255, 255, 255, 0, "outside the stroke");
+         --  Uncoloured patterns take the colour from scn.
+         Draw (File ("/CSP cs 0 0 1 /P1 scn 0 0 40 40 re f", 40, 40,
+                     Res & " /ColorSpace << /CSP [/Pattern /DeviceRGB] >>",
+                     [Str ("/PatternType 1 /PaintType 2 /TilingType 1 /BBox [0 0 10 10] /XStep 10 /YStep 10"
+                           & " /Resources << >>", "0 0 5 5 re f")]), S, "uncoloured");
+         Check_Pixel (S, 2, 37, 0, 0, 255, 0, "uncoloured in the scn colour");
+         Expect_Failure (File ("/CSP cs 0 0 1 /P1 scn 0 0 40 40 re f", 40, 40,
+                               Res & " /ColorSpace << /CSP [/Pattern /DeviceRGB] >>",
+                               [Str ("/PatternType 1 /PaintType 2 /TilingType 1 /BBox [0 0 10 10] /XStep 10 /YStep 10"
+                                     & " /Resources << >>", "1 0 0 rg 0 0 5 5 re f")]),
+                         Invalid_Document, Diagnostics.Pattern_Invalid, "colour operator in uncoloured cell");
+         Expect_Failure (File ("/Pattern cs /P1 scn 0 0 40 40 re f", 40, 40, Res,
+                               [Str ("/PatternType 1 /PaintType 2 /TilingType 1 /BBox [0 0 10 10] /XStep 10 /YStep 10"
+                                     & " /Resources << >>", "0 0 5 5 re f")]),
+                         Invalid_Document, Diagnostics.Pattern_Invalid, "uncoloured without base space");
+         Expect_Failure (File ("/Pattern cs /P1 scn 0 0 40 40 re f", 40, 40, Res,
+                               [Str ("/PatternType 1 /PaintType 1 /TilingType 1 /BBox [0 0 10 10] /XStep 0 /YStep 10"
+                                     & " /Resources << >>", "")]),
+                         Invalid_Document, Diagnostics.Pattern_Invalid, "zero step");
+         Expect_Failure (File ("0 0 1 rg 0 0 1 1 re f /P1 scn", 40, 40, Res, [Str (Cell, "")]),
+                         Invalid_Document, Diagnostics.Operator_Operands_Invalid, "scn name outside Pattern space");
+         --  Without scn, the initial Pattern colour paints nothing.
+         Draw (File ("/Pattern cs 0 0 40 40 re f", 40, 40, Res, [Str (Cell, "")]), S, "initial pattern");
+         Check_Pixel (S, 2, 37, 255, 255, 255, 0, "initial pattern colour");
+         --  Shading patterns, with Background outside the shading.
+         Draw (File ("/Pattern cs /P2 scn 0 0 40 40 re f", 40, 40, "/Pattern << /P2 << /PatternType 2 /Shading"
+                     & " << /ShadingType 2 /ColorSpace /DeviceRGB /Coords [0 0 20 0] /Background [0 0 1] /Function"
+                     & " << /FunctionType 2 /Domain [0 1] /C0 [0 0 0] /C1 [1 0 0] /N 1 >> >> >> >>"), S, "shaded");
+         Check_Pixel (S, 9, 20, 121, 0, 0, 1, "shading pattern interior");
+         Check_Pixel (S, 30, 20, 0, 0, 255, 0, "shading pattern Background");
+      end;
+   end Functions_Shadings_Patterns;
+
+   ------------------------------------------------------------------
+   --  P11-03 blend modes, groups and soft masks
+
+   procedure Blend_And_Groups (T : in out AUnit.Test_Cases.Test_Case'Class) is
+      pragma Unreferenced (T);
+      S : R.Surface;
+      --  Independent expected vectors for backdrop (0.8 0.4 0.2) and source
+      --  (0.3 0.6 0.9): opaque, source alpha 0.5, and backdrop alpha 0.5
+      --  over a transparent page (computed from the ISO 32000-2 formulas).
+      type Triple is array (1 .. 3) of Natural;
+      type Case_Row is record
+         Mode    : Unbounded_String;
+         Opaque  : Triple;
+         Half    : Triple;
+         Partial : Triple;
+      end record;
+      function Row (Mode : String; O, H, P : Triple) return Case_Row is ((To_Unbounded_String (Mode), O, H, P));
+      Rows : constant array (Positive range <>) of Case_Row :=
+        [Row ("Normal", [77, 153, 230], [140, 128, 140], [77, 153, 230]),
+         Row ("Multiply", [61, 61, 46], [133, 82, 48], [69, 107, 138]),
+         Row ("Screen", [219, 194, 235], [212, 148, 143], [148, 173, 232]),
+         Row ("Overlay", [184, 122, 92], [194, 112, 71], [130, 138, 161]),
+         Row ("Darken", [77, 102, 51], [140, 102, 51], [77, 128, 140]),
+         Row ("Lighten", [204, 153, 230], [204, 128, 140], [140, 153, 230]),
+         Row ("ColorDodge", [255, 255, 255], [230, 179, 153], [166, 204, 242]),
+         Row ("ColorBurn", [85, 0, 28], [145, 51, 40], [81, 77, 129]),
+         Row ("HardLight", [122, 133, 214], [163, 117, 133], [99, 143, 222]),
+         Row ("SoftLight", [188, 114, 102], [196, 108, 76], [132, 133, 166]),
+         Row ("Difference", [128, 51, 179], [166, 77, 115], [102, 102, 204]),
+         Row ("Exclusion", [158, 133, 189], [181, 117, 120], [117, 143, 209])];
+      Transparent : constant R.Render_Options := (Background => R.Transparent, others => <>);
+   begin
+      for Item of Rows loop
+         declare
+            Mode : constant String := To_String (Item.Mode);
+            Res  : constant String := "/ExtGState << /B << /BM /" & Mode & " >> /H << /BM /" & Mode
+              & " /ca 0.5 >> /Back << /ca 0.5 >> /One << /ca 1 /BM /" & Mode & " >> >>";
+         begin
+            Draw (File ("0.8 0.4 0.2 rg 0 0 1 1 re f /B gs 0.3 0.6 0.9 rg 0 0 1 1 re f", 1, 1, Res), S, Mode);
+            Check_Pixel (S, 0, 0, Item.Opaque (1), Item.Opaque (2), Item.Opaque (3), 1, Mode & " opaque");
+            Draw (File ("0.8 0.4 0.2 rg 0 0 1 1 re f /H gs 0.3 0.6 0.9 rg 0 0 1 1 re f", 1, 1, Res), S, Mode);
+            Check_Pixel (S, 0, 0, Item.Half (1), Item.Half (2), Item.Half (3), 1, Mode & " source alpha 0.5");
+            Draw (File ("/Back gs 0.8 0.4 0.2 rg 0 0 1 1 re f /One gs 0.3 0.6 0.9 rg 0 0 1 1 re f", 1, 1, Res), S,
+                  Mode, Transparent);
+            Check_Pixel (S, 0, 0, Item.Partial (1), Item.Partial (2), Item.Partial (3), 1, Mode & " backdrop alpha");
+            Assert (R.Pixel (S, 0, 0).A = 255, Mode & " result alpha");
+            --  Alpha zero leaves the backdrop untouched.
+            Draw (File ("0.8 0.4 0.2 rg 0 0 1 1 re f /Z gs 0.3 0.6 0.9 rg 0 0 1 1 re f", 1, 1,
+                        "/ExtGState << /Z << /BM /" & Mode & " /ca 0 >> >>"), S, Mode);
+            Check_Pixel (S, 0, 0, 204, 102, 51, 0, Mode & " alpha zero");
+         end;
+      end loop;
+      --  An array BM uses its first supported mode.
+      Draw (File ("0.8 0.4 0.2 rg 0 0 1 1 re f /B gs 0.3 0.6 0.9 rg 0 0 1 1 re f", 1, 1,
+                  "/ExtGState << /B << /BM [/Hue /Multiply] >> >>"), S, "array");
+      Check_Pixel (S, 0, 0, 61, 61, 46, 1, "BM array falls back to Multiply");
+
+      --  Groups on a 10 x 10 page over an opaque red backdrop.
+      declare
+         function Group_Page (Group : String; Content : String; Before : String := "") return Byte_Array is
+           (File ("1 0 0 rg 0 0 10 10 re f " & Before & " /Fm Do", 10, 10,
+                  "/XObject << /Fm 5 0 R >> /ExtGState << /H << /ca 0.5 >> /M << /BM /Multiply >> >>",
+                  [Str ("/Type /XObject /Subtype /Form /BBox [0 0 10 10] /Group << /S /Transparency " & Group
+                        & " >> /Resources << /ExtGState << /H << /ca 0.5 >> /M << /BM /Multiply >> >> >>",
+                        Content)]));
+      begin
+         Draw (Group_Page ("/I true", "/M gs 0.5 g 0 0 10 10 re f"), S, "isolated");
+         Check_Grey (S, 5, 5, 128, 1, "isolated: Multiply against a transparent backdrop");
+         Draw (Group_Page ("/I false", "/M gs 0.5 g 0 0 10 10 re f"), S, "non-isolated");
+         Check_Pixel (S, 5, 5, 128, 0, 0, 1, "non-isolated: Multiply against the page");
+         Draw (Group_Page ("/I true", "0.5 g 0 0 10 10 re f", "/M gs"), S, "group mode");
+         Check_Pixel (S, 5, 5, 128, 0, 0, 1, "group composited with the blend mode at Do");
+         Draw (Group_Page ("/I true", "0 g 0 0 10 10 re f", "/H gs"), S, "group alpha");
+         Check_Pixel (S, 5, 5, 128, 0, 0, 1, "group composited with the alpha at Do");
+         Draw (Group_Page ("/I true", "/H gs 0 g 0 0 6 10 re f 4 0 6 10 re f"), S, "accumulate");
+         Check_Pixel (S, 5, 5, 64, 0, 0, 1, "overlap accumulates");
+         Check_Pixel (S, 1, 5, 128, 0, 0, 1, "single coat");
+         Draw (Group_Page ("/I true /K true", "/H gs 0 g 0 0 6 10 re f 4 0 6 10 re f"), S, "knockout");
+         Check_Pixel (S, 5, 5, 128, 0, 0, 1, "knockout: the later object replaces the earlier");
+         Draw (Group_Page ("/I false /K true", "/H gs 0 g 0 0 6 10 re f 4 0 6 10 re f"), S, "knockout backdrop");
+         Check_Pixel (S, 5, 5, 128, 0, 0, 1, "non-isolated knockout over the group backdrop");
+         --  Alpha and mode are reset inside the group.
+         Draw (Group_Page ("/I true", "0 g 0 0 10 10 re f", "/M gs"), S, "reset");
+         Check_Pixel (S, 5, 5, 0, 0, 0, 1, "inside opaque, then Multiply");
+      end;
+
+      --  Soft masks: the mask group paints the left half white, the right black.
+      declare
+         function Masked (Mask : String; Group_Content : String; BBox : String := "[0 0 10 10]";
+                          Content : String := "/SM gs 1 0 0 rg 0 0 10 10 re f") return Byte_Array is
+           (File (Content, 10, 10, "/ExtGState << /SM << /SMask << " & Mask & " /G 5 0 R >> >> /None << /SMask"
+                  & " /None >> >>",
+                  [Str ("/Type /XObject /Subtype /Form /BBox " & BBox & " /Group << /S /Transparency /CS"
+                        & " /DeviceGray >> /Resources << /ExtGState << /H << /ca 0.5 >> >> >>", Group_Content)]));
+         Halves : constant String := "1 g 0 0 5 10 re f 0 g 5 0 5 10 re f";
+      begin
+         Draw (Masked ("/S /Luminosity", Halves), S, "luminosity");
+         Check_Pixel (S, 2, 5, 255, 0, 0, 0, "luminosity 1 paints");
+         Check_Pixel (S, 7, 5, 255, 255, 255, 0, "luminosity 0 masks out");
+         Draw (Masked ("/S /Luminosity /TR << /FunctionType 2 /Domain [0 1] /C0 [1] /C1 [0] /N 1 >>", Halves), S,
+               "transfer");
+         Check_Pixel (S, 2, 5, 255, 255, 255, 0, "transfer function inverts");
+         Check_Pixel (S, 7, 5, 255, 0, 0, 0, "transfer function inverts");
+         Draw (Masked ("/S /Luminosity", "1 g 0 0 5 10 re f", "[0 0 5 10]"), S, "bc default");
+         Check_Pixel (S, 7, 5, 255, 255, 255, 0, "outside the group: BC black");
+         Draw (Masked ("/S /Luminosity /BC [1]", "1 g 0 0 5 10 re f", "[0 0 5 10]"), S, "bc white");
+         Check_Pixel (S, 7, 5, 255, 0, 0, 0, "outside the group: BC white");
+         Draw (Masked ("/S /Alpha", "/H gs 0 g 0 0 10 10 re f"), S, "alpha mask");
+         Check_Pixel (S, 5, 5, 255, 128, 128, 1, "alpha mask 0.5");
+         Draw (Masked ("/S /Luminosity", Halves, Content => "q /SM gs Q 1 0 0 rg 0 0 10 10 re f"), S, "restore");
+         Check_Pixel (S, 7, 5, 255, 0, 0, 0, "Q restores the mask");
+         Draw (Masked ("/S /Luminosity", Halves, Content => "/SM gs /None gs 1 0 0 rg 0 0 10 10 re f"), S, "none");
+         Check_Pixel (S, 7, 5, 255, 0, 0, 0, "SMask None");
+         Expect_Failure (Masked ("/S /Bogus", Halves), Invalid_Document, Diagnostics.Resource_Invalid,
+                         "mask subtype");
+         Expect_Failure (Masked ("/S /Luminosity /BC [1 1 1]", Halves), Invalid_Document,
+                         Diagnostics.Resource_Invalid, "BC component count");
+      end;
+   end Blend_And_Groups;
+
+   ------------------------------------------------------------------
+   --  P11-04 policies and bounds
+
+   procedure Policies_And_Bounds (T : in out AUnit.Test_Cases.Test_Case'Class) is
+      pragma Unreferenced (T);
+      Gs : constant String := "/G gs 0 0 1 1 re f";
+
+      function State (Dict : String) return Byte_Array is
+        (File (Gs, 1, 1, "/ExtGState << /G << " & Dict & " >> >>"));
+   begin
+      --  Visible-output features that are not simulated fail in Strict
+      --  and make Best_Effort lists incomplete.
+      Expect_Failure (State ("/OP true"), Unsupported_Feature, Diagnostics.Feature_Unsupported, "overprint");
+      Expect_Failure (State ("/op true"), Unsupported_Feature, Diagnostics.Feature_Unsupported, "fill overprint");
+      Expect_Failure (State ("/BM /Hue"), Unsupported_Feature, Diagnostics.Feature_Unsupported, "nonseparable");
+      Expect_Failure (State ("/BM /Unknown"), Unsupported_Feature, Diagnostics.Feature_Unsupported, "unknown mode");
+      Expect_Failure (State ("/TR << /FunctionType 2 /Domain [0 1] /C0 [0] /C1 [1] /N 2 >>"), Unsupported_Feature,
+                      Diagnostics.Function_Invalid, "transfer function");
+      Expect_Failure (State ("/HT << /HalftoneType 1 >>"), Unsupported_Feature, Diagnostics.Feature_Unsupported,
+                      "halftone");
+      declare
+         List     : DL.Display_List;
+         Messages : Diagnostics.Diagnostic_List;
+         Result   : Status;
+      begin
+         Build (State ("/OP true"), List, Messages, Result, DL.Best_Effort);
+         Assert (Result = Incomplete_Rendering and then not DL.Is_Complete (List), "overprint best effort");
+         Assert (Messages.Flags (Diagnostics.Unsupported_Visible_Content), "overprint flag");
+      end;
+      --  Neutral defaults are accepted.
+      declare
+         List     : DL.Display_List;
+         Messages : Diagnostics.Diagnostic_List;
+         Result   : Status;
+      begin
+         Build (State ("/OP false /op false /OPM 1 /HT /Default /BG2 /Default /UCR2 /Default /TR /Identity"
+                       & " /TR2 /Default /RI /Perceptual /FL 1 /SM 0.02 /SA true /TK true /AIS false /SMask /None"
+                       & " /BM /Compatible"), List, Messages, Result);
+         Assert (Result = Success and then DL.Is_Complete (List), "neutral defaults");
+      end;
+      Expect_Failure (File ("/Fm Do", 1, 1, "/XObject << /Fm 5 0 R >>",
+                            [Str ("/Type /XObject /Subtype /Form /BBox [0 0 1 1] /Group << /S /Transparency"
+                                  & " /CS [/Lab << /WhitePoint [0.9505 1 1.089] >>] >>", "0 0 1 1 re f")]),
+                      Unsupported_Feature, Diagnostics.Colour_Space_Unsupported, "calibrated group space");
+      Expect_Failure (State ("/OPM 3"), Invalid_Document, Diagnostics.Resource_Invalid, "OPM domain");
+      Expect_Failure (State ("/AIS 1"), Invalid_Document, Diagnostics.Resource_Invalid, "AIS type");
+      --  Type 4 in a soft-mask transfer.
+      Expect_Failure (File ("/SM gs 0 0 1 1 re f", 1, 1, "/ExtGState << /SM << /SMask << /S /Luminosity /G 5 0 R"
+                            & " /TR 6 0 R >> >> >>",
+                            [Str ("/Type /XObject /Subtype /Form /BBox [0 0 1 1] /Group << /S /Transparency >>", ""),
+                             Str ("/FunctionType 4 /Domain [0 1] /Range [0 1]", "{ }")]),
+                      Unsupported_Feature, Diagnostics.Function_Invalid, "Type 4 transfer");
+      --  Cycles: a stitching function containing itself, a pattern using
+      --  itself, a soft-mask group using its own ExtGState.
+      Expect_Failure (Ramp ("5 0 R", Objects => [Obj ("<< /FunctionType 3 /Domain [0 1] /Bounds [] /Encode [0 1]"
+                                                   & " /Functions [5 0 R] >>")]),
+                      Resource_Limit_Exceeded, Diagnostics.Limit_Exceeded, "cyclic function");
+      Expect_Failure (File ("/Pattern cs /P1 scn 0 0 10 10 re f", 10, 10, "/Pattern << /P1 5 0 R >>",
+                            [Str ("/PatternType 1 /PaintType 1 /TilingType 1 /BBox [0 0 5 5] /XStep 5 /YStep 5"
+                                  & " /Resources << /Pattern << /P1 5 0 R >> >>", "/Pattern cs /P1 scn 0 0 5 5 re f")]),
+                      Invalid_Document, Diagnostics.Object_Cycle, "cyclic pattern");
+      Expect_Failure (File ("/SM gs 0 0 1 1 re f", 1, 1, "/ExtGState << /SM << /SMask << /S /Alpha /G 5 0 R >> >> >>",
+                            [Str ("/Type /XObject /Subtype /Form /BBox [0 0 1 1] /Group << /S /Transparency >>"
+                                  & " /Resources << /ExtGState << /SM << /SMask << /S /Alpha /G 5 0 R >> >> >> >>",
+                                  "/SM gs 0 0 1 1 re f")]),
+                      Invalid_Document, Diagnostics.Object_Cycle, "cyclic soft mask");
+      --  Bounded work: sample tables, tile counts and group depth.
+      Expect_Failure (Ramp ("5 0 R", Objects => [Str ("/FunctionType 0 /Domain [0 1] /Range [0 1] /Size [5000000]"
+                                                   & " /BitsPerSample 8", "")]),
+                      Resource_Limit_Exceeded, Diagnostics.Limit_Exceeded, "sample table limit");
+      Expect_Render_Failure
+        (File ("/Pattern cs /P1 scn 0 0 40 40 re f", 40, 40, "/Pattern << /P1 5 0 R >>",
+               [Str ("/PatternType 1 /PaintType 1 /TilingType 1 /BBox [0 0 0.01 0.01] /XStep 0.01 /YStep 0.01"
+                     & " /Resources << >>", "0 0 0.01 0.01 re f")]),
+         Resource_Limit_Exceeded, "tile visits", Limits.Default_Profile);
+      declare
+         Profile : Limits.Limit_Profile := Limits.Default_Profile;
+         Group   : constant String := "/Type /XObject /Subtype /Form /BBox [0 0 1 1] /Group << /S /Transparency >>";
+      begin
+         Profile.Transparency_Group_Depth := 1;
+         Expect_Render_Failure
+           (File ("/A Do", 1, 1, "/XObject << /A 5 0 R >>",
+                  [Str (Group & " /Resources << /XObject << /B 6 0 R >> >>", "/B Do"), Str (Group, "0 0 1 1 re f")]),
+            Resource_Limit_Exceeded, "group depth", Profile);
+      end;
+   end Policies_And_Bounds;
+
+   ------------------------------------------------------------------
+   --  P11-05 combined features, whole page against tiles
+
+   procedure Combined (T : in out AUnit.Test_Cases.Test_Case'Class) is
+      pragma Unreferenced (T);
+      Content : constant String :=
+        "q 5 5 70 70 re W n /Sh sh Q"
+        & " q /SM gs /Pattern cs /P1 scn 10 10 60 30 re f Q"
+        & " q 0.6 0 0 0.6 20 40 cm /Fm Do Q"
+        & " q 1 1 0 rg 30 0 0 30 50 50 cm /Mk Do Q"
+        & " q /Mul gs 0 0 1 rg 40 20 30 50 re f Q";
+      Resources : constant String :=
+        "/Shading << /Sh << /ShadingType 3 /ColorSpace /DeviceRGB /Coords [40 40 0 40 40 40] /Extend [false true]"
+        & " /Function << /FunctionType 2 /Domain [0 1] /C0 [1 1 1] /C1 [0 0.5 0] /N 1 >> >> >>"
+        & " /Pattern << /P1 5 0 R >> /XObject << /Fm 6 0 R /Mk 7 0 R >>"
+        & " /ExtGState << /SM << /SMask << /S /Luminosity /G 8 0 R >> >> /Mul << /BM /Multiply /ca 0.7 >> >>";
+      Data : constant Byte_Array :=
+        File (Content, 80, 80, Resources,
+              [Str ("/PatternType 1 /PaintType 1 /TilingType 1 /BBox [0 0 8 8] /XStep 8 /YStep 8 /Resources << >>",
+                    "1 0 0 rg 0 0 4 4 re f 0 0 1 rg 4 4 4 4 re f"),
+               Str ("/Type /XObject /Subtype /Form /BBox [0 0 50 50] /Group << /S /Transparency /K true"
+                    & " /CS /DeviceCMYK >>"
+                    & " /Resources << /ExtGState << /H << /ca 0.5 >> >> >>",
+                    "/H gs 0 g 0 0 30 30 re f 20 20 30 30 re f"),
+               Str ("/Type /XObject /Subtype /Image /Width 8 /Height 1 /ImageMask true", [1 => Character'Val (16#A5#)]),
+               Str ("/Type /XObject /Subtype /Form /BBox [0 0 80 80] /Group << /S /Transparency /CS /DeviceGray >>"
+                    & " /Resources << /Shading << /G << /ShadingType 2 /ColorSpace /DeviceGray /Coords [0 0 80 0]"
+                    & " /Function << /FunctionType 2 /Domain [0 1] /C0 [0] /C1 [1] /N 1 >> >> >> >>", "/G sh")]);
+      List     : DL.Display_List;
+      Messages : Diagnostics.Diagnostic_List;
+      Result   : Status;
+   begin
+      Build (Data, List, Messages, Result);
+      Assert (Result = Success and then DL.Is_Complete (List), "combined build " & Result'Image);
+      for Samples in R.Antialiasing loop
+         declare
+            Device : constant Geometry.Matrix := R.Page_Transform (List, 97.0);
+            Whole  : R.Surface;
+            Page   : R.Pixel_Rectangle;
+            Opts   : constant R.Render_Options := (Samples => Samples, others => <>);
+            Y      : Natural := 0;
+         begin
+            R.Page_Region (List, 97.0, Page, Result);
+            R.Render_Tile (List, Device, Page, Whole, Messages, Result, Opts);
+            Assert (Result = Success, "whole " & Result'Image);
+            while Y < Page.Height loop
+               declare
+                  X : Natural := 0;
+                  H : constant Positive := Natural'Min (19, Page.Height - Y);
+               begin
+                  while X < Page.Width loop
+                     declare
+                        W    : constant Positive := Natural'Min (23, Page.Width - X);
+                        Tile : R.Surface;
+                     begin
+                        R.Render_Tile (List, Device, (X, Y, W, H), Tile, Messages, Result, Opts);
+                        Assert (Result = Success, "tile");
+                        for TY in 0 .. H - 1 loop
+                           for TX in 0 .. W - 1 loop
+                              Assert (R.Pixel (Tile, TX, TY) = R.Pixel (Whole, X + TX, Y + TY),
+                                      "tile pixel" & Natural'(X + TX)'Image & Natural'(Y + TY)'Image
+                                      & " samples " & Samples'Image);
+                           end loop;
+                        end loop;
+                     end;
+                     X := X + 23;
+                  end loop;
+               end;
+               Y := Y + 19;
+            end loop;
+         end;
+      end loop;
+      --  A CMYK group blends in RGB: flagged approximate.
+      Assert (Flags_Of (Data) (Diagnostics.Approximate_Colour), "approximation flag for a non-RGB group space");
+      --  Some content of each feature is visible.
+      declare
+         S : R.Surface;
+      begin
+         R.Render (List, 72.0, S, Messages, Result);
+         Assert (Result = Success, "render");
+         Assert (R.Pixel (S, 1, 1) = (255, 255, 255, 255), "outside the shading clip");
+         Assert (R.Pixel (S, 40, 40) /= (255, 255, 255, 255), "radial centre painted");
+      end;
+   end Combined;
+
+   overriding procedure Register_Tests (T : in out Test) is
+      use AUnit.Test_Cases.Registration;
+   begin
+      Register_Routine (T, Colour_Spaces'Access,
+                        "P11-01 Cal/Lab/Indexed/Default spaces, Decode, ICC flags, unsupported spaces");
+      Register_Routine (T, Functions_Shadings_Patterns'Access,
+                        "P11-02 functions 0/2/3, axial/radial Extend, tiling and shading patterns, clipping");
+      Register_Routine (T, Blend_And_Groups'Access,
+                        "P11-03 separable blend vectors, isolated/knockout groups, luminosity and alpha masks");
+      Register_Routine (T, Policies_And_Bounds'Access,
+                        "P11-04 overprint/transfer/nonseparable policy, cycles, tile and group bounds");
+      Register_Routine (T, Combined'Access,
+                        "P11-05 masks, image mask, groups, patterns and clips combined; tiles equal whole");
+   end Register_Tests;
+
+end Pdflib.Testing.Test_Transparency;

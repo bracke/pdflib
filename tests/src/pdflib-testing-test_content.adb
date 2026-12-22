@@ -40,7 +40,8 @@ package body Pdflib.Testing.Test_Content is
      & " /Font << /F1 31 0 R >> /XObject << /Fm1 20 0 R /Ps 32 0 R >>"
      & " /Properties << /P1 << /MCID 1 >> >>"
      & " /ColorSpace << /CS1 /DeviceRGB /CS2 [/Indexed /DeviceRGB 1 <000000FFFFFF>] >>"
-     & " /Shading << /Sh1 << /ShadingType 2 >> >> >>";
+     & " /Shading << /Sh1 << /ShadingType 2 /ColorSpace /DeviceRGB /Coords [0 0 1 0]"
+     & " /Function << /FunctionType 2 /Domain [0 1] /C0 [0 0 0] /C1 [1 1 1] /N 1 >> >> >> >>";
 
    type String_Access is access constant String;
    type Text_List is array (Positive range <>) of String_Access;
@@ -278,18 +279,18 @@ package body Pdflib.Testing.Test_Content is
          (Op_Quote, S ("BT /F1 1 Tf (a) ' ET"), IR, BE, S ("BT 1 ' ET"), ID),
          (Op_Double_Quote, S ("BT /F1 1 Tf 1 2 (a) "" ET"), IR, BE, S ("BT 1 (a) "" ET"), ID),
          (Op_CS_Stroke, S ("/DeviceRGB CS"), OK, St, S ("/Nope CS"), ID),
-         (Op_cs, S ("/CS2 cs 1 sc"), OK, St, S ("/Pattern cs"), UF),
+         (Op_cs, S ("/CS2 cs 1 sc /Pattern cs"), OK, St, S ("/DeviceN cs"), UF),
          (Op_SC_Stroke, S ("/DeviceRGB CS 1 0 0 SC"), OK, St, S ("/DeviceRGB CS 1 SC"), ID),
          (Op_sc, S ("/DeviceCMYK cs 0 0 0 1 sc"), OK, St, S ("1 0 sc"), ID),
          (Op_SCN_Stroke, S ("0.5 SCN"), OK, St, S ("/P SCN"), ID),
-         (Op_scn, S ("/DeviceRGB cs 1 1 1 scn"), OK, St, S ("/Pattern cs /P1 scn"), UF),
+         (Op_scn, S ("/DeviceRGB cs 1 1 1 scn"), OK, St, S ("/Pattern cs /P1 scn"), ID),
          (Op_G_Stroke, S ("0.5 G"), OK, St, S ("0.5 0.5 G"), ID),
          (Op_g, S ("2 g"), OK, St, S ("g"), ID),
          (Op_RG_Stroke, S ("1 0 0 RG"), OK, St, S ("1 0 RG"), ID),
          (Op_rg, S ("1 0 0 rg"), OK, St, S ("1 0 0 0 rg"), ID),
          (Op_K_Stroke, S ("0 0 0 1 K"), OK, St, S ("0 0 0 K"), ID),
          (Op_k, S ("0 0 0 1 k"), OK, St, S ("(c) 0 0 1 k"), ID),
-         (Op_sh, S ("/Sh1 sh"), IR, BE, S ("1 sh"), ID),
+         (Op_sh, S ("/Sh1 sh"), OK, St, S ("1 sh"), ID),
          (Op_Do, S ("/Fm1 Do"), OK, St, S ("/Fm9 Do"), ID),
          (Op_BI, S ("BI /W 1 /H 1 /BPC 8 /CS /G ID x EI"), OK, St, S ("BI /W 1 /H 1 ID x EI"), ID),
          (Op_ID, null, OK, St, S ("ID"), ID),

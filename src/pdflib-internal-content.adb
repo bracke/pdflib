@@ -9,7 +9,9 @@ with Pdflib.Internal.Budgets;
 with Pdflib.Internal.Byte_Buffers;
 with Pdflib.Internal.Colour_Spaces;
 with Pdflib.Internal.Filters;
+with Pdflib.Internal.Functions;
 with Pdflib.Internal.Images;
+with Pdflib.Internal.Shadings;
 with Pdflib.Internal.Lexer;
 with Pdflib.Internal.Parser;
 with Pdflib.Internal.Sources;
@@ -86,6 +88,11 @@ package body Pdflib.Internal.Content is
       Stroke_Space  : CS.Space;
       Fill_Alpha    : Long_Float := 1.0;
       Stroke_Alpha  : Long_Float := 1.0;
+      Fill_Pattern  : Natural := 0;
+      Stroke_Pattern : Natural := 0;
+      Blend         : DC.Blend_Mode := DC.Normal;
+      Soft_Mask     : Natural := 0;
+      Alpha_Shape   : Boolean := False;
       Text          : Text_State;
       Clips         : Natural := 0;   --  Push_Clip commands since this level began
    end record;
@@ -95,6 +102,10 @@ package body Pdflib.Internal.Content is
    package Segment_Vectors renames DD.Segment_Vectors;
    package Number_Sets is new Ada.Containers.Ordered_Sets (Objects.Object_Number, Objects."<", Objects."=");
    package Image_Maps is new Ada.Containers.Ordered_Maps (Objects.Object_Number, Positive, Objects."<");
+   package Program_Maps is new Ada.Containers.Ordered_Maps
+     (Objects.Object_Number, DC.Item_Range, Objects."<", DC."=");
+   package Program_Stacks is new Ada.Containers.Vectors
+     (Positive, DD.Command_Vectors.Vector, DD.Command_Vectors."=");
 
    type Context_Kind is (Page_Level, Path_Object, Text_Object);
    type Clip_Kind is (No_Clip, Clip_Nonzero, Clip_Even_Odd);
@@ -120,6 +131,11 @@ package body Pdflib.Internal.Content is
       Form         : Natural := 0;
       Active_Forms : Number_Sets.Set;
       Image_Index  : Image_Maps.Map;   --  Image XObjects decoded in this build
+      Programs     : Program_Maps.Map; --  compiled pattern cells and mask groups, by object
+      Sub          : Program_Stacks.Vector;   --  programs being compiled (innermost last)
+      Uncoloured   : Natural := 0;     --  > 0 inside an uncoloured pattern cell
+      Default_Space : Geometry.Matrix := Geometry.Identity;   --  default space of the current stream
+      Empty_Pattern : Natural := 0;    --  the pattern that paints nothing (Pattern space, no scn)
       Operations   : Natural := 0;
       Segments     : Natural := 0;
       Resources    : Objects.Object;
@@ -149,12 +165,12 @@ package body Pdflib.Internal.Content is
 
       --  An operator of a later phase. Strict: fail. Best_Effort: warn,
       --  mark incomplete and let the caller continue (Result = Success).
-      procedure Later_Phase is
+      procedure Later_Phase (Id : Diag.Code := Diag.Feature_Unsupported) is
       begin
          if C.Mode = Strict then
-            Fail (Diag.Feature_Unsupported, Unsupported_Feature);
+            Fail (Id, Unsupported_Feature);
          else
-            Op.Messages.Add (Diag.Feature_Unsupported, Diag.Warning, Long_Long_Integer (C.Offset));
+            Op.Messages.Add (Id, Diag.Warning, Long_Long_Integer (C.Offset));
             Op.Messages.Flag (Diag.Unsupported_Visible_Content);
             C.Complete := False;
             Result := Success;
@@ -188,9 +204,26 @@ package body Pdflib.Internal.Content is
       begin
          Reserve (DD.Command_Bytes);
          if Result = Success then
-            Target.Commands.Append (Item);
+            if C.Sub.Is_Empty then
+               Target.Commands.Append (Item);
+            else
+               C.Sub.Reference (C.Sub.Last_Index).Append (Item);
+            end if;
          end if;
       end Emit;
+
+      --  Sub-programs are collected apart and stored contiguously when done.
+      procedure Begin_Program is
+      begin
+         C.Sub.Append (DD.Command_Vectors.Empty_Vector);
+      end Begin_Program;
+
+      procedure End_Program (Program : out DC.Item_Range) is
+      begin
+         Program := (First => Natural (Target.Programs.Length) + 1, Count => Natural (C.Sub.Last_Element.Length));
+         Target.Programs.Append (C.Sub.Last_Element);
+         C.Sub.Delete_Last;
+      end End_Program;
 
       function Base_Command (Kind : DC.Command_Kind) return DC.Command is
         ((Kind          => Kind,
@@ -202,6 +235,11 @@ package body Pdflib.Internal.Content is
           Fill_Alpha    => C.GS.Fill_Alpha,
           Stroke_Alpha  => C.GS.Stroke_Alpha,
           Stroke        => C.GS.Stroke,
+          Blend         => C.GS.Blend,
+          Soft_Mask     => C.GS.Soft_Mask,
+          Alpha_Is_Shape => C.GS.Alpha_Shape,
+          Fill_Pattern  => C.GS.Fill_Pattern,
+          Stroke_Pattern => C.GS.Stroke_Pattern,
           others        => <>));
 
       ------------------------------------------------------------------
@@ -405,37 +443,102 @@ package body Pdflib.Internal.Content is
          Result := Success;
       end Pop_State;
 
+      --  Colour operators are illegal in uncoloured pattern cells.
+      function Colour_Allowed return Boolean is
+      begin
+         if C.Uncoloured > 0 then
+            Fail (Diag.Pattern_Invalid);
+            return False;
+         end if;
+         return True;
+      end Colour_Allowed;
+
+      procedure Flag_Space (Space : CS.Space) is
+      begin
+         if Space.ICC then
+            Op.Messages.Flag (Diag.ICC_Profile_Not_Applied);
+            Op.Messages.Flag (Diag.Approximate_Colour);
+         end if;
+      end Flag_Space;
+
+      --  Selects pattern Name (scn) for filling or stroking; Values are the
+      --  colour components for an uncoloured pattern.
+      procedure Use_Pattern (Name : Objects.Object; Stroking : Boolean; Values : DC.Component_Array);
+
+      --  The pattern that paints nothing (the initial Pattern colour).
+      function Empty_Pattern return Natural is
+      begin
+         if C.Empty_Pattern = 0 then
+            Reserve (256);
+            if Result /= Success then
+               return 0;
+            end if;
+            Target.Patterns.Append (DD.Pattern'(Kind => DD.Tiling, Program => (First => 1, Count => 0), others => <>));
+            C.Empty_Pattern := Natural (Target.Patterns.Length);
+         end if;
+         return C.Empty_Pattern;
+      end Empty_Pattern;
+
       procedure Set_Colour_Space (Stroking : Boolean) is
-         Space : CS.Space;
+         Space   : CS.Space;
+         Pattern : Natural := 0;
       begin
          if Count /= 1 or else Objects.Kind (Arg (1)) /= Objects.Name_Object then
             Bad_Operands;
             return;
          end if;
-         CS.Resolve (Walk, Arg (1), C.Resources, False, Space, Result);
+         if not Colour_Allowed then
+            return;
+         end if;
+         CS.Resolve (Walk, Arg (1), C.Resources, False, Space, Result, Allow_Pattern => True);
          if Result /= Success then
             return;
          end if;
-         if Space.ICC then
-            Op.Messages.Flag (Diag.ICC_Profile_Not_Applied);
-            Op.Messages.Flag (Diag.Approximate_Colour);
+         Flag_Space (Space);
+         if Space.Pattern then
+            Pattern := Empty_Pattern;
+            if Result /= Success then
+               return;
+            end if;
          end if;
          if Stroking then
             C.GS.Stroke_Space := Space;
             C.GS.Stroke_Colour := CS.Initial_Colour (Space);
+            C.GS.Stroke_Pattern := Pattern;
          else
             C.GS.Fill_Space := Space;
             C.GS.Fill_Colour := CS.Initial_Colour (Space);
+            C.GS.Fill_Pattern := Pattern;
          end if;
          Result := Success;
       end Set_Colour_Space;
 
-      --  SC, sc, SCN, scn: components of the current colour space.
-      procedure Set_Space_Colour (Stroking : Boolean) is
-         Space : constant CS.Space := (if Stroking then C.GS.Stroke_Space else C.GS.Fill_Space);
-         N     : constant Positive := CS.Components (Space);
-         Value : DC.Colour;
+      --  SC, sc, SCN, scn: components of the current colour space (and a
+      --  pattern name for SCN/scn in a Pattern space).
+      procedure Set_Space_Colour (Stroking : Boolean; Named : Boolean) is
+         Space  : constant CS.Space := (if Stroking then C.GS.Stroke_Space else C.GS.Fill_Space);
+         N      : constant Natural := CS.Components (Space);
+         Value  : DC.Colour;
+         Values : DC.Component_Array := [others => 0.0];
       begin
+         if not Colour_Allowed then
+            return;
+         end if;
+         if Space.Pattern then
+            if not Named or else Count /= N + 1 or else Objects.Kind (Arg (Count)) /= Objects.Name_Object then
+               Bad_Operands;
+               return;
+            end if;
+            for K in 1 .. N loop
+               if not Objects.Is_Number (Arg (K)) then
+                  Bad_Operands;
+                  return;
+               end if;
+               Values (K) := Num (K);
+            end loop;
+            Use_Pattern (Arg (Count), Stroking, Values);
+            return;
+         end if;
          if not Numbers (N) then
             Bad_Operands;
             return;
@@ -444,10 +547,10 @@ package body Pdflib.Internal.Content is
             Value := CS.Lookup_Colour
               (Space, Natural (Long_Float'Max (0.0, Long_Float'Min (255.0, Long_Float'Rounding (Num (1))))));
          else
-            Value := (Space => Space.Device, Components => [others => 0.0], Count => N);
             for K in 1 .. N loop
-               Value.Components (K) := Clamp (Num (K));
+               Values (K) := Num (K);
             end loop;
+            Value := CS.To_Colour (Space, Values);
          end if;
          if Stroking then
             C.GS.Stroke_Colour := Value;
@@ -457,25 +560,39 @@ package body Pdflib.Internal.Content is
          Result := Success;
       end Set_Space_Colour;
 
-      --  G, g, RG, rg, K, k: select the device space and set the colour.
+      --  G, g, RG, rg, K, k: select the device space (or its Default
+      --  override) and set the colour.
       procedure Set_Device_Colour (Kind : DC.Colour_Space_Kind; Stroking : Boolean) is
-         Space : constant CS.Space := (Device => Kind, others => <>);
-         N     : constant Positive := CS.Components (Space);
-         Value : DC.Colour := (Space => Kind, Components => [others => 0.0], Count => N);
+         Space  : CS.Space;
+         N      : constant Positive := (case Kind is
+                                          when DC.Device_Gray => 1, when DC.Device_RGB => 3, when DC.Device_CMYK => 4);
+         Values : DC.Component_Array := [others => 0.0];
+         Value  : DC.Colour;
       begin
          if not Numbers (N) then
             Bad_Operands;
             return;
          end if;
+         if not Colour_Allowed then
+            return;
+         end if;
+         CS.Device_Space (Walk, Kind, C.Resources, Space, Result);
+         if Result /= Success then
+            return;
+         end if;
+         Flag_Space (Space);
          for K in 1 .. N loop
-            Value.Components (K) := Clamp (Num (K));
+            Values (K) := Num (K);
          end loop;
+         Value := CS.To_Colour (Space, Values);
          if Stroking then
             C.GS.Stroke_Space := Space;
             C.GS.Stroke_Colour := Value;
+            C.GS.Stroke_Pattern := 0;
          else
             C.GS.Fill_Space := Space;
             C.GS.Fill_Colour := Value;
+            C.GS.Fill_Pattern := 0;
          end if;
          Result := Success;
       end Set_Device_Colour;
@@ -502,8 +619,17 @@ package body Pdflib.Internal.Content is
       end Store_Image;
 
       procedure Paint_Image (Id : Positive) is
-         Item : DC.Command := Base_Command (DC.Draw_Image);
+         Item    : DC.Command := Base_Command (DC.Draw_Image);
+         Stencil : constant Boolean := Target.Images (Id).Stencil;
       begin
+         if not Stencil and then C.Uncoloured > 0 then
+            Fail (Diag.Pattern_Invalid);   --  only stencil masks in uncoloured cells
+            return;
+         end if;
+         if Stencil and then C.GS.Fill_Pattern /= 0 then
+            Later_Phase;   --  stencil masks painted with a pattern are not supported in V1
+            return;
+         end if;
          Item.Image := Id;
          Emit (Item);
       end Paint_Image;
@@ -558,6 +684,81 @@ package body Pdflib.Internal.Content is
          C.GS.Stroke.Dash_Phase := Objects.Number_Value (Phase);
          Result := Success;
       end Set_Dash;
+
+      --  BM: a name or an array whose first supported name is used.
+      procedure Set_Blend_Mode (Value : Objects.Object) is
+         function Mode_Of (Name : Objects.Object; Mode : out DC.Blend_Mode) return Boolean is
+         begin
+            Mode := DC.Normal;
+            if Objects.Kind (Name) /= Objects.Name_Object then
+               return False;
+            end if;
+            declare
+               Text : constant String := Objects.Name_Text (Name);
+            begin
+               if Text = "Normal" or else Text = "Compatible" then
+                  Mode := DC.Normal;
+               elsif Text = "Multiply" then
+                  Mode := DC.Multiply;
+               elsif Text = "Screen" then
+                  Mode := DC.Screen;
+               elsif Text = "Overlay" then
+                  Mode := DC.Overlay;
+               elsif Text = "Darken" then
+                  Mode := DC.Darken;
+               elsif Text = "Lighten" then
+                  Mode := DC.Lighten;
+               elsif Text = "ColorDodge" then
+                  Mode := DC.Color_Dodge;
+               elsif Text = "ColorBurn" then
+                  Mode := DC.Color_Burn;
+               elsif Text = "HardLight" then
+                  Mode := DC.Hard_Light;
+               elsif Text = "SoftLight" then
+                  Mode := DC.Soft_Light;
+               elsif Text = "Difference" then
+                  Mode := DC.Difference;
+               elsif Text = "Exclusion" then
+                  Mode := DC.Exclusion;
+               else
+                  return False;   --  Hue, Saturation, Color, Luminosity (deferred) or unknown
+               end if;
+            end;
+            return True;
+         end Mode_Of;
+
+         Mode : DC.Blend_Mode;
+      begin
+         if Objects.Kind (Value) = Objects.Array_Object then
+            for K in 1 .. Objects.Length (Value) loop
+               declare
+                  Element : Objects.Object;
+               begin
+                  Walk.Direct (Objects.Element (Value, K), Element, Result);
+                  if Result /= Success then
+                     return;
+                  end if;
+                  if Mode_Of (Element, Mode) then
+                     C.GS.Blend := Mode;
+                     Result := Success;
+                     return;
+                  end if;
+               end;
+            end loop;
+         elsif Mode_Of (Value, Mode) then
+            C.GS.Blend := Mode;
+            Result := Success;
+            return;
+         elsif Objects.Kind (Value) /= Objects.Name_Object then
+            Fail (Diag.Resource_Invalid);
+            return;
+         end if;
+         Later_Phase;   --  no supported mode: painting would differ visibly
+         C.GS.Blend := DC.Normal;
+      end Set_Blend_Mode;
+
+      --  SMask dictionary of an ExtGState (body after Run).
+      procedure Set_Soft_Mask (Value : Objects.Object);
 
       procedure Apply_Graphics_State is
          Dict : Objects.Object;
@@ -628,40 +829,84 @@ package body Pdflib.Internal.Content is
                   else
                      C.GS.Fill_Alpha := Clamp (Objects.Number_Value (Value));
                   end if;
-               elsif Key = "RI" or else Key = "FL" or else Key = "SA" or else Key = "OP" or else Key = "op"
-                 or else Key = "OPM" or else Key = "HT" or else Key = "BG" or else Key = "BG2" or else Key = "UCR"
-                 or else Key = "UCR2" or else Key = "SM" or else Key = "AIS" or else Key = "TK"
-               then
-                  --  No effect on the opaque, continuous-tone RGB model used
-                  --  so far (AIS/TK only matter inside groups, phase 11).
-                  if (Key = "AIS" or else Key = "TK") and then Objects.Kind (Value) = Objects.Boolean_Object
-                    and then Objects.Boolean_Value (Value) and then Key = "AIS"
+               elsif Key = "RI" then
+                  --  Rendering intents are accepted; colour conversion is the
+                  --  same for all of them (documented limitation).
+                  if Objects.Kind (Value) /= Objects.Name_Object then
+                     Fail (Diag.Resource_Invalid);
+                     return;
+                  end if;
+               elsif Key = "FL" or else Key = "SM" then
+                  --  Flatness and smoothness are device tolerances; the
+                  --  renderer uses its own fixed tolerance.
+                  if not Objects.Is_Number (Value) or else Objects.Number_Value (Value) < 0.0 then
+                     Fail (Diag.Resource_Invalid);
+                     return;
+                  end if;
+               elsif Key = "SA" or else Key = "TK" then
+                  --  Stroke adjustment is a device hint; text knockout only
+                  --  affects text, which is not painted before phase 8.
+                  if Objects.Kind (Value) /= Objects.Boolean_Object then
+                     Fail (Diag.Resource_Invalid);
+                     return;
+                  end if;
+               elsif Key = "AIS" then
+                  if Objects.Kind (Value) /= Objects.Boolean_Object then
+                     Fail (Diag.Resource_Invalid);
+                     return;
+                  end if;
+                  C.GS.Alpha_Shape := Objects.Boolean_Value (Value);
+               elsif Key = "OP" or else Key = "op" then
+                  if Objects.Kind (Value) /= Objects.Boolean_Object then
+                     Fail (Diag.Resource_Invalid);
+                     return;
+                  end if;
+                  if Objects.Boolean_Value (Value) then
+                     Later_Phase;   --  overprint changes visible output; not simulated
+                     if Result /= Success then
+                        return;
+                     end if;
+                  end if;
+               elsif Key = "OPM" then
+                  if Objects.Kind (Value) /= Objects.Integer_Object or else Objects.Integer_Value (Value) not in 0 .. 1
                   then
+                     Fail (Diag.Resource_Invalid);
+                     return;
+                  end if;
+               elsif Key = "HT" or else Key = "BG" or else Key = "BG2" or else Key = "UCR" or else Key = "UCR2" then
+                  --  Halftones, black generation and undercolour removal:
+                  --  only their defaults are neutral here.
+                  if not Objects.Is_Name (Value, "Default") then
                      Later_Phase;
                      if Result /= Success then
                         return;
                      end if;
                   end if;
                elsif Key = "BM" then
-                  if not (Objects.Is_Name (Value, "Normal") or else Objects.Is_Name (Value, "Compatible")) then
-                     Later_Phase;
-                     if Result /= Success then
-                        return;
-                     end if;
+                  Set_Blend_Mode (Value);
+                  if Result /= Success then
+                     return;
                   end if;
                elsif Key = "SMask" then
-                  if not Objects.Is_Name (Value, "None") then
-                     Later_Phase;
+                  if Objects.Is_Name (Value, "None") then
+                     C.GS.Soft_Mask := 0;
+                  elsif Objects.Kind (Value) = Objects.Dictionary_Object then
+                     Set_Soft_Mask (Value);
                      if Result /= Success then
                         return;
                      end if;
+                  else
+                     Fail (Diag.Resource_Invalid);
+                     return;
                   end if;
                elsif Key = "TR" or else Key = "TR2" then
-                  --  Transfer functions are never evaluated before phase 11
-                  --  (and Type 4 functions never).
+                  --  Transfer functions other than the identity change
+                  --  visible output and are not applied (Type 4 never).
                   if not (Objects.Is_Name (Value, "Identity") or else Objects.Is_Name (Value, "Default")) then
-                     Fail (Diag.Function_Invalid, Unsupported_Feature);
-                     return;
+                     Later_Phase (Diag.Function_Invalid);
+                     if Result /= Success then
+                        return;
+                     end if;
                   end if;
                elsif Key = "Font" then
                   Later_Phase;
@@ -729,6 +974,491 @@ package body Pdflib.Internal.Content is
 
       procedure Run (Source : in out Sources.Source; Content_Resources : Objects.Object; Form_Number : Natural);
 
+      --  Reads an optional 6-number /Matrix of Dict (bounded); False after reporting.
+      function Matrix_Entry (Dict : Objects.Object; Key : String; Value : out Geometry.Matrix) return Boolean is
+         M : Objects.Object;
+         N : array (1 .. 6) of Long_Float;
+      begin
+         Value := Geometry.Identity;
+         Walk.Direct (Objects.Get (Dict, Key), M, Result);
+         if Result /= Success then
+            return False;
+         end if;
+         if Objects.Is_Null (M) then
+            return True;
+         end if;
+         if Objects.Kind (M) /= Objects.Array_Object or else Objects.Length (M) /= 6 then
+            Fail (Diag.Resource_Invalid);
+            return False;
+         end if;
+         for K in 1 .. 6 loop
+            if not Objects.Is_Number (Objects.Element (M, K)) then
+               Fail (Diag.Resource_Invalid);
+               return False;
+            end if;
+            N (K) := Objects.Number_Value (Objects.Element (M, K));
+            if not Small (N (K)) then
+               Fail (Diag.Limit_Exceeded, Resource_Limit_Exceeded);
+               return False;
+            end if;
+         end loop;
+         Value := (A => N (1), B => N (2), C => N (3), D => N (4), E => N (5), F => N (6));
+         return True;
+      end Matrix_Entry;
+
+      --  Reads a required 4-number rectangle; False after reporting.
+      function Box_Entry (Dict : Objects.Object; Key : String; Value : out DD.Box_Values) return Boolean is
+         Box : Objects.Object;
+      begin
+         Value := [others => 0.0];
+         Walk.Direct (Objects.Get (Dict, Key), Box, Result);
+         if Result /= Success then
+            return False;
+         end if;
+         if Objects.Kind (Box) /= Objects.Array_Object or else Objects.Length (Box) /= 4 then
+            Fail (Diag.Resource_Invalid);
+            return False;
+         end if;
+         for K in 1 .. 4 loop
+            if not Objects.Is_Number (Objects.Element (Box, K)) then
+               Fail (Diag.Resource_Invalid);
+               return False;
+            end if;
+            Value (K) := Objects.Number_Value (Objects.Element (Box, K));
+            if not Small (Value (K)) then
+               Fail (Diag.Limit_Exceeded, Resource_Limit_Exceeded);
+               return False;
+            end if;
+         end loop;
+         return True;
+      end Box_Entry;
+
+      --  Emits a clip to the rectangle Box (current user space).
+      procedure Clip_To (Box : DD.Box_Values) is
+         R : constant Geometry.Rectangle := Geometry.Normalize (Box (1), Box (2), Box (3), Box (4));
+      begin
+         C.Path.Clear;
+         Add_Segment ((DC.Move_To, R.Lower_Left, others => <>));
+         Add_Segment ((DC.Line_To, (R.Upper_Right.X, R.Lower_Left.Y), others => <>));
+         Add_Segment ((DC.Line_To, R.Upper_Right, others => <>));
+         Add_Segment ((DC.Line_To, (R.Lower_Left.X, R.Upper_Right.Y), others => <>));
+         Add_Segment ((Kind => DC.Close_Path, others => <>));
+         if Result /= Success then
+            return;
+         end if;
+         C.Context := Path_Object;
+         C.Pending := Clip_Nonzero;
+         Finish_Path (None, DC.Nonzero, False);
+      end Clip_To;
+
+      --  Compiles the content of Stream (object Number) as a sub-program: a
+      --  fresh graphics state with CTM Initial (relative to the program's
+      --  space), an optional clip to /BBox, and the stream's /Resources.
+      --  Compiled programs are cached by object number.
+      procedure Compile_Program
+        (Number     : Objects.Object_Number;
+         Stream     : Objects.Object;
+         Initial    : Geometry.Matrix;
+         BBox_Clip  : Boolean;
+         Uncoloured : Boolean;
+         Program    : out DC.Item_Range)
+      is
+         Dict        : constant Objects.Object := Objects.Stream_Dictionary (Stream);
+         Inner       : Objects.Object := Objects.Null_Value;
+         Data        : Byte_Buffers.Owned;
+         Local       : Sources.Source;
+         Saved_GS    : constant Graphics_State := C.GS;
+         Saved_Ops   : constant Object_Vectors.Vector := C.Operands;
+         Saved_Ctx   : constant Context_Kind := C.Context;
+         Saved_Path  : constant Segment_Vectors.Vector := C.Path;
+         Saved_Pend  : constant Clip_Kind := C.Pending;
+         Saved_Cur   : constant Boolean := C.Has_Current;
+         Saved_TM    : constant Geometry.Matrix := C.Text_Matrix;
+         Saved_LM    : constant Geometry.Matrix := C.Line_Matrix;
+         Saved_Known : constant Boolean := C.Matrix_Known;
+         Saved_Space : constant Geometry.Matrix := C.Default_Space;
+         Saved_Off   : constant Byte_Count := C.Offset;
+      begin
+         Program := (First => 1, Count => 0);
+         if C.Programs.Contains (Number) then
+            Program := C.Programs (Number);
+            Result := Success;
+            return;
+         end if;
+         if C.Active_Forms.Contains (Number) then
+            Fail (Diag.Object_Cycle);
+            return;
+         end if;
+         if Natural (C.Active_Forms.Length) >= Natural (Op.Profile.Nested_Forms) then
+            Fail (Diag.Limit_Exceeded, Resource_Limit_Exceeded);
+            return;
+         end if;
+         if Objects.Has_Key (Dict, "Resources") then
+            Walk.Direct (Objects.Get (Dict, "Resources"), Inner, Result);
+            if Result /= Success then
+               return;
+            end if;
+         end if;
+         Filters.Decode_Stream (Op.all, Walk.Owner.Source.all, Stream, Data, Result);
+         if Result /= Success then
+            return;
+         end if;
+         C.GS := (others => <>);
+         C.GS.CTM := Initial;
+         C.Operands.Clear;
+         C.Context := Page_Level;
+         C.Path.Clear;
+         C.Pending := No_Clip;
+         C.Has_Current := False;
+         C.Text_Matrix := Geometry.Identity;
+         C.Line_Matrix := Geometry.Identity;
+         C.Matrix_Known := True;
+         C.Default_Space := Initial;
+         Begin_Program;
+         if BBox_Clip then
+            declare
+               Box : DD.Box_Values;
+            begin
+               if not Box_Entry (Dict, "BBox", Box) then
+                  return;
+               end if;
+               Clip_To (Box);
+               if Result /= Success then
+                  return;
+               end if;
+            end;
+         end if;
+         if Uncoloured then
+            C.Uncoloured := C.Uncoloured + 1;
+         end if;
+         C.Active_Forms.Insert (Number);
+         Byte_Buffers.Give_To_Source (Data, Local);
+         Run (Local, Inner, Natural (Number));
+         C.Active_Forms.Delete (Number);
+         if Uncoloured then
+            C.Uncoloured := C.Uncoloured - 1;
+         end if;
+         if Result /= Success then
+            return;
+         end if;
+         End_Program (Program);
+         C.Programs.Insert (Number, Program);
+         C.GS := Saved_GS;
+         C.Operands := Saved_Ops;
+         C.Context := Saved_Ctx;
+         C.Path := Saved_Path;
+         C.Pending := Saved_Pend;
+         C.Has_Current := Saved_Cur;
+         C.Text_Matrix := Saved_TM;
+         C.Line_Matrix := Saved_LM;
+         C.Matrix_Known := Saved_Known;
+         C.Default_Space := Saved_Space;
+         C.Offset := Saved_Off;
+         Result := Success;
+      end Compile_Program;
+
+      procedure Store_Shading (Value : Objects.Object; Id : out Natural) is
+         Item   : Shadings.Shading;
+         Before : constant Byte_Count := Functions.Footprint (Target.Functions);
+      begin
+         Id := 0;
+         Shadings.Parse (Walk, Value, C.Resources, Target.Functions, Item, Result);
+         if Result /= Success then
+            return;
+         end if;
+         Flag_Space (Item.Space);
+         Reserve (1_024 + Functions.Footprint (Target.Functions) - Before);
+         if Result /= Success then
+            return;
+         end if;
+         Target.Shadings.Append (Item);
+         Id := Natural (Target.Shadings.Length);
+      end Store_Shading;
+
+      procedure Use_Pattern (Name : Objects.Object; Stroking : Boolean; Values : DC.Component_Array) is
+         Value   : Objects.Object;
+         Raw     : Objects.Object;
+         Dict    : Objects.Object;
+         Kind    : Objects.Object;
+         Item    : DD.Pattern;
+         Matrix  : Geometry.Matrix;
+         Space   : constant CS.Space := (if Stroking then C.GS.Stroke_Space else C.GS.Fill_Space);
+      begin
+         Resource ("Pattern", Name, Value, Raw);
+         if Result /= Success then
+            return;
+         end if;
+         if Objects.Kind (Value) = Objects.Stream_Object then
+            Dict := Objects.Stream_Dictionary (Value);
+         elsif Objects.Kind (Value) = Objects.Dictionary_Object then
+            Dict := Value;
+         else
+            Fail (Diag.Pattern_Invalid);
+            return;
+         end if;
+         Walk.Direct (Objects.Get (Dict, "PatternType"), Kind, Result);
+         if Result /= Success then
+            return;
+         end if;
+         if not Matrix_Entry (Dict, "Matrix", Matrix) then
+            return;
+         end if;
+         Item.Matrix := Geometry.Multiply (Matrix, C.Default_Space);
+         if not Bounded (Item.Matrix) then
+            Fail (Diag.Limit_Exceeded, Resource_Limit_Exceeded);
+            return;
+         end if;
+         if Objects.Kind (Kind) = Objects.Integer_Object and then Objects.Integer_Value (Kind) = 1 then
+            declare
+               Paint  : Objects.Object;
+               Tiling : Objects.Object;
+               Step   : Objects.Object;
+            begin
+               if Objects.Kind (Value) /= Objects.Stream_Object or else Objects.Kind (Raw) /= Objects.Reference_Object
+               then
+                  Fail (Diag.Pattern_Invalid);
+                  return;
+               end if;
+               Walk.Direct (Objects.Get (Dict, "PaintType"), Paint, Result);
+               if Result = Success then
+                  Walk.Direct (Objects.Get (Dict, "TilingType"), Tiling, Result);
+               end if;
+               if Result /= Success then
+                  return;
+               end if;
+               if Objects.Kind (Paint) /= Objects.Integer_Object or else Objects.Integer_Value (Paint) not in 1 .. 2
+                 or else Objects.Kind (Tiling) /= Objects.Integer_Object
+                 or else Objects.Integer_Value (Tiling) not in 1 .. 3
+               then
+                  Fail (Diag.Pattern_Invalid);
+                  return;
+               end if;
+               Item.Kind := DD.Tiling;
+               Item.Uncoloured := Objects.Integer_Value (Paint) = 2;
+               if not Box_Entry (Dict, "BBox", Item.BBox) then
+                  return;
+               end if;
+               if Item.BBox (1) = Item.BBox (3) or else Item.BBox (2) = Item.BBox (4) then
+                  Fail (Diag.Pattern_Invalid);
+                  return;
+               end if;
+               for Key in 1 .. 2 loop
+                  Walk.Direct (Objects.Get (Dict, (if Key = 1 then "XStep" else "YStep")), Step, Result);
+                  if Result /= Success then
+                     return;
+                  end if;
+                  if not Objects.Is_Number (Step) or else Objects.Number_Value (Step) = 0.0
+                    or else not Small (Objects.Number_Value (Step))
+                  then
+                     Fail (Diag.Pattern_Invalid);
+                     return;
+                  end if;
+                  if Key = 1 then
+                     Item.X_Step := Objects.Number_Value (Step);
+                  else
+                     Item.Y_Step := Objects.Number_Value (Step);
+                  end if;
+               end loop;
+               if Item.Uncoloured and then not Space.Has_Base then
+                  Fail (Diag.Pattern_Invalid);   --  an uncoloured pattern needs [/Pattern base]
+                  return;
+               end if;
+               --  TilingType 1 .. 3 differ only in device-pixel spacing
+               --  adjustments; cells are placed exactly at the steps.
+               Compile_Program (Objects.Reference_Value (Raw).Number, Value, Geometry.Identity, False,
+                                Item.Uncoloured, Item.Program);
+               if Result /= Success then
+                  return;
+               end if;
+            end;
+         elsif Objects.Kind (Kind) = Objects.Integer_Object and then Objects.Integer_Value (Kind) = 2 then
+            declare
+               State : Objects.Object;
+            begin
+               Item.Kind := DD.Shaded;
+               Walk.Direct (Objects.Get (Dict, "ExtGState"), State, Result);
+               if Result /= Success then
+                  return;
+               end if;
+               if Objects.Kind (State) = Objects.Dictionary_Object and then Objects.Length (State) > 0 then
+                  Later_Phase;   --  graphics state of shading patterns: not supported in V1
+                  if Result /= Success then
+                     return;
+                  end if;
+               end if;
+               if not Objects.Has_Key (Dict, "Shading") then
+                  Fail (Diag.Pattern_Invalid);
+                  return;
+               end if;
+               Store_Shading (Objects.Get (Dict, "Shading"), Item.Shading);
+               if Result /= Success then
+                  return;
+               end if;
+            end;
+         else
+            Fail (Diag.Pattern_Invalid);
+            return;
+         end if;
+         Reserve (256);
+         if Result /= Success then
+            return;
+         end if;
+         Target.Patterns.Append (Item);
+         declare
+            Colour : constant DC.Colour :=
+              (if Space.Has_Base then CS.To_Colour (Space, Values) else DC.Black);
+         begin
+            if Stroking then
+               C.GS.Stroke_Pattern := Natural (Target.Patterns.Length);
+               C.GS.Stroke_Colour := Colour;
+            else
+               C.GS.Fill_Pattern := Natural (Target.Patterns.Length);
+               C.GS.Fill_Colour := Colour;
+            end if;
+         end;
+         Result := Success;
+      end Use_Pattern;
+
+      procedure Set_Soft_Mask (Value : Objects.Object) is
+         Kind     : Objects.Object;
+         Group    : Objects.Object;
+         Raw      : constant Objects.Object := Objects.Get (Value, "G");
+         Form     : Objects.Object;
+         Item     : DD.Soft_Mask;
+         Matrix   : Geometry.Matrix;
+         Space    : CS.Space := (Family => CS.Device, Device => DC.Device_RGB, others => <>);
+      begin
+         Walk.Direct (Objects.Get (Value, "S"), Kind, Result);
+         if Result /= Success then
+            return;
+         end if;
+         if Objects.Is_Name (Kind, "Alpha") then
+            Item.Kind := DD.Alpha_Mask;
+         elsif Objects.Is_Name (Kind, "Luminosity") then
+            Item.Kind := DD.Luminosity_Mask;
+         else
+            Fail (Diag.Resource_Invalid);
+            return;
+         end if;
+         Walk.Direct (Raw, Form, Result);
+         if Result /= Success then
+            return;
+         end if;
+         if Objects.Kind (Raw) /= Objects.Reference_Object or else Objects.Kind (Form) /= Objects.Stream_Object then
+            Fail (Diag.Resource_Invalid);
+            return;
+         end if;
+         --  The mask group's colour space (for BC).
+         Walk.Direct (Objects.Get (Objects.Stream_Dictionary (Form), "Group"), Group, Result);
+         if Result /= Success then
+            return;
+         end if;
+         if Objects.Kind (Group) /= Objects.Dictionary_Object
+           or else not Objects.Is_Name (Objects.Get (Group, "S"), "Transparency")
+         then
+            Fail (Diag.Resource_Invalid);   --  the mask must be a transparency group
+            return;
+         end if;
+         if Objects.Has_Key (Group, "CS") then
+            CS.Resolve (Walk, Objects.Get (Group, "CS"), C.Resources, False, Space, Result);
+            if Result /= Success then
+               return;
+            end if;
+            if Space.Indexed then
+               Fail (Diag.Resource_Invalid);
+               return;
+            end if;
+         end if;
+         if Objects.Has_Key (Value, "BC") then
+            declare
+               BC     : Objects.Object;
+               Values : DC.Component_Array := [others => 0.0];
+               N      : constant Positive := CS.Base_Components (Space);
+            begin
+               Walk.Direct (Objects.Get (Value, "BC"), BC, Result);
+               if Result /= Success then
+                  return;
+               end if;
+               if Objects.Kind (BC) /= Objects.Array_Object or else Objects.Length (BC) /= N then
+                  Fail (Diag.Resource_Invalid);
+                  return;
+               end if;
+               for K in 1 .. N loop
+                  if not Objects.Is_Number (Objects.Element (BC, K)) then
+                     Fail (Diag.Resource_Invalid);
+                     return;
+                  end if;
+                  Values (K) := Objects.Number_Value (Objects.Element (BC, K));
+               end loop;
+               Item.Backdrop := CS.To_Colour (Space, Values);
+            end;
+         end if;
+         if Objects.Has_Key (Value, "TR") then
+            declare
+               TR : Objects.Object;
+            begin
+               Walk.Direct (Objects.Get (Value, "TR"), TR, Result);
+               if Result /= Success then
+                  return;
+               end if;
+               if not (Objects.Is_Name (TR, "Identity") or else Objects.Is_Name (TR, "Default")) then
+                  declare
+                     Before : constant Byte_Count := Functions.Footprint (Target.Functions);
+                  begin
+                     Functions.Parse (Walk, Objects.Get (Value, "TR"), Target.Functions, 1, 1, Item.Transfer, Result);
+                     if Result /= Success then
+                        return;
+                     end if;
+                     Reserve (Functions.Footprint (Target.Functions) - Before);
+                     if Result /= Success then
+                        return;
+                     end if;
+                  end;
+               end if;
+            end;
+         end if;
+         if not Matrix_Entry (Objects.Stream_Dictionary (Form), "Matrix", Matrix) then
+            return;
+         end if;
+         --  The mask program runs in the user space current at gs; its own
+         --  commands carry the form matrix.
+         Compile_Program (Objects.Reference_Value (Raw).Number, Form, Matrix, True, False, Item.Program);
+         if Result /= Success then
+            return;
+         end if;
+         Item.Matrix := C.GS.CTM;
+         Reserve (256);
+         if Result /= Success then
+            return;
+         end if;
+         Target.Masks.Append (Item);
+         C.GS.Soft_Mask := Natural (Target.Masks.Length);
+      end Set_Soft_Mask;
+
+      procedure Paint_Shading is
+         Value : Objects.Object;
+         Raw   : Objects.Object;
+         Item  : DC.Command;
+      begin
+         if C.Uncoloured > 0 then
+            Fail (Diag.Pattern_Invalid);
+            return;
+         end if;
+         Resource ("Shading", Arg (1), Value, Raw);
+         if Result /= Success then
+            return;
+         end if;
+         Item := Base_Command (DC.Paint_Shading);
+         Store_Shading (Value, Item.Shading);
+         if Result /= Success then
+            if Result = Unsupported_Feature and then C.Mode = Best_Effort then
+               Later_Phase;
+            end if;
+            return;
+         end if;
+         Emit (Item);
+      end Paint_Shading;
+
       procedure Draw_XObject is
          Raw    : Objects.Object;
          Stream : Objects.Object;
@@ -793,6 +1523,10 @@ package body Pdflib.Internal.Content is
             Data    : Byte_Buffers.Owned;
             Local   : Sources.Source;
             Saved_Context : constant Context_Kind := C.Context;
+            Saved_Space   : constant Geometry.Matrix := C.Default_Space;
+            Is_Group       : Boolean := False;
+            Group_Isolated : Boolean := False;
+            Group_Knockout : Boolean := False;
          begin
             if C.Active_Forms.Contains (Number) then
                Fail (Diag.Object_Cycle);
@@ -802,11 +1536,71 @@ package body Pdflib.Internal.Content is
                Fail (Diag.Limit_Exceeded, Resource_Limit_Exceeded);
                return;
             end if;
-            if Objects.Has_Key (Dict, "Group") or else Objects.Has_Key (Dict, "OC") then
-               Later_Phase;   --  transparency groups (11), optional content (12)
+            if Objects.Has_Key (Dict, "OC") then
+               Later_Phase;   --  optional content (phase 12)
                if Result /= Success then
                   return;
                end if;
+            end if;
+            --  Transparency group attributes.
+            if Objects.Has_Key (Dict, "Group") then
+               declare
+                  G     : Objects.Object;
+                  Flag  : Objects.Object;
+                  Space : CS.Space;
+               begin
+                  Walk.Direct (Objects.Get (Dict, "Group"), G, Result);
+                  if Result /= Success then
+                     return;
+                  end if;
+                  if Objects.Kind (G) /= Objects.Dictionary_Object then
+                     Fail (Diag.Resource_Invalid);
+                     return;
+                  end if;
+                  if Objects.Is_Name (Objects.Get (G, "S"), "Transparency") then
+                     Is_Group := True;
+                     for Key in 1 .. 2 loop
+                        Walk.Direct (Objects.Get (G, (if Key = 1 then "I" else "K")), Flag, Result);
+                        if Result /= Success then
+                           return;
+                        end if;
+                        if not Objects.Is_Null (Flag) then
+                           if Objects.Kind (Flag) /= Objects.Boolean_Object then
+                              Fail (Diag.Resource_Invalid);
+                              return;
+                           end if;
+                           if Key = 1 then
+                              Group_Isolated := Objects.Boolean_Value (Flag);
+                           else
+                              Group_Knockout := Objects.Boolean_Value (Flag);
+                           end if;
+                        end if;
+                     end loop;
+                     if Objects.Has_Key (G, "CS") then
+                        --  Blending happens in RGB; other group spaces are approximated.
+                        CS.Resolve (Walk, Objects.Get (G, "CS"), C.Resources, False, Space, Result);
+                        if Result /= Success then
+                           return;
+                        end if;
+                        if Space.Indexed then
+                           Fail (Diag.Resource_Invalid);
+                           return;
+                        end if;
+                        if CS."/=" (Space.Family, CS.Device) then
+                           --  Calibrated blending spaces are not supported in V1.
+                           Later_Phase (Diag.Colour_Space_Unsupported);
+                           if Result /= Success then
+                              return;
+                           end if;
+                        elsif Space.Device /= DC.Device_RGB then
+                           Op.Messages.Flag (Diag.Approximate_Colour);
+                        end if;
+                     end if;
+                  elsif not Objects.Has_Key (G, "S") then
+                     Fail (Diag.Resource_Invalid);
+                     return;
+                  end if;
+               end;
             end if;
             --  /Matrix (optional) and /BBox (required).
             if Objects.Has_Key (Dict, "Matrix") then
@@ -887,6 +1681,25 @@ package body Pdflib.Internal.Content is
                if Result /= Success then
                   return;
                end if;
+               if Is_Group then
+                  --  The group is composited with the current alpha, blend
+                  --  mode and soft mask, which restart from their initial
+                  --  values inside it.
+                  declare
+                     Group : DC.Command := Base_Command (DC.Begin_Group);
+                  begin
+                     Group.Isolated := Group_Isolated;
+                     Group.Knockout := Group_Knockout;
+                     Emit (Group);
+                     if Result /= Success then
+                        return;
+                     end if;
+                     C.GS.Fill_Alpha := 1.0;
+                     C.GS.Stroke_Alpha := 1.0;
+                     C.GS.Blend := DC.Normal;
+                     C.GS.Soft_Mask := 0;
+                  end;
+               end if;
                C.Path.Clear;
                Add_Segment ((DC.Move_To, R.Lower_Left, others => <>));
                Add_Segment ((DC.Line_To, (R.Upper_Right.X, R.Lower_Left.Y), others => <>));
@@ -906,7 +1719,9 @@ package body Pdflib.Internal.Content is
             C.Active_Forms.Insert (Number);
             C.Operands.Clear;   --  the Do operand is consumed; the form starts with an empty stack
             Byte_Buffers.Give_To_Source (Data, Local);
+            C.Default_Space := C.GS.CTM;
             Run (Local, Inner, Natural (Number));
+            C.Default_Space := Saved_Space;
             C.Active_Forms.Delete (Number);
             if Result /= Success then
                return;
@@ -914,6 +1729,12 @@ package body Pdflib.Internal.Content is
             Pop_State;
             if Result /= Success then
                return;
+            end if;
+            if Is_Group then
+               Emit (Base_Command (DC.End_Group));
+               if Result /= Success then
+                  return;
+               end if;
             end if;
             declare
                Item : DC.Command := Base_Command (DC.End_Form);
@@ -1256,7 +2077,7 @@ package body Pdflib.Internal.Content is
                declare
                   Stroking : constant Boolean := Code in Op_SC_Stroke | Op_SCN_Stroke;
                begin
-                  Set_Space_Colour (Stroking);
+                  Set_Space_Colour (Stroking, Code in Op_SCN_Stroke | Op_scn);
                end;
             when Op_G_Stroke | Op_g =>
                Set_Device_Colour (DC.Device_Gray, Code = Op_G_Stroke);
@@ -1269,7 +2090,7 @@ package body Pdflib.Internal.Content is
                   Bad_Operands;
                   return;
                end if;
-               Later_Phase;   --  shadings: phase 11
+               Paint_Shading;
             when Op_Do =>
                Draw_XObject;
             when Op_BI =>
@@ -1738,6 +2559,7 @@ package body Pdflib.Internal.Content is
       Complete := False;
       C.Mode := Mode;
       C.GS.CTM := To_Canonical;
+      C.Default_Space := To_Canonical;
       Walk.Direct (Resources, Page_Resources, Result);
       if Result /= Success then
          return;

@@ -20,7 +20,7 @@ is
 
    type Line_Join is (Miter_Join, Round_Join, Bevel_Join);
 
-   --  Colour spaces implemented so far (more in phase 11).
+   --  Output colour spaces of display colours (calibrated colours arrive as DeviceRGB).
    type Colour_Space_Kind is (Device_Gray, Device_RGB, Device_CMYK);
 
    type Component_Array is array (1 .. 4) of Long_Float;
@@ -92,9 +92,21 @@ is
    --  @value Marked_Point MP/DP with Tag.
    --  @value Draw_Image Paint image Image over the unit square of user
    --  space (stencil masks in Fill_Colour), with Fill_Alpha.
+   --  @value Paint_Shading Paint shading Shading (in user space) over the
+   --  current clip (operator sh), with Fill_Alpha.
+   --  @value Begin_Group Start of a transparency group (Isolated, Knockout);
+   --  the group is composited at End_Group with Fill_Alpha, Blend and
+   --  Soft_Mask of this command.
+   --  @value End_Group End of the innermost open group.
    type Command_Kind is
      (Fill_Path, Stroke_Path, Fill_And_Stroke_Path, Push_Clip, Pop_Clip, Begin_Form, End_Form, Text_Run,
-      Begin_Marked_Content, End_Marked_Content, Marked_Point, Draw_Image);
+      Begin_Marked_Content, End_Marked_Content, Marked_Point, Draw_Image, Paint_Shading, Begin_Group, End_Group);
+
+   --  Separable blend modes (ISO 32000-2 11.3.5.2); Compatible is Normal.
+   --  The nonseparable modes are not supported in V1.
+   type Blend_Mode is
+     (Normal, Multiply, Screen, Overlay, Darken, Lighten, Color_Dodge, Color_Burn, Hard_Light, Soft_Light,
+      Difference, Exclusion);
 
    --  Text-showing parameters of a Text_Run (raw; glyphs in phase 8).
    --  @field Font Font resource name.
@@ -143,6 +155,16 @@ is
    --  @field Tag Marked-content tag.
    --  @field Text Text-run parameters.
    --  @field Image Image identifier of the list (Draw_Image), from 1.
+   --  @field Blend Blend mode of the painting.
+   --  @field Soft_Mask Soft-mask identifier in effect (0: none).
+   --  @field Alpha_Is_Shape The AIS flag: constant alpha and soft mask are
+   --  shape rather than opacity.
+   --  @field Fill_Pattern Pattern identifier used for filling (0: Fill_Colour);
+   --  with an uncoloured pattern, Fill_Colour is the colour it is painted in.
+   --  @field Stroke_Pattern Pattern identifier used for stroking (0: Stroke_Colour).
+   --  @field Shading Shading identifier (Paint_Shading).
+   --  @field Isolated Whether the group is isolated (Begin_Group).
+   --  @field Knockout Whether the group is a knockout group (Begin_Group).
    type Command is record
       Kind          : Command_Kind := Fill_Path;
       Offset        : Byte_Count := 0;
@@ -159,6 +181,14 @@ is
       Tag           : Name_Id := No_Name;
       Text          : Text_Parameters;
       Image         : Natural := 0;
+      Blend         : Blend_Mode := Normal;
+      Soft_Mask     : Natural := 0;
+      Alpha_Is_Shape : Boolean := False;
+      Fill_Pattern  : Natural := 0;
+      Stroke_Pattern : Natural := 0;
+      Shading       : Natural := 0;
+      Isolated      : Boolean := False;
+      Knockout      : Boolean := False;
    end record;
 
 end Pdflib.Display_Commands;

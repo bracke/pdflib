@@ -1,8 +1,11 @@
 with Ada.Containers.Vectors;
 with Ada.Strings.Unbounded;
 with Pdflib.Display_Commands;
+with Pdflib.Geometry;
 with Pdflib.Internal.Budgets;
+with Pdflib.Internal.Functions;
 with Pdflib.Internal.Images;
+with Pdflib.Internal.Shadings;
 with Pdflib.Limits;
 
 --  @summary
@@ -24,6 +27,41 @@ package Pdflib.Internal.Display_Data is
    package Byte_Vectors is new Ada.Containers.Vectors (Positive, Byte, Interfaces."=");
    package Image_Vectors is new Ada.Containers.Vectors (Positive, Images.Image_Access, Images."=");
 
+   type Box_Values is array (1 .. 4) of Long_Float;
+
+   type Pattern_Kind is (Tiling, Shaded);
+
+   --  One use of a pattern: Matrix maps pattern space to the space of the
+   --  program that uses it. Tiling patterns run Program (a range of
+   --  Programs) in each cell, clipped to BBox; uncoloured ones in the colour
+   --  of the painting command.
+   type Pattern is record
+      Kind       : Pattern_Kind := Tiling;
+      Program    : DC.Item_Range;
+      Matrix     : Geometry.Matrix := Geometry.Identity;
+      BBox       : Box_Values := [others => 0.0];
+      X_Step     : Long_Float := 1.0;
+      Y_Step     : Long_Float := 1.0;
+      Uncoloured : Boolean := False;
+      Shading    : Natural := 0;
+   end record;
+
+   type Mask_Kind is (Alpha_Mask, Luminosity_Mask);
+
+   --  A soft mask: Program (the mask group, with its BBox clip) runs in the
+   --  space given by Matrix relative to the program that set the mask.
+   type Soft_Mask is record
+      Kind     : Mask_Kind := Luminosity_Mask;
+      Program  : DC.Item_Range;
+      Matrix   : Geometry.Matrix := Geometry.Identity;
+      Backdrop : DC.Colour := DC.Black;   --  BC, converted
+      Transfer : Functions.Function_Id := Functions.No_Function;
+   end record;
+
+   package Pattern_Vectors is new Ada.Containers.Vectors (Positive, Pattern);
+   package Mask_Vectors is new Ada.Containers.Vectors (Positive, Soft_Mask);
+   package Shading_Vectors is new Ada.Containers.Vectors (Positive, Shadings.Shading, Shadings."=");
+
    package Name_Vectors is new Ada.Containers.Vectors
      (Positive, Ada.Strings.Unbounded.Unbounded_String, Ada.Strings.Unbounded."=");
 
@@ -41,6 +79,11 @@ package Pdflib.Internal.Display_Data is
       Bytes       : Byte_Vectors.Vector;
       Names       : Name_Vectors.Vector;
       Images      : Image_Vectors.Vector;   --  decoded images, freed with the snapshot
+      Programs    : Command_Vectors.Vector; --  pattern cells and soft-mask groups (ranges)
+      Patterns    : Pattern_Vectors.Vector;
+      Masks       : Mask_Vectors.Vector;
+      Shadings    : Shading_Vectors.Vector;
+      Functions   : Pdflib.Internal.Functions.Store;
       Complete    : Boolean := False;
       Page_Index  : Positive := 1;
       Page_Width  : Long_Float := 0.0;

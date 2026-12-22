@@ -18,6 +18,7 @@ package body Pdflib.Internal.Images is
 
    package DC renames Pdflib.Display_Commands;
    package CS renames Pdflib.Internal.Colour_Spaces;
+   use type CS.Family_Kind;
 
    procedure Free_Image is new Ada.Unchecked_Deallocation (Image, Image_Access);
    procedure Free_Bytes is new Ada.Unchecked_Deallocation (Byte_Array, Byte_Array_Access);
@@ -168,9 +169,15 @@ package body Pdflib.Internal.Images is
       end if;
       --  Decode defaults and array.
       for K in 1 .. Item.N loop
-         Item.Decode_Min (K) := 0.0;
-         Item.Decode_Max (K) := (if Item.Space.Indexed and then not Item.Stencil
-                                 then Long_Float (2 ** Item.BPC - 1) else 1.0);
+         if Item.Space.Indexed and then not Item.Stencil then
+            Item.Decode_Min (K) := 0.0;
+            Item.Decode_Max (K) := Long_Float (2 ** Item.BPC - 1);
+         elsif Item.Stencil then
+            Item.Decode_Min (K) := 0.0;
+            Item.Decode_Max (K) := 1.0;
+         else
+            CS.Default_Decode (Item.Space, K, Item.Decode_Min (K), Item.Decode_Max (K));
+         end if;
       end loop;
       Walk.Direct (Entry_Of (Dict, "Decode", "D", Inline), V, Result);
       if Result /= Success then
@@ -392,7 +399,9 @@ package body Pdflib.Internal.Images is
                   if Result /= Success then
                      return;
                   end if;
-                  if S_Head.Stencil or else S_Head.Space.Device /= DC.Device_Gray or else S_Head.Space.Indexed
+                  if S_Head.Stencil or else S_Head.Space.Family /= CS.Device
+                    or else S_Head.Space.Device /= DC.Device_Gray
+                    or else S_Head.Space.Indexed
                     or else Objects.Has_Key (S_Dict, "SMask") or else Objects.Has_Key (S_Dict, "Mask")
                   then
                      Op.Fail (Diagnostics.Image_Invalid, Invalid_Document, Result);
@@ -546,22 +555,19 @@ package body Pdflib.Internal.Images is
                               C := CS.Lookup_Colour
                                 (H.Space, Natural (Long_Float'Max (0.0, Long_Float'Rounding (Values (1)))));
                            else
-                              C := (Space => H.Space.Device, Components => [others => 0.0], Count => H.N);
-                              for K in 1 .. H.N loop
-                                 C.Components (K) := Long_Float'Max (0.0, Long_Float'Min (1.0, Values (K)));
-                              end loop;
+                              --  Matte: un-premultiply in the image's colour space.
                               if Has_Matte then
                                  declare
                                     A : constant Long_Float := Long_Float (Soft.Colour (P * 3 + 1)) / 255.0;
                                  begin
                                     if A > 0.0 then
                                        for K in 1 .. H.N loop
-                                          C.Components (K) := Long_Float'Max
-                                            (0.0, Long_Float'Min (1.0, Matte (K) + (C.Components (K) - Matte (K)) / A));
+                                          Values (K) := Matte (K) + (Values (K) - Matte (K)) / A;
                                        end loop;
                                     end if;
                                  end;
                               end if;
+                              C := CS.To_Colour (H.Space, Values);
                            end if;
                            declare
                               R, G, B : Long_Float;

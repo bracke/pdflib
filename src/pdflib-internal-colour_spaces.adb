@@ -1,3 +1,4 @@
+with Ada.Numerics.Long_Elementary_Functions;
 with Pdflib.Diagnostics;
 with Pdflib.Internal.Budgets;
 with Pdflib.Internal.Byte_Buffers;
@@ -7,6 +8,8 @@ package body Pdflib.Internal.Colour_Spaces is
 
    use type Objects.Object_Kind;
    use type DC.Colour_Space_Kind;
+
+   package Math renames Ada.Numerics.Long_Elementary_Functions;
 
    Max_Indirection : constant := 8;
 
@@ -25,13 +28,67 @@ package body Pdflib.Internal.Colour_Spaces is
       return True;
    end Device_Of;
 
-   procedure Resolve
+   function Default_Name (Kind : DC.Colour_Space_Kind) return String is
+     (case Kind is
+         when DC.Device_Gray => "DefaultGray", when DC.Device_RGB => "DefaultRGB",
+         when DC.Device_CMYK => "DefaultCMYK");
+
+   procedure Resolve_Internal
+     (Walk          : in out Resolver.Traversal;
+      Value         : Objects.Object;
+      Resources     : Objects.Object;
+      Inline        : Boolean;
+      Item          : out Space;
+      Result        : out Status;
+      Allow_Pattern : Boolean;
+      Use_Defaults  : Boolean);
+
+   --  Applies a Default<Kind> override from Resources to Item (a device space).
+   procedure Apply_Default
      (Walk      : in out Resolver.Traversal;
-      Value     : Objects.Object;
+      Kind      : DC.Colour_Space_Kind;
       Resources : Objects.Object;
-      Inline    : Boolean;
-      Item      : out Space;
+      Item      : in out Space;
       Result    : out Status)
+   is
+      Op    : constant not null access Budgets.Operation := Walk.Op;
+      Group : Objects.Object;
+      Over  : Space;
+   begin
+      Result := Success;
+      if Objects.Kind (Resources) /= Objects.Dictionary_Object then
+         return;
+      end if;
+      Walk.Direct (Objects.Get (Resources, "ColorSpace"), Group, Result);
+      if Result /= Success then
+         return;
+      end if;
+      if Objects.Kind (Group) /= Objects.Dictionary_Object or else not Objects.Has_Key (Group, Default_Name (Kind))
+      then
+         return;
+      end if;
+      --  The override is resolved without defaults: no cycles through them.
+      Resolve_Internal (Walk, Objects.Get (Group, Default_Name (Kind)), Resources, False, Over, Result,
+                        Allow_Pattern => False, Use_Defaults => False);
+      if Result /= Success then
+         return;
+      end if;
+      if Over.Indexed or else Over.Pattern or else Base_Components (Over) /= Base_Components (Item) then
+         Op.Fail (Diagnostics.Resource_Invalid, Invalid_Document, Result);
+         return;
+      end if;
+      Item := Over;
+   end Apply_Default;
+
+   procedure Resolve_Internal
+     (Walk          : in out Resolver.Traversal;
+      Value         : Objects.Object;
+      Resources     : Objects.Object;
+      Inline        : Boolean;
+      Item          : out Space;
+      Result        : out Status;
+      Allow_Pattern : Boolean;
+      Use_Defaults  : Boolean)
    is
       Op : constant not null access Budgets.Operation := Walk.Op;
 
@@ -41,8 +98,127 @@ package body Pdflib.Internal.Colour_Spaces is
                    else Diagnostics.Resource_Invalid), Value, Result);
       end Fail;
 
-      --  Resolves a non-Indexed space into Item.Device / Item.ICC.
-      procedure Base (Raw : Objects.Object; Depth : Natural; Allow_Indexed : Boolean) is
+      --  Reads N numbers of an array entry of Dict into Values.
+      function Numbers (Dict : Objects.Object; Key : String; N : Positive; Values : out Matrix_Values;
+                        Required : Boolean) return Boolean
+      is
+         V : Objects.Object;
+      begin
+         Values := [others => 0.0];
+         Walk.Direct (Objects.Get (Dict, Key), V, Result);
+         if Result /= Success then
+            return False;
+         end if;
+         if Objects.Is_Null (V) then
+            if Required then
+               Fail;
+               return False;
+            end if;
+            return True;
+         end if;
+         if Objects.Kind (V) /= Objects.Array_Object or else Objects.Length (V) /= N then
+            Fail;
+            return False;
+         end if;
+         for K in 1 .. N loop
+            if not Objects.Is_Number (Objects.Element (V, K))
+              or else abs Objects.Number_Value (Objects.Element (V, K)) > 1.0E6
+            then
+               Fail;
+               return False;
+            end if;
+            Values (K) := Objects.Number_Value (Objects.Element (V, K));
+         end loop;
+         return True;
+      end Numbers;
+
+      --  CalGray, CalRGB or Lab parameters.
+      procedure Calibrated (Family : Family_Kind; Raw : Objects.Object) is
+         Dict   : Objects.Object;
+         Values : Matrix_Values;
+         V      : Objects.Object;
+      begin
+         Walk.Direct (Raw, Dict, Result);
+         if Result /= Success then
+            return;
+         end if;
+         if Objects.Kind (Dict) /= Objects.Dictionary_Object then
+            Fail;
+            return;
+         end if;
+         Item.Family := Family;
+         Item.Device := (if Family = Cal_Gray then DC.Device_Gray else DC.Device_RGB);
+         if not Numbers (Dict, "WhitePoint", 3, Values, True) then
+            return;
+         end if;
+         if Values (1) <= 0.0 or else Values (2) /= 1.0 or else Values (3) <= 0.0 then
+            Fail;
+            return;
+         end if;
+         Item.White := [Values (1), Values (2), Values (3)];
+         if not Numbers (Dict, "BlackPoint", 3, Values, False) then
+            return;
+         end if;
+         for K in 1 .. 3 loop
+            if Values (K) < 0.0 or else Values (K) >= Item.White (K) then
+               Fail;
+               return;
+            end if;
+         end loop;
+         Item.Black := [Values (1), Values (2), Values (3)];
+         case Family is
+            when Cal_Gray =>
+               Walk.Direct (Objects.Get (Dict, "Gamma"), V, Result);
+               if Result /= Success then
+                  return;
+               end if;
+               if not Objects.Is_Null (V) then
+                  if not Objects.Is_Number (V) or else Objects.Number_Value (V) <= 0.0
+                    or else Objects.Number_Value (V) > 100.0
+                  then
+                     Fail;
+                     return;
+                  end if;
+                  Item.Gamma := [others => Objects.Number_Value (V)];
+               end if;
+            when Cal_RGB =>
+               if not Numbers (Dict, "Gamma", 3, Values, False) then
+                  return;
+               end if;
+               if Objects.Has_Key (Dict, "Gamma") then
+                  for K in 1 .. 3 loop
+                     if Values (K) <= 0.0 or else Values (K) > 100.0 then
+                        Fail;
+                        return;
+                     end if;
+                     Item.Gamma (K) := Values (K);
+                  end loop;
+               end if;
+               if Objects.Has_Key (Dict, "Matrix") then
+                  if not Numbers (Dict, "Matrix", 9, Values, True) then
+                     return;
+                  end if;
+                  Item.Matrix := Values;
+               end if;
+            when Lab =>
+               if Objects.Has_Key (Dict, "Range") then
+                  if not Numbers (Dict, "Range", 4, Values, True) then
+                     return;
+                  end if;
+                  if Values (1) > Values (2) or else Values (3) > Values (4) then
+                     Fail;
+                     return;
+                  end if;
+                  Item.Lab_Range := [Values (1), Values (2), Values (3), Values (4)];
+               end if;
+            when Device =>
+               null;
+         end case;
+         Result := Success;
+      end Calibrated;
+
+      --  Resolves a non-Indexed, non-Pattern space into Item.
+      procedure Base (Raw : Objects.Object; Depth : Natural; Allow_Indexed : Boolean; Allow_Pat : Boolean) is
          Direct : Objects.Object;
       begin
          if Depth > Max_Indirection then
@@ -58,17 +234,36 @@ package body Pdflib.Internal.Colour_Spaces is
                Kind : DC.Colour_Space_Kind;
             begin
                if Device_Of (Objects.Name_Text (Direct), Inline, Kind) then
+                  Item.Family := Device;
                   Item.Device := Kind;
-                  Result := Success;
+                  if Use_Defaults then
+                     Apply_Default (Walk, Kind, Resources, Item, Result);
+                  else
+                     Result := Success;
+                  end if;
                   return;
                end if;
                if Inline and then Objects.Name_Text (Direct) = "I" then
                   Fail;   --  /I alone is not a space
                   return;
                end if;
-               if Objects.Is_Name (Direct, "Pattern") or else Objects.Is_Name (Direct, "CalGray")
-                 or else Objects.Is_Name (Direct, "CalRGB") or else Objects.Is_Name (Direct, "Lab")
+               if Objects.Is_Name (Direct, "Pattern") then
+                  if not Allow_Pat then
+                     Fail;
+                     return;
+                  end if;
+                  Item.Pattern := True;
+                  Result := Success;
+                  return;
+               end if;
+               if Objects.Is_Name (Direct, "CalGray") or else Objects.Is_Name (Direct, "CalRGB")
+                 or else Objects.Is_Name (Direct, "Lab") or else Objects.Is_Name (Direct, "Indexed")
+                 or else Objects.Is_Name (Direct, "ICCBased")
                then
+                  Fail;   --  these families need parameters
+                  return;
+               end if;
+               if Objects.Is_Name (Direct, "Separation") or else Objects.Is_Name (Direct, "DeviceN") then
                   Fail (Unsupported_Feature);
                   return;
                end if;
@@ -86,7 +281,7 @@ package body Pdflib.Internal.Colour_Spaces is
                      Op.Fail (Diagnostics.Resource_Missing, Invalid_Document, Result);
                      return;
                   end if;
-                  Base (Objects.Get (Group, Objects.Name_Text (Direct)), Depth + 1, Allow_Indexed);
+                  Base (Objects.Get (Group, Objects.Name_Text (Direct)), Depth + 1, Allow_Indexed, Allow_Pat);
                end;
             end;
             return;
@@ -111,12 +306,44 @@ package body Pdflib.Internal.Colour_Spaces is
                   Kind : DC.Colour_Space_Kind;
                begin
                   if Device_Of (Objects.Name_Text (Family), Inline, Kind) then
+                     Item.Family := Device;
                      Item.Device := Kind;
+                     if Use_Defaults then
+                        Apply_Default (Walk, Kind, Resources, Item, Result);
+                     else
+                        Result := Success;
+                     end if;
+                  elsif Objects.Is_Name (Family, "Pattern") and then Allow_Pat then
+                     Item.Pattern := True;
                      Result := Success;
                   else
-                     Fail (Unsupported_Feature);
+                     Fail (if Objects.Is_Name (Family, "Separation") or else Objects.Is_Name (Family, "DeviceN")
+                           then Unsupported_Feature else Invalid_Document);
                   end if;
                end;
+            elsif Objects.Length (Direct) = 2
+              and then (Objects.Is_Name (Family, "CalGray") or else Objects.Is_Name (Family, "CalRGB")
+                        or else Objects.Is_Name (Family, "Lab"))
+            then
+               Calibrated ((if Objects.Is_Name (Family, "CalGray") then Cal_Gray
+                            elsif Objects.Is_Name (Family, "CalRGB") then Cal_RGB else Lab),
+                           Objects.Element (Direct, 2));
+            elsif Objects.Is_Name (Family, "Pattern") and then Objects.Length (Direct) = 2 then
+               if not Allow_Pat then
+                  Fail;
+                  return;
+               end if;
+               --  Uncoloured patterns: the underlying space (not Pattern, not Indexed).
+               Base (Objects.Element (Direct, 2), Depth + 1, False, False);
+               if Result /= Success then
+                  return;
+               end if;
+               if Item.Indexed then
+                  Fail;
+                  return;
+               end if;
+               Item.Pattern := True;
+               Item.Has_Base := True;
             elsif Objects.Is_Name (Family, "ICCBased") and then Objects.Length (Direct) = 2 then
                declare
                   Stream : Objects.Object;
@@ -141,17 +368,18 @@ package body Pdflib.Internal.Colour_Spaces is
                      Fail;
                      return;
                   end if;
+                  Item.Family := Device;
                   Item.Device := (case Objects.Integer_Value (N) is
                                      when 1 => DC.Device_Gray, when 3 => DC.Device_RGB, when others => DC.Device_CMYK);
                   if Objects.Has_Key (Dict, "Alternate") then
                      declare
-                        Saved : constant DC.Colour_Space_Kind := Item.Device;
+                        Saved : constant Positive := Base_Components (Item);
                      begin
-                        Base (Objects.Get (Dict, "Alternate"), Depth + 1, False);
+                        Base (Objects.Get (Dict, "Alternate"), Depth + 1, False, False);
                         if Result /= Success then
                            return;
                         end if;
-                        if Item.Device /= Saved or else Item.Indexed then
+                        if Base_Components (Item) /= Saved or else Item.Indexed or else Item.Pattern then
                            Fail;   --  alternate with a different component count
                            return;
                         end if;
@@ -169,7 +397,7 @@ package body Pdflib.Internal.Colour_Spaces is
                   Table  : Objects.Object;
                   Needed : Natural;
                begin
-                  Base (Objects.Element (Direct, 2), Depth + 1, False);
+                  Base (Objects.Element (Direct, 2), Depth + 1, False, False);
                   if Result /= Success then
                      return;
                   end if;
@@ -185,7 +413,7 @@ package body Pdflib.Internal.Colour_Spaces is
                   end if;
                   Item.Indexed := True;
                   Item.Hival := Natural (Objects.Integer_Value (Hival));
-                  Needed := (Item.Hival + 1) * Device_Components (Item);
+                  Needed := (Item.Hival + 1) * Base_Components (Item);
                   Walk.Direct (Objects.Element (Direct, 4), Table, Result);
                   if Result /= Success then
                      return;
@@ -220,38 +448,183 @@ package body Pdflib.Internal.Colour_Spaces is
                   end if;
                   Result := Success;
                end;
-            elsif Objects.Is_Name (Family, "Indexed") or else Objects.Is_Name (Family, "ICCBased") then
-               Fail;   --  malformed or nested Indexed
+            elsif Objects.Is_Name (Family, "Separation") or else Objects.Is_Name (Family, "DeviceN") then
+               Fail (Unsupported_Feature);   --  spot colours are not mapped in V1
             else
-               Fail (Unsupported_Feature);   --  Cal*, Lab, Separation, DeviceN, Pattern: phase 11
+               Fail;   --  malformed, nested Indexed, or an unknown family
             end if;
          end;
       end Base;
    begin
       Item := (others => <>);
-      Base (Value, 0, True);
+      Base (Value, 0, True, Allow_Pattern);
+   end Resolve_Internal;
+
+   procedure Resolve
+     (Walk          : in out Resolver.Traversal;
+      Value         : Objects.Object;
+      Resources     : Objects.Object;
+      Inline        : Boolean;
+      Item          : out Space;
+      Result        : out Status;
+      Allow_Pattern : Boolean := False)
+   is
+   begin
+      Resolve_Internal (Walk, Value, Resources, Inline, Item, Result, Allow_Pattern, Use_Defaults => True);
    end Resolve;
 
-   function Lookup_Colour (Item : Space; Index : Natural) return DC.Colour is
-      N     : constant Positive := Device_Components (Item);
-      I     : constant Natural := Natural'Min (Index, Item.Hival);
-      Value : DC.Colour := (Space => Item.Device, Components => [others => 0.0], Count => N);
+   procedure Device_Space
+     (Walk      : in out Resolver.Traversal;
+      Kind      : DC.Colour_Space_Kind;
+      Resources : Objects.Object;
+      Item      : out Space;
+      Result    : out Status)
+   is
+   begin
+      Item := (Family => Device, Device => Kind, others => <>);
+      Apply_Default (Walk, Kind, Resources, Item, Result);
+   end Device_Space;
+
+   function Clip (Value, Low, High : Long_Float) return Long_Float is
+     (Long_Float'Max (Low, Long_Float'Min (High, Value)));
+
+   procedure Default_Decode (Item : Space; K : Positive; Low, High : out Long_Float) is
+   begin
+      if Item.Family = Lab then
+         case K is
+            when 1 =>
+               Low := 0.0;
+               High := 100.0;
+            when 2 =>
+               Low := Item.Lab_Range (1);
+               High := Item.Lab_Range (2);
+            when others =>
+               Low := Item.Lab_Range (3);
+               High := Item.Lab_Range (4);
+         end case;
+      else
+         Low := 0.0;
+         High := 1.0;
+      end if;
+   end Default_Decode;
+
+   function Clamp_Component (Item : Space; K : Positive; Value : Long_Float) return Long_Float is
+      Low, High : Long_Float;
+   begin
+      Default_Decode (Item, K, Low, High);
+      return Clip (Value, Low, High);
+   end Clamp_Component;
+
+   --  CIE XYZ relative to Item.White to sRGB components.
+   function XYZ_To_RGB (Item : Space; XYZ : Triple) return DC.Colour is
+      --  Bradford cone response and its inverse.
+      MB  : constant Matrix_Values := [0.8951, 0.2664, -0.1614, -0.7502, 1.7135, 0.0367, 0.0389, -0.0685, 1.0296];
+      MBI : constant Matrix_Values :=
+        [0.9869929, -0.1470543, 0.1599627, 0.4323053, 0.5183603, 0.0492912, -0.0085287, 0.0400428, 0.9684867];
+      SRGB : constant Matrix_Values :=
+        [3.2404542, -1.5371385, -0.4985314, -0.9692660, 1.8760108, 0.0415560, 0.0556434, -0.2040259, 1.0572252];
+      D65 : constant Triple := [0.95047, 1.0, 1.08883];
+
+      function Apply (M : Matrix_Values; V : Triple) return Triple is
+        ([M (1) * V (1) + M (2) * V (2) + M (3) * V (3),
+          M (4) * V (1) + M (5) * V (2) + M (6) * V (3),
+          M (7) * V (1) + M (8) * V (2) + M (9) * V (3)]);
+
+      function Encode (V : Long_Float) return Long_Float is
+        (if V <= 0.0031308 then 12.92 * V else 1.055 * Math."**" (V, 1.0 / 2.4) - 0.055);
+
+      Compensated : Triple;
+      Source_Cone : constant Triple := Apply (MB, Item.White);
+      Target_Cone : constant Triple := Apply (MB, D65);
+      Cone        : Triple;
+      Linear      : Triple;
+      Output      : DC.Colour := (Space => DC.Device_RGB, Components => [others => 0.0], Count => 3);
+   begin
+      for K in 1 .. 3 loop
+         Compensated (K) := (XYZ (K) - Item.Black (K)) * Item.White (K) / (Item.White (K) - Item.Black (K));
+      end loop;
+      Cone := Apply (MB, Compensated);
+      for K in 1 .. 3 loop
+         Cone (K) := Cone (K) * Target_Cone (K) / Source_Cone (K);
+      end loop;
+      Linear := Apply (SRGB, Apply (MBI, Cone));
+      for K in 1 .. 3 loop
+         Output.Components (K) := Encode (Clip (Linear (K), 0.0, 1.0));
+      end loop;
+      return Output;
+   end XYZ_To_RGB;
+
+   function To_Colour (Item : Space; Values : DC.Component_Array) return DC.Colour is
+      N : constant Positive := Base_Components (Item);
+      V : DC.Component_Array := [others => 0.0];
    begin
       for K in 1 .. N loop
-         Value.Components (K) := Long_Float (Item.Lookup (I * N + K)) / 255.0;
+         V (K) := Clamp_Component (Item, K, Values (K));
       end loop;
-      return Value;
+      case Item.Family is
+         when Device =>
+            return (Space => Item.Device, Components => V, Count => N);
+         when Cal_Gray =>
+            declare
+               G : constant Long_Float := (if V (1) = 0.0 then 0.0 else Math."**" (V (1), Item.Gamma (1)));
+            begin
+               return XYZ_To_RGB (Item, [Item.White (1) * G, Item.White (2) * G, Item.White (3) * G]);
+            end;
+         when Cal_RGB =>
+            declare
+               P : Triple;
+               M : Matrix_Values renames Item.Matrix;
+            begin
+               for K in 1 .. 3 loop
+                  P (K) := (if V (K) = 0.0 then 0.0 else Math."**" (V (K), Item.Gamma (K)));
+               end loop;
+               return XYZ_To_RGB (Item, [M (1) * P (1) + M (4) * P (2) + M (7) * P (3),
+                                         M (2) * P (1) + M (5) * P (2) + M (8) * P (3),
+                                         M (3) * P (1) + M (6) * P (2) + M (9) * P (3)]);
+            end;
+         when Lab =>
+            declare
+               function G (T : Long_Float) return Long_Float is
+                 (if T >= 6.0 / 29.0 then T * T * T else 108.0 / 841.0 * (T - 4.0 / 29.0));
+               Fy : constant Long_Float := (V (1) + 16.0) / 116.0;
+               Fx : constant Long_Float := Fy + V (2) / 500.0;
+               Fz : constant Long_Float := Fy - V (3) / 200.0;
+            begin
+               return XYZ_To_RGB (Item, [Item.White (1) * G (Fx), Item.White (2) * G (Fy), Item.White (3) * G (Fz)]);
+            end;
+      end case;
+   end To_Colour;
+
+   function Lookup_Colour (Item : Space; Index : Natural) return DC.Colour is
+      N      : constant Positive := Base_Components (Item);
+      I      : constant Natural := Natural'Min (Index, Item.Hival);
+      Values : DC.Component_Array := [others => 0.0];
+   begin
+      for K in 1 .. N loop
+         declare
+            Low, High : Long_Float;
+         begin
+            Default_Decode (Item, K, Low, High);
+            Values (K) := Low + Long_Float (Item.Lookup (I * N + K)) * (High - Low) / 255.0;
+         end;
+      end loop;
+      return To_Colour (Item, Values);
    end Lookup_Colour;
 
    function Initial_Colour (Item : Space) return DC.Colour is
    begin
       if Item.Indexed then
          return Lookup_Colour (Item, 0);
+      elsif Item.Pattern and then not Item.Has_Base then
+         return DC.Black;
       end if;
-      return (case Item.Device is
-                 when DC.Device_Gray => (DC.Device_Gray, [others => 0.0], 1),
-                 when DC.Device_RGB  => (DC.Device_RGB, [others => 0.0], 3),
-                 when DC.Device_CMYK => (DC.Device_CMYK, [0.0, 0.0, 0.0, 1.0], 4));
+      return (case Item.Family is
+                 when Device =>
+                   (case Item.Device is
+                       when DC.Device_Gray => (DC.Device_Gray, [others => 0.0], 1),
+                       when DC.Device_RGB  => (DC.Device_RGB, [others => 0.0], 3),
+                       when DC.Device_CMYK => (DC.Device_CMYK, [0.0, 0.0, 0.0, 1.0], 4)),
+                 when others => To_Colour (Item, [others => 0.0]));
    end Initial_Colour;
 
 end Pdflib.Internal.Colour_Spaces;
