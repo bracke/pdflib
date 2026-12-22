@@ -54,9 +54,9 @@ versions without paths (checked by `check_all` in the release lane, phase 16).
   (100 KB of zeros: 313 bytes against 245). The causes were a match-chain walk that only stopped early
   at distances up to 4, and a Huffman length builder that ignored frequencies. Both are fixed: the
   same input now takes 0.17 s, and level 9 is never larger than level 6 on the inputs measured (every
-  level is smaller: 197 bytes for those zeros). Level 9 still searches up to 8,192 candidates per
-  position, so on large source text it remains slower than level 8 (490 KB of Ada: 7.8 s against
-  2.9 s). pdflib only inflates at run time, so the library was never affected.
+  level is smaller: 197 bytes for those zeros). zlib 8cad8f6 also tokenizes each block once instead of
+  three times, so level 9 takes about 1.0 s on 500 KB of Ada source (it was 3.5 s). pdflib only
+  inflates at run time, so the library was never affected.
 
 ## jpeglib
 
