@@ -39,6 +39,14 @@ package body Pdflib.Internal.Fonts is
 
    function Missing_Program (Item : Font) return Diag.Code is (Item.Reason);
 
+   function Is_Type3 (Item : Font) return Boolean is (Item.Kind = Type3_Program);
+
+   function Procedure_Of (Item : Font; Code : Natural) return Objects.Object is (Item.Procedures (Byte (Code)));
+
+   function Type3_Resources (Item : Font) return Objects.Object is (Item.Resources);
+
+   function Font_Matrix (Item : Font) return Geometry.Matrix is (Item.Matrix);
+
    function Ascent (Item : Font) return Long_Float is (Item.Ascent_Value);
 
    function Descent (Item : Font) return Long_Float is (Item.Descent_Value);
@@ -548,7 +556,7 @@ package body Pdflib.Internal.Fonts is
          Face : TF.Font renames Item.Program.Face;
          Sub  : Natural;
       begin
-         if Item.Kind = No_Program or else Item.No_Cmap or else Item.Has_To_Unicode then
+         if Item.Kind not in TrueType_Program | CFF_Program or else Item.No_Cmap or else Item.Has_To_Unicode then
             return;
          end if;
          Sub := Find_Subtable (Face, 3, 10);
@@ -807,9 +815,8 @@ package body Pdflib.Internal.Fonts is
             Item.Descent_Value := Long_Float (SFD.Fonts (Standard).Descent);
          end if;
          if Type3 then
-            --  Glyphs are content streams, which are not run: no program.
-            Item.Kind := No_Program;
-            Item.Reason := Diag.Font_Unsupported;
+            --  Glyphs are content streams, run by the content compiler.
+            Item.Kind := Type3_Program;
             Embedded := True;
             declare
                M : constant Objects.Object := Get (Dictionary, "FontMatrix");
@@ -842,6 +849,19 @@ package body Pdflib.Internal.Fonts is
                   return;
                end if;
                Item.Matrix := (V (1), V (2), V (3), V (4), V (5), V (6));
+            end;
+            declare
+               R : constant Objects.Object := Get (Dictionary, "Resources");
+            begin
+               if Result /= Success then
+                  return;
+               end if;
+               if Objects.Kind (R) = Objects.Dictionary_Object then
+                  Item.Resources := R;
+               elsif not Objects.Is_Null (R) then
+                  Fail (Diag.Font_Invalid);
+                  return;
+               end if;
             end;
          else
             declare
@@ -976,8 +996,16 @@ package body Pdflib.Internal.Fonts is
             Sym    : constant Natural := (if Item.Kind = TrueType_Program then Find_Subtable (Face, 3, 0) else 0);
             Uni    : constant Natural := (if Item.Kind = CFF_Program and then not TF.Is_Bare_CFF (Face)
                                           then Find_Subtable (Face, 3, 1) else 0);
+            Procs  : constant Objects.Object :=
+              (if Item.Kind = Type3_Program then Get (Dictionary, "CharProcs") else Objects.Null_Value);
             G      : Natural;
          begin
+            if Result /= Success then
+               return;
+            elsif Item.Kind = Type3_Program and then Objects.Kind (Procs) /= Objects.Dictionary_Object then
+               Fail (Diag.Font_Invalid);   --  /CharProcs is required
+               return;
+            end if;
             for C in Byte loop
                G := 0;
                declare
@@ -1032,12 +1060,34 @@ package body Pdflib.Internal.Fonts is
                         if Item.No_Cmap then
                            G := Natural (C);   --  no cmap: the code is the glyph
                         end if;
+                     when Type3_Program =>
+                        --  The code's glyph is the procedure its name selects in /CharProcs.
+                        if N'Length > 0 and then Objects.Kind (Procs) = Objects.Dictionary_Object
+                          and then Objects.Has_Key (Procs, N)
+                        then
+                           declare
+                              Raw : constant Objects.Object := Objects.Get (Procs, N);
+                           begin
+                              if Objects.Kind (Raw) /= Objects.Reference_Object then
+                                 Fail (Diag.Font_Invalid);   --  a procedure is a stream, so indirect
+                                 return;
+                              end if;
+                              Item.Procedures (C) := Raw;
+                           end;
+                        end if;
                      when No_Program =>
                         null;
                   end case;
                end;
                Item.Glyphs (C) := G;
-               Item.Mapped (C) := Item.Kind /= No_Program and then G /= 0 and then G < TF.Num_Glyphs (Face);
+               Item.Mapped (C) :=
+                 (case Item.Kind is
+                     when Type3_Program => not Objects.Is_Null (Item.Procedures (C)),
+                     when No_Program => False,
+                     when TrueType_Program | CFF_Program => G /= 0 and then G < TF.Num_Glyphs (Face));
+               if Item.Kind = Type3_Program then
+                  Item.Glyphs (C) := Natural (C);   --  the glyph is named by its code
+               end if;
             end loop;
          end;
          --  Widths.
@@ -1062,7 +1112,7 @@ package body Pdflib.Internal.Fonts is
                            Item.Widths (C) := W;
                         end if;
                      end;
-                  elsif Item.Mapped (C) and then Item.Kind /= No_Program then
+                  elsif Item.Mapped (C) and then Item.Kind in TrueType_Program | CFF_Program then
                      Item.Widths (C) :=
                        Long_Float (TF.Advance_Width (Item.Program.Face, Item.Glyphs (C))) * 1000.0
                        / Long_Float (TF.Units_Per_Em (Item.Program.Face));
@@ -1713,6 +1763,10 @@ package body Pdflib.Internal.Fonts is
          end if;
       end Step;
    begin
+      if Item.Kind not in TrueType_Program | CFF_Program then
+         Outcome := Missing;   --  no outlines: no program, or Type3 procedures
+         return;
+      end if;
       TF.Glyph_Outline (Item.Program.Face, Glyph, Budget, Step'Access, Status, Item.Bounds,
                         (M.A, M.B, M.C, M.D, M.E, M.F));
       Outcome := (case Status is

@@ -48,3 +48,17 @@ during implementation that refine it.
   it paints nothing and changes no state. PGF/TikZ ends every picture this way, so without it such pages
   were Invalid_Document. Only `n` is accepted, only at page level: `S s f F f* B B* b b*` outside a path
   object, `n` inside a text object and `n` with operands stay Invalid_Document.
+- D12 (after phase 16, user decision 2026-12-22, deviates from the plan's "Deferred, not part of
+  V1: ... Type 3 font glyphs" and its font table row "Type3 | Deferred"): Type3 glyph procedures are run. A procedure is content run inline in
+  the graphics state of the shown string, CTM = FontMatrix × (size × horizontal scale, size, rise) × text
+  matrix × CTM, outside any text object, balanced on its own; it begins with `d0` or `d1` (else
+  `Font_Invalid`); `d0`/`d1` anywhere else stay `Operator_Context_Invalid`. After `d1` the colour
+  operators, `sh` and images other than stencil masks are `Font_Invalid` (ISO 32000-2 §9.6.4) and the
+  glyph paints in the text's colours; the `d1` box becomes the cluster's ink. Resources: the font's
+  /Resources, else those of the content showing the text. Advances come from /Widths, never from `d0`/`d1`.
+  Each procedure counts as one level of Nested_Forms, and a procedure reached again while it runs is
+  `Object_Cycle`. Invisible mode 3 runs nothing; clipping modes 4–7 with a Type3 font are
+  `Feature_Unsupported`, since the clip would be the union of whatever the procedures paint. Text that a
+  procedure shows is drawn but marked as program text and not extracted. Malformed procedures fail the
+  build in both modes, as malformed forms do. No PostScript or other code is run: the procedures use the
+  fixed content operator set.

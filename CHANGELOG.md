@@ -29,3 +29,5 @@
 - Diagnostics now fill their location fields: page, object number and generation of the object being
   parsed, decoded or run, the content operator, offsets local to that object, and per-code arguments
   (`docs/ERRORS.md`).
+- Type3 glyphs are drawn: their glyph procedures run as content, with d0/d1 rules, the font's or the
+  content's resources and Nested_Forms bounding nesting (SPECIFICATION D12).

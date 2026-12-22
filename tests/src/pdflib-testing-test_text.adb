@@ -334,26 +334,30 @@ package body Pdflib.Testing.Test_Text is
          Assert (Result = Incomplete_Text, "no cmap: " & Result'Image);
       end;
 
-      --  A Type3 font: not rendered, yet its text extracts completely.
+      --  A Type3 font: drawn by its procedures; its text extracts completely,
+      --  and a d1 glyph's ink is its box.
       declare
          Type3 : constant Extra_List :=
-           [1 => Obj (5, "<< /Type /Font /Subtype /Type3 /FontBBox [0 0 1000 1000] /FontMatrix [0.001 0 0 0.001 0 0]"
-                 & " /CharProcs << >> /Encoding << /Type /Encoding /Differences [65 /A /B] >> /FirstChar 65"
-                 & " /LastChar 66 /Widths [700 600] /Resources << >> >>")];
+           [Obj (5, "<< /Type /Font /Subtype /Type3 /FontBBox [0 0 1000 1000] /FontMatrix [0.001 0 0 0.001 0 0]"
+                 & " /CharProcs << /A 6 0 R /B 7 0 R >> /Encoding << /Type /Encoding /Differences [65 /A /B] >>"
+                 & " /FirstChar 65 /LastChar 66 /Widths [700 600] /Resources << >> >>"),
+            Str (6, "", "700 0 100 0 600 700 d1 100 0 500 700 re f"),
+            Str (7, "", "600 0 d0 0 0 600 700 re f")];
          List     : DL.Display_List;
          Target   : TX.Extracted_Text;
          Messages : Diag.Diagnostic_List;
          Result   : Status;
       begin
          Build (File ("BT /F1 10 Tf 20 50 Td (AB) Tj ET", "/F1 5 0 R", Type3), List, Messages, Result);
-         Assert (Result = Unsupported_Feature, "Type3 glyphs are not drawn: " & Result'Image);
-         Build (File ("BT /F1 10 Tf 20 50 Td (AB) Tj ET", "/F1 5 0 R", Type3), List, Messages, Result,
-                DL.Best_Effort);
-         Assert (Result = Incomplete_Rendering, "Best_Effort: " & Result'Image);
+         Assert (Result = Success, "Type3 glyphs are drawn: " & Result'Image);
          TX.Extract (List, Target, Messages, Result);
-         Assert (Result = Success, "an incomplete rendering with complete text: " & Result'Image);
+         Assert (Result = Success, "Type3 text: " & Result'Image);
          Check_Text (TX.Text (Target), W ("AB"), "Type3 text");
          Assert (Near (TX.Cluster (Target, 2).Baseline_Start, (27.0, 50.0)), "Type3 widths in glyph space");
+         Assert (TX.Cluster (Target, 1).Has_Ink, "a d1 glyph has ink");
+         Assert (Near (TX.Cluster (Target, 1).Ink.Lower_Left, (21.0, 50.0))
+                 and then Near (TX.Cluster (Target, 1).Ink.Upper_Right, (26.0, 57.0)), "the d1 box is the ink");
+         Assert (not TX.Cluster (Target, 2).Has_Ink, "a d0 glyph declares no box");
       end;
 
       --  Text lost while building makes the extraction incomplete; the rest

@@ -203,6 +203,11 @@ package body Pdflib.Internal.Content is
       Programs     : Program_Maps.Map; --  compiled pattern cells and mask groups, by object
       Sub          : Program_Stacks.Vector;   --  programs being compiled (innermost last)
       Uncoloured   : Natural := 0;     --  > 0 inside an uncoloured pattern cell
+      Uncoloured_Glyph : Natural := 0; --  > 0 inside a Type3 glyph procedure begun with d1
+      In_Glyph     : Natural := 0;     --  > 0 inside a Type3 glyph procedure
+      Expect_Setter : Boolean := False; --  the next operator must be d0 or d1
+      Glyph_Box    : Geometry.Rectangle := ((0.0, 0.0), (0.0, 0.0));   --  the last d1 box, glyph space
+      Has_Glyph_Box : Boolean := False;
       Default_Space : Geometry.Matrix := Geometry.Identity;   --  default space of the current stream
       Empty_Pattern : Natural := 0;    --  the pattern that paints nothing (Pattern space, no scn)
       Operations   : Natural := 0;
@@ -556,11 +561,15 @@ package body Pdflib.Internal.Content is
          Result := Success;
       end Pop_State;
 
-      --  Colour operators are illegal in uncoloured pattern cells.
+      --  Colour operators are illegal in uncoloured pattern cells and in
+      --  Type3 glyph procedures begun with d1 (ISO 32000-2 §9.6.4).
       function Colour_Allowed return Boolean is
       begin
          if C.Uncoloured > 0 then
             Fail (Diag.Pattern_Invalid);
+            return False;
+         elsif C.Uncoloured_Glyph > 0 then
+            Fail (Diag.Font_Invalid);
             return False;
          end if;
          return True;
@@ -758,6 +767,9 @@ package body Pdflib.Internal.Content is
          end if;
          if not Stencil and then C.Uncoloured > 0 then
             Fail (Diag.Pattern_Invalid);   --  only stencil masks in uncoloured cells
+            return;
+         elsif not Stencil and then C.Uncoloured_Glyph > 0 then
+            Fail (Diag.Font_Invalid);   --  only stencil masks in d1 glyphs
             return;
          end if;
          if Stencil and then C.GS.Fill_Pattern /= 0 then
@@ -1225,7 +1237,7 @@ package body Pdflib.Internal.Content is
                               Valid      => Text.Valid,
                               Before     => Natural (Target.Clusters.Length),
                               Hidden     => C.Hidden_At > 0,
-                              In_Program => not C.Sub.Is_Empty));
+                              In_Program => not C.Sub.Is_Empty or else C.In_Glyph > 0));
                   for Ch of Wide loop
                      Target.Scalars.Append (Wide_Wide_Character'Pos (Ch));
                   end loop;
@@ -1237,6 +1249,10 @@ package body Pdflib.Internal.Content is
          end if;
          C.Marks.Append (M);
       end Open_Mark;
+
+      --  Runs Type3 glyph procedure Code of F with Glyph_Space (glyph space to
+      --  user space) and records its d1 box as the ink of the last cluster.
+      procedure Run_Glyph (F : Fonts.Font; Code : Natural; Glyph_Space : Geometry.Matrix);
 
       --  Shows a string (ISO 32000-2 §9.4.3, §9.4.4): each glyph's outline
       --  through the text rendering matrix, painted by the rendering mode;
@@ -1295,7 +1311,8 @@ package body Pdflib.Internal.Content is
          if Result /= Success then
             return;
          end if;
-         Run := (if C.Sub.Is_Empty and then C.Hidden_At = 0 then Natural (Target.Commands.Length) else 0);
+         Run := (if C.Sub.Is_Empty and then C.Hidden_At = 0 and then C.In_Glyph = 0
+                 then Natural (Target.Commands.Length) else 0);
          Current_Font (Index);
          if Result /= Success then
             return;
@@ -1306,7 +1323,7 @@ package body Pdflib.Internal.Content is
                return;
             end if;
             C.Matrix_Known := False;   --  advances depend on the unavailable widths
-            if C.Hidden_At = 0 and then C.Sub.Is_Empty then
+            if C.Hidden_At = 0 and then C.Sub.Is_Empty and then C.In_Glyph = 0 then
                Target.Text_Complete := False;   --  its codes cannot be read
             end if;
             return;
@@ -1331,6 +1348,11 @@ package body Pdflib.Internal.Content is
                   Span := M.Span;
                end if;
             end loop;
+            if Clip and then Fonts.Is_Type3 (F) then
+               --  A clip from glyph procedures is not supported.
+               Fail (Diag.Feature_Unsupported, Unsupported_Feature);
+               return;
+            end if;
             if Draw and then not Fonts.Has_Program (F) then
                --  Placed and extracted, but its glyphs cannot be drawn.
                if Clip then
@@ -1395,7 +1417,7 @@ package body Pdflib.Internal.Content is
                       Has_Ink     => False,
                       Visible     => Paint,
                       Hidden      => C.Hidden_At > 0,
-                      In_Program  => not C.Sub.Is_Empty,
+                      In_Program  => not C.Sub.Is_Empty or else C.In_Glyph > 0,
                       Vertical    => Vertical,
                       Marked_Id   => Marked_Id,
                       Span        => Span));
@@ -1409,7 +1431,18 @@ package body Pdflib.Internal.Content is
                if Result /= Success then
                   return;
                end if;
-               if Draw and then G.Found then
+               if Draw and then G.Found and then Fonts.Is_Type3 (F) then
+                  Run_Glyph
+                    (F, Natural (G.Code),
+                     Geometry.Multiply
+                       (Geometry.Multiply
+                          (Fonts.Font_Matrix (F), Geometry.Multiply
+                             ((T.Size * Scale, 0.0, 0.0, T.Size, 0.0, T.Rise), C.Text_Matrix)),
+                        C.GS.CTM));
+                  if Result /= Success then
+                     return;
+                  end if;
+               elsif Draw and then G.Found then
                   declare
                      Placement : constant Geometry.Matrix :=
                        Geometry.Multiply
@@ -1553,6 +1586,132 @@ package body Pdflib.Internal.Content is
          Content_Resources : Objects.Object;
          Form_Number       : Natural;
          Form_Stream       : Objects.Object := Objects.Null_Value);
+
+      --  A Type3 glyph procedure is content run in the graphics state of the
+      --  shown string with the CTM set to Glyph_Space; it starts outside any
+      --  text object and is balanced on its own (ISO 32000-2 §9.6.4). Its
+      --  first operator is d0 (the procedure sets colours) or d1 (it does
+      --  not: colour operators, shadings and images other than stencil masks
+      --  are Font_Invalid, and it paints with the colours of the text).
+      --  Cycles and nesting are bounded with forms (Nested_Forms).
+      procedure Run_Glyph (F : Fonts.Font; Code : Natural; Glyph_Space : Geometry.Matrix) is
+         Raw         : constant Objects.Object := Fonts.Procedure_Of (F, Code);
+         Number      : constant Objects.Object_Number := Objects.Reference_Value (Raw).Number;
+         Stream      : Objects.Object;
+         Inner       : Objects.Object := Fonts.Type3_Resources (F);
+         Data        : Byte_Buffers.Owned;
+         Local       : Sources.Source;
+         Saved_Ops   : constant Object_Vectors.Vector := C.Operands;
+         Saved_Ctx   : constant Context_Kind := C.Context;
+         Saved_Path  : constant Segment_Vectors.Vector := C.Path;
+         Saved_Pend  : constant Clip_Kind := C.Pending;
+         Saved_Cur   : constant Boolean := C.Has_Current;
+         Saved_TM    : constant Geometry.Matrix := C.Text_Matrix;
+         Saved_LM    : constant Geometry.Matrix := C.Line_Matrix;
+         Saved_Known : constant Boolean := C.Matrix_Known;
+         Saved_Space : constant Geometry.Matrix := C.Default_Space;
+         Saved_Clip  : constant Segment_Vectors.Vector := C.Text_Clip;
+         Saved_CText : constant Boolean := C.Clip_Text;
+         Saved_Off   : constant Byte_Count := C.Offset;
+         Saved_Uncol : constant Natural := C.Uncoloured_Glyph;
+      begin
+         if not Bounded (Glyph_Space) then
+            Fail (Diag.Limit_Exceeded, Resource_Limit_Exceeded);
+            return;
+         end if;
+         if C.Active_Forms.Contains (Number) then
+            Fail (Diag.Object_Cycle);
+            return;
+         end if;
+         if Natural (C.Active_Forms.Length) >= Natural (Op.Profile.Nested_Forms) then
+            Fail (Diag.Limit_Exceeded, Resource_Limit_Exceeded);
+            return;
+         end if;
+         Walk.Direct (Raw, Stream, Result);
+         if Result /= Success then
+            return;
+         end if;
+         if Objects.Kind (Stream) /= Objects.Stream_Object then
+            Fail (Diag.Font_Invalid);
+            return;
+         end if;
+         if Objects.Is_Null (Inner) then
+            Inner := C.Resources;
+         end if;
+         Filters.Decode_Stream (Op.all, Walk.Owner.Source.all, Stream, Data, Result);
+         if Result /= Success then
+            return;
+         end if;
+         Push_State;
+         if Result /= Success then
+            return;
+         end if;
+         C.GS.CTM := Glyph_Space;
+         C.Operands.Clear;
+         C.Context := Page_Level;
+         C.Path.Clear;
+         C.Pending := No_Clip;
+         C.Has_Current := False;
+         C.Default_Space := Glyph_Space;
+         C.Has_Glyph_Box := False;
+         C.Expect_Setter := True;
+         C.In_Glyph := C.In_Glyph + 1;
+         C.Active_Forms.Insert (Number);
+         Byte_Buffers.Give_To_Source (Data, Local);
+         Run (Local, Inner, Natural (Number), Stream);
+         C.Active_Forms.Delete (Number);
+         C.In_Glyph := C.In_Glyph - 1;
+         C.Uncoloured_Glyph := Saved_Uncol;
+         if Result = Success and then C.Expect_Setter then
+            C.Expect_Setter := False;
+            Fail (Diag.Font_Invalid);   --  an empty procedure: no d0 or d1
+         end if;
+         C.Expect_Setter := False;
+         if Result /= Success then
+            return;
+         end if;
+         Pop_State;
+         if Result /= Success then
+            return;
+         end if;
+         C.Operands := Saved_Ops;
+         C.Context := Saved_Ctx;
+         C.Path := Saved_Path;
+         C.Pending := Saved_Pend;
+         C.Has_Current := Saved_Cur;
+         C.Text_Matrix := Saved_TM;
+         C.Line_Matrix := Saved_LM;
+         C.Matrix_Known := Saved_Known;
+         C.Default_Space := Saved_Space;
+         C.Text_Clip := Saved_Clip;
+         C.Clip_Text := Saved_CText;
+         C.Offset := Saved_Off;
+         --  The ink of a d1 glyph: its box in canonical space.
+         if C.Has_Glyph_Box and then not Target.Clusters.Is_Empty then
+            declare
+               B    : constant Geometry.Rectangle := C.Glyph_Box;
+               Low  : Geometry.Point := (Long_Float'Last, Long_Float'Last);
+               High : Geometry.Point := (Long_Float'First, Long_Float'First);
+               Last : DD.Cluster renames Target.Clusters.Reference (Target.Clusters.Last_Index);
+               type Corners is array (1 .. 4) of Geometry.Point;
+            begin
+               for Corner of Corners'
+                 [B.Lower_Left, (B.Upper_Right.X, B.Lower_Left.Y), B.Upper_Right, (B.Lower_Left.X, B.Upper_Right.Y)]
+               loop
+                  declare
+                     P : constant Geometry.Point := Geometry.Apply (Glyph_Space, Corner);
+                  begin
+                     Low := (Long_Float'Min (Low.X, P.X), Long_Float'Min (Low.Y, P.Y));
+                     High := (Long_Float'Max (High.X, P.X), Long_Float'Max (High.Y, P.Y));
+                  end;
+               end loop;
+               Last.Ink := (Low, High);
+               Last.Has_Ink := True;
+            end;
+         end if;
+         C.Has_Glyph_Box := False;
+         Result := Success;
+      end Run_Glyph;
 
       --  Reads an optional 6-number /Matrix of Dict (bounded); False after reporting.
       function Matrix_Entry (Dict : Objects.Object; Key : String; Value : out Geometry.Matrix) return Boolean is
@@ -2031,6 +2190,9 @@ package body Pdflib.Internal.Content is
       begin
          if C.Uncoloured > 0 then
             Fail (Diag.Pattern_Invalid);
+            return;
+         elsif C.Uncoloured_Glyph > 0 then
+            Fail (Diag.Font_Invalid);
             return;
          end if;
          Resource ("Shading", Arg (1), Value, Raw);
@@ -2871,8 +3033,25 @@ package body Pdflib.Internal.Content is
                end if;
                C.Compat := C.Compat - 1;
             when Op_d0 | Op_d1 =>
-               --  Type 3 glyph operators: not valid in page or form content.
-               Bad_Context;
+               --  Type3 glyph operators: only as the first operator of a glyph procedure.
+               if not C.Expect_Setter then
+                  Bad_Context;
+                  return;
+               end if;
+               C.Expect_Setter := False;
+               if not Numbers (if Code = Op_d0 then 2 else 6) then
+                  Bad_Operands;
+                  return;
+               end if;
+               if Code = Op_d1 then
+                  if not (for all K in 3 .. 6 => Small (Num (K))) then
+                     Fail (Diag.Limit_Exceeded, Resource_Limit_Exceeded);
+                     return;
+                  end if;
+                  C.Uncoloured_Glyph := C.Uncoloured_Glyph + 1;
+                  C.Glyph_Box := Geometry.Normalize (Num (3), Num (4), Num (5), Num (6));
+                  C.Has_Glyph_Box := True;
+               end if;
          end case;
       end Execute;
 
@@ -3146,6 +3325,9 @@ package body Pdflib.Internal.Content is
                      end if;
                      --  Inside BX/EX: discard the operator and its operands.
                      Op.Note (Diag.Operator_Unknown, Diag.Information, Local_Offset);
+                  elsif C.Expect_Setter and then Code not in Op_d0 | Op_d1 then
+                     Fail (Diag.Font_Invalid);   --  a glyph procedure begins with d0 or d1
+                     return;
                   else
                      Execute (Code);
                      if Result /= Success then
@@ -3559,6 +3741,9 @@ package body Pdflib.Internal.Content is
                C.Active_Forms.Clear;
                C.Sub.Clear;
                C.Uncoloured := 0;
+               C.Uncoloured_Glyph := 0;
+               C.In_Glyph := 0;
+               C.Expect_Setter := False;
                Result := Success;
             end if;
          end;

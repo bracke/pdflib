@@ -97,7 +97,7 @@ The measurement could not be obtained.
 `docs/PDF_SUBSET.md` lists them exhaustively:
 - encryption;
 - JPX and JBIG2 images;
-- drawing Type 1, CFF2 and Type3 glyphs (their text is still extracted);
+- drawing embedded Type 1 and CFF2 glyphs (their text is still extracted);
 - Separation and DeviceN colour;
 - ICC profiles (approximated, flagged);
 - appearance synthesis for annotations without appearance streams;

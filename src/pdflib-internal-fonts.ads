@@ -35,7 +35,11 @@ private with Textrender.Fonts;
 --  OpenType files under their own names); the document never chooses a
 --  path. The substitute's glyphs are placed by the PDF's widths.
 --
---  A font whose glyphs cannot be drawn (a Type3 font, an embedded Type 1 or
+--  Type3 fonts: a code's glyph is the /CharProcs procedure its /Encoding
+--  names; the content compiler runs that procedure (Is_Type3, Procedure_Of,
+--  Type3_Resources, Font_Matrix). Their widths are in glyph space.
+--
+--  A font whose glyphs cannot be drawn (an embedded Type 1 or
 --  CFF2 program, no substitute, a CID font without a program) still loads
 --  without a program (Has_Program is False): its codes, widths and text
 --  mapping work, so text is placed and extracted, and the caller reports
@@ -57,8 +61,8 @@ package Pdflib.Internal.Fonts is
    --  @param Item The font, which must not be loaded yet. It holds a work
    --  reservation of Walk's operation and must be finalized before that
    --  operation finishes.
-   --  @param Result Success; Unsupported_Feature with Font_Unsupported (Type3,
-   --  an embedded Type 1 program, a font with neither program nor substitute)
+   --  @param Result Success; Unsupported_Feature with Font_Unsupported (an
+   --  embedded Type 1 program, a font with neither program nor substitute)
    --  or CMap_Invalid (a predefined CMap that is not bundled);
    --  Invalid_Document with Font_Invalid or CMap_Invalid; a limit, I/O or
    --  cancellation status.
@@ -88,6 +92,25 @@ package Pdflib.Internal.Fonts is
    --  @param Item A loaded font without a program.
    --  @return Why it has none (Font_Unsupported).
    function Missing_Program (Item : Font) return Diagnostics.Code;
+
+   --  @param Item A loaded font.
+   --  @return Whether it is a Type3 font, whose glyphs are content streams.
+   function Is_Type3 (Item : Font) return Boolean;
+
+   --  @param Item A loaded Type3 font.
+   --  @param Code A character code.
+   --  @return The code's glyph procedure: a reference to a stream, or null when /CharProcs has none.
+   function Procedure_Of (Item : Font; Code : Natural) return Objects.Object
+   with Pre => Is_Type3 (Item) and then Code <= 255;
+
+   --  @param Item A loaded Type3 font.
+   --  @return Its /Resources dictionary, or null (the procedures then use the resources of the content).
+   function Type3_Resources (Item : Font) return Objects.Object
+   with Pre => Is_Type3 (Item);
+
+   --  @param Item A loaded font.
+   --  @return Its glyph space to text space matrix (a Type3 font's /FontMatrix).
+   function Font_Matrix (Item : Font) return Geometry.Matrix;
 
    --  @param Item A loaded font.
    --  @return The ascent in thousandths of text space (above the baseline).
@@ -200,7 +223,7 @@ private
 
    overriding procedure Finalize (Item : in out Holder);
 
-   type Program_Kind is (No_Program, TrueType_Program, CFF_Program);
+   type Program_Kind is (No_Program, TrueType_Program, CFF_Program, Type3_Program);
 
    type Glyph_Table is array (Byte) of Natural;
    type Flag_Table is array (Byte) of Boolean;
@@ -211,6 +234,8 @@ private
    end record;
 
    type Name_Text_Table is array (Byte) of Name_Text;
+
+   type Procedure_Table is array (Byte) of Objects.Object;
 
    --  The Adobe collections with a bundled collection-to-Unicode map.
    type Ordering is (No_Ordering, GB1, CNS1, Japan1, Korea1);
@@ -263,6 +288,8 @@ private
       Inverse       : Integer_Vectors.Vector;   --  glyph to scalar; -1 none, -2 several
       Has_Inverse   : Boolean := False;
       --  Simple fonts
+      Procedures    : Procedure_Table := [others => Objects.Null_Value];   --  Type3: by code
+      Resources     : Objects.Object := Objects.Null_Value;                 --  Type3: /Resources
       Glyphs        : Glyph_Table := [others => 0];
       Mapped        : Flag_Table := [others => False];
       Widths        : Width_Table := [others => 0.0];

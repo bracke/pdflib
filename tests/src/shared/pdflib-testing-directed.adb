@@ -110,6 +110,17 @@ package body Pdflib.Testing.Directed is
       return S.Emit (M);
    end Image;
 
+   --  A Type3 font whose procedure for 'a' is Glyph.
+   function Type3 (Glyph : String) return String is
+      M : S.Model := S.Page ("/Font << /F 5 0 R >>", "BT /F 10 Tf 10 10 Td (aa) Tj ET");
+   begin
+      S.Add (M, 5, "<< /Type /Font /Subtype /Type3 /FontBBox [0 0 1000 1000] /FontMatrix [0.001 0 0 0.001 0 0]"
+             & " /CharProcs << /a 6 0 R >> /Encoding << /Type /Encoding /Differences [97 /a] >> /FirstChar 97"
+             & " /LastChar 97 /Widths [1000] >>");
+      S.Add_Stream (M, 6, "", Glyph);
+      return S.Emit (M);
+   end Type3;
+
    function Font (Dict_Tail : String; Key : String; Kind : String; Program : String) return String is
       M : S.Model := S.Page ("/Font << /F 5 0 R >>", "BT /F 10 Tf 10 10 Td (AB) Tj ET");
    begin
@@ -176,7 +187,12 @@ package body Pdflib.Testing.Directed is
          C ("truncated CFF", Font ("/Subtype /Type1 /BaseFont /X", "FontFile3", "/Subtype /Type1C",
                                   CFF (CFF'First .. CFF'First + CFF'Length / 3)), At_Build, Invalid_Document,
             D.Font_Invalid),
-         C ("Type3 glyphs drawn", S.Emit (S.Seed (5)), At_Build, Unsupported_Feature, D.Font_Unsupported),
+         C ("Type3 procedure without d0 or d1", Type3 ("0 0 1000 1000 re f"), At_Build, Invalid_Document,
+            D.Font_Invalid),
+         C ("Type3 d1 procedure setting a colour", Type3 ("1000 0 0 0 1000 1000 d1 1 0 0 rg 0 0 1000 1000 re f"),
+            At_Build, Invalid_Document, D.Font_Invalid),
+         C ("Type3 procedure showing its own font", Type3 ("1000 0 d0 BT /F 1 Tf (a) Tj ET"), At_Build,
+            Invalid_Document, D.Object_Cycle),
          C ("encrypted document", Encrypted, At_Open, Encrypted_Document, D.Encryption_Present),
          C ("not a PDF", "GIF89a" & [1 .. 100 => ASCII.NUL], At_Open, Invalid_Document, D.Header_Missing)];
    end Cases;
