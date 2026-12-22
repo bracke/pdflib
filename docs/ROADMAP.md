@@ -5,10 +5,10 @@ acceptance ID passes; otherwise its state and blockers are listed.
 
 | Phase | Title | State |
 |---|---|---|
-| 1 | Foundation, dependency audit, contracts | complete for implemented scope (P01-01..05 pass; fixture generator lands with phase 4) |
+| 1 | Foundation, dependency audit, contracts | complete (P01-01..05; fixture generator `tools/generate_fixtures` added in phase 4) |
 | 2 | Source, lexer, typed objects | complete (P02-01..05) |
 | 3 | Byte stream filters | complete (P03-01..05) |
-| 4 | Cross references and revisions | not started |
+| 4 | Cross references and revisions | complete (P04-01..05) |
 | 5 | Catalog, page tree, metadata | not started |
 | 6 | Content compiler and display lists | not started |
 | 7 | Software path renderer | not started |

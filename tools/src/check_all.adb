@@ -279,6 +279,9 @@ begin
    Check_Smoke_Boundary;
    Command ("root build (validation)", Root, [A ("-n"), A ("build"), A ("--validation")]);
    Command ("alr test (AUnit suite, exit status propagated)", Root, [A ("-n"), A ("test")]);
+   Report ("structural fixtures match generate_fixtures (no drift)",
+           Processes.Run_Status ("generate_fixtures --check", Root, Root & "/tools/bin/generate_fixtures",
+                                 Processes.Arguments ([A ("--check")]), Quiet => True) = 0);
    Check_Link_Closure;
    Command ("public API smoke build", Root & "/public_api_smoke", [A ("-n"), A ("build")]);
    Command ("public API smoke run", Root & "/public_api_smoke",

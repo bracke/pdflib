@@ -52,6 +52,12 @@ package Pdflib.Internal.Sources is
    procedure Adopt_Memory (Item : in out Source; Data : in out Byte_Array_Access)
    with Pre => not Item.Is_Open and then Data /= null;
 
+   --  Reads from immutable shared bytes without owning them (for example a
+   --  cached decoded object stream). The caller guarantees Data outlives the
+   --  source and is never modified; Close does not free it.
+   procedure Borrow_Memory (Item : in out Source; Data : not null Byte_Array_Access)
+   with Pre => not Item.Is_Open;
+
    --  Whether the source is open.
    function Is_Open (Item : Source) return Boolean;
 
@@ -87,7 +93,7 @@ private
       Busy : Boolean := False;
    end Semaphore;
 
-   type Source_Kind is (Closed, File_Kind, Memory_Kind);
+   type Source_Kind is (Closed, File_Kind, Memory_Kind, Borrowed_Kind);
 
    type Source is new Ada.Finalization.Limited_Controlled with record
       Kind     : Source_Kind := Closed;

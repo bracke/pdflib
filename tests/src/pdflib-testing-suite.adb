@@ -2,6 +2,7 @@ with AUnit.Test_Cases;
 with Pdflib.Testing.Test_Foundation;
 with Pdflib.Testing.Test_Syntax;
 with Pdflib.Testing.Test_Filters;
+with Pdflib.Testing.Test_Structure;
 
 package body Pdflib.Testing.Suite is
 
@@ -16,6 +17,7 @@ package body Pdflib.Testing.Suite is
       Add (Result, new Pdflib.Testing.Test_Foundation.Test);
       Add (Result, new Pdflib.Testing.Test_Syntax.Test);
       Add (Result, new Pdflib.Testing.Test_Filters.Test);
+      Add (Result, new Pdflib.Testing.Test_Structure.Test);
       return Result;
    end All_Tests;
 end Pdflib.Testing.Suite;

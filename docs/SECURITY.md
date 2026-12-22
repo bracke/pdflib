@@ -35,6 +35,11 @@ deadline are polled at least every 4,096 units and at each stream block and majo
 | Function evaluation | 1 per evaluation, plus 1 per sample touched |
 | Text normalization / search | 1 per 16 scalars processed |
 
+Memory owned by an open document is charged to its document pool (`Document_Live_Bytes`): the memory
+source copy, 96 bytes per index entry, and the object cache (`Cache_Bytes`), which holds validated objects
+(their `Footprint`) and decoded object-stream indexes (data plus 16 bytes per member). When the cache is
+full, objects are still returned but not cached. A file source holds no copy of the file.
+
 Subsystems are added to this table as they are implemented; a subsystem is not enabled without its row.
 
 ## Reporting

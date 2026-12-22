@@ -65,7 +65,7 @@ package body Pdflib.Internal.Test_Support is
       use Ada.Streams.Stream_IO;
       F : File_Type;
    begin
-      Open (F, In_File, Path);
+      Open (F, In_File, Path, Form => "shared=no");
       declare
          Size : constant Natural := Natural (Ada.Streams.Stream_IO.Size (F));
          Text : String (1 .. Size);

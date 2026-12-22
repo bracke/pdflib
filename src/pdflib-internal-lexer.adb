@@ -14,8 +14,9 @@ package body Pdflib.Internal.Lexer is
       Limit  : Byte_Count)
    is
    begin
-      Item.Source := Source;
-      Item.Op := Op;
+      --  The spec contract requires Source and Op to outlive the lexer.
+      Item.Source := Source.all'Unchecked_Access;
+      Item.Op := Op.all'Unchecked_Access;
       Item.Start := Start;
       Item.Limit := Byte_Count'Min (Limit, Source.Length);
       Item.Position := Start;

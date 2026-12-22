@@ -1,7 +1,7 @@
 name = "pdflib_tools"
 description = "Development tools and quality gate for pdflib"
 version = "0.1.0-dev"
-executables = ["check_all"]
+executables = ["check_all", "generate_fixtures"]
 project-files = ["tools.gpr"]
 authors = ["Bent Bracke"]
 maintainers = ["Bent Bracke <bent@bracke.dk>"]

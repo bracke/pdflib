@@ -87,6 +87,14 @@ package body Pdflib.Internal.Sources is
       Item.Reads := 0;
    end Adopt_Memory;
 
+   procedure Borrow_Memory (Item : in out Source; Data : not null Byte_Array_Access) is
+   begin
+      Item.Data := Data;
+      Item.Size := Byte_Count (Data'Length);
+      Item.Kind := Borrowed_Kind;
+      Item.Reads := 0;
+   end Borrow_Memory;
+
    function Is_Open (Item : Source) return Boolean is (Item.Kind /= Closed);
 
    function Length (Item : Source) return Byte_Count is (Item.Size);
@@ -111,7 +119,7 @@ package body Pdflib.Internal.Sources is
       case Item.Kind is
          when Closed =>
             Result := Invalid_State;
-         when Memory_Kind =>
+         when Memory_Kind | Borrowed_Kind =>
             declare
                First : constant Positive := Item.Data'First + Natural (Offset);
             begin
@@ -165,6 +173,8 @@ package body Pdflib.Internal.Sources is
             end if;
          when Memory_Kind =>
             Free (Item.Data);
+         when Borrowed_Kind =>
+            Item.Data := null;
       end case;
       Item.Kind := Closed;
       Item.Size := 0;

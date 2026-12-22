@@ -11,10 +11,10 @@ phase), **prohibited** (never), **deferred** (not V1).
 | Capability | State | Phase | Tests |
 |---|---|---|---|
 | Status, diagnostics, limits, contexts, cancellation | implemented | 1 | P01-* |
-| Random-access file/memory source, lexer, objects, stream framing | implemented (indirect /Length via resolver in phase 4) | 2 | P02-* |
+| Random-access file/memory source, lexer, objects, stream framing | implemented | 2 | P02-*, P04-03 |
 | Filters ASCIIHex, ASCII85, RunLength, Flate (strict zlib), LZW, TIFF/PNG predictors, chains | implemented | 3 | P03-* |
-| Classic/stream/hybrid xref, object streams, revisions | not yet | 4 | |
-| Encryption detection (rejection) | not yet | 4 | |
+| Header/tail (D6), classic tables, xref streams (W, Index, default type), hybrid /XRefStm (D4), /Prev revisions, free entries, generations, object streams, indirect /Length, linearized files read as ordinary files, `Documents.Open_File`/`Open_Memory`/`Close` | implemented | 4 | P04-* |
+| Encryption detection (rejection, D7) | implemented | 4 | P04-04 |
 | Catalog, page tree, boxes, rotation, UserUnit, Info, XMP bytes | not yet | 5 | |
 | Content operators §11.1, Form XObjects, display lists | not yet | 6 | |
 | Software rasterizer: fill, stroke, clip, surfaces, tiles | not yet | 7 | |
