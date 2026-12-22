@@ -24,8 +24,13 @@ versions without paths (checked by `check_all` in the release lane, phase 16).
   `src/platform/*/zlib-native_files.adb` (POSIX `utimes`, `fdopen`; Win32 wide-character file calls).
   These are operating-system primitives, not foreign codecs (§4), and pdflib never calls the archive
   file APIs that use them. The library also compiles native Ada bzip2, zstd, LZMA/XZ, LZ4, PPMd,
-  7z/ZIP/CAB/RAR4/ISO/cpio/ar code into the same static library; pdflib links only the units it
-  references, which `check_all` verifies from the binder output (phase 3, P03-05).
+  7z/ZIP/CAB/RAR4/ISO/cpio/ar code into the same static library. **Finding (phase 3):** the `Zlib`
+  body withs `Zlib.Native_Files`, so those archive units and the OS file primitives are in pdflib's
+  link closure even though pdflib calls only the inflate filter. They are native Ada and OS calls,
+  not foreign codecs, so this is not a §4 blocker; `check_all` (lane "dependency link closure")
+  fails if any linked unit comes from another hierarchy or if any external entry point outside the
+  allowlisted OS file primitives appears in zlib or cryptolib. A possible upstream improvement is a
+  codec-only zlib library project that leaves archive and file units out of the closure.
 - One-shot `Inflate_With_Header (Input, Zlib_Header, Status)` verifies the strict RFC 1950 header and
   Adler-32 but has **no output limit** and **silently accepts trailing bytes**. pdflib therefore does
   not use it.

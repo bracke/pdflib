@@ -21,6 +21,12 @@ project_tools = "*"
 pdflib = { path = ".." }
 
 [[pins]]
+zlib = { path = "../../zlib" }
+
+[[pins]]
+cryptolib = { path = "../../cryptolib" }
+
+[[pins]]
 project_tools = { path = "../../project_tools" }
 
 [build-profiles]

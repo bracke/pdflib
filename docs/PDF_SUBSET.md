@@ -12,7 +12,7 @@ phase), **prohibited** (never), **deferred** (not V1).
 |---|---|---|---|
 | Status, diagnostics, limits, contexts, cancellation | implemented | 1 | P01-* |
 | Random-access file/memory source, lexer, objects, stream framing | implemented (indirect /Length via resolver in phase 4) | 2 | P02-* |
-| Filters ASCIIHex, ASCII85, RunLength, Flate, LZW, predictors | not yet | 3 | |
+| Filters ASCIIHex, ASCII85, RunLength, Flate (strict zlib), LZW, TIFF/PNG predictors, chains | implemented | 3 | P03-* |
 | Classic/stream/hybrid xref, object streams, revisions | not yet | 4 | |
 | Encryption detection (rejection) | not yet | 4 | |
 | Catalog, page tree, boxes, rotation, UserUnit, Info, XMP bytes | not yet | 5 | |

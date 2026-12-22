@@ -163,6 +163,109 @@ procedure Check_All is
       Report ("public API smoke uses public packages only", Found = 0 and then Sources'Length > 0);
    end Check_Smoke_Boundary;
 
+   --  Lane (P03-05, §4): the linked dependency closure is native Ada. Every
+   --  unit named in the test binder file comes from an allowed hierarchy, and
+   --  the only foreign entry points in the sibling dependencies are the
+   --  allowlisted operating-system file primitives of Zlib.Native_Files,
+   --  which pdflib never calls (see docs/DEPENDENCIES.md).
+   procedure Check_Link_Closure is
+      Binder : constant String := Root & "/tests/obj/b__pdflib_tests.adb";
+      Allowed_Prefixes : constant array (Positive range <>) of Unbounded_String :=
+        [A ("Ada."), A ("System."), A ("Interfaces."), A ("GNAT."), A ("Pdflib"), A ("Zlib"), A ("Cryptolib"),
+         A ("CryptoLib"), A ("Aunit"), A ("AUnit"), A ("Pdflib_Tests")];
+      Allowed_Externals : constant array (Positive range <>) of Unbounded_String :=
+        [A ("rename"), A ("utimes"), A ("fdopen"), A ("_wfopen"), A ("_wopen"), A ("GetFileAttributesW"),
+         A ("GetFileAttributesExW"),
+         A ("SetFileAttributesW"), A ("CreateDirectoryW"), A ("RemoveDirectoryW"), A ("DeleteFileW"),
+         A ("MoveFileExW"), A ("SetFileTime"), A ("CreateFileW"), A ("CloseHandle"), A ("FindFirstFileW"),
+         A ("FindNextFileW"), A ("FindClose"), A ("GetFullPathNameW"), A ("_wrename"), A ("_wremove")];
+      Dependency_Sources : constant array (Positive range <>) of Unbounded_String :=
+        [A (Root & "/../zlib/src"), A (Root & "/../cryptolib/src")];
+      Bad : Natural := 0;
+
+      function Allowed_Unit (Name : String) return Boolean is
+      begin
+         for Prefix of Allowed_Prefixes loop
+            declare
+               P : constant String := To_String (Prefix);
+            begin
+               if Name'Length >= P'Length and then Name (Name'First .. Name'First + P'Length - 1) = P then
+                  return True;
+               end if;
+            end;
+         end loop;
+         return False;
+      end Allowed_Unit;
+   begin
+      if not Ada.Directories.Exists (Binder) then
+         Report ("dependency link closure (binder file missing; run after alr test)", False);
+         return;
+      end if;
+      declare
+         Text : constant String := Project_Tools.Files.Read_Raw_File (Binder);
+         Pos  : Natural := Text'First;
+      begin
+         --  Elaboration comments in the binder file read "   --  <Unit> (spec|body)".
+         loop
+            Pos := Ada.Strings.Fixed.Index (Text (Pos .. Text'Last), "--  ");
+            exit when Pos = 0;
+            declare
+               Line_End : Natural := Ada.Strings.Fixed.Index (Text (Pos .. Text'Last), [1 => ASCII.LF]);
+            begin
+               if Line_End = 0 then
+                  Line_End := Text'Last + 1;
+               end if;
+               declare
+                  Line : constant String := Text (Pos + 4 .. Line_End - 1);
+               begin
+                  if Ada.Strings.Fixed.Index (Line, " (spec)") > 0 or else Ada.Strings.Fixed.Index (Line, " (body)") > 0
+                  then
+                     declare
+                        Name : constant String := Line (Line'First .. Ada.Strings.Fixed.Index (Line, " (") - 1);
+                     begin
+                        if not Allowed_Unit (Name) then
+                           Ada.Text_IO.Put_Line ("  unexpected linked unit: " & Name);
+                           Bad := Bad + 1;
+                        end if;
+                     end;
+                  end if;
+               end;
+               Pos := Line_End;
+               exit when Pos >= Text'Last;
+            end;
+         end loop;
+      end;
+      for Dir of Dependency_Sources loop
+         for Source of Project_Tools.Files.List_Tree (To_String (Dir), "*.adb") loop
+            declare
+               Text : constant String := Project_Tools.Files.Read_Raw_File (To_String (Source));
+               Pos  : Natural := Text'First;
+            begin
+               loop
+                  Pos := Ada.Strings.Fixed.Index (Text (Pos .. Text'Last), "External_Name => """);
+                  exit when Pos = 0;
+                  declare
+                     First : constant Positive := Pos + 18;
+                     Last  : constant Natural := Ada.Strings.Fixed.Index (Text (First .. Text'Last), """") - 1;
+                     Name  : constant String := Text (First .. Last);
+                     Found : Boolean := False;
+                  begin
+                     for Ext of Allowed_Externals loop
+                        Found := Found or else To_String (Ext) = Name;
+                     end loop;
+                     if not Found then
+                        Ada.Text_IO.Put_Line ("  foreign entry point " & Name & " in " & To_String (Source));
+                        Bad := Bad + 1;
+                     end if;
+                     Pos := Last + 1;
+                  end;
+               end loop;
+            end;
+         end loop;
+      end loop;
+      Report ("dependency link closure is native Ada (OS file primitives allowlisted)", Bad = 0);
+   end Check_Link_Closure;
+
 begin
    if Root = "" or else Alr = "" then
       Ada.Text_IO.Put_Line ("check_all: run from the pdflib root or tools/, with alr on PATH");
@@ -176,6 +279,7 @@ begin
    Check_Smoke_Boundary;
    Command ("root build (validation)", Root, [A ("-n"), A ("build"), A ("--validation")]);
    Command ("alr test (AUnit suite, exit status propagated)", Root, [A ("-n"), A ("test")]);
+   Check_Link_Closure;
    Command ("public API smoke build", Root & "/public_api_smoke", [A ("-n"), A ("build")]);
    Command ("public API smoke run", Root & "/public_api_smoke",
             [A ("-n"), A ("exec"), A ("--"), A ("./bin/pdflib_public_api_smoke")]);

@@ -55,6 +55,27 @@ package body Pdflib.Internal.Test_Support is
       return Dir;
    end Artifact_Dir;
 
+   function Fixture_Dir return String is
+      Exe : constant String := Ada.Directories.Full_Name (Ada.Command_Line.Command_Name);
+   begin
+      return Ada.Directories.Containing_Directory (Ada.Directories.Containing_Directory (Exe)) & "/fixtures";
+   end Fixture_Dir;
+
+   function Read_File (Path : String) return Byte_Array is
+      use Ada.Streams.Stream_IO;
+      F : File_Type;
+   begin
+      Open (F, In_File, Path);
+      declare
+         Size : constant Natural := Natural (Ada.Streams.Stream_IO.Size (F));
+         Text : String (1 .. Size);
+      begin
+         String'Read (Stream (F), Text);
+         Close (F);
+         return To_Bytes (Text);
+      end;
+   end Read_File;
+
    procedure Write_File (Path : String; Data : String) is
       use Ada.Streams.Stream_IO;
       F : File_Type;

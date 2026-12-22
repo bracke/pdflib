@@ -49,7 +49,6 @@ package Pdflib.Internal.Sources is
    --  decoded object or content stream). The caller has charged its size.
    --  @param Item A closed source.
    --  @param Data Buffer whose ownership moves to Item; set to null.
-   type Byte_Array_Access is access Byte_Array;
    procedure Adopt_Memory (Item : in out Source; Data : in out Byte_Array_Access)
    with Pre => not Item.Is_Open and then Data /= null;
 

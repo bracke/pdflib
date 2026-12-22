@@ -17,5 +17,11 @@ pdflib = "*"
 [[pins]]
 pdflib = { path = ".." }
 
+[[pins]]
+zlib = { path = "../../zlib" }
+
+[[pins]]
+cryptolib = { path = "../../cryptolib" }
+
 [build-profiles]
 "*" = "development"

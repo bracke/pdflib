@@ -8,4 +8,8 @@
 private package Pdflib.Internal
   with Preelaborate
 is
+
+   --  An owned heap byte buffer, shared by sources, filters and caches.
+   type Byte_Array_Access is access Byte_Array;
+
 end Pdflib.Internal;

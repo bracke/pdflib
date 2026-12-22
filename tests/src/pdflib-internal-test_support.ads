@@ -33,4 +33,10 @@ package Pdflib.Internal.Test_Support is
    --  Directory for test artifacts, created on demand.
    function Artifact_Dir return String;
 
+   --  The tests/fixtures directory.
+   function Fixture_Dir return String;
+
+   --  Whole content of a file as bytes.
+   function Read_File (Path : String) return Byte_Array;
+
 end Pdflib.Internal.Test_Support;

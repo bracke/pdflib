@@ -21,5 +21,11 @@ aunit = "^26.0.0"
 [[pins]]
 pdflib = { path = ".." }
 
+[[pins]]
+zlib = { path = "../../zlib" }
+
+[[pins]]
+cryptolib = { path = "../../cryptolib" }
+
 [build-profiles]
 "*" = "development"

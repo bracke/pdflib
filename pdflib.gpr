@@ -1,3 +1,5 @@
+with "zlib";
+
 library project Pdflib is
    for Languages use ("Ada");
    for Source_Dirs use ("src");
