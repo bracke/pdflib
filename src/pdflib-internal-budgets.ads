@@ -53,8 +53,9 @@ package Pdflib.Internal.Budgets is
    --  @param Profile The validated limit profile governing the operation.
    --  @param Cancel Optional cancellation token.
    --  @param Deadline Optional monotonic deadline.
-   --  @param Result Success, or Resource_Limit_Exceeded when the context's
-   --  concurrency cap is reached.
+   --  @param Result Success, Resource_Limit_Exceeded when the context's
+   --  concurrency cap is reached, or Cancelled when Cancel is already
+   --  requested or Deadline has passed (the operation is then not started).
    procedure Start
      (Item     : in out Operation;
       Session  : Session_Handle;

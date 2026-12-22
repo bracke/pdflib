@@ -87,8 +87,12 @@ package body Pdflib.Testing.Test_Filters is
    begin
       Setup (Env, Filter_Text & " " & Parms_Text, Profile);
       if Cancel /= null then
+         --  Started with the token clear, then requested, so the request is
+         --  first observed by the filter loop rather than by Start.
          Env.Op.Finish;
+         Pdflib.Cancellation.Reset (Cancel.all);
          Env.Op.Start (Env.Context.Session, Profile, Cancel, Result => R);
+         Pdflib.Cancellation.Request (Cancel.all);
       end if;
       Internal.Parser.Parse_Object (Env.Lex, Env.Op, F, Charged, R);
       Internal.Parser.Parse_Object (Env.Lex, Env.Op, P, Charged, R);

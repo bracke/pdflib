@@ -1,5 +1,6 @@
 with Pdflib.Geometry;
 with Pdflib.Internal.Display_Data;
+with Pdflib.Internal.Image_Cache;
 with Pdflib.Internal.Objects;
 with Pdflib.Internal.Optional_Content;
 with Pdflib.Internal.Resolver;
@@ -44,6 +45,7 @@ package Pdflib.Internal.Content is
    --  @param Intent View or Print: selects optional content and annotations.
    --  @param Annotations Whether annotation appearances are appended.
    --  @param Rotated Whether the page has a non-zero /Rotate.
+   --  @param Cache The document's image cache, or null for none.
    --  @param Target An empty snapshot whose pool is bound.
    --  @param Complete Whether every operator was fully represented.
    --  @param Result Success, Invalid_Document, Unsupported_Feature,
@@ -58,6 +60,7 @@ package Pdflib.Internal.Content is
       Intent          : Optional_Content.Intent_Kind;
       Annotations     : Boolean;
       Rotated         : Boolean;
+      Cache           : access Image_Cache.Cache;
       Target          : in out Display_Data.Snapshot;
       Complete        : out Boolean;
       Result          : out Status);

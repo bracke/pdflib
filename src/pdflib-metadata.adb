@@ -164,6 +164,7 @@ package body Pdflib.Metadata is
       Messages.Clear;
       Internal.Document_State.Begin_Query (State, Op, null, Result);
       if Result /= Success then
+         Messages := Op.Messages.all;
          return;
       end if;
       declare

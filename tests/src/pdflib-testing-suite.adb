@@ -8,6 +8,7 @@ with Pdflib.Testing.Test_Content;
 with Pdflib.Testing.Test_Render;
 with Pdflib.Testing.Test_Images;
 with Pdflib.Testing.Test_Navigation;
+with Pdflib.Testing.Test_Tasking;
 with Pdflib.Testing.Test_Transparency;
 
 package body Pdflib.Testing.Suite is
@@ -30,6 +31,7 @@ package body Pdflib.Testing.Suite is
       Add (Result, new Pdflib.Testing.Test_Images.Test);
       Add (Result, new Pdflib.Testing.Test_Transparency.Test);
       Add (Result, new Pdflib.Testing.Test_Navigation.Test);
+      Add (Result, new Pdflib.Testing.Test_Tasking.Test);
       return Result;
    end All_Tests;
 end Pdflib.Testing.Suite;

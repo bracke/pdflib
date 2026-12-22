@@ -2,6 +2,7 @@ with Ada.Unchecked_Deallocation;
 with Pdflib.Internal.Budgets;
 with Pdflib.Internal.Cross_References;
 with Pdflib.Internal.Document_State;
+with Pdflib.Internal.Image_Cache;
 with Pdflib.Internal.Objects;
 with Pdflib.Internal.Page_Tree;
 with Pdflib.Internal.Resolver;
@@ -53,6 +54,7 @@ package body Pdflib.Documents is
       Doc := State_Of.State (Core.all)'Unchecked_Access;
       State := Doc.Store'Unchecked_Access;
       State.Initialize (Session, Profile.Document_Live_Bytes, Profile.Cache_Bytes);
+      Internal.Image_Cache.Configure (Doc.Images, Session, Profile.Cache_Bytes);
       case Kind is
          when File_Input =>
             State.Source.Open_File (Path, Profile.Input_File_Bytes, Result);

@@ -1,3 +1,4 @@
+with Pdflib.Cancellation;
 with Ada.Strings.Unbounded;
 with Ada.Strings.Wide_Wide_Unbounded;
 with Pdflib.Diagnostics;
@@ -102,12 +103,14 @@ package Pdflib.Navigation is
    --  @param Messages Diagnostics of this call.
    --  @param Result Success (also when not found), Invalid_Document (tree
    --  malformed), Resource_Limit_Exceeded or Invalid_State.
+   --  @param Cancel Optional cancellation token.
    procedure Find_Destination
      (Doc      : Documents.Document;
       Name     : Byte_Array;
       Target   : out Destination;
       Messages : out Diagnostics.Diagnostic_List;
-      Result   : out Status)
+      Result   : out Status;
+      Cancel   : Cancellation.Token_Access := null)
    with Pre => Doc.Is_Open;
 
    --  @field Level Depth in the outline, 1 for top-level items.
@@ -149,11 +152,13 @@ package Pdflib.Navigation is
    --  @param Messages Diagnostics of this call.
    --  @param Result Success (also without outline), Invalid_Document,
    --  Resource_Limit_Exceeded or Invalid_State.
+   --  @param Cancel Optional cancellation token.
    procedure Get_Outline
      (Doc      : Documents.Document;
       Items    : out Outline_List;
       Messages : out Diagnostics.Diagnostic_List;
-      Result   : out Status)
+      Result   : out Status;
+      Cancel   : Cancellation.Token_Access := null)
    with Pre => Doc.Is_Open;
 
    --  The page label of a page (/PageLabels): prefix and number in the
@@ -167,13 +172,15 @@ package Pdflib.Navigation is
    --  @param Result Success, Invalid_Argument (page out of range),
    --  Invalid_Document (malformed number tree), Resource_Limit_Exceeded
    --  (label longer than Token_Bytes) or Invalid_State.
+   --  @param Cancel Optional cancellation token.
    procedure Get_Page_Label
      (Doc       : Documents.Document;
       Page      : Positive;
       Label     : out Unbounded_Wide_Wide_String;
       Has_Label : out Boolean;
       Messages  : out Diagnostics.Diagnostic_List;
-      Result    : out Status)
+      Result    : out Status;
+      Cancel    : Cancellation.Token_Access := null)
    with Pre => Doc.Is_Open;
 
    --  A quadrilateral in canonical page space (QuadPoints order).
@@ -218,12 +225,14 @@ package Pdflib.Navigation is
    --  @param Messages Diagnostics of this call.
    --  @param Result Success, Invalid_Argument, Invalid_Document,
    --  Resource_Limit_Exceeded or Invalid_State.
+   --  @param Cancel Optional cancellation token.
    procedure Get_Links
      (Doc      : Documents.Document;
       Page     : Positive;
       Links    : out Link_List;
       Messages : out Diagnostics.Diagnostic_List;
-      Result   : out Status)
+      Result   : out Status;
+      Cancel   : Cancellation.Token_Access := null)
    with Pre => Doc.Is_Open;
 
    --  Document-level features that pdflib recognizes and never runs.
@@ -255,11 +264,13 @@ package Pdflib.Navigation is
    --  @param Features The features.
    --  @param Messages Diagnostics of this call.
    --  @param Result Success, Invalid_Document, Resource_Limit_Exceeded or Invalid_State.
+   --  @param Cancel Optional cancellation token.
    procedure Get_Features
      (Doc      : Documents.Document;
       Features : out Document_Features;
       Messages : out Diagnostics.Diagnostic_List;
-      Result   : out Status)
+      Result   : out Status;
+      Cancel   : Cancellation.Token_Access := null)
    with Pre => Doc.Is_Open;
 
 private

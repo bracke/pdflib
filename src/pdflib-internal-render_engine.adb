@@ -5,6 +5,7 @@ with Interfaces;
 with Pdflib.Diagnostics;
 with Pdflib.Display_Commands;
 with Pdflib.Internal.Functions;
+with Pdflib.Internal.Image_Cache;
 with Pdflib.Internal.Images;
 with Pdflib.Internal.Paths;
 with Pdflib.Internal.Shadings;
@@ -838,7 +839,7 @@ package body Pdflib.Internal.Render_Engine is
          M     : constant Geometry.Matrix := Geometry.Multiply (Item.Transform, Current);
          Inv   : Geometry.Matrix;
          Valid : Boolean;
-         Image : constant Images.Image_Access := Data.Images (Item.Image);
+         Image : constant Images.Image_Access := Image_Cache.Get (Data.Images (Item.Image));
          Fill  : constant RGB := (if Override then Override_Colour else To_Rgb (Item.Fill_Colour));
          Mask  : Float_Access;
 

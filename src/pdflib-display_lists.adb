@@ -3,6 +3,7 @@ with Ada.Strings.Unbounded;
 with Pdflib.Internal.Budgets;
 with Pdflib.Internal.Content;
 with Pdflib.Internal.Document_State;
+with Pdflib.Internal.Image_Cache;
 with Pdflib.Internal.Images;
 with Pdflib.Internal.Objects;
 with Pdflib.Internal.Optional_Content;
@@ -46,6 +47,7 @@ package body Pdflib.Display_Lists is
       end if;
       Internal.Document_State.Begin_Query (State, Op, Cancel, Result);
       if Result /= Success then
+         Messages := Op.Messages.all;
          return;
       end if;
       Op.Messages.Append (Messages);
@@ -65,7 +67,7 @@ package body Pdflib.Display_Lists is
             (if Mode = Strict then Internal.Content.Strict else Internal.Content.Best_Effort),
             State.Catalog,
             (if Intent = View then Internal.Optional_Content.View else Internal.Optional_Content.Print),
-            Annotations, Descriptor.Rotation /= 0, Snapshot.all, Complete, Result);
+            Annotations, Descriptor.Rotation /= 0, State.Images'Access, Snapshot.all, Complete, Result);
       end;
       Messages := Op.Messages.all;
       if Result /= Success then
@@ -137,7 +139,8 @@ package body Pdflib.Display_Lists is
 
    function Image (List : Display_List; Image : Positive) return Image_Info is
       use type Pdflib.Internal.Byte_Array_Access;
-      Item : constant Pdflib.Internal.Images.Image_Access := Data (List).Images (Image);
+      Item : constant Pdflib.Internal.Images.Image_Access :=
+        Pdflib.Internal.Image_Cache.Get (Data (List).Images (Image));
    begin
       return (Width => Item.Width, Height => Item.Height, Stencil => Item.Stencil,
               Has_Alpha => (not Item.Stencil and then Item.Alpha /= null) or else Item.Mask /= null,

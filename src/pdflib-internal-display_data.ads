@@ -4,7 +4,7 @@ with Pdflib.Display_Commands;
 with Pdflib.Geometry;
 with Pdflib.Internal.Budgets;
 with Pdflib.Internal.Functions;
-with Pdflib.Internal.Images;
+with Pdflib.Internal.Image_Cache;
 with Pdflib.Internal.Shadings;
 with Pdflib.Limits;
 
@@ -25,7 +25,7 @@ package Pdflib.Internal.Display_Data is
    package Segment_Vectors is new Ada.Containers.Vectors (Positive, DC.Segment, DC."=");
    package Float_Vectors is new Ada.Containers.Vectors (Positive, Long_Float);
    package Byte_Vectors is new Ada.Containers.Vectors (Positive, Byte, Interfaces."=");
-   package Image_Vectors is new Ada.Containers.Vectors (Positive, Images.Image_Access, Images."=");
+   package Image_Vectors is new Ada.Containers.Vectors (Positive, Image_Cache.Handle, Image_Cache."=");
 
    type Box_Values is array (1 .. 4) of Long_Float;
 
@@ -78,7 +78,7 @@ package Pdflib.Internal.Display_Data is
       Dashes      : Float_Vectors.Vector;
       Bytes       : Byte_Vectors.Vector;
       Names       : Name_Vectors.Vector;
-      Images      : Image_Vectors.Vector;   --  decoded images, freed with the snapshot
+      Images      : Image_Vectors.Vector;   --  shared decoded images, released with the snapshot
       Programs    : Command_Vectors.Vector; --  pattern cells and soft-mask groups (ranges)
       Patterns    : Pattern_Vectors.Vector;
       Masks       : Mask_Vectors.Vector;

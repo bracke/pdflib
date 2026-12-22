@@ -102,7 +102,7 @@ package body Pdflib.Internal.Content is
    package Object_Vectors is new Ada.Containers.Vectors (Positive, Objects.Object, Objects."=");
    package Segment_Vectors renames DD.Segment_Vectors;
    package Number_Sets is new Ada.Containers.Ordered_Sets (Objects.Object_Number, Objects."<", Objects."=");
-   package Image_Maps is new Ada.Containers.Ordered_Maps (Objects.Object_Number, Positive, Objects."<");
+   package Image_Maps is new Ada.Containers.Ordered_Maps (Image_Cache.Key, Positive, Image_Cache."<");
    package Program_Maps is new Ada.Containers.Ordered_Maps
      (Objects.Object_Number, DC.Item_Range, Objects."<", DC."=");
    package Program_Stacks is new Ada.Containers.Vectors
@@ -155,6 +155,7 @@ package body Pdflib.Internal.Content is
       Intent          : Optional_Content.Intent_Kind;
       Annotations     : Boolean;
       Rotated         : Boolean;
+      Cache           : access Image_Cache.Cache;
       Target          : in out Display_Data.Snapshot;
       Complete        : out Boolean;
       Result          : out Status)
@@ -611,29 +612,46 @@ package body Pdflib.Internal.Content is
       end Set_Device_Colour;
 
       --  Stores a decoded image in the snapshot and returns its identifier.
-      procedure Store_Image (Image : in out Images.Image_Access; Id : out Natural) is
+      --  Adds a shared decoded image to the snapshot, charging its pool.
+      procedure Store_Image (Image : Image_Cache.Handle; Id : out Natural) is
+         Item : constant Images.Image_Access := Image_Cache.Get (Image);
       begin
          Id := 0;
-         Reserve (Images.Footprint (Image.all));
+         Reserve (Images.Footprint (Item.all));
          if Result /= Success then
-            Images.Free (Image);
             return;
          end if;
-         if Image.Approximate then
+         if Item.Approximate then
             Op.Messages.Flag (Diag.Approximate_Colour);
          end if;
-         if Image.ICC then
+         if Item.ICC then
             Op.Messages.Flag (Diag.ICC_Profile_Not_Applied);
             Op.Messages.Flag (Diag.Approximate_Colour);
          end if;
          Target.Images.Append (Image);
-         Image := null;
          Id := Natural (Target.Images.Length);
       end Store_Image;
 
+      --  Decodes an image with its diagnostics recorded for reuse.
+      procedure Decode_Image (Stream : Objects.Object; Image : out Image_Cache.Handle) is
+         Before  : constant Diagnostics.Diagnostic_List := Op.Messages.all;
+         Decoded : Images.Image_Access;
+         Delta_Messages : Diagnostics.Diagnostic_List;
+      begin
+         Image := Image_Cache.Null_Handle;
+         Op.Messages.Clear;
+         Images.Load_Stream (Walk, Stream, C.Resources, Decoded, Result);
+         Delta_Messages := Op.Messages.all;
+         Op.Messages.all := Before;
+         Op.Messages.Append (Delta_Messages);
+         if Result = Success then
+            Image := Image_Cache.Create (Decoded, Delta_Messages);
+         end if;
+      end Decode_Image;
+
       procedure Paint_Image (Id : Positive) is
          Item    : DC.Command := Base_Command (DC.Draw_Image);
-         Stencil : constant Boolean := Target.Images (Id).Stencil;
+         Stencil : constant Boolean := Image_Cache.Get (Target.Images (Id)).Stencil;
       begin
          if C.Hidden_At > 0 then
             Result := Success;
@@ -1508,29 +1526,55 @@ package body Pdflib.Internal.Content is
             end;
          end if;
          if not Appearance and then Objects.Is_Name (Objects.Get (Dict, "Subtype"), "Image") then
+            --  The decoded image depends on the image stream and on the
+            --  colour-space resources it is decoded with; images whose
+            --  resources have a direct /ColorSpace dictionary are not shared.
             declare
-               Number : constant Objects.Object_Number := Objects.Reference_Value (Raw).Number;
-               Image  : Images.Image_Access;
-               Id     : Natural;
+               Ref       : constant Objects.Reference := Objects.Reference_Value (Raw);
+               Spaces    : constant Objects.Object :=
+                 (if Objects.Kind (C.Resources) = Objects.Dictionary_Object then Objects.Get (C.Resources, "ColorSpace")
+                  else Objects.Null_Value);
+               Shareable : constant Boolean :=
+                 Objects.Is_Null (Spaces) or else Objects.Kind (Spaces) = Objects.Reference_Object;
+               Name      : constant Image_Cache.Key :=
+                 (Number     => Ref.Number,
+                  Generation => Natural (Ref.Generation),
+                  Context    => (if Objects.Kind (Spaces) = Objects.Reference_Object
+                                 then Natural (Objects.Reference_Value (Spaces).Number) else 0));
+               Image     : Image_Cache.Handle;
+               Id        : Natural;
+               Inserted  : Boolean;
             begin
-               if C.Image_Index.Contains (Number) then
-                  Paint_Image (C.Image_Index (Number));   --  decoded once per build
+               if Shareable and then C.Image_Index.Contains (Name) then
+                  Paint_Image (C.Image_Index (Name));   --  decoded once per build
                   return;
                end if;
-               declare
-                  Before : constant Diagnostics.Diagnostic_List := Op.Messages.all;
-               begin
-                  Images.Load_Stream (Walk, Stream, C.Resources, Image, Result);
-                  if Result /= Success then
-                     Image_Failed (Before);
-                     return;
+               if Shareable and then Cache /= null then
+                  Image_Cache.Find (Cache.all, Name, Image);
+               end if;
+               if Image_Cache.Is_Null (Image) then
+                  declare
+                     Before : constant Diagnostics.Diagnostic_List := Op.Messages.all;
+                  begin
+                     Decode_Image (Stream, Image);
+                     if Result /= Success then
+                        Image_Failed (Before);
+                        return;
+                     end if;
+                  end;
+                  if Shareable and then Cache /= null then
+                     Image_Cache.Insert (Cache.all, Name, Image, Inserted);
                   end if;
-               end;
+               else
+                  Op.Messages.Append (Image_Cache.Decode_Messages (Image));   --  same diagnostics as a decode
+               end if;
                Store_Image (Image, Id);
                if Result /= Success then
                   return;
                end if;
-               C.Image_Index.Insert (Number, Id);
+               if Shareable then
+                  C.Image_Index.Insert (Name, Id);
+               end if;
                Paint_Image (Id);
             end;
             return;
@@ -2295,9 +2339,11 @@ package body Pdflib.Internal.Content is
          end Copy;
 
          procedure Finish_With (Image : in out Images.Image_Access; After : Byte_Count) is
-            Id : Natural;
+            Id     : Natural;
+            None   : Diagnostics.Diagnostic_List;
+            Shared : constant Image_Cache.Handle := Image_Cache.Create (Image, None);
          begin
-            Store_Image (Image, Id);
+            Store_Image (Shared, Id);
             if Result /= Success then
                return;
             end if;

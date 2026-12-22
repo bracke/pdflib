@@ -70,6 +70,9 @@ package body Pdflib.Internal.Budgets is
       end if;
       Begin_Operation (Session, Granted);
       if not Granted then
+         Item.List.Clear;
+         Item.List.Set_Capacity (Positive (Profile.Diagnostic_Count));
+         Item.List.Add (Diagnostics.Limit_Exceeded, Diagnostics.Error);   --  Max_Concurrent_Operations
          Result := Resource_Limit_Exceeded;
          return;
       end if;
@@ -84,7 +87,12 @@ package body Pdflib.Internal.Budgets is
       Item.List.Set_Capacity (Positive (Profile.Diagnostic_Count));
       Item.Work_Pool.Bind (Session, Profile.Operation_Work_Bytes);
       Item.Started := True;
-      Result := Success;
+      --  A token requested (or a deadline passed) before the start cancels
+      --  at once; the operation is then not admitted, its diagnostic kept.
+      Result := Poll (Item);
+      if Result /= Success then
+         Finish (Item);
+      end if;
    end Start;
 
    function Is_Started (Item : Operation) return Boolean is (Item.Started);

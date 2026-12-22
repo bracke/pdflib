@@ -149,6 +149,7 @@ package body Pdflib.Rendering is
       end if;
       Op.Start (Data.Session, Data.Profile, Cancel, Result => Result);
       if Result /= Success then
+         Messages := Op.Messages.all;
          return;
       end if;
       Result := Op.Poll;   --  a token cancelled before the call is honoured at once

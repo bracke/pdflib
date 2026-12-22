@@ -11,6 +11,9 @@ phase), **prohibited** (never), **deferred** (not V1).
 | Capability | State | Phase | Tests |
 |---|---|---|---|
 | Status, diagnostics, limits, contexts, cancellation | implemented | 1 | P01-* |
+| Concurrent use: one document shared by tasks for queries, builds and renders; display lists rendered by several tasks; output identical to serial; at most Max_Concurrent_Operations per context (excess calls fail at once with `Limit_Exceeded`, never wait); visitor callbacks run outside every lock | implemented | 14 | P14-01, P14-05 |
+| Decoded-image cache per document: key image stream plus /ColorSpace resource identity, bounded by Cache_Bytes, LRU eviction of unpinned entries, entries held by display lists pinned, duplicate concurrent decodes budgeted twice, only complete decodes published; snapshots keep their images after Close | implemented | 14 | P14-02, P14-03 |
+| Cancellation token honoured at operation start and every Cancellation_Interval work units in parsing, filters, images, rasterizing, compositing and navigation/annotation/form traversal; no partial list, surface or cache entry on Cancelled; a DCT decode is indivisible | implemented | 14 | P14-03 |
 | Random-access file/memory source, lexer, objects, stream framing | implemented | 2 | P02-*, P04-03 |
 | Filters ASCIIHex, ASCII85, RunLength, Flate (strict zlib), LZW, TIFF/PNG predictors, chains | implemented | 3 | P03-* |
 | Header/tail (D6), classic tables, xref streams (W, Index, default type), hybrid /XRefStm (D4), /Prev revisions, free entries, generations, object streams, indirect /Length, linearized files read as ordinary files, `Documents.Open_File`/`Open_Memory`/`Close` | implemented | 4 | P04-* |

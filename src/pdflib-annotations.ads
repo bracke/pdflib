@@ -1,3 +1,4 @@
+with Pdflib.Cancellation;
 with Ada.Strings.Unbounded;
 with Pdflib.Diagnostics;
 with Pdflib.Documents;
@@ -100,12 +101,14 @@ package Pdflib.Annotations is
    --  @param Messages Diagnostics of this call.
    --  @param Result Success, Invalid_Argument, Invalid_Document,
    --  Resource_Limit_Exceeded or Invalid_State.
+   --  @param Cancel Optional cancellation token.
    procedure Get_Annotations
      (Doc      : Documents.Document;
       Page     : Positive;
       Items    : out Annotation_List;
       Messages : out Diagnostics.Diagnostic_List;
-      Result   : out Status)
+      Result   : out Status;
+      Cancel   : Cancellation.Token_Access := null)
    with Pre => Doc.Is_Open;
 
 private

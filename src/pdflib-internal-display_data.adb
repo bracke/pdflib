@@ -14,14 +14,7 @@ package body Pdflib.Internal.Display_Data is
 
    procedure Release_Images (Item : in out Snapshot) is
    begin
-      for Image of Item.Images loop
-         declare
-            Local : Images.Image_Access := Image;
-         begin
-            Images.Free (Local);
-         end;
-      end loop;
-      Item.Images.Clear;
+      Item.Images.Clear;   --  drops this snapshot's handles; shared images live on elsewhere
    end Release_Images;
 
    procedure Free (Item : in out Snapshot_Access) is

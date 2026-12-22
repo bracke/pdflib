@@ -18,11 +18,22 @@ acceptance ID passes; otherwise its state and blockers are listed.
 | 11 | Colour, functions, patterns, transparency | implemented; P11-01..05 pass, except the font-path part of P11-05 (text inside groups, masks and patterns), which waits on phase 8 (B1). Not marked complete until then |
 | 12 | Navigation, annotations, forms, optional content | implemented; P12-01..05 pass. Outstanding: text in appearances and hidden-text extraction (P12-04) need phases 8 and 9 (B1). Not marked complete until then |
 | 13 | Search and selection | not started |
-| 14 | Tasking, cache, tile hardening | not started |
+| 14 | Tasking, cache, tile hardening | implemented for every non-text path; P14-01..05 pass. Outstanding: the text and extraction parts (concurrent extraction in P14-01, font-loop cancellation in P14-03, text pages in P14-04) wait on phases 8, 9 (B1); the DCT decode is one indivisible jpeglib call (B2). Not marked complete until then |
 | 15 | Security, corpus, robustness | not started |
 | 16 | Documentation and release | not started |
 
 ## Known blockers
 
 - B1 (phase 8): textrender lacks memory loading, raw CFF, CID mapping and completion-aware outlines.
-  It also holds back the font-path element of P11-05 and, through phase 9, the extraction part of P12-04.
+  It also holds back the font-path element of P11-05 and, through phase 9, the extraction part of P12-04,
+  and the text parts of P14-01, P14-03 and P14-04.
+- B2 (phase 14, minor): jpeglib decodes an image in one call with no cooperative cancellation, so
+  cancellation latency during a DCT decode is the whole decode (bounded by `Image_Pixels`). Bounding it
+  further needs a jpeglib extension (scanline callback or cancel hook), an upstream change that needs the
+  user's authorization.
+
+## Measurements
+
+Phase 14 baseline (`examples/bin/pdf_bench FILE 72 TASKS 1`, synthetic 16-page file with 200 curve fills
+and a radial shading per page, one shared document, 16-core x86-64, gnat_native 15.2.1 validation build):
+serial 14.6 s; 1 task 14.5 s; 4 tasks 4.1 s (3.5x); 8 tasks 2.7 s (5.4x). No optimisation was made.

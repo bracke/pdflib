@@ -1,3 +1,4 @@
+with Pdflib.Cancellation;
 with Ada.Strings.Wide_Wide_Unbounded;
 with Pdflib.Diagnostics;
 with Pdflib.Documents;
@@ -116,12 +117,14 @@ package Pdflib.Forms is
    --  @param Messages Diagnostics of this call.
    --  @param Result Success (also without a form), Invalid_Document,
    --  Resource_Limit_Exceeded or Invalid_State.
+   --  @param Cancel Optional cancellation token.
    procedure Get_Fields
      (Doc      : Documents.Document;
       Form     : out Form_Info;
       Fields   : out Field_List;
       Messages : out Diagnostics.Diagnostic_List;
-      Result   : out Status)
+      Result   : out Status;
+      Cancel   : Cancellation.Token_Access := null)
    with Pre => Doc.Is_Open;
 
 private

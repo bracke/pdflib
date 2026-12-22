@@ -38,7 +38,8 @@ package body Pdflib.Forms is
       Form     : out Form_Info;
       Fields   : out Field_List;
       Messages : out Diagnostics.Diagnostic_List;
-      Result   : out Status)
+      Result   : out Status;
+      Cancel   : Cancellation.Token_Access := null)
    is
       State  : constant Internal.Document_State.State_Access := Internal.Document_State.Get (Doc);
       Op     : aliased Internal.Budgets.Operation;
@@ -47,8 +48,9 @@ package body Pdflib.Forms is
       Form := (others => <>);
       Fields := (others => <>);
       Messages.Clear;
-      Internal.Document_State.Begin_Query (State, Op, null, Result);
+      Internal.Document_State.Begin_Query (State, Op, Cancel, Result);
       if Result /= Success then
+         Messages := Op.Messages.all;
          return;
       end if;
       declare

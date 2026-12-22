@@ -1,5 +1,6 @@
 with Pdflib.Cancellation;
 with Pdflib.Internal.Budgets;
+with Pdflib.Internal.Image_Cache;
 with Pdflib.Internal.Objects;
 with Pdflib.Internal.Page_Tree;
 with Pdflib.Internal.Resolver;
@@ -22,6 +23,7 @@ package Pdflib.Internal.Document_State is
       Catalog  : Objects.Object;
       Session  : Session_Handle;
       Settings : Limits.Limit_Profile := Limits.Default_Profile;
+      Images   : aliased Image_Cache.Cache;   --  decoded images shared by builds
    end record;
 
    type State_Access is access all State;
