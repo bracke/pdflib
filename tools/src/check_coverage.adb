@@ -24,7 +24,7 @@ procedure Check_Coverage is
 
    Root    : constant String := Ada.Directories.Current_Directory;
    Alr     : constant String := Processes.Locate_Command ("alr");
-   Objects : constant String := Root & "/obj/pdflib";
+   Objects : constant String := Root & "/obj/pdflib-coverage";
    Errors  : Natural := 0;
    Output  : Unbounded_String;
 
