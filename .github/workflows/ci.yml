@@ -87,23 +87,26 @@ jobs:
         shell: bash
         run: alr build --validation
 
+      # Each crate's steps run in its own directory: alr on Windows rejects "--chdir tests" ("Switch
+      # --chdir requires argument").
       - name: Build the test suite
-        working-directory: pdflib
+        working-directory: pdflib/tests
         shell: bash
-        run: alr --chdir tests build
+        run: alr build
 
       - name: Run the test suite
         # Run directly rather than through alr test, so a failure's report appears in the job log.
-        working-directory: pdflib
+        working-directory: pdflib/tests
         shell: bash
-        run: alr --chdir tests exec -- ./bin/pdflib_tests${{ runner.os == 'Windows' && '.exe' || '' }}
+        run: alr exec -- ./bin/pdflib_tests${{ runner.os == 'Windows' && '.exe' || '' }}
 
       - name: Build the tools
-        working-directory: pdflib
+        working-directory: pdflib/tools
         shell: bash
-        run: alr --chdir tools build
+        run: alr build
 
       - name: Run the gate
-        working-directory: pdflib
+        # check_all finds the repository root from tools/ as well.
+        working-directory: pdflib/tools
         shell: bash
-        run: alr --chdir tools exec -- ./bin/check_all${{ runner.os == 'Windows' && '.exe' || '' }}
+        run: alr exec -- ./bin/check_all${{ runner.os == 'Windows' && '.exe' || '' }}
