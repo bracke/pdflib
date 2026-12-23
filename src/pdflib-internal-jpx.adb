@@ -17,26 +17,58 @@ package body Pdflib.Internal.JPX is
    use type Jpeglib.Errors.Error_Code;
    use type J2K.Channel_Type;
    use type J2K.Colour_Method;
-   use type J2K.Sample_Count;
    use type J2K.Dimension;
    use type J2K.Precision_Bits;
    use type Jpeglib.Byte_Count;
 
-   type Sample_Array_Access is access J2K.Sample_Array;
-
    procedure Free_Data is new Ada.Unchecked_Deallocation
      (Jpeglib.Streams.Byte_Array, Jpeglib.Streams.Byte_Array_Access);
-   procedure Free_Samples is new Ada.Unchecked_Deallocation (J2K.Sample_Array, Sample_Array_Access);
+
+   --  The decoded samples of the channels used, kept while the tiles arrive
+   --  (jpeglib Decode_Tiles): a channel of at most 16 bits as its value
+   --  offset by half its range when signed (clamped to 0 .. 2**Precision - 1),
+   --  in 2 bytes; a wider channel as the raw sample, in 4.
+   type Narrow_Array is array (Natural range <>) of Interfaces.Unsigned_16;
+   type Narrow_Access is access Narrow_Array;
+   type Wide_Array is array (Natural range <>) of Interfaces.Integer_32;
+   type Wide_Access is access Wide_Array;
+   procedure Free_Narrow is new Ada.Unchecked_Deallocation (Narrow_Array, Narrow_Access);
+   procedure Free_Wide is new Ada.Unchecked_Deallocation (Wide_Array, Wide_Access);
+
+   type Channel_Naturals is array (J2K.Channel_Index range <>) of Natural;
+   type Channel_Samples is array (J2K.Channel_Index range <>) of Interfaces.Integer_32;
+   type Channel_Flags is array (J2K.Channel_Index range <>) of Boolean;
+
+   --  @field Used The channels stored.
+   --  @field Is_Wide Stored in Wide rather than Narrow.
+   --  @field Base First index of the channel's samples in its array.
+   --  @field Width Samples per row of the channel.
+   --  @field Shift Added to a signed narrow channel's samples.
+   --  @field Top Largest narrow value, 2**Precision - 1.
+   type Plane_Set (Count : J2K.Channel_Count) is limited record
+      Narrow  : Narrow_Access;
+      Wide    : Wide_Access;
+      Used    : Channel_Flags (1 .. Count) := [others => False];
+      Is_Wide : Channel_Flags (1 .. Count) := [others => False];
+      Base    : Channel_Naturals (1 .. Count) := [others => 0];
+      Width   : Channel_Naturals (1 .. Count) := [others => 0];
+      Shift   : Channel_Samples (1 .. Count) := [others => 0];
+      Top     : Channel_Samples (1 .. Count) := [others => 0];
+   end record;
+   type Plane_Set_Access is access all Plane_Set;
 
    --  The operation a task is decoding for, polled through Options.Continue
    --  (a function without arguments, so it is found per task), and the
    --  status its poll answered.
+   --  Planes is what the task's Decode_Tiles fills (the sink is a library-level procedure, so its target is
+   --  found per task).
    type Decoding_Operation is record
       Op      : access Budgets.Operation := null;
       Stopped : Status := Success;
+      Planes  : Plane_Set_Access := null;
    end record;
 
-   package Current is new Ada.Task_Attributes (Decoding_Operation, (Op => null, Stopped => Success));
+   package Current is new Ada.Task_Attributes (Decoding_Operation, (Op => null, Stopped => Success, Planes => null));
 
    function Keep_Decoding return Boolean is
       Item : constant Current.Attribute_Handle := Current.Reference;
@@ -49,6 +81,43 @@ package body Pdflib.Internal.JPX is
       end if;
       return Item.Stopped = Success;
    end Keep_Decoding;
+
+   --  The channels of a tile that the planes describe.
+   function Channel_Count_Of (View : J2K.Tile_View; Count : J2K.Channel_Count) return J2K.Channel_Count is
+     (J2K.Channel_Count'Min (J2K.Channels (View), Count));
+
+   procedure Store (View : J2K.Tile_View; Continue : out Boolean) is
+      P : constant Plane_Set_Access := Current.Value.Planes;
+   begin
+      Continue := P /= null;
+      if P = null then
+         return;
+      end if;
+      for Ch in 1 .. Channel_Count_Of (View, P.Count) loop
+         if P.Used (Ch) then
+            for Y in J2K.First_Y (View, Ch) .. J2K.Last_Y (View, Ch) - 1 loop
+               for X in J2K.First_X (View, Ch) .. J2K.Last_X (View, Ch) - 1 loop
+                  declare
+                     V     : constant Interfaces.Integer_32 := J2K.Sample (View, Ch, X, Y);
+                     Index : constant Natural := P.Base (Ch) + Y * P.Width (Ch) + X;
+                  begin
+                     if P.Is_Wide (Ch) then
+                        P.Wide (Index) := V;
+                     else
+                        --  Offset in 64 bits: V + Shift cannot overflow there.
+                        P.Narrow (Index) := Interfaces.Unsigned_16
+                          (Long_Long_Integer'Max
+                             (0, Long_Long_Integer'Min
+                                (Long_Long_Integer (P.Top (Ch)),
+                                 Long_Long_Integer (V) + Long_Long_Integer (P.Shift (Ch)))));
+                     end if;
+                  end;
+               end loop;
+            end loop;
+         end if;
+      end loop;
+   end Store;
+
 
    Max_Colours : constant := 8;
    type Channel_List is array (1 .. Max_Colours) of J2K.Channel_Index;
@@ -100,12 +169,30 @@ package body Pdflib.Internal.JPX is
 
       function Limit (Value : Long_Long_Integer; Ceiling : Long_Long_Integer) return Long_Long_Integer is
         (Long_Long_Integer'Min (Value, Ceiling));
+
+      --  The copy of the compressed data jpeglib reads, counted as operation work.
+      Data_Work : Byte_Count := 0;
+
+      procedure Drop_Data is
+      begin
+         Free_Data (Data);
+         if Data_Work > 0 then
+            Op.Release_Work (Data_Work);
+            Data_Work := 0;
+         end if;
+      end Drop_Data;
    begin
       Result := Success;
       if Input'Length < 2 then
          Op.Fail (Diagnostics.Filter_Data_Corrupt, Invalid_Document, Result);
          return;
       end if;
+      Op.Reserve_Work (Byte_Count (Input'Length), Result);
+      if Result /= Success then
+         Op.Fail (Diagnostics.Limit_Exceeded, Resource_Limit_Exceeded, Result);
+         return;
+      end if;
+      Data_Work := Byte_Count (Input'Length);
       Data := new Jpeglib.Streams.Byte_Array (1 .. Input'Length);
       for K in Input'Range loop
          Data (K - Input'First + 1) := Jpeglib.Byte (Input (K));
@@ -116,14 +203,14 @@ package body Pdflib.Internal.JPX is
         Jpeglib.Byte_Count (Limit (Long_Long_Integer (Bounds.Operation_Work_Bytes),
                                    Long_Long_Integer (Jpeglib.Byte_Count'Last)));
       Opts.Continue := Keep_Decoding'Access;
-      Current.Set_Value ((Op => Op'Unchecked_Access, Stopped => Success));
+      Current.Set_Value ((Op => Op'Unchecked_Access, Stopped => Success, Planes => null));
 
       --  Header, before any sample allocation.
       J2K.Read_Header (Data.all, Opts, Info, R);
       if not Jpeglib.Results.Succeeded (R) then
          Fail_With (R);
-         Current.Set_Value ((Op => null, Stopped => Success));
-         Free_Data (Data);
+         Current.Set_Value ((Op => null, Stopped => Success, Planes => null));
+         Drop_Data;
          return;
       end if;
       if Info.Width = 0 or else Info.Height = 0
@@ -132,8 +219,8 @@ package body Pdflib.Internal.JPX is
         or else Long_Long_Integer (Info.Width) * Long_Long_Integer (Info.Height)
                 > Long_Long_Integer (Bounds.Image_Pixels)
       then
-         Current.Set_Value ((Op => null, Stopped => Success));
-         Free_Data (Data);
+         Current.Set_Value ((Op => null, Stopped => Success, Planes => null));
+         Drop_Data;
          Op.Fail (Diagnostics.Limit_Exceeded, Resource_Limit_Exceeded, Result);
          return;
       end if;
@@ -152,8 +239,8 @@ package body Pdflib.Internal.JPX is
             J2K.Read_Reduced_Header (Data.all, Opts, All_Levels, R);
             if not Jpeglib.Results.Succeeded (R) then
                Fail_With (R);
-               Current.Set_Value ((Op => null, Stopped => Success));
-               Free_Data (Data);
+               Current.Set_Value ((Op => null, Stopped => Success, Planes => null));
+               Drop_Data;
                return;
             end if;
             Levels := All_Levels.Levels;
@@ -168,13 +255,13 @@ package body Pdflib.Internal.JPX is
                J2K.Read_Reduced_Header (Data.all, Opts, Info, R);
                if not Jpeglib.Results.Succeeded (R) then
                   Fail_With (R);
-                  Current.Set_Value ((Op => null, Stopped => Success));
-                  Free_Data (Data);
+                  Current.Set_Value ((Op => null, Stopped => Success, Planes => null));
+                  Drop_Data;
                   return;
                end if;
                if Info.Width = 0 or else Info.Height = 0 then
-                  Current.Set_Value ((Op => null, Stopped => Success));
-                  Free_Data (Data);
+                  Current.Set_Value ((Op => null, Stopped => Success, Planes => null));
+                  Drop_Data;
                   Op.Fail (Diagnostics.Internal_Consistency, Internal_Error, Result);
                   return;
                end if;
@@ -203,8 +290,8 @@ package body Pdflib.Internal.JPX is
                else
                   Count := Count + 1;
                   if Count > Max_Colours then
-                     Current.Set_Value ((Op => null, Stopped => Success));
-                     Free_Data (Data);
+                     Current.Set_Value ((Op => null, Stopped => Success, Planes => null));
+                     Drop_Data;
                      Op.Fail (Diagnostics.Filter_Unsupported, Unsupported_Feature, Result);
                      return;
                   end if;
@@ -214,8 +301,8 @@ package body Pdflib.Internal.JPX is
          end loop;
          N := Count;
          if N = 0 then
-            Current.Set_Value ((Op => null, Stopped => Success));
-            Free_Data (Data);
+            Current.Set_Value ((Op => null, Stopped => Success, Planes => null));
+            Drop_Data;
             Op.Fail (Diagnostics.Image_Invalid, Invalid_Document, Result);
             return;
          end if;
@@ -273,8 +360,8 @@ package body Pdflib.Internal.JPX is
                   J2K.Copy_ICC_Profile (Data.all, Opts, Bytes, Length, R);
                   if not Jpeglib.Results.Succeeded (R) then
                      Fail_With (R);
-                     Current.Set_Value ((Op => null, Stopped => Success));
-                     Free_Data (Data);
+                     Current.Set_Value ((Op => null, Stopped => Success, Planes => null));
+                     Drop_Data;
                      return;
                   end if;
                   B.Start (Op'Unchecked_Access, Byte_Count (Length));
@@ -286,8 +373,8 @@ package body Pdflib.Internal.JPX is
                      B.Finish (Item.ICC, Result);
                   end if;
                   if Result /= Success then
-                     Current.Set_Value ((Op => null, Stopped => Success));
-                     Free_Data (Data);
+                     Current.Set_Value ((Op => null, Stopped => Success, Planes => null));
+                     Drop_Data;
                      return;
                   end if;
                   Item.Colour := Profile;
@@ -306,8 +393,8 @@ package body Pdflib.Internal.JPX is
          end loop;
          if Raw_Index then
             if N /= 1 or else Wide or else Info.Channel (Colour (1)).Signed then
-               Current.Set_Value ((Op => null, Stopped => Success));
-               Free_Data (Data);
+               Current.Set_Value ((Op => null, Stopped => Success, Planes => null));
+               Drop_Data;
                Op.Fail (Diagnostics.Image_Invalid, Invalid_Document, Result);
                return;
             end if;
@@ -317,9 +404,9 @@ package body Pdflib.Internal.JPX is
 
       --  Samples.
       declare
-         Needed  : constant J2K.Sample_Count := J2K.Required_Length (Info);
-         Work    : Byte_Count;
-         Samples : Sample_Array_Access;
+         Planes  : aliased Plane_Set (Info.Channels);
+         Work    : Byte_Count := 0;
+         Need    : Jpeglib.Byte_Count := 0;
          Width   : constant Natural := Natural (Info.Width);
          Height  : constant Natural := Natural (Info.Height);
          Out_Max : constant Long_Float := Long_Float (2 ** Item.BPC - 1);
@@ -338,12 +425,27 @@ package body Pdflib.Internal.JPX is
             CY     : constant Long_Long_Integer :=
               Long_Long_Integer'Max (0, Long_Long_Integer'Min
                 (Long_Long_Integer (C.Height) - 1, (Y0 + Long_Long_Integer (Y)) / YR - (Y0 + YR - 1) / YR));
-            Base   : constant J2K.Sample_Count := J2K.Channel_Offset (Info, Ch);
-            Index  : constant J2K.Sample_Index :=
-              Samples'First + Base + J2K.Sample_Count (CY * Long_Long_Integer (C.Width) + CX);
+            Index  : constant Natural := Planes.Base (Ch) + Natural (CY * Long_Long_Integer (C.Width) + CX);
+            use type Interfaces.Integer_32;
          begin
-            return Samples (Index);
+            if Planes.Is_Wide (Ch) then
+               return Planes.Wide (Index);
+            else
+               return Interfaces.Integer_32 (Planes.Narrow (Index)) - Planes.Shift (Ch);
+            end if;
          end Raw;
+
+         procedure Release is
+         begin
+            Current.Set_Value ((Op => null, Stopped => Success, Planes => null));
+            Free_Narrow (Planes.Narrow);
+            Free_Wide (Planes.Wide);
+            if Work > 0 then
+               Op.Release_Work (Work);
+               Work := 0;
+            end if;
+            Drop_Data;
+         end Release;
 
          --  Raw normalised to 0 .. 1.
          function Value (Ch : J2K.Channel_Index; X, Y : Natural) return Long_Float is
@@ -365,32 +467,83 @@ package body Pdflib.Internal.JPX is
          Row      : Byte_Array (1 .. Width * N * (Item.BPC / 8));
          A_Row    : Byte_Array (1 .. Width);
       begin
-         if Needed > J2K.Sample_Count (Integer'Last / 4) then
-            Current.Set_Value ((Op => null, Stopped => Success));
-            Free_Data (Data);
-            Op.Fail (Diagnostics.Limit_Exceeded, Resource_Limit_Exceeded, Result);
-            return;
-         end if;
-         Work := Byte_Count (Needed) * 4;
-         Op.Reserve_Work (Work, Result);
-         if Result /= Success then
-            Current.Set_Value ((Op => null, Stopped => Success));
-            Free_Data (Data);
-            Op.Fail (Diagnostics.Limit_Exceeded, Resource_Limit_Exceeded, Result);
-            return;
-         end if;
-         Samples := new J2K.Sample_Array (1 .. Needed);
-         J2K.Decode (Data.all, Opts, Samples.all, Info, R);
+         --  The channels used, stored narrow when their precision allows.
+         declare
+            Narrow_Count, Wide_Count : Long_Long_Integer := 0;
+            procedure Use_Channel (Ch : J2K.Channel_Index) is
+               C     : constant J2K.Channel_Info := Info.Channel (Ch);
+               Count : constant Long_Long_Integer := Long_Long_Integer (C.Width) * Long_Long_Integer (C.Height);
+            begin
+               if Planes.Used (Ch) then
+                  return;
+               end if;
+               Planes.Used (Ch) := True;
+               Planes.Width (Ch) := Natural (C.Width);
+               if Natural (C.Precision) <= 16 then
+                  Planes.Base (Ch) := Natural (Long_Long_Integer'Min (Narrow_Count, Long_Long_Integer (Natural'Last)));
+                  Narrow_Count := Narrow_Count + Count;
+                  Planes.Top (Ch) := Interfaces.Integer_32 (2 ** Natural (C.Precision) - 1);
+                  Planes.Shift (Ch) :=
+                    (if C.Signed then Interfaces.Integer_32 (2 ** (Natural (C.Precision) - 1)) else 0);
+               else
+                  Planes.Is_Wide (Ch) := True;
+                  Planes.Base (Ch) := Natural (Long_Long_Integer'Min (Wide_Count, Long_Long_Integer (Natural'Last)));
+                  Wide_Count := Wide_Count + Count;
+               end if;
+            end Use_Channel;
+         begin
+            for K in 1 .. N loop
+               Use_Channel (Colour (K));
+            end loop;
+            if Alpha /= 0 then
+               Use_Channel (J2K.Channel_Index (Alpha));
+            end if;
+            if Narrow_Count > Long_Long_Integer (Natural'Last) or else Wide_Count > Long_Long_Integer (Natural'Last)
+            then
+               Release;
+               Op.Fail (Diagnostics.Limit_Exceeded, Resource_Limit_Exceeded, Result);
+               return;
+            end if;
+            Work := Byte_Count (Narrow_Count) * 2 + Byte_Count (Wide_Count) * 4;
+            Op.Reserve_Work (Work, Result);
+            if Result /= Success then
+               Work := 0;
+               Release;
+               Op.Fail (Diagnostics.Limit_Exceeded, Resource_Limit_Exceeded, Result);
+               return;
+            end if;
+            Planes.Narrow := new Narrow_Array (0 .. Natural (Narrow_Count) - 1);
+            Planes.Wide := new Wide_Array (0 .. Natural (Wide_Count) - 1);
+         end;
+         --  jpeglib's working memory, counted in the operation before it is used (exact: Working_Bytes_Needed).
+         Opts.Max_Working_Bytes := Jpeglib.Byte_Count (Op.Work_Remaining);
+         J2K.Working_Bytes_Needed (Data.all, Opts, Need, R);
          if not Jpeglib.Results.Succeeded (R) then
             Fail_With (R);
-            Current.Set_Value ((Op => null, Stopped => Success));
-            Free_Samples (Samples);
-            Op.Release_Work (Work);
-            Free_Data (Data);
+            Release;
             return;
          end if;
-         Current.Set_Value ((Op => null, Stopped => Success));
-         Free_Data (Data);
+         Op.Reserve_Work (Byte_Count (Need), Result);
+         if Result /= Success then
+            Release;
+            Op.Fail (Diagnostics.Limit_Exceeded, Resource_Limit_Exceeded, Result);
+            return;
+         end if;
+         Work := Work + Byte_Count (Need);
+         Opts.Max_Working_Bytes := Need;
+         Current.Reference.Planes := Planes'Unchecked_Access;
+         J2K.Decode_Tiles (Data.all, Opts, Info, Store'Access, R);
+         Current.Reference.Planes := null;
+         if not Jpeglib.Results.Succeeded (R) then
+            Fail_With (R);
+            Release;
+            return;
+         end if;
+         --  The decoder's memory is free again; the planes stay until converted.
+         Op.Release_Work (Byte_Count (Need));
+         Work := Work - Byte_Count (Need);
+         Current.Set_Value ((Op => null, Stopped => Success, Planes => null));
+         Drop_Data;
          Colours.Start (Op'Unchecked_Access, Byte_Count (Row'Length) * Byte_Count (Height));
          if Alpha /= 0 then
             Opacity.Start (Op'Unchecked_Access, Byte_Count (Width) * Byte_Count (Height));
@@ -440,8 +593,7 @@ package body Pdflib.Internal.JPX is
                exit when Result /= Success;
             end if;
          end loop;
-         Free_Samples (Samples);
-         Op.Release_Work (Work);
+         Release;
          if Result = Success then
             Colours.Finish (Item.Samples, Result);
          end if;

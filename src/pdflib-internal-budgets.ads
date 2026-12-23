@@ -81,6 +81,11 @@ package Pdflib.Internal.Budgets is
    procedure Release_Work (Item : in out Operation; Bytes : Byte_Count)
    with Pre => Item.Is_Started;
 
+   --  Temporary bytes still reservable under Operation_Work_Bytes (the
+   --  session's Total_Live_Bytes may refuse fewer).
+   function Work_Remaining (Item : Operation) return Byte_Count
+   with Pre => Item.Is_Started;
+
    --  Charges weighted work units; polls cancellation at least once per
    --  Cancellation_Interval units. Returns Resource_Limit_Exceeded or
    --  Cancelled on failure and records a diagnostic.

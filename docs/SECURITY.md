@@ -51,7 +51,7 @@ A render reserves, as operation work, its output (width × height × bytes per p
 32-bit float RGBA working memory of at most 1,048,576 pixels (16 MiB); larger outputs are composed
 band by band in whole rows (each band is exactly a tile, so the pixels do not depend on the band
 height), plus clip and group layers of the band. A 300 DPI A4 page (8.7 million pixels) therefore fits
-the default `Operation_Work_Bytes` of 256 MiB; the default `Output_Pixels` (32 million) refuses 600 DPI
+the default `Operation_Work_Bytes` of 1 GiB (256 MiB in the plan; SPECIFICATION D27); the default `Output_Pixels` (32 million) refuses 600 DPI
 A4. Larger outputs are rendered as caller tiles (`Render_Tile`, `Render_Into`).
 
 Subsystems are added to this table as they are implemented; a subsystem is not enabled without its row.

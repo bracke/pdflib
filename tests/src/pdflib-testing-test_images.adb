@@ -2,6 +2,7 @@ with AUnit.Assertions;
 with Jpeglib.Encoding;
 with Jpeglib.Errors;
 with Jpeglib.Images;
+with Jpeglib.JPEG2000;
 with Jpeglib.Results;
 with Jpeglib.Streams;
 with Pdflib.Diagnostics;
@@ -10,6 +11,7 @@ with Pdflib.Display_Lists;
 with Pdflib.Documents;
 with Pdflib.Geometry;
 with Pdflib.Internal.CCITT;
+with Pdflib.Internal.JPX;
 with Pdflib.Internal.Test_Support;
 with Pdflib.Limits;
 with Pdflib.Pages;
@@ -769,6 +771,81 @@ package body Pdflib.Testing.Test_Images is
         & File (Colour + Old_Box .. File'Last);
    end With_Profile;
 
+   --  JPEG 2000 memory is operation work (SPECIFICATION D27): the compressed copy, the stored planes
+   --  (2 bytes per sample of a channel of at most 16 bits) and jpeglib's working memory, exactly.
+   procedure JPX_Memory (T : in out AUnit.Test_Cases.Test_Case'Class) is
+      pragma Unreferenced (T);
+      use type Jpeglib.Byte_Count;
+      package J2K renames Jpeglib.JPEG2000;
+
+      File : constant Byte_Array :=
+        Pdflib.Internal.Test_Support.Read_File (Pdflib.Internal.Test_Support.Fixture_Dir
+                                                & "/jpx/ffmpeg-rgb-53-cprl-tiles.jp2");
+
+      --  jpeglib's own statement of the working memory, at Reduce levels discarded.
+      function Need (Reduce : Natural) return Byte_Count is
+         Data  : Jpeglib.Streams.Byte_Array (1 .. File'Length);
+         Opts  : J2K.Options;
+         Bytes : Jpeglib.Byte_Count;
+         R     : Jpeglib.Results.Result;
+      begin
+         for K in File'Range loop
+            Data (K - File'First + 1) := Jpeglib.Byte (File (K));
+         end loop;
+         Opts.Reduce := Reduce;
+         J2K.Working_Bytes_Needed (Data, Opts, Bytes, R);
+         Assert (Jpeglib.Results.Succeeded (R), "Working_Bytes_Needed");
+         return Byte_Count (Bytes);
+      end Need;
+
+      --  Work bounds the operation; Held bytes, when positive, are first reserved elsewhere in a session of
+      --  Work + Held - Short bytes, so that the session, not the operation, is the bound.
+      function Decode
+        (Work : Byte_Count; Min_Width : Natural := 0; Held : Byte_Count := 0; Short : Byte_Count := 0) return Status
+      is
+         Env    : Pdflib.Internal.Test_Support.Environment;
+         P      : Limits.Limit_Profile := Limits.Default_Profile;
+         Item   : Pdflib.Internal.JPX.Decoded;
+         Result : Status;
+      begin
+         P.Operation_Work_Bytes := Work;
+         if Held > 0 then
+            P.Total_Live_Bytes := Work + Held - Short;
+            P.Document_Live_Bytes := Held;
+            P.Cache_Bytes := 1;
+            P.Memory_Source_Bytes := 1;
+         end if;
+         Pdflib.Internal.Test_Support.Start (Env, P);
+         if Held > 0 then
+            Env.Pool.Reserve (Held, Result);
+            Assert (Result = Success, "held bytes");
+         end if;
+         Pdflib.Internal.JPX.Decode (Env.Op, File, Want_Alpha => False, Raw_Index => False, Item => Item,
+                                     Result => Result, Min_Width => Min_Width, Min_Height => Min_Width);
+         --  Only the decoded samples Item holds stay reserved.
+         Assert (Work - Env.Op.Work_Remaining
+                 = (if Result = Success then Byte_Count (Item.Width * Item.Height * 3) else 0),
+                 "reservations released:" & Byte_Count'Image (Work - Env.Op.Work_Remaining) & " " & Result'Image);
+         return Result;
+      end Decode;
+
+      Full    : constant Byte_Count := File'Length + 48 * 32 * 3 * 2 + Need (0);
+      Reduced : constant Byte_Count := File'Length + 24 * 16 * 3 * 2 + Need (1);
+   begin
+      Assert (Decode (Full) = Success, "exactly the compressed copy, the planes and jpeglib's need");
+      Assert (Decode (Full - 1) = Resource_Limit_Exceeded, "one byte less");
+      --  Before D27 jpeglib's working memory was not counted: its need alone was enough.
+      Assert (Decode (Need (0) + 48 * 32 * 3 * 2) = Resource_Limit_Exceeded, "the compressed copy is counted");
+      Assert (Decode (File'Length + Need (0)) = Resource_Limit_Exceeded, "the planes are counted");
+      --  jpeglib's working memory is reserved in the session too, not only capped per operation.
+      Assert (Decode (Full, Held => 100_000) = Success, "session total: exact");
+      Assert (Decode (Full, Held => 100_000, Short => 1) = Resource_Limit_Exceeded, "session total: one byte less");
+      --  A reduced decode needs only its own levels.
+      Assert (Reduced < Full, "reduced needs less");
+      Assert (Decode (Reduced, Min_Width => 16) = Success, "reduced: exact");
+      Assert (Decode (Reduced - 1, Min_Width => 16) = Resource_Limit_Exceeded, "reduced: one byte less");
+   end JPX_Memory;
+
    --  Display_Lists.Build's Image_Resolution: JPEG 2000 images decoded at reduced resolution levels.
    procedure JPX_Reduced (T : in out AUnit.Test_Cases.Test_Case'Class) is
       pragma Unreferenced (T);
@@ -1281,6 +1358,8 @@ package body Pdflib.Testing.Test_Images is
                         "P10-04 inline images, EI-like payloads, chained filters, ambiguous and truncated data");
       Register_Routine (T, Limits_And_Painting'Access,
                         "P10-05 oversize, sample mismatch, bomb budget, transform and clip, tiles, JPX/JBIG2");
+      Register_Routine (T, JPX_Memory'Access,
+                        "P10-05 JPXDecode memory: compressed copy, planes and jpeglib work are operation work");
       Register_Routine (T, JPX_Reduced'Access,
                         "P10-05 JPXDecode at reduced resolution levels for Image_Resolution and thumbnails");
       Register_Routine (T, JPX_Images'Access,

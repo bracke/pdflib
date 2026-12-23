@@ -31,7 +31,8 @@ package body Pdflib.Testing.Test_Foundation is
       Assert (Limits.Validate (P) = Success, "default profile rejected");
       Assert (Limits.Validate (Limits.Maximum_Profile) = Success, "maximum profile rejected");
       Assert (P.Input_File_Bytes = Limits.GiB, "Input_File_Bytes default");
-      Assert (P.Total_Live_Bytes = 768 * Limits.MiB, "Total_Live_Bytes default");
+      Assert (P.Total_Live_Bytes = 1_536 * Limits.MiB, "Total_Live_Bytes default (SPECIFICATION D27)");
+      Assert (P.Operation_Work_Bytes = Limits.GiB, "Operation_Work_Bytes default (SPECIFICATION D27)");
       Assert (P.Max_Concurrent_Operations = 4, "Max_Concurrent_Operations default");
       Assert (P.Object_Count = 500_000, "Object_Count default");
       Assert (P.Work_Units = 200_000_000, "Work_Units default");

@@ -126,6 +126,9 @@ package body Pdflib.Internal.Budgets is
       Item.Work_Pool.Release (Bytes);
    end Release_Work;
 
+   function Work_Remaining (Item : Operation) return Byte_Count is
+     (Byte_Count'Max (0, Item.Settings.Operation_Work_Bytes - Item.Work_Pool.Reserved));
+
    function Poll (Item : in out Operation) return Status is
    begin
       Item.Since_Poll := 0;

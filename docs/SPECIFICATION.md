@@ -362,3 +362,20 @@ during implementation that refine it.
   `Rendering.Thumbnail_Resolution` gives the scale `Thumbnail` uses, and `examples/pdf_render` passes its
   DPI. Tests compare reduced decodes pixel for pixel with OpenJPEG's (Pillow `reduce`) and check the
   level choice, the mask rule, the cache and invalid values (P10-05).
+- D27 (after phase 16, 2026-12-23, deviates from the plan's §8.1 defaults at the user's decision): the
+  default `Operation_Work_Bytes` is 1 GiB (plan: 256 MiB) and `Total_Live_Bytes` 1.5 GiB (plan: 768
+  MiB), so that a JPEG 2000 image of the default `Image_Pixels` (32 million) decodes in one tile with up to
+  four channels; memory is reserved only as an operation needs it, so other work uses no more than before.
+  At the same time JPXDecode's memory is counted completely, which it was not: the copy of the compressed
+  data, the decoded samples of the channels used (2 bytes per sample of a channel of at most 16 bits, 4
+  above, filled tile by tile through jpeglib's `Decode_Tiles` instead of a whole-image 32-bit buffer) and
+  jpeglib's working memory, which jpeglib states exactly beforehand (`Working_Bytes_Needed`, capped by
+  what the operation has left) and pdflib reserves in the operation and the session before decoding and
+  releases once the tiles are stored. Measured with the scratch files of the D26 measurement under the
+  new defaults: a 4096 x 3072 RGB single-tile image needs 147 MiB (lossy) and 164 MiB (lossless) of
+  jpeglib working memory, about half of the 64-bit planes before, and decodes even within the plan's
+  256 MiB; 6528 x 4896 (32 million pixels) RGB needs about 562 MiB (lossy) and 652 MiB (lossless) per
+  operation, and four channels about 870 MiB. Tests: decoding succeeds with exactly the compressed size
+  plus the planes plus jpeglib's need as `Operation_Work_Bytes`, and fails with one byte less, for the
+  full and a reduced decode; the session total bounds the same way; every reservation is released on
+  success and failure (P10-05).

@@ -81,3 +81,8 @@
 - Reduced-resolution JPEG 2000 (SPECIFICATION D26): `Display_Lists.Build` takes `Image_Resolution`, and a
   JPXDecode image without masks is then decoded at the lowest level that still covers its device pixels;
   `Rendering.Thumbnail_Resolution` gives the scale for thumbnails.
+- JPEG 2000 memory (SPECIFICATION D27): JPXDecode now counts all its memory as operation work (the
+  compressed copy, 2-byte sample planes filled tile by tile, and jpeglib's working memory, stated
+  exactly by jpeglib 0050ac1, which also halves it with 32-bit tile planes). The default
+  `Operation_Work_Bytes` is 1 GiB and `Total_Live_Bytes` 1.5 GiB (plan: 256 and 768 MiB), so JPEG 2000
+  images up to the default `Image_Pixels` decode.

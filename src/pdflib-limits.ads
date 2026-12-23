@@ -85,7 +85,10 @@ is
       Work_Units                : Byte_Limit;   --  weighted work per operation
    end record;
 
-   --  The initial default policy of §8.1.
+   --  The initial default policy of §8.1, except that Operation_Work_Bytes
+   --  is 1 GiB and Total_Live_Bytes 1.5 GiB (§8.1: 256 and 768 MiB), so that
+   --  JPEG 2000 images up to the default Image_Pixels decode (SPECIFICATION
+   --  D27). Memory is reserved only as an operation needs it.
    --  @return The default profile; always passes Validate.
    function Default_Profile return Limit_Profile;
 

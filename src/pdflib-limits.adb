@@ -4,8 +4,8 @@ package body Pdflib.Limits is
      ((Input_File_Bytes          => 1 * GiB,
        Memory_Source_Bytes       => 256 * MiB,
        Document_Live_Bytes       => 512 * MiB,
-       Operation_Work_Bytes      => 256 * MiB,
-       Total_Live_Bytes          => 768 * MiB,
+       Operation_Work_Bytes      => 1 * GiB,     --  plan §8.1: 256 MiB; raised (SPECIFICATION D27)
+       Total_Live_Bytes          => 1_536 * MiB, --  plan §8.1: 768 MiB; raised with it (D27)
        Max_Concurrent_Operations => 4,
        Object_Count              => 500_000,
        Max_Object_Number         => 8_388_607,
