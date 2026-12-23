@@ -10,6 +10,7 @@ with Pdflib.Internal.Filters;
 with Pdflib.Internal.Functions;
 with Pdflib.Internal.JB2;
 with Pdflib.Internal.JPX;
+with Pdflib.Internal.Sources;
 with Pdflib.Limits;
 
 package body Pdflib.Internal.Images is
@@ -478,7 +479,8 @@ package body Pdflib.Internal.Images is
       if Result /= Success then
          return;
       end if;
-      Filters.Decode_Bytes (Op.all, Encoded, Filter, Parms, True, Inline, Bytes, Stage, Result);
+      Filters.Decode_Bytes (Op.all, Encoded, Filter, Parms, True, Inline, Bytes, Stage, Result,
+                            Crypt_Applied => not Inline and then Sources.Security (Walk.Owner.Source).Active);
       if Result /= Success then
          return;
       end if;

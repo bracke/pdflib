@@ -9,7 +9,8 @@ Every public operation returns a `Pdflib.Status`; diagnostics give the cause.
 | IO_Error | The caller's source could not be read |
 | Invalid_Document | Syntax or structure violation |
 | Unsupported_Version / Unsupported_Feature | Outside the V1 profile |
-| Encrypted_Document | Effective trailer has /Encrypt |
+| Encrypted_Document | Encrypted with a security handler, version or revision pdflib does not support |
+| Password_Required | Encrypted; the password given (or the empty one) opens it neither as the user nor as the owner |
 | Resource_Limit_Exceeded | A limit in `Pdflib.Limits` was reached |
 | Cancelled | Token or deadline |
 | Internal_Error | Consistency failure inside pdflib; please report |
@@ -54,7 +55,10 @@ diagnostic and that Success never does.
 | Valid PDF that pdflib does not implement | Unsupported_Feature | JPEG 2000 Part 2 features (`filter_unsupported`), unknown filter (`filter_unknown`), DeviceN of more than eight colorants (`colour_space_unsupported`), drawing a font without a usable program (`font_unsupported`), Type 4 functions (`function_invalid`) |
 | A configured limit, however valid the document | Resource_Limit_Exceeded | decompression bomb, nesting, graphics-state depth, operator count, image dimensions, a finite page box or coordinate beyond `Page_Coordinate_Magnitude` (`limit_exceeded`) |
 | The caller's token or deadline | Cancelled | `operation_cancelled` |
-| /Encrypt in the effective trailer | Encrypted_Document | `encryption_present` |
+| /Encrypt with an unsupported handler, version, revision or crypt filter | Encrypted_Document | `encryption_present` |
+| A malformed encryption dictionary; malformed AES data where it is read | Invalid_Document | `encryption_malformed`, `decryption_failed` |
+| A wrong or missing password | Password_Required | `password_incorrect`, `password_missing` |
+| /Perms contradicting /P or /EncryptMetadata (revision 6) | Success, with a warning | `permissions_inconsistent` |
 
 Changed in phase 15: a finite page box value (or a box scaled by UserUnit) beyond
 `Page_Coordinate_Magnitude` is Resource_Limit_Exceeded, as the limit is configurable (a non-finite value

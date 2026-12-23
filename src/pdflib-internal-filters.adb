@@ -2,6 +2,7 @@ with Ada.Streams;
 with Interfaces;
 with Pdflib.Diagnostics;
 with Pdflib.Internal.Checked_Arithmetic;
+with Pdflib.Internal.Security;
 with Zlib;
 
 package body Pdflib.Internal.Filters is
@@ -858,6 +859,39 @@ package body Pdflib.Internal.Filters is
          end;
       end loop;
       Builder.Finish (Output, Result);
+      if Result /= Success then
+         return;
+      end if;
+      declare
+         Guard : constant not null access Security.Handler := Sources.Security (Source'Unchecked_Access);
+         Which : Security.Method;
+         Clear : Byte_Buffers.Owned;
+         Last  : Natural;
+      begin
+         if not Guard.Active or else Output.Length = 0 then
+            return;
+         end if;
+         Which := Guard.Stream_Method (Objects.Stream_Dictionary (Stream));
+         case Which is
+            when Security.Identity =>
+               null;
+            when Security.Unsupported =>
+               Op.Fail (Diag.Encryption_Present, Encrypted_Document, Result);
+            when Security.RC4 | Security.AES_128 | Security.AES_256 =>
+               Clear.Allocate (Op'Unchecked_Access, Output.Length, Result);
+               if Result = Success then
+                  Guard.Decrypt (Op, Which, Objects.Stream_Number (Stream), Objects.Stream_Generation (Stream),
+                                 Output.Data.all, Clear.Data.all, Last, Result);
+               end if;
+               if Result = Success then
+                  Output.Free;
+                  Clear.Shorten (Last, Result);
+               end if;
+               if Result = Success then
+                  Byte_Buffers.Move (Output, Clear);
+               end if;
+         end case;
+      end;
    end Read_Encoded;
 
    procedure Decode_Bytes
@@ -869,7 +903,8 @@ package body Pdflib.Internal.Filters is
       Allow_Abbreviation : Boolean;
       Output             : in out Byte_Buffers.Owned;
       Image              : out Image_Stage;
-      Result             : out Status)
+      Result             : out Status;
+      Crypt_Applied      : Boolean := False)
    is
       Count : Natural;
    begin
@@ -961,14 +996,19 @@ package body Pdflib.Internal.Filters is
                   Result := Success;
                   return;
                when Crypt =>
-                  Op.Fail (Diag.Filter_Unsupported, Unsupported_Feature, Result);
-                  return;
+                  if not Crypt_Applied or else Index /= 1 then
+                     Op.Fail (Diag.Filter_Unsupported, Unsupported_Feature, Result);
+                     return;
+                  end if;
+                  Result := Success;   --  Read_Encoded decrypted the data
             end case;
             if Result /= Success then
                return;
             end if;
             --  The consumed stage is released before the next one runs.
-            Byte_Buffers.Move (Output, Next);
+            if Kind /= Crypt then
+               Byte_Buffers.Move (Output, Next);
+            end if;
          end;
       end loop;
       Result := Success;
@@ -995,7 +1035,8 @@ package body Pdflib.Internal.Filters is
       if Result = Success then
          Decode_Bytes
            (Op, Encoded, Objects.Get (Dict, "Filter"), Objects.Get (Dict, "DecodeParms"),
-            Allow_Image => False, Allow_Abbreviation => False, Output => Output, Image => Image, Result => Result);
+            Allow_Image => False, Allow_Abbreviation => False, Output => Output, Image => Image, Result => Result,
+            Crypt_Applied => Sources.Security (Source'Unchecked_Access).Active);
       end if;
       Op.Set_Location (Saved);
    end Decode_Stream;

@@ -8,7 +8,7 @@ acceptance ID passes; otherwise its state and blockers are listed.
 | 1 | Foundation, dependency audit, contracts | complete (P01-01..05; fixture generator `tools/generate_fixtures` added in phase 4) |
 | 2 | Source, lexer, typed objects | complete (P02-01..05) |
 | 3 | Byte stream filters | complete (P03-01..05) |
-| 4 | Cross references and revisions | complete (P04-01..05) |
+| 4 | Cross references and revisions | complete (P04-01..05; P04-04 covers decrypting the standard security handler, added after phase 16, SPECIFICATION D24) |
 | 5 | Catalog, page tree, metadata | complete (P05-01..05) |
 | 6 | Content compiler and display lists | complete (P06-01..05; text glyphs were added in phase 8, images in phase 10, colour, shadings and transparency in phase 11) |
 | 7 | Software path renderer | complete (P07-01..05; transparency groups, blend modes and soft masks were added in phase 11) |

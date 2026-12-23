@@ -2,6 +2,7 @@ with "../pdflib.gpr";
 with "aunit";
 with "zlib";
 with "jpeglib";
+with "cryptolib";
 
 project Pdflib_Tests is
    for Languages use ("Ada");

@@ -48,7 +48,7 @@ package Pdflib.Testing.Seeds is
    function JPEG (Size : Positive) return String;
 
    --  The structural seeds.
-   Model_Count : constant := 7;
+   Model_Count : constant := 9;
 
    function Seed (Index : Positive) return Model
    with Pre => Index <= Model_Count;

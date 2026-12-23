@@ -24,7 +24,8 @@ A compiled walkthrough is `docs/QUICKSTART.md`. Public packages:
 | `Pdflib.Text` | `Extract`, `Extract_Region` (Intersecting / Center_Inside): `Extracted_Text` with `Text`, `UTF_8`, `Cluster_Count`/`Cluster` (quad, baseline, advance, ink, code, font, glyph, mapping source, visibility, right-to-left, MCID), `Cluster_Of`, `Is_Inserted`, `Line`s, `Word`s, `Is_Complete` |
 | `Pdflib.Search` | `Find` (document page range or display list): `Search_Options` (case fold, NFC, white space, whole word, order, invisible text, bound), `Search_Result` with `Match_Count`, `Get`, `Matched_Text`, `Quad_Count`/`Quad`/`Cluster_Index`, `Truncated`/`Next`, `Is_Complete` |
 | `Pdflib.Selection` | `Hit_Test` (cluster, distance, side, caret position), `Bounds`, `Range_Text`, `Range_Clusters`, `Range_Quads` |
-| `Pdflib.Documents` | `Document`: `Open_File`, `Open_Memory` (shared context or private limits), `Close`, `Set_Standard_Font_Directory`, version, revisions, open diagnostics, live bytes |
+| `Pdflib.Security` | `Info`: `Security_Info` (revision, string and stream ciphers, key bits, owner access, metadata encryption, `Permissions` of /P, reported and never enforced) |
+| `Pdflib.Documents` | `Document`: `Open_File`, `Open_Memory` (shared context or private limits, `Password` for encrypted documents), `Close`, `Set_Standard_Font_Directory`, version, revisions, open diagnostics, live bytes |
 
 ## Search and selection (phase 13)
 

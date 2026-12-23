@@ -1,5 +1,6 @@
 with Ada.Strings.Fixed;
 with Ada.Command_Line;
+with Ada.Environment_Variables;
 with Ada.Streams.Stream_IO;
 with Ada.Text_IO;
 with Pdflib;
@@ -47,7 +48,9 @@ begin
       Cl.Set_Exit_Status (Cl.Failure);
       return;
    end if;
-   Pdflib.Documents.Open_File (Doc, Cl.Argument (1), Pdflib.Limits.Default_Profile, Result);
+   Pdflib.Documents.Open_File (Doc, Cl.Argument (1), Pdflib.Limits.Default_Profile, Result,
+      Password => (if Ada.Environment_Variables.Exists ("PDF_PASSWORD")
+                   then Ada.Environment_Variables.Value ("PDF_PASSWORD") else ""));
    if Result /= Pdflib.Success then
       Ada.Text_IO.Put_Line ("open: " & Result'Image);
       Cl.Set_Exit_Status (Cl.Failure);

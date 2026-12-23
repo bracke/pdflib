@@ -82,7 +82,10 @@ package Pdflib.Internal.Filters is
       Params  : Objects.Object := Objects.Null_Value;
    end record;
 
-   --  Reads the encoded bytes of Stream (a Stream_Object) from Source.
+   --  Reads the encoded bytes of Stream (a Stream_Object) from Source,
+   --  decrypted when the document is encrypted (ISO 32000-2 §7.6.2): with
+   --  the method of the stream's /Crypt filter, its /Type or the document's
+   --  default (Security.Stream_Method).
    procedure Read_Encoded
      (Op     : in out Budgets.Operation;
       Source : in out Sources.Source;
@@ -98,6 +101,9 @@ package Pdflib.Internal.Filters is
    --  Unsupported_Feature; when True, the chain stops before it and Image
    --  describes it (it must be the last filter).
    --  @param Allow_Abbreviation Inline-image abbreviated names.
+   --  @param Crypt_Applied Read_Encoded has decrypted the data, so a /Crypt
+   --  filter in first position passes it through; otherwise /Crypt is
+   --  Unsupported_Feature.
    procedure Decode_Bytes
      (Op                 : in out Budgets.Operation;
       Encoded            : in out Byte_Buffers.Owned;
@@ -107,7 +113,8 @@ package Pdflib.Internal.Filters is
       Allow_Abbreviation : Boolean;
       Output             : in out Byte_Buffers.Owned;
       Image              : out Image_Stage;
-      Result             : out Status);
+      Result             : out Status;
+      Crypt_Applied      : Boolean := False);
 
    --  Reads and decodes a stream object's data (no image stage allowed).
    procedure Decode_Stream

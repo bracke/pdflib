@@ -38,7 +38,10 @@ is
    --  @enum Invalid_Document The document violates the PDF syntax or structure rules.
    --  @enum Unsupported_Version The header version is outside the supported profile.
    --  @enum Unsupported_Feature A feature outside the V1 subset is required.
-   --  @enum Encrypted_Document The effective trailer declares encryption.
+   --  @enum Encrypted_Document The document is encrypted with a security handler, version or revision
+   --  pdflib does not support (only the standard handler is supported).
+   --  @enum Password_Required The document is encrypted and the password given (or the empty password,
+   --  when none was given) opens it neither as the user nor as the owner.
    --  @enum Resource_Limit_Exceeded A configured resource or work limit was reached.
    --  @enum Cancelled The caller's cancellation token or deadline stopped the operation.
    --  @enum Internal_Error An internal consistency check failed; please report it.
@@ -55,6 +58,7 @@ is
       Unsupported_Version,
       Unsupported_Feature,
       Encrypted_Document,
+      Password_Required,
       Resource_Limit_Exceeded,
       Cancelled,
       Internal_Error,

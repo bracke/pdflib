@@ -11,6 +11,7 @@ with Pdflib.Navigation;
 with Pdflib.Pages;
 with Pdflib.Rendering;
 with Pdflib.Search;
+with Pdflib.Security;
 with Pdflib.Selection;
 with Pdflib.Text;
 with Ada.Strings.Unbounded;
@@ -91,9 +92,10 @@ begin
       for K in Text'Range loop
          Data (K) := Character'Pos (Text (K));
       end loop;
-      Pdflib.Documents.Open_Memory (Doc, Data, Context, Result);
+      Pdflib.Documents.Open_Memory (Doc, Data, Context, Result, Password => "unused");
       Check (Result = Pdflib.Success and then Doc.Is_Open and then Doc.Minor_Version = 7, "document open");
       Check (Pdflib.Pages.Count (Doc) = 1, "page count");
+      Check (not Pdflib.Security.Info (Doc).Encrypted, "security info");
       declare
          Page          : Pdflib.Pages.Page_Descriptor;
          Width, Height : Natural;

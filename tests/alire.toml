@@ -24,6 +24,9 @@ zlib = "*"
 [[depends-on]]
 jpeglib = "*"
 
+[[depends-on]]
+cryptolib = "*"
+
 [[pins]]
 pdflib = { path = ".." }
 

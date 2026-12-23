@@ -1,4 +1,5 @@
 with Ada.Command_Line;
+with Ada.Environment_Variables;
 with Ada.Strings.UTF_Encoding.Wide_Wide_Strings;
 with Ada.Text_IO;
 with Pdflib;
@@ -45,7 +46,9 @@ begin
       Ada.Text_IO.Put_Line ("usage: pdf_text FILE [QUERY]");
       return;
    end if;
-   Pdflib.Documents.Open_File (Doc, Ada.Command_Line.Argument (1), Pdflib.Limits.Default_Profile, Result);
+   Pdflib.Documents.Open_File (Doc, Ada.Command_Line.Argument (1), Pdflib.Limits.Default_Profile, Result,
+      Password => (if Ada.Environment_Variables.Exists ("PDF_PASSWORD")
+                   then Ada.Environment_Variables.Value ("PDF_PASSWORD") else ""));
    if Result /= Pdflib.Success then
       Ada.Text_IO.Put_Line ("open failed: " & Result'Image);
       Ada.Command_Line.Set_Exit_Status (Ada.Command_Line.Failure);

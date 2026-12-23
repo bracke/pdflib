@@ -39,14 +39,21 @@ package Pdflib.Documents is
    --  @param Result Success; Invalid_State when Item is open or the context
    --  admits no new work; Invalid_Argument when Context is not open; IO_Error;
    --  Invalid_Document; Unsupported_Version; Unsupported_Feature;
-   --  Encrypted_Document; Resource_Limit_Exceeded; Cancelled.
+   --  Encrypted_Document (an unsupported security handler); Password_Required
+   --  (the password does not open an encrypted document);
+   --  Resource_Limit_Exceeded; Cancelled.
    --  @param Cancel Optional token polled while opening.
+   --  @param Password UTF-8, for an encrypted document (Pdflib.Security): tried
+   --  as the owner password, then as the user password. The default, empty,
+   --  opens documents whose user password is empty. pdflib keeps no copy of it
+   --  and never records it in a diagnostic.
    procedure Open_File
-     (Item    : in out Document;
-      Path    : String;
-      Context : Contexts.Context;
-      Result  : out Status;
-      Cancel  : Cancellation.Token_Access := null);
+     (Item     : in out Document;
+      Path     : String;
+      Context  : Contexts.Context;
+      Result   : out Status;
+      Cancel   : Cancellation.Token_Access := null;
+      Password : String := "");
 
    --  Opens a caller-supplied file with a private context.
    --  @param Item A closed document.
@@ -54,12 +61,14 @@ package Pdflib.Documents is
    --  @param Profile Limits for the private context; validated first.
    --  @param Result As for the context overload.
    --  @param Cancel Optional token polled while opening.
+   --  @param Password As for the first overload.
    procedure Open_File
-     (Item    : in out Document;
-      Path    : String;
-      Profile : Limits.Limit_Profile;
-      Result  : out Status;
-      Cancel  : Cancellation.Token_Access := null);
+     (Item     : in out Document;
+      Path     : String;
+      Profile  : Limits.Limit_Profile;
+      Result   : out Status;
+      Cancel   : Cancellation.Token_Access := null;
+      Password : String := "");
 
    --  Opens a copy of Data within a shared context. The copy is reserved
    --  (Memory_Source_Bytes, Document_Live_Bytes) before it is allocated.
@@ -68,12 +77,14 @@ package Pdflib.Documents is
    --  @param Context An open context.
    --  @param Result As for Open_File.
    --  @param Cancel Optional token polled while opening.
+   --  @param Password As for the first overload.
    procedure Open_Memory
-     (Item    : in out Document;
-      Data    : Byte_Array;
-      Context : Contexts.Context;
-      Result  : out Status;
-      Cancel  : Cancellation.Token_Access := null);
+     (Item     : in out Document;
+      Data     : Byte_Array;
+      Context  : Contexts.Context;
+      Result   : out Status;
+      Cancel   : Cancellation.Token_Access := null;
+      Password : String := "");
 
    --  Opens a copy of Data with a private context.
    --  @param Item A closed document.
@@ -81,12 +92,14 @@ package Pdflib.Documents is
    --  @param Profile Limits for the private context; validated first.
    --  @param Result As for Open_File.
    --  @param Cancel Optional token polled while opening.
+   --  @param Password As for the first overload.
    procedure Open_Memory
-     (Item    : in out Document;
-      Data    : Byte_Array;
-      Profile : Limits.Limit_Profile;
-      Result  : out Status;
-      Cancel  : Cancellation.Token_Access := null);
+     (Item     : in out Document;
+      Data     : Byte_Array;
+      Profile  : Limits.Limit_Profile;
+      Result   : out Status;
+      Cancel   : Cancellation.Token_Access := null;
+      Password : String := "");
 
    --  Releases everything the document owns. Idempotent.
    --  @param Item The document.

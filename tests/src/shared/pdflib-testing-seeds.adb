@@ -4,6 +4,7 @@ with Jpeglib.Images;
 with Jpeglib.Results;
 with Jpeglib.Streams;
 with Pdflib.Testing.Codec_Seeds;
+with Pdflib.Testing.Encryptor;
 with Pdflib.Testing.Fixtures;
 with Pdflib.Testing.Font_Builder;
 with Pdflib.Testing.ICC_Builder;
@@ -528,6 +529,44 @@ package body Pdflib.Testing.Seeds is
       return Item;
    end Recursion;
 
+   --  An encrypted page with an empty user password, so the harness opens
+   --  it: an encrypted content stream drawing text and a filled square, an
+   --  encrypted image, an /Info title string and, for crypt-filter
+   --  revisions, a /Crypt /Identity stream and unencrypted metadata.
+   function Encrypted (Settings : Encryptor.Config) return Model is
+      package Enc renames Pdflib.Testing.Encryptor;
+      ID      : constant String := "seed-document-id";
+      E       : constant Enc.Encryption := Enc.Make (Settings, "", "owner", ID);
+      Content : constant String := "BT /F1 18 Tf 10 150 Td (Encrypted) Tj ET 1 0 0 rg 10 10 50 50 re f"
+        & " q 40 0 0 40 100 20 cm /Im Do Q /Ex Do";
+      Pixels  : constant String := Bytes (12);
+      Item    : Model;
+   begin
+      Add (Item, 1, "<< /Type /Catalog /Pages 2 0 R /Metadata 7 0 R >>");
+      Add (Item, 2, "<< /Type /Pages /Kids [3 0 R] /Count 1 /MediaBox [0 0 200 200] >>");
+      Add (Item, 3, "<< /Type /Page /Parent 2 0 R /Resources << /Font << /F1 5 0 R >>"
+           & " /XObject << /Im 6 0 R /Ex 10 0 R >> >> /Contents 4 0 R >>");
+      Add_Stream (Item, 4, "", Enc.Encrypt (E, Settings.Streams, 4, Content), Binary => True);
+      Add (Item, 5, "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>");
+      Add_Stream (Item, 6, "/Type /XObject /Subtype /Image /Width 2 /Height 2 /ColorSpace /DeviceRGB"
+                  & " /BitsPerComponent 8", Enc.Encrypt (E, Settings.Streams, 6, Pixels), Binary => True);
+      Add_Stream (Item, 7, "/Type /Metadata /Subtype /XML",
+                  (if Settings.Encrypt_Metadata then Enc.Encrypt (E, Settings.Streams, 7, "<x:xmpmeta/>")
+                   else "<x:xmpmeta/>"), Binary => True);
+      Add (Item, 8, "<< /Title " & Enc.Literal (E, 8, "Seed title") & " /Author " & Enc.Literal (E, 8, "pdflib")
+           & " >>");
+      Add (Item, 9, Enc.Dictionary (E));
+      if Settings.Version >= 4 then
+         Add_Stream (Item, 10, "/Type /XObject /Subtype /Form /BBox [0 0 200 200] /Filter /Crypt"
+                     & " /DecodeParms << /Name /Identity >>", "0 0 1 rg 150 150 20 20 re f");
+      else
+         Add_Stream (Item, 10, "/Type /XObject /Subtype /Form /BBox [0 0 200 200]",
+                     Enc.Encrypt (E, Settings.Streams, 10, "0 0 1 rg 150 150 20 20 re f"), Binary => True);
+      end if;
+      Item.Trailer_Extra := U (" /Info 8 0 R /Encrypt 9 0 R /ID [" & Enc.Hex (ID) & " " & Enc.Hex (ID) & "]");
+      return Item;
+   end Encrypted;
+
    function Seed (Index : Positive) return Model is
      (case Index is
          when 1 => Graphics,
@@ -536,7 +575,11 @@ package body Pdflib.Testing.Seeds is
          when 4 => Images,
          when 5 => Fonts,
          when 6 => Document_Features,
-         when others => Recursion);
+         when 7 => Recursion,
+         when 8 => Encrypted ((Version => 2, Revision => 3, Key_Bytes => 16, Strings => Encryptor.RC4,
+                               Streams => Encryptor.RC4, others => <>)),
+         when others => Encrypted ((Version => 5, Revision => 6, Key_Bytes => 32, Strings => Encryptor.AESV3,
+                                    Streams => Encryptor.AESV3, Encrypt_Metadata => False, others => <>)));
 
    function Emit (Item : Model) return String is
       W    : Writer.Writer;

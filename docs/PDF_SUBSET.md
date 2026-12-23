@@ -17,7 +17,7 @@ phase), **prohibited** (never), **deferred** (not V1).
 | Random-access file/memory source, lexer, objects, stream framing | implemented | 2 | P02-*, P04-03 |
 | Filters ASCIIHex, ASCII85, RunLength, Flate (strict zlib), LZW, TIFF/PNG predictors, chains | implemented | 3 | P03-* |
 | Header/tail (D6), classic tables, xref streams (W, Index, default type), hybrid /XRefStm (D4), /Prev revisions, free entries, generations, object streams, indirect /Length, linearized files read as ordinary files, `Documents.Open_File`/`Open_Memory`/`Close` | implemented | 4 | P04-* |
-| Encryption detection (rejection, D7) | implemented | 4 | P04-04 |
+| Encryption: standard security handler, revisions 2 to 6 (RC4 40-128, AES-128, AES-256), crypt filters (/CF, /StmF, /StrF, /Crypt with /Identity), /EncryptMetadata false, user and owner passwords (PDFDocEncoding; SASLprep subset for revisions 5 and 6), permissions reported but not enforced, /Perms checked (SPECIFICATION D24); other handlers rejected | implemented | 4 | P04-04 |
 | Catalog, page tree (D8), inherited Resources/MediaBox/CropBox/Rotate, boxes, rotation, UserUnit (D9), canonical/device transforms, Info text strings (PDFDocEncoding, UTF-16BE, UTF-8), dates, raw XMP bytes (D10), catalog /Version | implemented | 5 | P05-* |
 | Content compiler: all §11.1 operators parsed with exact arity, types and contexts (one tolerance, SPECIFICATION D11: `n` with no path object at page level is a no-op with a warning); graphics state (CTM, line style, dash, device colours, alpha), paths (m l c v y h re), all painting operators, W/W* pending clips, q/Q with clip restore, ExtGState allowlist (LW LC LJ ML D CA ca; BM Normal/Compatible, SMask None, TR Identity), device colour spaces direct or by resource, Form XObjects (Matrix, BBox clip, Resources inheritance, cycle and depth checks), marked content (BMC BDC EMC MP DP), BX/EX, concatenated Contents streams; detached `Display_Lists` snapshots with visitor | implemented | 6 | P06-*, P15-04 |
 | Actions (OpenAction, AA, JavaScript name tree) and PostScript XObjects detected and never run (`Active_Content_Ignored`) | implemented | 6 | P06-04 |
@@ -76,4 +76,4 @@ phase), **prohibited** (never), **deferred** (not V1).
 | Search inclusion: hidden optional content and pattern/mask text never searched; invisible text (OCR layers) searched unless `Include_Invisible` is False; unmapped text searchable as U+FFFD and reported as Incomplete_Text; cancellation leaves no partial result | implemented | 13 | P13-02, P13-03 |
 | Locale-tailored folding (Turkic i), compatibility normalization (NFKC), word segmentation for scripts without spaces | not supported (documented in `Pdflib.Search`) | — | |
 | Scripts, JavaScript, actions, Type 4 functions, TT bytecode, external I/O | prohibited | — | |
-| Encryption/decryption, signatures validation | deferred | — | |
+| Public-key security handlers (/Adobe.PubSec), signature validation | deferred | — | |

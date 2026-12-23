@@ -20,8 +20,9 @@ Pdflib.Documents.Open_File (Doc, Path, Pdflib.Limits.Default_Profile, Result);
 `Open_File` reads the file, finds the cross-reference data and the page tree, and stops there: pages are
 compiled only when asked for. Every call returns a `Pdflib.Status`. Anything other than `Success` comes with
 diagnostics (`Doc.Open_Diagnostics` here; a `Messages` parameter elsewhere) whose `Identifier` is a stable
-name such as `pdf.syntax.xref_cycle`. Encrypted documents return `Encrypted_Document`. `docs/ERRORS.md`
-explains every status.
+name such as `pdf.syntax.xref_cycle`. An encrypted document opens when its password is passed as
+`Password`; without the right one `Open_File` returns `Password_Required`. `docs/ERRORS.md` explains
+every status.
 
 The limit profile bounds memory, work, nesting depth and output size. `Default_Profile` suits ordinary
 documents and untrusted input alike; a field can be raised up to `Maximum_Profile`. To share one memory and

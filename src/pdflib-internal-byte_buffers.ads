@@ -30,6 +30,16 @@ package Pdflib.Internal.Byte_Buffers is
    --  Moves Source into Target (Target is freed first).
    procedure Move (Target : in out Owned; Source : in out Owned);
 
+   --  Replaces Item with Size zero bytes reserved against Op.
+   --  @param Result Success or Resource_Limit_Exceeded (Item is then empty).
+   procedure Allocate
+     (Item : in out Owned; Op : not null access Budgets.Operation; Size : Natural; Result : out Status);
+
+   --  Keeps the first Size bytes of Item (reallocated to that length).
+   --  @param Result Success or Resource_Limit_Exceeded (Item is then empty).
+   procedure Shorten (Item : in out Owned; Size : Natural; Result : out Status)
+   with Pre => Size <= Item.Length;
+
    type Builder is tagged limited private;
 
    --  Starts an empty builder.

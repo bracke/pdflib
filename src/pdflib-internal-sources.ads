@@ -2,6 +2,7 @@ private with Ada.Finalization;
 private with Ada.Streams.Stream_IO;
 private with Ada.Strings.Unbounded;
 with Pdflib.Internal.Budgets;
+with Pdflib.Internal.Security;
 
 --  @summary
 --  Random-access byte sources: caller-authorized files and owned memory.
@@ -84,6 +85,13 @@ package Pdflib.Internal.Sources is
    --  Number of Read_At calls served, for tests of bounded chunk I/O.
    function Read_Count (Item : Source) return Natural;
 
+   --  The document's security handler: inactive unless the document is
+   --  encrypted and a password opened it. Set up once while the document
+   --  opens, read-only afterwards.
+   --  @param Item A source.
+   --  @return Its handler.
+   function Security (Item : not null access Source) return not null access Internal.Security.Handler;
+
 private
 
    protected type Semaphore is
@@ -103,6 +111,7 @@ private
       Data     : Byte_Array_Access;
       Size     : Byte_Count := 0;
       Reads    : Natural := 0;
+      Guard    : aliased Internal.Security.Handler;
    end record;
 
    overriding procedure Finalize (Item : in out Source);

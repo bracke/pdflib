@@ -1,4 +1,5 @@
 with Ada.Command_Line;
+with Ada.Environment_Variables;
 with Ada.Strings.UTF_Encoding.Wide_Wide_Strings;
 with Ada.Strings.Wide_Wide_Unbounded;
 with Ada.Text_IO;
@@ -11,7 +12,8 @@ with Pdflib.Pages;
 
 --  Development example: pdf_info FILE prints the version, page sizes and
 --  document information of a PDF. Metadata is untrusted text: control
---  characters are replaced before printing.
+--  characters are replaced before printing. An encrypted document's
+--  password, if any, comes from the PDF_PASSWORD environment variable.
 procedure Pdf_Info is
    use type Pdflib.Status;
 
@@ -34,7 +36,9 @@ begin
       Ada.Text_IO.Put_Line ("usage: pdf_info FILE");
       return;
    end if;
-   Pdflib.Documents.Open_File (Doc, Ada.Command_Line.Argument (1), Pdflib.Limits.Default_Profile, Result);
+   Pdflib.Documents.Open_File (Doc, Ada.Command_Line.Argument (1), Pdflib.Limits.Default_Profile, Result,
+      Password => (if Ada.Environment_Variables.Exists ("PDF_PASSWORD")
+                   then Ada.Environment_Variables.Value ("PDF_PASSWORD") else ""));
    if Result /= Pdflib.Success then
       Ada.Text_IO.Put_Line ("open failed: " & Result'Image & " "
                             & Pdflib.Diagnostics.Identifier (Doc.Open_Diagnostics.Primary_Failure.Id));

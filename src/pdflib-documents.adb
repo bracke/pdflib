@@ -7,6 +7,8 @@ with Pdflib.Internal.Image_Cache;
 with Pdflib.Internal.Objects;
 with Pdflib.Internal.Page_Tree;
 with Pdflib.Internal.Resolver;
+with Pdflib.Internal.Security;
+with Pdflib.Internal.Sources;
 
 package body Pdflib.Documents is
 
@@ -33,6 +35,7 @@ package body Pdflib.Documents is
       Session : Session_Handle;
       Profile : Limits.Limit_Profile;
       Cancel  : Cancellation.Token_Access;
+      Password : String;
       Result  : out Status)
    is
       Op    : aliased Budgets.Operation;
@@ -87,7 +90,30 @@ package body Pdflib.Documents is
          Walk       : Resolver.Traversal (State, Op'Access);
          Page_Bytes : Byte_Count;
       begin
-         Walk.Resolve (Objects.Reference_Value (Objects.Get (State.Index.Trailer, "Root")), Doc.Catalog, Result);
+         --  Encryption is authenticated before any ordinary object is parsed (§7.6.1).
+         if Objects.Has_Key (State.Index.Trailer, "Encrypt") then
+            declare
+               Link   : constant Objects.Object := Objects.Get (State.Index.Trailer, "Encrypt");
+               IDs    : constant Objects.Object := Objects.Get (State.Index.Trailer, "ID");
+               First  : constant Objects.Object :=
+                 (if Objects.Kind (IDs) = Objects.Array_Object and then Objects.Length (IDs) >= 1
+                  then Objects.Element (IDs, 1) else Objects.Null_Value);
+               Encrypt : Objects.Object;
+            begin
+               Walk.Direct (Link, Encrypt, Result);
+               if Result = Success then
+                  Internal.Sources.Security (State.Source).Setup
+                    (Op, Encrypt,
+                     (if Objects.Kind (Link) = Objects.Reference_Object then Objects.Reference_Value (Link).Number
+                      else 0),
+                     (if Objects.Kind (First) = Objects.String_Object then Objects.Bytes (First) else []),
+                     Password, Result);
+               end if;
+            end;
+         end if;
+         if Result = Success then
+            Walk.Resolve (Objects.Reference_Value (Objects.Get (State.Index.Trailer, "Root")), Doc.Catalog, Result);
+         end if;
          if Result = Success and then (Objects.Kind (Doc.Catalog) /= Objects.Dictionary_Object
                                        or else not Objects.Is_Name (Objects.Get (Doc.Catalog, "Type"), "Catalog"))
          then
@@ -136,6 +162,7 @@ package body Pdflib.Documents is
       Data    : Byte_Array;
       Context : Contexts.Context;
       Cancel  : Cancellation.Token_Access;
+      Password : String;
       Result  : out Status)
    is
    begin
@@ -148,7 +175,7 @@ package body Pdflib.Documents is
          Result := Invalid_Argument;
          return;
       end if;
-      Open (Item, Kind, Path, Data, Context.Session, Context.Profile, Cancel, Result);
+      Open (Item, Kind, Path, Data, Context.Session, Context.Profile, Cancel, Password, Result);
    end Shared_Open;
 
    procedure Private_Open
@@ -158,6 +185,7 @@ package body Pdflib.Documents is
       Data    : Byte_Array;
       Profile : Limits.Limit_Profile;
       Cancel  : Cancellation.Token_Access;
+      Password : String;
       Result  : out Status)
    is
    begin
@@ -172,7 +200,7 @@ package body Pdflib.Documents is
       end if;
       Open (Item, Kind, Path, Data,
             New_Session (Profile.Total_Live_Bytes, Positive (Profile.Max_Concurrent_Operations)),
-            Profile, Cancel, Result);
+            Profile, Cancel, Password, Result);
    end Private_Open;
 
    procedure Open_File
@@ -180,10 +208,11 @@ package body Pdflib.Documents is
       Path    : String;
       Context : Contexts.Context;
       Result  : out Status;
-      Cancel  : Cancellation.Token_Access := null)
+      Cancel  : Cancellation.Token_Access := null;
+      Password : String := "")
    is
    begin
-      Shared_Open (Item, File_Input, Path, [], Context, Cancel, Result);
+      Shared_Open (Item, File_Input, Path, [], Context, Cancel, Password, Result);
    end Open_File;
 
    procedure Open_File
@@ -191,10 +220,11 @@ package body Pdflib.Documents is
       Path    : String;
       Profile : Limits.Limit_Profile;
       Result  : out Status;
-      Cancel  : Cancellation.Token_Access := null)
+      Cancel  : Cancellation.Token_Access := null;
+      Password : String := "")
    is
    begin
-      Private_Open (Item, File_Input, Path, [], Profile, Cancel, Result);
+      Private_Open (Item, File_Input, Path, [], Profile, Cancel, Password, Result);
    end Open_File;
 
    procedure Open_Memory
@@ -202,10 +232,11 @@ package body Pdflib.Documents is
       Data    : Byte_Array;
       Context : Contexts.Context;
       Result  : out Status;
-      Cancel  : Cancellation.Token_Access := null)
+      Cancel  : Cancellation.Token_Access := null;
+      Password : String := "")
    is
    begin
-      Shared_Open (Item, Memory_Input, "", Data, Context, Cancel, Result);
+      Shared_Open (Item, Memory_Input, "", Data, Context, Cancel, Password, Result);
    end Open_Memory;
 
    procedure Open_Memory
@@ -213,10 +244,11 @@ package body Pdflib.Documents is
       Data    : Byte_Array;
       Profile : Limits.Limit_Profile;
       Result  : out Status;
-      Cancel  : Cancellation.Token_Access := null)
+      Cancel  : Cancellation.Token_Access := null;
+      Password : String := "")
    is
    begin
-      Private_Open (Item, Memory_Input, "", Data, Profile, Cancel, Result);
+      Private_Open (Item, Memory_Input, "", Data, Profile, Cancel, Password, Result);
    end Open_Memory;
 
    procedure Close (Item : in out Document) is

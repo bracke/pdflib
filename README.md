@@ -15,7 +15,8 @@ documentation. A release is blocked on two things outside this repository (`docs
 the Windows and macOS lanes have no host to run on (B5), and the native dependencies are not published in an
 Alire index (B7). Without its local pins, `zlib` would resolve to the system C zlib, which pdflib must not
 use. `docs/PDF_SUBSET.md` is the authoritative list of what works; anything not marked implemented there is
-not available. Notable exclusions: encrypted documents and all active content. ICC profiles are
+not available. Encrypted documents (standard security handler) open with their password. Notable exclusions:
+public-key encryption and all active content. ICC profiles are
 converted to sRGB, not colour-managed for an output device. Annotations and form fields without an
 appearance stream are drawn by a simple, documented fallback (SPECIFICATION D18, D21), not as a viewer would.
 

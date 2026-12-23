@@ -157,6 +157,14 @@ package body Pdflib.Testing.Directed is
       return S.Emit (M);
    end Encrypted;
 
+   function Public_Key return String is
+      M : S.Model := S.Page ("", "");
+   begin
+      S.Add (M, 9, "<< /Filter /Adobe.PubSec /SubFilter /adbe.pkcs7.s5 /V 4 /R 4 /P -4 >>");
+      M.Trailer_Extra := To_Unbounded_String (" /Encrypt 9 0 R /ID [<00> <00>]");
+      return S.Emit (M);
+   end Public_Key;
+
    function Cases return Case_List is
       CFF : constant String := Font_Builder.Name_Keyed_CFF;
       T1  : constant String := Font_Builder.Type1;
@@ -247,7 +255,8 @@ package body Pdflib.Testing.Directed is
             At_Build, Invalid_Document, D.Font_Invalid),
          C ("Type3 procedure showing its own font", Type3 ("1000 0 d0 BT /F 1 Tf (a) Tj ET"), At_Build,
             Invalid_Document, D.Object_Cycle),
-         C ("encrypted document", Encrypted, At_Open, Encrypted_Document, D.Encryption_Present),
+         C ("encrypted document", Encrypted, At_Open, Invalid_Document, D.Encryption_Malformed),
+         C ("public-key encryption", Public_Key, At_Open, Encrypted_Document, D.Encryption_Present),
          C ("not a PDF", "GIF89a" & [1 .. 100 => ASCII.NUL], At_Open, Invalid_Document, D.Header_Missing)];
    end Cases;
 

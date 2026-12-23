@@ -26,9 +26,9 @@ during implementation that refine it.
   (NUL, HT, LF, FF, CR, space) is tolerated; `startxref`, one integer and `%%EOF` must be in that region.
   The header `%PDF-M.m` must start at offset 0; accepted versions are 1.0-1.7 and 2.0. No
   reconstruction by scanning.
-- D7 (phase 4): any `/Encrypt` in the effective trailer is `Encrypted_Document`
+- D7 (phase 4, superseded by D24): any `/Encrypt` in the effective trailer was `Encrypted_Document`
   (`pdf.syntax.encryption_present`), decided before the catalog or any other ordinary object is
-  parsed. No decryption is implemented.
+  parsed. The encryption dictionary is still read before the catalog; what follows is D24.
 - D8 (phase 5): page tree. Every node is an indirect /Type /Pages or /Page dictionary reached once
   (a second visit, whether a cycle or a shared node, is `Invalid_Document`); a /Parent naming another node
   is an error and a missing /Parent a warning; /Count mismatches are warnings and the index holds the pages
@@ -292,4 +292,49 @@ during implementation that refine it.
   4,000,000 table entries. A loaded profile holds about 430 KiB of caller memory, outside the contexts'
   accounting, shared by its copies through a protected reference count. Checked against LittleCMS
   transicc on AdobeRGB1998 to within one level per channel (interactively, not committed).
-||||||| parent of 53e49c1 (Draw text, icon, stamp and form-field appearances from annotation entries (SPECIFICATION D21))
+- D24 (after phase 16, 2026-12-23, deviates from the plan's encryption row, "no password collection
+  or decryption", from its dependency rule, "do not add a direct V1 dependency [on cryptolib] for
+  encryption", and from its filter row, "Crypt: explicit unsupported", at the user's decision):
+  documents encrypted with the standard security handler (ISO 32000-2 §7.6.4) open.
+  - Handlers: /Filter /Standard with /V 1, 2 or 4 and /R 2, 3 or 4 (RC4 of 40 to 128 bits, and
+    AESV2 crypt filters), and /V 5 with /R 6 (AESV3) or the deprecated Adobe /R 5. Another /Filter
+    (public-key handlers), /V 3, another revision, a crypt filter whose /CFM is /None or unknown, or a
+    /StmF, /StrF or /EFF naming a filter /CF lacks is `Encrypted_Document`
+    (`encryption_present`). A dictionary that lacks /O, /U or /P, has /O or /U too short for its
+    revision, /OE or /UE shorter than 32 bytes, a /Length that is not a multiple of 8 from 40 to 128,
+    or an /Encrypt that is neither a dictionary nor a reference to one is `Invalid_Document`
+    (`encryption_malformed`). Both are decided when the document opens, before the catalog.
+  - Passwords: `Documents.Open_File` and `Open_Memory` take `Password`, UTF-8, default empty. It is
+    tried as the owner password first, then as the user password; the owner password sets
+    `Security.Info (Doc).Owner_Access`. Revisions 2 to 4 hash its PDFDocEncoding bytes (a password
+    that is not valid UTF-8, or has a character PDFDocEncoding lacks, is hashed as given), padded or
+    cut to 32 bytes (Algorithm 2). Revisions 5 and 6 hash its UTF-8 after a SASLprep subset: non-ASCII
+    spaces (RFC 3454 C.1.2) become U+0020, the characters of B.1 are removed, and the result is NFC
+    (not NFKC: compatibility characters stay as they are), cut to 127 bytes. A document that neither
+    password opens is `Password_Required`: `password_missing` when none was given and the empty user
+    password fails, else `password_incorrect`. The password and every key derived from it are wiped
+    after use; the file key is held, wiped when the document's last reference goes.
+  - Decryption: strings and streams of every indirect object are decrypted with the object's key
+    (Algorithm 1; Algorithm 1.A for AES-256), except the encryption dictionary itself, cross-reference
+    streams, the members of an object stream (the object stream is decrypted), the /Contents of a
+    signature dictionary, metadata streams when /EncryptMetadata is false, and a stream whose first
+    filter is /Crypt (its /DecodeParms /Name chooses the crypt filter; /Identity leaves it as it is).
+    Embedded-file streams take /EFF's crypt filter (default /StmF); pdflib reads no embedded file,
+    so that choice is untested.
+    AES data is a 16-byte IV followed by CBC blocks with PKCS #5 padding; data that is not whole
+    blocks, or whose padding is wrong, is `Invalid_Document` (`decryption_failed`) where it is read,
+    not at open. A /Crypt filter in a document that is not encrypted stays `Unsupported_Feature`.
+  - Permissions (Table 22) are reported by `Pdflib.Security.Info` and never enforced: rendering,
+    extraction and search work whatever /P says. For revisions 5 and 6, /Perms is decrypted and
+    compared with /P and /EncryptMetadata; a mismatch, or a revision 6 document without /Perms, is a
+    warning (`permissions_inconsistent`), as the document's content is unaffected. Revisions 2 to 4
+    ignore /Perms.
+  - Ciphers come from cryptolib (MD5, SHA-256/384/512, AES-CBC, and `CryptoLib.RC4`, added for this
+    at cryptolib def40e3), now a direct dependency. RC4 and MD5 are broken ciphers kept only to read
+    old files; pdflib never encrypts.
+  - Checked against MuPDF and Poppler: MuPDF 1.23.10 encrypted the committed fixtures (`mutool clean
+    -E`), and the test encryptor's 40 documents (every revision and filter arrangement, with object
+    streams, /Crypt /Identity streams and cross-reference streams) open in both with the same text and
+    title, interactively, not committed. Two of those tools' limits are not pdflib's: MuPDF reads
+    crypt filters named /StdCF only, and decrypts metadata streams even when /EncryptMetadata is false;
+    Poppler reads no V4 document with identity strings and AESV2 streams.

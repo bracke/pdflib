@@ -103,8 +103,23 @@ is
       Stream_Terminator_Missing,
       --  An object stream is malformed (Invalid_Document).
       Object_Stream_Malformed,
-      --  The trailer declares /Encrypt; no decryption is implemented (Encrypted_Document).
+      --  The document is encrypted with a security handler, version or revision outside the supported
+      --  set, or a crypt filter method it cannot apply (Encrypted_Document).
       Encryption_Present,
+      --  The encryption dictionary is malformed (Invalid_Document).
+      Encryption_Malformed,
+      --  No password was given and the empty user password does not open the document
+      --  (Password_Required).
+      Password_Missing,
+      --  The password given opens the document neither as the user nor as the owner
+      --  (Password_Required).
+      Password_Incorrect,
+      --  Encrypted data is malformed: AES data that is not a whole number of blocks, or invalid
+      --  padding (Invalid_Document).
+      Decryption_Failed,
+      --  /Perms does not repeat /P and /EncryptMetadata, so the permissions may have been altered
+      --  (warning; the document opens).
+      Permissions_Inconsistent,
       --  A stream names external data with /F, /FFilter or /FDecodeParms (Unsupported_Feature).
       External_Stream_Rejected,
       --  A stream names an unrecognized filter (Unsupported_Feature).

@@ -23,7 +23,7 @@ Recorded 2026-12-22 on Linux 7.0.0 x86-64.
 | jpeglib (local pin) | 0.1.0-dev at c063ae2 (includes `Decoding.Options.Continue`, `Jpeglib.JPEG2000` with JPX files and `Jpeglib.JBIG2` with the extended template); the working tree has only two untracked alire test logs |
 | textrender (local pin) | 1.1.0 at e0626ae (includes caller-supplied CFF bounds, Type 1 fonts, bitmap strikes and sbix JPEG/TIFF pictures) |
 | imagelib (local pin) | 0.1.0-dev at 093a990 (sbix TIFF glyphs only), with giflib 0.1.0-dev at 7dd7976 |
-| cryptolib (transitive, local pin) | 0.1.0-dev at 2e5c415 |
+| cryptolib (direct since D24, local pin) | 0.1.0-dev at def40e3 (includes `CryptoLib.RC4`) |
 | project_tools (tools crate only) | 0.1.0 at f52d685 |
 | Toolchain | Alire 2.1.0, gnat_native 15.2.1 (GNATLS 15.2.0), GPRbuild 25.0.0, GNATprove FSF 15 (Why3 1.7.1), GNATdoc 25.2.0 |
 
@@ -95,7 +95,7 @@ The measurement could not be obtained.
 ## Known exclusions
 
 `docs/PDF_SUBSET.md` lists them exhaustively:
-- encryption;
+- public-key security handlers (standard-handler encryption is read, D24);
 - ICC profiles of other kinds than D17 lists (output-device, lutBtoA and multiProcessElement tags,
   non-GRAY/RGB/CMYK data), which fall back to the alternate, flagged;
 - appearances made of text or icons for annotations without appearance streams (geometric ones are

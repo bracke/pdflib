@@ -189,4 +189,7 @@ package body Pdflib.Internal.Sources is
       Close (Item);
    end Finalize;
 
+   function Security (Item : not null access Source) return not null access Internal.Security.Handler is
+     (Item.Guard'Access);
+
 end Pdflib.Internal.Sources;

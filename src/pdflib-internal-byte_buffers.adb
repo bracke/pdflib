@@ -38,6 +38,37 @@ package body Pdflib.Internal.Byte_Buffers is
       Source.Size := 0;
    end Move;
 
+   procedure Allocate
+     (Item : in out Owned; Op : not null access Budgets.Operation; Size : Natural; Result : out Status)
+   is
+   begin
+      Free (Item);
+      Op.Reserve_Work (Byte_Count (Size), Result);
+      if Result /= Success then
+         return;
+      end if;
+      Item.Op := Op;
+      Item.Buffer := new Byte_Array'[1 .. Size => 0];
+      Item.Reserved := Byte_Count (Size);
+      Item.Size := Size;
+   end Allocate;
+
+   procedure Shorten (Item : in out Owned; Size : Natural; Result : out Status) is
+      Shorter : Owned;
+   begin
+      if Size = Item.Size then
+         Result := Success;
+         return;
+      end if;
+      Allocate (Shorter, Item.Op, Size, Result);
+      if Result /= Success then
+         Free (Item);
+         return;
+      end if;
+      Shorter.Buffer.all := Item.Buffer (1 .. Size);
+      Move (Item, Shorter);
+   end Shorten;
+
    overriding procedure Finalize (Item : in out Owned) is
    begin
       Free (Item);

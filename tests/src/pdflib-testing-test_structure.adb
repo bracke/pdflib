@@ -473,8 +473,11 @@ package body Pdflib.Testing.Test_Structure is
          W.Object (3, "<< /Filter /Standard /V 2 /R 3 >>");
          W.Classic_Xref ("<< /Size 4 /Root 1 0 R /Encrypt 3 0 R /ID [<00> <00>] >>");
          Documents.Open_Memory (Doc, W.Bytes, Limits.Default_Profile, R);
-         Assert (R = Encrypted_Document, "encryption not detected first: " & R'Image);
-         Assert (Documents.Open_Diagnostics (Doc).Contains (Diag.Encryption_Present), "encryption diagnostic");
+         --  The encryption dictionary is checked before object 1 is parsed: its
+         --  malformation, not object 1's, is reported.
+         Assert (R = Invalid_Document, "encryption not checked first: " & R'Image);
+         Assert (Documents.Open_Diagnostics (Doc).Contains (Diag.Encryption_Malformed), "encryption diagnostic");
+         Assert (not Documents.Open_Diagnostics (Doc).Contains (Diag.Object_Malformed), "object 1 parsed first");
          Assert (not Documents.Is_Open (Doc), "encrypted document left open");
       end;
       --  An xref stream with an unknown filter and a malformed table give

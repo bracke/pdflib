@@ -10,6 +10,7 @@ with Pdflib.Testing.Test_Robustness;
 with Pdflib.Testing.Test_Search;
 with Pdflib.Testing.Test_Text;
 with Pdflib.Testing.Test_Structure;
+with Pdflib.Testing.Test_Encryption;
 with Pdflib.Testing.Test_Pages;
 with Pdflib.Testing.Test_Content;
 with Pdflib.Testing.Test_Render;
@@ -33,6 +34,7 @@ package body Pdflib.Testing.Suite is
       Add (Result, new Pdflib.Testing.Test_Syntax.Test);
       Add (Result, new Pdflib.Testing.Test_Filters.Test);
       Add (Result, new Pdflib.Testing.Test_Structure.Test);
+      Add (Result, new Pdflib.Testing.Test_Encryption.Test);
       Add (Result, new Pdflib.Testing.Test_Pages.Test);
       Add (Result, new Pdflib.Testing.Test_Content.Test);
       Add (Result, new Pdflib.Testing.Test_Render.Test);

@@ -206,6 +206,12 @@ package body Pdflib.Internal.Resolver is
          begin
             Lex.Initialize (Walk.Owner.Doc_Source'Access, Walk.Op, Value.Offset, Walk.Owner.Doc_Source.Length);
             Parser.Parse_Indirect (Lex, Walk.Op.all, Ref, Walk, Item, Charged, Result);
+            --  Strings of objects in the file are encrypted with the object's key
+            --  (§7.6.2); members of object streams come decrypted with their container.
+            if Result = Success and then Sources.Security (Walk.Owner.Doc_Source'Access).Active then
+               Sources.Security (Walk.Owner.Doc_Source'Access).Decrypt_Strings
+                 (Walk.Op.all, Item, Ref.Number, Ref.Generation, Result);
+            end if;
             if Result = Success then
                Publish (Walk, Ref.Number, Item, Charged);
             end if;

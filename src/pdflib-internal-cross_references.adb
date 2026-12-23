@@ -285,11 +285,15 @@ package body Pdflib.Internal.Cross_References is
                     or else Line (18) not in Character'Pos ('n') | Character'Pos ('f')
                     or else not ((Line (19) = 32 and then Line (20) in 10 | 13)
                                  or else (Line (19) = 13 and then Line (20) = 10))
-                    or else Gen_Val > 65_535
+                    or else Gen_Val > 65_536
+                    or else (Gen_Val = 65_536 and then Line (18) /= Character'Pos ('f'))
                   then
                      Fail (Op, Diag.Xref_Malformed, Entry_Start, Result);
                      return;
                   end if;
+                  --  MuPDF writes generation 65536 for the head of the free list; a free
+                  --  entry's generation only matters for reuse, so it is read as 65535.
+                  Gen_Val := Long_Long_Integer'Min (Gen_Val, 65_535);
                   if Line (18) = Character'Pos ('n') then
                      if Offset_Val <= 0 or else Offset_Val >= Long_Long_Integer (Source.Length) then
                         Fail (Op, Diag.Xref_Bad_Offset, Entry_Start, Result);
@@ -651,10 +655,13 @@ package body Pdflib.Internal.Cross_References is
             end;
          end;
       end loop;
-      --  No decryption is implemented: any /Encrypt is rejected before an
-      --  ordinary object of the document is parsed.
-      if Objects.Has_Key (Item.Trailer, "Encrypt") then
-         Fail (Op, Diag.Encryption_Present, 0, Result, Encrypted_Document);
+      --  An /Encrypt entry is authenticated by Pdflib.Documents before any
+      --  ordinary object is parsed (Internal.Security).
+      if Objects.Has_Key (Item.Trailer, "Encrypt")
+        and then Objects.Kind (Objects.Get (Item.Trailer, "Encrypt"))
+                   not in Objects.Reference_Object | Objects.Dictionary_Object
+      then
+         Fail (Op, Diag.Encryption_Malformed, 0, Result);
          return;
       end if;
       if Objects.Kind (Objects.Get (Item.Trailer, "Root")) /= Objects.Reference_Object then

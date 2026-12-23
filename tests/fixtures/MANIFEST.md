@@ -126,6 +126,24 @@ together.
 | corpus/baselines/technical-lualatex-2.pgm | a459e49fd6f7290be2ff959161b8fcff9281777b42fe0083404fb1ba6586abfe |
 | corpus/baselines/unicode-xelatex-1.pgm | 46ad97a1a3a3cdde7d521f09ab1e63d1a61c72e1c85a28420555bd6658b2d1b1 |
 
+## encryption/ (SPECIFICATION D24)
+
+Made with MuPDF 1.23.10 (`mutool`, AGPL; the files are its output, not its code), so that pdflib's
+decryption is checked against an encryptor it did not write. The two `aes-256-hash-*` files were chosen
+from MuPDF's random salts by an independent Algorithm 2.B written outside the repository (not committed),
+whose hashes matched each file's /U and /O. Other encrypted documents are made in memory by the test
+encryptor `tests/src/pdflib-testing-encryptor.adb`.
+
+| File | Made by | SHA-256 |
+|---|---|---|
+| encryption/office-calc-plain.pdf | `mutool clean corpus/office-calc.pdf` (no encryption): the reference the encrypted copies are compared with | d51a33265e5b425fede1da4d98173868006dcdeb6daa19f99c4e1225d2781209 |
+| encryption/office-calc-rc4-40.pdf | `mutool clean -E rc4-40 -U user -O owner -P -3904 corpus/office-calc.pdf` (V1 R2) | 35afea61e406445a5ea1e8f7c1dfedc8322645c7ab48e2e693123364ad1873b8 |
+| encryption/office-calc-rc4-128.pdf | `mutool clean -E rc4-128 -U user -O owner -P -3904 corpus/office-calc.pdf` (V2 R3) | bda612acbf4a39c12e9c4cc93889dbdcf38d415936b5945bb1644e1c12d90df9 |
+| encryption/office-calc-aes-128.pdf | `mutool clean -E aes-128 -U user -O owner -P -3904 corpus/office-calc.pdf` (V4 R4, AESV2) | 0b81d873f5b505760ba0251270d73dd2b85085e93ecf5b8db2d4e39cda7c51a6 |
+| encryption/office-calc-aes-256.pdf | `mutool clean -E aes-256 -U user -O owner -P -3904 corpus/office-calc.pdf` (V5 R6, AESV3) | fe2bfc12670ac82f030d67389da6f3fde79af60b276331568ae5dc5cd59ee440 |
+| encryption/aes-256-hash-round-63.pdf | `mutool clean -E aes-256 -U user -O owner` of a one-page "Edge" document; in one of its revision 6 hashes the last byte after round 63 is at most 31, so a loop that tested its stop rule one round early would give another hash | eb4e61d1a87f776df215ff020d5bffebcee3e628a1c031d4725a9eb8e67ee8ea |
+| encryption/aes-256-hash-equal-stop.pdf | as above; its salts stop a revision 6 hash where the last byte equals the round count minus 32 | 7a3f696078c1be6ebdb636332163a72424321651f79fbf97fc1e495cc9795963 |
+
 ## jpx/ (SPECIFICATION D19)
 
 JPEG 2000 files and decodes by tools other than jpeglib, for the P10-05 JPXDecode test. Seven pairs are

@@ -25,6 +25,9 @@ textrender = "*"
 [[depends-on]]
 imagelib = "*"
 
+[[depends-on]]
+cryptolib = "*"
+
 # Local sibling development pins (docs/DEPENDENCIES.md); the staged release
 # manifest replaces them with released versions.
 [[pins]]

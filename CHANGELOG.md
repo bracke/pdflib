@@ -69,4 +69,9 @@
 - Output profiles (SPECIFICATION D23): new public package `Pdflib.Colour_Profiles`; `Render_Options.Output`
   renders to the device RGB of a caller's ICC display or output profile. The default is unchanged sRGB.
 - JPX files (their first codestream) and the JBIG2 extended generic template, through jpeglib c063ae2.
-||||||| parent of 53e49c1 (Draw text, icon, stamp and form-field appearances from annotation entries (SPECIFICATION D21))
+- Encrypted documents (SPECIFICATION D24, deviating from the plan at the user's decision): the standard
+  security handler, revisions 2 to 6, RC4 and AES. `Open_File` and `Open_Memory` take `Password`; new
+  status `Password_Required`; new public package `Pdflib.Security` reports the cipher, key length,
+  owner access and permissions, which are not enforced. cryptolib is a direct dependency (RC4 added
+  upstream at def40e3). Classic cross-reference tables accept generation 65536 on free entries (as
+  MuPDF writes for object 0), read as 65535.
