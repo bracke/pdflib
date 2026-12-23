@@ -193,7 +193,14 @@ package body Pdflib.Testing.Directed is
                                    & " /Filter /DCTDecode", S.JPEG (8) (1 .. 40) & [1 .. 40 => 'z']), At_Build,
             Invalid_Document, D.Filter_Data_Corrupt),
          C ("JPX image", Image ("/Width 8 /Height 8 /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /JPXDecode",
-                                "jp2"), At_Build, Unsupported_Feature, D.Filter_Unsupported),
+                                "jp2"), At_Build, Invalid_Document, D.Filter_Data_Corrupt),
+         C ("JBIG2 image", Image ("/Width 8 /Height 8 /ImageMask true /Filter /JBIG2Decode",
+                                  --  a page information segment cut off after 3 of its 19 bytes
+                                  [Character'Val (0), Character'Val (0), Character'Val (0), Character'Val (0),
+                                   Character'Val (16#30#), Character'Val (0), Character'Val (1), Character'Val (0),
+                                   Character'Val (0), Character'Val (0), Character'Val (19), Character'Val (0),
+                                   Character'Val (0), Character'Val (8)]),
+            At_Build, Invalid_Document, D.Filter_Data_Corrupt),
          C ("unknown filter", Image ("/Width 1 /Height 1 /ColorSpace /DeviceGray /BitsPerComponent 8 /Filter /Zip",
                                      "x"), At_Build, Unsupported_Feature, D.Filter_Unknown),
          C ("PostScript tint transform", Page ("/ColorSpace << /S [/Separation /X /DeviceGray << /FunctionType 4"

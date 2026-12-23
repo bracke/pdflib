@@ -23,7 +23,7 @@ package Pdflib.Internal.Filters is
      (ASCII_Hex, ASCII_85, Run_Length, Flate, LZW, CCITT_Fax, DCT, JPX, JBIG2, Crypt);
 
    subtype Byte_Filter is Filter_Kind range ASCII_Hex .. LZW;
-   subtype Image_Filter is Filter_Kind range CCITT_Fax .. DCT;
+   subtype Image_Filter is Filter_Kind range CCITT_Fax .. JBIG2;
 
    --  Maps a filter name to its kind. Abbreviations (AHx, A85, RL, Fl, LZW,
    --  CCF, DCT) are legal only in inline images.

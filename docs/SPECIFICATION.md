@@ -143,3 +143,25 @@ during implementation that refine it.
   as Acrobat and PDFBox do (the standard's text says clockwise). QuadPoints are read in the corner order
   viewers use (upper left, upper right, lower left, lower right). The beveled and inset border styles
   are drawn solid, and /Border corner radii are ignored.
+- D19 (after phase 16, 2026-12-23, deviates from the plan's image rows, which deferred JPXDecode and
+  JBIG2Decode): both are decoded by native Ada decoders added to jpeglib for pdflib (Jpeglib.JPEG2000,
+  ISO/IEC 15444-1 Part 1; Jpeglib.JBIG2, ITU-T T.88 generic decoding procedures), through
+  Pdflib.Internal.JPX and Pdflib.Internal.JB2. JPXDecode follows ISO 32000-2 §7.4.10 and §8.9.5:
+  /BitsPerComponent and /Decode are ignored (except /Decode of an image mask); without /ColorSpace the
+  space comes from the data (JP2 enumerated greyscale, sRGB or CMYK; sYCC converted to RGB; an ICC
+  colour specification applied like an ICCBased stream, falling back to the channel count with
+  ICC_Profile_Not_Applied when unusable; other enumerated spaces and raw codestreams by channel count,
+  the former flagged); with /ColorSpace the data's specification is ignored and the channel counts must
+  agree (Image_Invalid). A JP2 palette and component mapping are applied by the decoder; an /Indexed
+  /ColorSpace takes the single channel's unscaled values. Colour channels follow a cdef association
+  that numbers them, else the channel order; opacity channels are ignored unless /SMaskInData is 1 (the
+  first whole-image opacity channel is the soft mask, /SMask and /Mask are ignored) or 2 (likewise, and
+  the colour is un-premultiplied against black). Channels deeper than 8 bits are kept at 16; sub-sampled
+  channels are replicated over their grid cells; signed channels are offset by half their range, as
+  readers commonly do (the standard does not say). JBIG2Decode decodes the page of the embedded stream
+  with the /JBIG2Globals segments; the image must be 1 bit per sample, and the bits are inverted so that
+  0 is black, as PDF defines the filter's output. Image dimensions are checked against the profile
+  before decoding; Image_Pixels, Image_Decoded_Bytes and Operation_Work_Bytes bound the decoders, which
+  poll cancellation and the deadline while they run. Not decoded (Unsupported_Feature): JPEG 2000 Part 2
+  (JPX extensions) and Part 15, codestreams after the first, resolution reduction; JBIG2's extended
+  template, colour palettes and colour extension, and extension segments marked necessary.

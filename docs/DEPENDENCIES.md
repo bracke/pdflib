@@ -8,7 +8,7 @@ used through a `Pdflib.Internal.*` adapter that maps status and accounts resourc
 |---|---|---|---|
 | zlib | b381bd8ad764761f0469e6ec3cd80513d8e459f2 (0.1.0) | FlateDecode (phase 3) | usable through streaming API; see notes |
 | cryptolib | transitive via zlib | Adler-32/CRC32 only | pure Ada |
-| jpeglib | 55dd4db (0.1.0-dev + upstream extension for pdflib: 55dd4db, cooperative cancellation) | DCTDecode (phase 10) | usable; see notes |
+| jpeglib | f1fcf6c (0.1.0-dev + upstream extensions for pdflib: 55dd4db cooperative cancellation; JPEG 2000 and JBIG2 decoders, merged at f1fcf6c) | DCTDecode (phase 10), JPXDecode and JBIG2Decode (D19) | usable; see notes |
 | textrender | fcb8eb9 (1.1.0 + upstream extensions for pdflib: d0d72bf, b688ae4, 3a4fba5, fcb8eb9) | glyph outlines (phase 8) | pinned by path (`../textrender`, all crates); used by `Pdflib.Internal.Fonts` only |
 | i18n | 7e942449656da48f208d2982eea7b31a7e1fbe73 (1.1.0) | not adopted | see notes |
 | project_tools | f52d6857c2fb7da97329105a1d34769b1e479d25 (0.1.0) | tools crate only | not a runtime dependency |
@@ -81,6 +81,14 @@ versions without paths (checked by `check_all` in the release lane, phase 16).
   function finds the decoding task's operation through `Ada.Task_Attributes` and polls its token and
   deadline; a False answer ends the decode with `Operation_Cancelled`, and the adapter returns the
   operation's `Cancelled` status with its diagnostic and releases the pixel reservation.
+- JPEG 2000 and JBIG2 (SPECIFICATION D19) were added to jpeglib for pdflib, in jpeglib's own project with
+  the user's authorization: the shared MQ arithmetic decoder (5d7d4b5, checked against the T.88 Annex H.2
+  sequence), `Jpeglib.JPEG2000` (Part 1; tested against OpenJPEG 2.5.0 and ffmpeg 6.1.1) and
+  `Jpeglib.JBIG2` (T.88 generic decoding procedures; a T.88 test encoder whose streams Poppler 24.02 and
+  MuPDF 1.23.10 decode in jpeglib's gate), merged at f1fcf6c. Both return failures as values, check
+  caller-visible limits before allocating, and poll `Options.Continue` like the JPEG decoder, so the
+  adapters use the same task-attribute polling. jpeglib's JBIG2 output uses 1 for black; the adapter
+  inverts it for PDF.
 
 ## textrender — phase 8 font outlines
 

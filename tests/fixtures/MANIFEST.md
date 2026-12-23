@@ -125,3 +125,69 @@ together.
 | corpus/baselines/technical-lualatex-1.pgm | 017fcd44ee951f5f3c97295d5ec0f811e60d4d0c5490c6eaf1dcfb4dd55ce99d |
 | corpus/baselines/technical-lualatex-2.pgm | a459e49fd6f7290be2ff959161b8fcff9281777b42fe0083404fb1ba6586abfe |
 | corpus/baselines/unicode-xelatex-1.pgm | 46ad97a1a3a3cdde7d521f09ab1e63d1a61c72e1c85a28420555bd6658b2d1b1 |
+
+## jpx/ (SPECIFICATION D19)
+
+JPEG 2000 files and decodes by tools other than jpeglib, for the P10-05 JPXDecode test. Seven pairs are
+copies of jpeglib's `tests/fixtures/jpeg2000` (jpeglib f1fcf6c; the encoder command lines, tool versions and
+licence are in its `MANIFEST.md`: Pillow 10.2.0 with OpenJPEG 2.5.0, ffmpeg 6.1.1, ImageMagick 7.1.1-43;
+synthetic ffmpeg `testsrc2` frames, MIT like jpeglib). `pillow-rgba-alpha-53.*` was made for pdflib,
+interactively, from `ffmpeg -f lavfi -i testsrc2=size=48x32:rate=1 -frames:v 1 src-48x32.png` with Pillow
+10.2.0: the RGB frame with an alpha channel `(x * 255) div 47`, saved as JP2 with `irreversible=False,
+num_resolutions=3` (cdef: colour channels 1-3, channel 4 whole-image opacity); its oracle is
+`ffmpeg -i pillow-rgba-alpha-53.jp2 -f rawvideo -pix_fmt rgba`, which ImageMagick (OpenJPEG) reproduces
+byte for byte. `.gray`, `.rgb`, `.rgba` oracles are 8-bit interleaved, `.gray16le` 16-bit little-endian,
+`.yuv` 8-bit planes.
+
+| File | SHA-256 |
+|---|---|
+| jpx/ffmpeg-gray16-97.jp2 | 84931cfd85744c0ec81b2a966854383db3dc24bf0a260ac97e4937e11ce4ca78 |
+| jpx/ffmpeg-gray16-97.oracle.gray16le | c1064fe273255f1e7a9f2834238c34d07117441894a390343fd778c097dce6d9 |
+| jpx/ffmpeg-pal8.jp2 | 5d9b71573d526ea624a309dca609a495713f45a2412080a7b4cb60ac7131ceac |
+| jpx/ffmpeg-pal8.oracle.rgb | f8f9a2cc5ac17fff05b6969b91b2330d954735ccb93e30680f978fee75742e0a |
+| jpx/ffmpeg-rgb-53-cprl-tiles.jp2 | 462b83bc45251d4a47fcaa8dd68e15542d8068cede4ece5aad820ade6ac30a4a |
+| jpx/ffmpeg-rgb-53-cprl-tiles.oracle.rgb | db33a05cbbaeb371863808b3c3fad4b1912444aaffbe5bba8e19baf99c87cfc8 |
+| jpx/ffmpeg-yuv420-53-sop-eph.jp2 | ca436389f8a7dbf54e0e9500d61fd908d37195705b65f404a9a2702c5fa1dae8 |
+| jpx/ffmpeg-yuv420-53-sop-eph.oracle.yuv | 9d146cb1551122b3c82ff63bfe6f968343f87aa758f510fd9c23964d0baa3236 |
+| jpx/pillow-gray-53-lrcp.j2k | 18cc18fc321fa36b5cbb596821c9c2ee56250830a7cc87cc1d6eea88758ada68 |
+| jpx/pillow-gray-53-lrcp.oracle.gray | 062bb845bada29491c073040ca9120a2e226ee06f0ee80b57c050c882d20612e |
+| jpx/pillow-rgb-53-rpcl-tiles.j2k | e20ebdabdc756f87657236092339198aa4cc3cba41212a1a1a23100cec03cca4 |
+| jpx/pillow-rgb-53-rpcl-tiles.oracle.rgb | cb3adb904e46db7da2fab5b901a8567c5268f1cadefc05d4c3d460d9bf993110 |
+| jpx/pillow-rgb-97-pcrl-layers.jp2 | b3ece3dcbcdead77c53d6328382343b996915659788276d5710494cb0f416fa3 |
+| jpx/pillow-rgb-97-pcrl-layers.oracle.rgb | 4efc83df448d1dc0159c50a7e532bc8d8a20f8389cb6ff63f486e3a5d7fe0cd6 |
+| jpx/pillow-rgba-alpha-53.jp2 | 96a61bf754d0cf8e8a3f7c10a67a209a038b7153ff813bb6919a13c057d77f5a |
+| jpx/pillow-rgba-alpha-53.oracle.rgba | 7062714838ff5296ebbeab1a8cef2ff507dea05fc36bf6229d880b140809ff75 |
+
+## jbig2/ (SPECIFICATION D19)
+
+JBIG2 embedded page streams (`.jb2`), their globals and the expected page (`.expected`: rows packed MSB
+first, 1 = black), written once by jpeglib's T.88 test encoder (`Jpeglib_Testing.JBIG2_Cases` at jpeglib
+f1fcf6c; cases "generic.arith.template 0", "generic.mmr.pass_black", "generic.unknown_length.arith",
+"refinement.page_origin.template 0", "text.arith.corner 0", "symbols.arith.template 0",
+"text.huffman.variant 0", "halftone.variant 2") through a scratch exporter that was not committed. These
+are cases jpeglib's gate requires Poppler 24.02 and MuPDF 1.23.10 to decode to the expected page, so the
+expected pages are not jpeglib's decoder output. `tests/src/shared/pdflib-testing-codec_seeds.ads` holds
+hexadecimal copies of `jpx/pillow-rgb-97-pcrl-layers.jp2` and `jbig2/text-arith-corner-0.*` for the fuzz
+seeds; "P10-05 frozen codec seeds" checks them against these files.
+
+| File | SHA-256 |
+|---|---|
+| jbig2/generic-arith-template-0.expected | 4682106f1d9df69d1a85dab2881ca4b2371ce84ef17be256c3f8ef05db1f8698 |
+| jbig2/generic-arith-template-0.jb2 | 82dff1418705e376d79d44ae0f232427907b0728a8612f19667161982da73eba |
+| jbig2/generic-mmr-pass_black.expected | 5483a6b2317d1d193799ca17e2b16adf9331da26996e3e1620e45e11a1bb8ff3 |
+| jbig2/generic-mmr-pass_black.jb2 | 1fd4f30d5609651e6bd6b4c2abc5106ce21d4ec010256ed6ab2cbeb8246417af |
+| jbig2/generic-unknown_length-arith.expected | c8c80c38873008727a76363f886ef15391303b10b477e6f9d5443f1a0250816b |
+| jbig2/generic-unknown_length-arith.jb2 | 975e0949ac88a41c72571630ed941593329486d1ec580df1147de8f5830fbeb1 |
+| jbig2/halftone-variant-2.expected | 09e9e0dc9390b0c8111afaf2dcc4b3ceb16f103fd438921aba64a7d35f1dded9 |
+| jbig2/halftone-variant-2.jb2 | b70d76d6fd897a8434379c51d89338a7ecf66921006d85176196cb03cf078ac9 |
+| jbig2/refinement-page_origin-template-0.expected | 616ff751bad3ac794306dfb782a8a49c9e9f6f13ec4aab0cf5fd2ab8f582997f |
+| jbig2/refinement-page_origin-template-0.jb2 | b6a7fa1257d1eb64b5bd25f261eea2a4147f642feb919b259122fe7d5d26614d |
+| jbig2/symbols-arith-template-0.expected | 9894af0b38a498c233adc6d978c430e08fb20d0079a4e66a536dd214e386abb3 |
+| jbig2/symbols-arith-template-0.globals | 62c08508ed3124e40ecbcd72c5c0b96d8905c04167d5035592e4d70ec50e4f2c |
+| jbig2/symbols-arith-template-0.jb2 | 57b78125029d1747ea9ebd1cb6437fafd77843e4b2eb78e88c151cb6bcb498da |
+| jbig2/text-arith-corner-0.expected | f522e591a345006c462d868125ef52ea907e1b3efdbcff1b272bffd1ddd5eebd |
+| jbig2/text-arith-corner-0.globals | dae386e71228ae2ad8a6b7367f9b1582269bfdf17883948ddc5b6c7c81c78621 |
+| jbig2/text-arith-corner-0.jb2 | f230a5e220395026cfc75e2a69f950574f52ce2920c78acd2d8f4e1b7826d07d |
+| jbig2/text-huffman-variant-0.expected | 6fde75738128d7236d2ac52ddde1f3f16727702856baf7f7aa43cbb01db67ebe |
+| jbig2/text-huffman-variant-0.globals | bfeebdf0ee60bcc5ad5fe05c56e812fce66492a23ff9c8f42a2a84ea84dbdc5e |
+| jbig2/text-huffman-variant-0.jb2 | e1eb1c7e29c33bddf83c07e64fccafffd69860476ab2f19b0516035a7dc8feaa |

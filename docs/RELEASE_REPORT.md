@@ -20,7 +20,7 @@ Recorded 2026-12-22 on Linux 7.0.0 x86-64.
 |---|---|
 | pdflib | 0.1.0-dev, the commit that adds this report (parent 1dc9f3c) |
 | zlib (native Ada, local pin) | 0.1.0 at b381bd8 |
-| jpeglib (local pin) | 0.1.0-dev at 55dd4db (includes `Decoding.Options.Continue`); the working tree has only two untracked alire test logs |
+| jpeglib (local pin) | 0.1.0-dev at f1fcf6c (includes `Decoding.Options.Continue`, `Jpeglib.JPEG2000` and `Jpeglib.JBIG2`); the working tree has only two untracked alire test logs |
 | textrender (local pin) | 1.1.0 at fcb8eb9 (includes caller-supplied CFF bounds, Type 1 fonts and bitmap strikes) |
 | cryptolib (transitive, local pin) | 0.1.0-dev at 2e5c415 |
 | project_tools (tools crate only) | 0.1.0 at f52d685 |
@@ -95,7 +95,6 @@ The measurement could not be obtained.
 
 `docs/PDF_SUBSET.md` lists them exhaustively:
 - encryption;
-- JPX and JBIG2 images;
 - ICC profiles of other kinds than D17 lists (output-device, lutBtoA and multiProcessElement tags,
   non-GRAY/RGB/CMYK data), which fall back to the alternate, flagged;
 - appearances made of text or icons for annotations without appearance streams (geometric ones are

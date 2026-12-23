@@ -960,7 +960,7 @@ package body Pdflib.Internal.Filters is
                   Image := (Present => True, Kind => Kind, Params => Stage_Params);
                   Result := Success;
                   return;
-               when JPX | JBIG2 | Crypt =>
+               when Crypt =>
                   Op.Fail (Diag.Filter_Unsupported, Unsupported_Feature, Result);
                   return;
             end case;

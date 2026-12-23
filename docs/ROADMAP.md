@@ -14,7 +14,7 @@ acceptance ID passes; otherwise its state and blockers are listed.
 | 7 | Software path renderer | complete (P07-01..05; transparency groups, blend modes and soft masks were added in phase 11) |
 | 8 | Fonts and text rendering | complete (P08-01..05; Type3 glyphs drawn since D12, embedded Type 1 since D13, CFF2 since D14) |
 | 9 | Text extraction | complete (P09-01..04; reading order is a documented heuristic) |
-| 10 | Raster images | complete (P10-01..05; JPX and JBIG2 deferred, reported as Unsupported_Feature) |
+| 10 | Raster images | complete (P10-01..05; JPX and JBIG2 added after phase 16, SPECIFICATION D19) |
 | 11 | Colour, functions, patterns, transparency | complete (P11-01..05; P11-05 includes font paths in groups, soft masks, patterns and text clips) |
 | 12 | Navigation, annotations, forms, optional content | complete (P12-01..05; P12-02 includes text in appearances, P12-04 hidden-text extraction) |
 | 13 | Search and selection | complete (P13-01..04; Unicode 17.0.0 folding/NFC from pinned UCD data; concurrent search and every-poll cancellation tested; examples pdf_render PPM/RGBA, pdf_info, pdf_text) |

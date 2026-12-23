@@ -8,6 +8,9 @@ with Pdflib.Internal.Colour_Spaces;
 with Pdflib.Internal.DCT;
 with Pdflib.Internal.Filters;
 with Pdflib.Internal.Functions;
+with Pdflib.Internal.ICC;
+with Pdflib.Internal.JB2;
+with Pdflib.Internal.JPX;
 with Pdflib.Limits;
 
 package body Pdflib.Internal.Images is
@@ -21,6 +24,7 @@ package body Pdflib.Internal.Images is
    package CS renames Pdflib.Internal.Colour_Spaces;
    use type Pdflib.Internal.Functions.Profile_Id;
    use type CS.Family_Kind;
+   use type JPX.Colour_Source;
 
    procedure Free_Image is new Ada.Unchecked_Deallocation (Image, Image_Access);
    procedure Free_Bytes is new Ada.Unchecked_Deallocation (Byte_Array, Byte_Array_Access);
@@ -56,6 +60,9 @@ package body Pdflib.Internal.Images is
       Decode_Min    : CS.Value_Array := [others => 0.0];
       Decode_Max    : CS.Value_Array := [others => 1.0];
       Interpolate   : Boolean := False;
+      JPX           : Boolean := False;   --  the last filter is JPXDecode (SPECIFICATION D19)
+      From_Data     : Boolean := False;   --  JPX without /ColorSpace: the space comes from the data
+      SMask_In_Data : Natural := 0;       --  JPX /SMaskInData: 0, 1 or 2 (premultiplied)
    end record;
 
    procedure Read_Header
@@ -130,12 +137,44 @@ package body Pdflib.Internal.Images is
          Bad;
          return;
       end if;
-      --  BitsPerComponent.
+      --  Whether the last filter is JPXDecode.
+      Walk.Direct (Entry_Of (Dict, "Filter", "F", Inline), V, Result);
+      if Result /= Success then
+         return;
+      end if;
+      if Objects.Kind (V) = Objects.Array_Object and then Objects.Length (V) > 0 then
+         Walk.Direct (Objects.Element (V, Objects.Length (V)), V, Result);
+         if Result /= Success then
+            return;
+         end if;
+      end if;
+      Item.JPX := Objects.Is_Name (V, "JPXDecode");
+      if Item.JPX then
+         if Inline then
+            Bad;   --  JPXDecode is not allowed in inline images
+            return;
+         end if;
+         Walk.Direct (Objects.Get (Dict, "SMaskInData"), V, Result);
+         if Result /= Success then
+            return;
+         end if;
+         if not Objects.Is_Null (V) then
+            if Objects.Kind (V) /= Objects.Integer_Object or else Objects.Integer_Value (V) not in 0 .. 2 then
+               Bad;
+               return;
+            end if;
+            Item.SMask_In_Data := Natural (Objects.Integer_Value (V));
+         end if;
+      end if;
+      --  BitsPerComponent (optional and ignored for JPXDecode, which carries its own).
       Walk.Direct (Entry_Of (Dict, "BitsPerComponent", "BPC", Inline), V, Result);
       if Result /= Success then
          return;
       end if;
-      if Objects.Is_Null (V) then
+      if Item.JPX and then not Item.Stencil then
+         V := Objects.Null_Value;
+         Item.BPC := 8;
+      elsif Objects.Is_Null (V) then
          if not Item.Stencil then
             Bad;
             return;
@@ -160,6 +199,10 @@ package body Pdflib.Internal.Images is
          Item.N := 1;
       else
          V := Entry_Of (Dict, "ColorSpace", "CS", Inline);
+         if Objects.Is_Null (V) and then Item.JPX then
+            Item.From_Data := True;   --  set from the decoded data (JPX.Decode)
+            return;
+         end if;
          if Objects.Is_Null (V) then
             Bad;
             return;
@@ -169,6 +212,9 @@ package body Pdflib.Internal.Images is
             return;
          end if;
          Item.N := CS.Components (Item.Space);
+      end if;
+      if Item.JPX and then not Item.Stencil then
+         return;   --  the decode array is ignored; defaults are set once the precision is known
       end if;
       --  Decode defaults and array.
       for K in 1 .. Item.N loop
@@ -241,14 +287,181 @@ package body Pdflib.Internal.Images is
       end if;
    end Inline_Data_Length;
 
+   --  JPXDecode: the samples, and the header fields the data supplies.
+   procedure JPX_Samples
+     (Walk    : in out Resolver.Traversal;
+      H       : in out Header;
+      Bytes   : in out Byte_Buffers.Owned;
+      Tints   : in out Functions.Store;
+      Output  : in out Byte_Buffers.Owned;
+      Opacity : in out Byte_Buffers.Owned;
+      Premult : out Boolean;
+      Result  : out Status)
+   is
+      Op : constant not null access Budgets.Operation := Walk.Op;
+      D  : JPX.Decoded;
+
+      function Device_Of (Count : Natural) return DC.Colour_Space_Kind is
+        (case Count is when 1 => DC.Device_Gray, when 3 => DC.Device_RGB, when others => DC.Device_CMYK);
+   begin
+      Premult := False;
+      if Byte_Buffers.Is_Empty (Bytes) then
+         Op.Fail (Diagnostics.Filter_Data_Corrupt, Invalid_Document, Result);
+         return;
+      end if;
+      JPX.Decode (Op.all, Byte_Buffers.Data (Bytes) (1 .. Byte_Buffers.Length (Bytes)),
+                  Want_Alpha => H.SMask_In_Data /= 0 and then not H.Stencil,
+                  Raw_Index  => not H.Stencil and then not H.From_Data and then H.Space.Indexed,
+                  Item       => D, Result => Result);
+      if Result /= Success then
+         return;
+      end if;
+      if D.Width /= H.Width or else D.Height /= H.Height then
+         Op.Fail (Diagnostics.Image_Invalid, Invalid_Document, Result);   --  codec/dictionary mismatch
+         return;
+      end if;
+      if H.Stencil then
+         if D.Colours /= 1 then
+            Op.Fail (Diagnostics.Image_Invalid, Invalid_Document, Result);
+            return;
+         end if;
+      elsif H.From_Data then
+         H.Space := (others => <>);
+         case D.Colour is
+            when JPX.By_Count | JPX.Unmanaged =>
+               if D.Colours not in 1 | 3 | 4 then
+                  Op.Fail (Diagnostics.Colour_Space_Unsupported, Unsupported_Feature, Result);
+                  return;
+               end if;
+               H.Space.Device := Device_Of (D.Colours);
+               H.Space.ICC := D.Colour = JPX.Unmanaged;   --  not converted: flagged
+            when JPX.Gray | JPX.RGB | JPX.CMYK =>
+               if D.Colours /= (case D.Colour is when JPX.Gray => 1, when JPX.RGB => 3, when others => 4) then
+                  Op.Fail (Diagnostics.Image_Invalid, Invalid_Document, Result);
+                  return;
+               end if;
+               H.Space.Device := Device_Of (D.Colours);
+            when JPX.Profile =>
+               if D.Colours not in 1 | 3 | 4 then
+                  Op.Fail (Diagnostics.Colour_Space_Unsupported, Unsupported_Feature, Result);
+                  return;
+               end if;
+               H.Space.Device := Device_Of (D.Colours);
+               declare
+                  Profile : ICC.Profile;
+                  Outcome : ICC.Outcome;
+                  Id      : Functions.Profile_Id;
+               begin
+                  ICC.Parse (Byte_Buffers.Data (D.ICC) (1 .. Byte_Buffers.Length (D.ICC)), D.Colours,
+                             Natural (Op.Profile.Function_Samples), Profile, Outcome);
+                  case Outcome is
+                     when ICC.Usable =>
+                        Functions.Add_Profile (Tints, Profile, (0, 0), Id);
+                        H.Space.Profile := Id;
+                     when ICC.Too_Large =>
+                        Op.Fail (Diagnostics.Limit_Exceeded, Resource_Limit_Exceeded, Result);
+                        return;
+                     when ICC.Unsupported =>
+                        Op.Note (Diagnostics.Colour_Space_Unsupported, Diagnostics.Warning);
+                        H.Space.ICC := True;
+                     when ICC.Malformed | ICC.Mismatch =>
+                        Op.Note (Diagnostics.Resource_Invalid, Diagnostics.Warning);
+                        H.Space.ICC := True;
+                  end case;
+               end;
+         end case;
+         H.N := D.Colours;
+      elsif D.Colours /= CS.Components (H.Space) then
+         Op.Fail (Diagnostics.Image_Invalid, Invalid_Document, Result);   --  /ColorSpace and data disagree
+         return;
+      end if;
+      H.BPC := D.BPC;
+      if not H.Stencil then
+         for K in 1 .. H.N loop
+            if H.Space.Indexed then
+               H.Decode_Min (K) := 0.0;
+               H.Decode_Max (K) := Long_Float (2 ** H.BPC - 1);
+            else
+               CS.Default_Decode (H.Space, K, H.Decode_Min (K), H.Decode_Max (K));
+            end if;
+         end loop;
+      end if;
+      Byte_Buffers.Move (Output, D.Samples);
+      Byte_Buffers.Move (Opacity, D.Alpha);
+      Premult := D.Premultiplied;
+      Result := Success;
+   end JPX_Samples;
+
+   --  JBIG2Decode: the page of the embedded stream, with /JBIG2Globals (SPECIFICATION D19).
+   procedure JBIG2_Samples
+     (Walk   : in out Resolver.Traversal;
+      H      : Header;
+      Params : Objects.Object;
+      Bytes  : in out Byte_Buffers.Owned;
+      Output : in out Byte_Buffers.Owned;
+      Result : out Status)
+   is
+      Op      : constant not null access Budgets.Operation := Walk.Op;
+      Globals : Byte_Buffers.Owned;
+      Shared  : Objects.Object := Objects.Null_Value;
+      W, Ht   : Natural;
+   begin
+      if H.N /= 1 or else H.BPC /= 1 then
+         Op.Fail (Diagnostics.Image_Invalid, Invalid_Document, Result);   --  JBIG2 is one bit per sample
+         return;
+      end if;
+      if Byte_Buffers.Is_Empty (Bytes) then
+         Op.Fail (Diagnostics.Filter_Data_Corrupt, Invalid_Document, Result);
+         return;
+      end if;
+      if Objects.Kind (Params) = Objects.Dictionary_Object then
+         Walk.Direct (Objects.Get (Params, "JBIG2Globals"), Shared, Result);
+         if Result /= Success then
+            return;
+         end if;
+      end if;
+      if not Objects.Is_Null (Shared) then
+         if Objects.Kind (Shared) /= Objects.Stream_Object then
+            Op.Fail (Diagnostics.Filter_Parameters_Invalid, Invalid_Document, Result);
+            return;
+         end if;
+         Filters.Decode_Stream (Op.all, Walk.Owner.Source.all, Shared, Globals, Result);
+         if Result /= Success then
+            return;
+         end if;
+      end if;
+      if Byte_Buffers.Is_Empty (Globals) then
+         declare
+            None : constant Byte_Array (1 .. 0) := [others => 0];
+         begin
+            JB2.Decode (Op.all, Byte_Buffers.Data (Bytes) (1 .. Byte_Buffers.Length (Bytes)), None, Output, W, Ht,
+                        Result);
+         end;
+      else
+         JB2.Decode (Op.all, Byte_Buffers.Data (Bytes) (1 .. Byte_Buffers.Length (Bytes)),
+                     Byte_Buffers.Data (Globals) (1 .. Byte_Buffers.Length (Globals)), Output, W, Ht, Result);
+      end if;
+      if Result /= Success then
+         return;
+      end if;
+      if W /= H.Width or else Ht /= H.Height then
+         Op.Fail (Diagnostics.Image_Invalid, Invalid_Document, Result);   --  codec/dictionary mismatch
+         return;
+      end if;
+      Result := Success;
+   end JBIG2_Samples;
+
    --  Decoded samples of an image: byte filters and the optional codec.
    procedure Samples
      (Walk    : in out Resolver.Traversal;
       Dict    : Objects.Object;
-      H       : Header;
+      H       : in out Header;
       Encoded : in out Byte_Buffers.Owned;
       Inline  : Boolean;
+      Tints   : in out Functions.Store;
       Output  : in out Byte_Buffers.Owned;
+      Opacity : in out Byte_Buffers.Owned;
+      Premult : out Boolean;
       Result  : out Status)
    is
       Op     : constant not null access Budgets.Operation := Walk.Op;
@@ -257,6 +470,7 @@ package body Pdflib.Internal.Images is
       Stage  : Filters.Image_Stage;
       Bytes  : Byte_Buffers.Owned;
    begin
+      Premult := False;
       Walk.Direct (Entry_Of (Dict, "Filter", "F", Inline), Filter, Result);
       if Result /= Success then
          return;
@@ -288,6 +502,10 @@ package body Pdflib.Internal.Images is
                return;
             end if;
          end;
+      elsif Stage.Kind = Filters.JPX then
+         JPX_Samples (Walk, H, Bytes, Tints, Output, Opacity, Premult, Result);
+      elsif Stage.Kind = Filters.JBIG2 then
+         JBIG2_Samples (Walk, H, Stage.Params, Bytes, Output, Result);
       elsif Stage.Kind = Filters.CCITT_Fax then
          declare
             P    : CCITT.Parameters;
@@ -358,6 +576,8 @@ package body Pdflib.Internal.Images is
       Matte          : CS.Value_Array := [others => 0.0];
       Has_Matte      : Boolean := False;
       Tints          : Functions.Store;       --  the space's tint transform, while converting
+      Opacity        : Byte_Buffers.Owned;    --  JPX opacity channel (SMaskInData)
+      Premult        : Boolean := False;
    begin
       Target := null;
       Read_Header (Walk, Dict, Resources, Inline, Tints, H, Result);
@@ -368,21 +588,45 @@ package body Pdflib.Internal.Images is
          Op.Fail (Diagnostics.Feature_Unsupported, Unsupported_Feature, Result);   --  optional content: phase 12
          return;
       end if;
-      if Row_Bytes (H) * Long_Long_Integer (H.Height) > Long_Long_Integer (Op.Profile.Image_Decoded_Bytes) then
+      if not H.JPX
+        and then Row_Bytes (H) * Long_Long_Integer (H.Height) > Long_Long_Integer (Op.Profile.Image_Decoded_Bytes)
+      then
          Op.Fail (Diagnostics.Limit_Exceeded, Resource_Limit_Exceeded, Result);
          return;
       end if;
-      Samples (Walk, Dict, H, Encoded, Inline, Data, Result);
+      Samples (Walk, Dict, H, Encoded, Inline, Tints, Data, Opacity, Premult, Result);
       if Result /= Success then
          return;
+      end if;
+      --  JPX /SMaskInData: the opacity channel is the soft mask (SPECIFICATION D19).
+      if not Byte_Buffers.Is_Empty (Opacity) then
+         declare
+            Plane : constant Byte_Array_Access := Byte_Buffers.Data (Opacity);
+            Count : constant Natural := Byte_Buffers.Length (Opacity);
+         begin
+            if Count /= H.Width * H.Height then
+               Op.Fail (Diagnostics.Internal_Consistency, Internal_Error, Result);
+               return;
+            end if;
+            Soft := new Image'(Width => H.Width, Height => H.Height, Stencil => False,
+                               Interpolate => H.Interpolate, others => <>);
+            Soft.Colour := new Byte_Array (1 .. Count * 3);
+            for K in 1 .. Count loop
+               Soft.Colour (K * 3 - 2 .. K * 3) := [others => Plane (Plane'First + K - 1)];
+            end loop;
+            --  SMaskInData 2 declares the colour premultiplied, as does a cdef premultiplied channel.
+            if (Premult or else H.SMask_In_Data = 2) and then not H.Space.Indexed then
+               Has_Matte := True;   --  un-premultiply against black
+            end if;
+         end;
       end if;
       if Long_Long_Integer (Byte_Buffers.Length (Data)) /= Row_Bytes (H) * Long_Long_Integer (H.Height) then
          Op.Fail (Diagnostics.Image_Invalid, Invalid_Document, Result);   --  sample count mismatch
          return;
       end if;
 
-      --  Masks (SMask overrides Mask).
-      if not H.Stencil and then not Inline then
+      --  Masks (SMask overrides Mask; a JPX /SMaskInData overrides both).
+      if not H.Stencil and then not Inline and then H.SMask_In_Data = 0 then
          declare
             S_Raw, M_Raw : Objects.Object;
          begin

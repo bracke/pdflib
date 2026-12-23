@@ -3,6 +3,7 @@ with Jpeglib.Encoding;
 with Jpeglib.Images;
 with Jpeglib.Results;
 with Jpeglib.Streams;
+with Pdflib.Testing.Codec_Seeds;
 with Pdflib.Testing.Fixtures;
 with Pdflib.Testing.Font_Builder;
 with Pdflib.Testing.ICC_Builder;
@@ -273,15 +274,30 @@ package body Pdflib.Testing.Seeds is
       return Item;
    end Transparency;
 
+   --  The bytes of a hexadecimal string (Codec_Seeds).
+   function Unhex (Text : String) return String is
+      function Nibble (C : Character) return Natural is
+        (if C in '0' .. '9' then Character'Pos (C) - Character'Pos ('0')
+         else Character'Pos (C) - Character'Pos ('A') + 10);
+      Data : String (1 .. Text'Length / 2);
+   begin
+      for K in Data'Range loop
+         Data (K) := Character'Val
+           (16 * Nibble (Text (Text'First + 2 * K - 2)) + Nibble (Text (Text'First + 2 * K - 1)));
+      end loop;
+      return Data;
+   end Unhex;
+
    function Images return Model is
       RGB  : constant String := Bytes (8 * 8 * 3);
       Rows : Unbounded_String;
       Item : Model := Page
         ("/XObject << /Im1 5 0 R /Im2 6 0 R /Im3 7 0 R /Im4 8 0 R /Im5 9 0 R /Im6 10 0 R /Im7 11 0 R"
-         & " /Im8 12 0 R >>",
+         & " /Im8 12 0 R /Im9 15 0 R /Im10 16 0 R >>",
          "q 20 0 0 20 0 0 cm /Im1 Do Q q 20 0 0 20 20 0 cm /Im2 Do Q q 1 0 0 rg 20 0 0 20 40 0 cm /Im3 Do Q"
          & " q 20 0 0 20 60 0 cm /Im4 Do Q q 20 0 0 20 80 0 cm /Im5 Do Q q 20 0 0 20 100 0 cm /Im6 Do Q"
          & " q 20 0 0 20 120 0 cm /Im7 Do Q q 20 0 0 -20 140 20 cm /Im8 Do Q"
+         & " q 30 0 0 21 0 70 cm /Im9 Do Q q 1 0 0 rg 30 0 0 15 40 70 cm /Im10 Do Q"
          & " q 10 0 0 10 0 50 cm BI /W 2 /H 2 /CS /G /BPC 8 /I true ID "
          & Character'Val (0) & Character'Val (255) & Character'Val (255) & Character'Val (0) & " EI Q"
          & " q 10 0 0 10 20 50 cm BI /W 4 /H 1 /IM true /D [1 0] /F /AHx ID F0> EI Q");
@@ -314,6 +330,12 @@ package body Pdflib.Testing.Seeds is
                   & " /BitsPerComponent 8", Bytes (4, 3), Binary => True);
       Add_Stream (Item, 14, "/Type /XObject /Subtype /Image /Width 2 /Height 2 /ImageMask true",
                   Character'Val (16#40#) & Character'Val (16#80#), Binary => True);
+      Add_Stream (Item, 15, "/Type /XObject /Subtype /Image /Width 60 /Height 42 /Filter /JPXDecode"
+                  & " /SMaskInData 1", Unhex (Codec_Seeds.JP2_RGB), Binary => True);
+      Add_Stream (Item, 16, "/Type /XObject /Subtype /Image /Width 60 /Height 30 /ImageMask true"
+                  & " /Filter /JBIG2Decode /DecodeParms << /JBIG2Globals 17 0 R >>",
+                  Unhex (Codec_Seeds.JBIG2_Text), Binary => True);
+      Add_Stream (Item, 17, "/Comment (JBIG2 globals)", Unhex (Codec_Seeds.JBIG2_Globals), Binary => True);
       return Item;
    end Images;
 

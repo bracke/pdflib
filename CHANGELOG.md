@@ -49,3 +49,7 @@
   (SPECIFICATION D16). Type 0 functions accept up to 8 inputs and outputs.
 - Bitmap-only fonts (EBLC/EBDT, CBLC/CBDT, sbix) are drawn: each glyph as an image, coverage bitmaps in
   the text's colour, PNG colour glyphs through a new bounded PNG decoder (SPECIFICATION D15).
+- JPXDecode and JBIG2Decode images (SPECIFICATION D19), through the JPEG 2000 Part 1 and JBIG2 decoders
+  added to jpeglib: JP2 colour specifications (enumerated, sYCC, ICC), palettes, cdef order and
+  /SMaskInData 0/1/2 for JPX; /JBIG2Globals and the PDF bit sense for JBIG2. Tests compare every pixel with
+  ffmpeg, ImageMagick (OpenJPEG) and, for JBIG2, with streams that Poppler and MuPDF decode identically.
