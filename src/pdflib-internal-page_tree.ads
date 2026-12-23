@@ -1,5 +1,6 @@
 private with Ada.Containers.Ordered_Maps;
 private with Ada.Containers.Vectors;
+with Pdflib.Internal.Cross_References;
 with Pdflib.Internal.Objects;
 with Pdflib.Internal.Resolver;
 
@@ -47,6 +48,28 @@ package Pdflib.Internal.Page_Tree is
       Index   : in out Page_Index;
       Bytes   : out Byte_Count;
       Result  : out Status);
+
+   --  Repair (SPECIFICATION D28): rebuilds the index from every /Type /Page
+   --  dictionary among Candidates (references in file order), after the tree
+   --  could not be used. Each candidate is resolved quietly; one that does not
+   --  resolve, is not a page or repeats an earlier number is skipped. A page
+   --  inherits Resources, MediaBox, CropBox and Rotate along its /Parent chain
+   --  as far as it resolves to dictionaries; a chain that revisits a node is
+   --  Invalid_Document and one deeper than Page_Tree_Depth is
+   --  Resource_Limit_Exceeded, as in Build. A page still without MediaBox gets
+   --  US Letter, [0 0 612 792]. Emits Page_Tree_Rebuilt.
+   --  @param Walk Resolution state of the opening operation.
+   --  @param Candidates Every in-use object, in file order.
+   --  @param Index Emptied first.
+   --  @param Bytes Accounted size of the index on success.
+   --  @param Result Success, Invalid_Document, Resource_Limit_Exceeded,
+   --  Cancelled or IO_Error.
+   procedure Rebuild
+     (Walk       : in out Resolver.Traversal;
+      Candidates : Cross_References.Reference_Vectors.Vector;
+      Index      : in out Page_Index;
+      Bytes      : out Byte_Count;
+      Result     : out Status);
 
    --  Number of pages.
    function Count (Index : Page_Index) return Natural;

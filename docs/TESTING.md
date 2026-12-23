@@ -10,6 +10,10 @@
   private `Pdflib.Internal.*` units. The public API smoke crate checks the opposite boundary.
 - Fixtures: `tests/fixtures/`, provenance in `tests/fixtures/MANIFEST.md`. Byte-exact structural
   fixtures are produced by the Ada generator `tools/generate_fixtures` and checked for drift.
+- Repair (SPECIFICATION D28): `Pdflib.Testing.Test_Repair` (D28-01 to D28-10) opens the damaged
+  fixtures with and without `Repair`. Tests of malformed structure from phases 4, 5 and 15 open with
+  `Repair => False`, so they keep asserting the failure. Each repair path has a test that fails when the
+  path is disabled (checked by hand when D28 was added; `tests/fixtures/MANIFEST.md` lists them).
 - Cancellation is tested at exact points, not after delays. `Pdflib.Internal.Cancellation_Hooks`
   counts a token's polls and requests it at a chosen one (`Arm (Token, After)`); while no token is
   armed a poll costs one atomic read. P14-03 runs each piece of work once to count its polls (after a
@@ -40,10 +44,13 @@ All run by `tools/bin/check_all` (lane names carry the acceptance ID):
   - seven structural seeds (`Pdflib.Testing.Seeds`) covering graphics, shadings and patterns,
     transparency, images and all filters, fonts, document features, and unsupported features, mutated
     at token, object and byte level;
+  - the structural fixtures of `Pdflib.Testing.Fixtures`, the five phase 4 files and the eighteen
+    damaged ones of SPECIFICATION D28, mutated at byte level (one input in ten) and each also exercised
+    unmutated. The harness opens with repair (the default), so mutants reach the repair paths;
   - `tools/bin/fuzz_pdf --count N --seed S`, which reruns every hundredth input for determinism, stops
     a hang after 60 s and saves failing inputs as `tests/fixtures/fuzz/seed-S-I.pdf`. The gate runs
-    10,000 inputs with seed 1502. About 66 % open, 19 % build a page and 4 % reach text; the slowest
-    input takes 0.17 s, and the whole run about 30 s.
+    10,000 inputs with seed 1502. With repair (SPECIFICATION D28) about 81 % open, 29 % build a page
+    and 17 % reach text; the slowest input takes 0.14 s, and the whole run about 75 s.
 
   The suite also includes:
   - a 1,000-input sample;

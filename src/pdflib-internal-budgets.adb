@@ -183,6 +183,13 @@ package body Pdflib.Internal.Budgets is
    function Messages (Item : in out Operation) return Diagnostics_Access is
      (Item.List'Unchecked_Access);
 
+   procedure Set_Quiet (Item : in out Operation; Quiet : Boolean) is
+   begin
+      Item.Quiet := Quiet;
+   end Set_Quiet;
+
+   function Is_Quiet (Item : Operation) return Boolean is (Item.Quiet);
+
    function Here (Item : Operation) return Location is (Item.At_Place);
 
    procedure Set_Location (Item : in out Operation; Value : Location) is
@@ -228,6 +235,13 @@ package body Pdflib.Internal.Budgets is
          Argument_Count => Arguments'Length,
          Arguments      => [others => 0]);
    begin
+      if Item.Quiet
+        and then (Diagnostics."/=" (Level, Diagnostics.Error)
+                  or else Id not in Diagnostics.Limit_Exceeded | Diagnostics.Operation_Cancelled
+                                  | Diagnostics.Deadline_Passed | Diagnostics.Source_Read_Failed)
+      then
+         return;
+      end if;
       if Object /= Diagnostics.No_Value then
          Value.Object_Number := Object;
          Value.Generation := Generation;

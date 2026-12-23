@@ -25,7 +25,8 @@ during implementation that refine it.
 - D6 (phase 4): the tail is the last 1,024 bytes. After the last `%%EOF` only PDF whitespace
   (NUL, HT, LF, FF, CR, space) is tolerated; `startxref`, one integer and `%%EOF` must be in that region.
   The header `%PDF-M.m` must start at offset 0; accepted versions are 1.0-1.7 and 2.0. No
-  reconstruction by scanning.
+  reconstruction by scanning. Superseded by D28 when a document opens with `Repair` (the default):
+  these rules then decide when the index is reconstructed; with `Repair => False` they hold as stated.
 - D7 (phase 4, superseded by D24): any `/Encrypt` in the effective trailer was `Encrypted_Document`
   (`pdf.syntax.encryption_present`), decided before the catalog or any other ordinary object is
   parsed. The encryption dictionary is still read before the catalog; what follows is D24.
@@ -379,3 +380,73 @@ during implementation that refine it.
   plus the planes plus jpeglib's need as `Operation_Work_Bytes`, and fails with one byte less, for the
   full and a reduced decode; the session total bounds the same way; every reservation is released on
   success and failure (P10-05).
+- D28 (after phase 16, 2026-12-23, deviates from the plan's §8.2 ("Malformed structures are not corrected
+  by guessing"; no xref reconstruction by scanning), §9.2 (endstream is not searched for), §9.3 (start
+  from the latest startxref) and §9.4, and supersedes D6 at the user's decision; it changes D5, D8 and D9
+  where repair applies): damaged files are repaired when they open. `Documents.Open_File` and
+  `Open_Memory` take `Repair : Boolean := True`; with `Repair => False` opening, stream framing and every
+  failure are exactly as before. `Documents.Was_Repaired` is True when a repair was applied while the
+  document opened. Every repair is a warning with its own code (`pdf.repair.*`, `docs/ERRORS.md`), and the
+  index and page list never change after open, so queries on an open document stay free of locking
+  (phase 14). The failure that a repair replaced stays in the open diagnostics as a warning; when repair
+  finds nothing usable the original failure is reported unchanged.
+  - When the index is rebuilt (only at open): (1) loading the cross-reference data fails with
+    `Invalid_Document` (header missing or malformed in the first 1,024 bytes, tail without
+    `startxref`/`%%EOF` or with garbage after it, `startxref` not at a table or stream, a malformed
+    table, stream, /Prev or /XRefStm, a cycle); never for `Resource_Limit_Exceeded`, `Cancelled`,
+    `IO_Error`, `Unsupported_Version`, `Unsupported_Feature`, `Encrypted_Document` or
+    `Password_Required`. (2) Loading succeeds but an in-use entry does not point at its object: every
+    offset entry is checked by reading at most 64 bytes there for `N G obj` with the expected number and
+    generation (one work unit per entry plus one per 256 bytes read); the entries that fail, and those
+    beyond the file, are replaced by the scan's entries (or dropped when the scan has no such object),
+    objects the table does not list are added, and every consistent entry, free entries and newer
+    revisions included, is kept (`xref_reconstructed`, argument 2 = 0). (3) The catalog cannot be resolved
+    or is not a /Type /Catalog dictionary: the index is rebuilt by scanning (unless it already was) and,
+    when /Root is still unusable, the last scanned /Type /Catalog object is the catalog.
+  - The scan (`xref_reconstructed`, argument 1 = objects found, argument 2 = 1): the source is read in
+    chunks of at most 64 KiB (never whole), charged one work unit per 256 bytes, and every `N G obj` at a
+    token boundary (N at most 10 digits, G at most 5) whose object parses is recorded at its offset; when
+    a number occurs more than once the last occurrence in the file wins. The dictionary after each
+    `trailer` keyword and the dictionary of each /Type /XRef stream are trailers; the effective trailer
+    takes /Root from the last one that has it, and /Info, /ID and /Encrypt, newest (last in the file)
+    winning; without a usable /Root the last /Type /Catalog object is the root. The members of every
+    scanned /Type /ObjStm stream (generation 0) are added as compressed entries when no scanned direct
+    object has their number; this happens after encryption is set up, because object streams are
+    encrypted. Object_Count bounds the scanned and the added entries, the operation's work ceiling and
+    cancellation polls bound the scan, and an empty or object-free source stays `Invalid_Document`.
+    Encrypted files keep working: /Encrypt and /ID come from the scanned trailers.
+  - Header after offset 0 (`header_offset_applied`, offset = header position): `%PDF-M.m` starting within
+    the first 1,024 bytes gives the version. The cross-reference data is loaded with its offsets as written
+    and then with every offset (startxref, table entries, /Prev, /XRefStm) shifted by the header position,
+    Acrobat's rule; the first that passes check (2) is used (argument 1 = 1 when shifted). Otherwise the
+    index is rebuilt by scanning.
+  - Page tree (`page_tree_rebuilt`, argument 1 = pages found, argument 2 = pages given US Letter): when
+    the catalog's /Pages is missing or not a page-tree node, or building the tree fails with a structure
+    error (not a limit, cancellation or I/O error), the page list is every /Type /Page dictionary among
+    the indexed objects in file order (offset order; members of an object stream at their stream's
+    offset, in member order), each page once. Resources, MediaBox, CropBox and Rotate are inherited
+    through the page's /Parent chain as far as it resolves to dictionaries, else taken from the page
+    itself; a page that still has no MediaBox gets [0 0 612 792] (US Letter), counted in argument 2. D8's
+    rules hold for the part of the tree used: a /Parent cycle is `Invalid_Document`, a chain longer than
+    Page_Tree_Depth is `Resource_Limit_Exceeded`, Page_Count bounds the list. Without any page object
+    the page tree failure stands.
+  - Stream lengths (`stream_length_repaired`, object = stream, offset = data start, argument 1 = length
+    used, argument 2 = declared /Length or -1): only for documents opened with repair. When /Length is
+    negative, unresolvable, not an integer, runs beyond the file, or does not lead (after the EOL rules
+    of the parser) to `endstream`, the data ends before the EOL (CRLF, LF or CR) that precedes the first
+    `endstream` after the data start, searched for at most Encoded_Stream_Bytes ahead and never past the
+    end of the input; when the input ends first (a truncated file) the data runs to its end. Such a
+    stream may lack `endobj`. A stream longer than Encoded_Stream_Bytes is `Resource_Limit_Exceeded` as
+    before. The repair flag travels in the document's resolver state, not in a global.
+  - Truncated or corrupt Flate and LZW data (`stream_truncated_kept`, object = stream, offset = position
+    in the encoded data, argument 1 = bytes kept), in Best_Effort builds only and independent of
+    `Repair`: the bytes decoded before the error are kept (whole predictor rows). A page content stream
+    is interpreted up to the end of its last complete operator (before any inline image that the cut
+    reaches); open q, BT, path and marked-content state is then closed as at the end of the page. An
+    image XObject's missing rows are zero samples. The build is `Incomplete_Rendering`, the list not
+    complete, and a partial image is not stored in the shared image cache. Form XObjects, Type3 glyph
+    procedures, fonts and every other resource fail as before, and Strict builds fail exactly as before.
+  - Tests D28-01 to D28-10 use eighteen damaged fixtures from `tools/generate_fixtures`
+    (`tests/fixtures/MANIFEST.md` records what MuPDF 1.23.10 and Poppler 24.02 make of each). The phase 4
+    and 5 tests and P15-02's directed cases open their damaged files with `Repair => False`, so they keep
+    their meaning; P04-02, P04-05 and P05-02 also assert the outcome with repair.

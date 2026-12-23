@@ -11,7 +11,8 @@ with Ada.Text_IO;
 --  and the lane labels of tools/src/check_all.adb. The tool fails when:
 --
 --  * a row of the docs/PDF_SUBSET.md table names an acceptance ID (P<nn>-<n>,
---    or P<nn>-* for any of a phase) that no evidence name contains;
+--    or P<nn>-* for any of a phase; D<nn>-<n> for a decision of
+--    docs/SPECIFICATION.md made after phase 16) that no evidence name contains;
 --  * a row whose state is not "prohibited", "deferred", "not yet" or "not
 --    supported" names no acceptance ID (nothing is advertised without tests);
 --  * an acceptance ID of pdflib_implementation_plan.md belongs to a phase
@@ -144,8 +145,8 @@ procedure Check_Subset is
       return False;
    end Has_Evidence;
 
-   --  Calls Visit for every acceptance ID token in Text: P, two digits, '-',
-   --  then digits or '*'.
+   --  Calls Visit for every acceptance ID token in Text: P or D, two digits,
+   --  '-', then digits or '*'.
    generic
       with procedure Visit (Id : String);
    procedure For_Each_Id (Text : String);
@@ -154,7 +155,8 @@ procedure Check_Subset is
       K : Natural := Text'First;
    begin
       while K + 4 <= Text'Last loop
-         if Text (K) = 'P' and then Is_Digit (Text (K + 1)) and then Is_Digit (Text (K + 2)) and then Text (K + 3) = '-'
+         if Text (K) in 'P' | 'D' and then Is_Digit (Text (K + 1)) and then Is_Digit (Text (K + 2))
+           and then Text (K + 3) = '-'
            and then (K = Text'First or else not (Text (K - 1) in 'A' .. 'Z' | 'a' .. 'z' | '0' .. '9'))
          then
             declare

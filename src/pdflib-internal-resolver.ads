@@ -54,6 +54,15 @@ package Pdflib.Internal.Resolver is
    --  Number of cached objects.
    function Cached_Objects (Item : Store) return Natural;
 
+   --  Whether streams are parsed with repair of their /Length (SPECIFICATION
+   --  D28). Set while the document opens, read-only afterwards.
+   procedure Set_Repair (Item : in out Store; Value : Boolean);
+   function Repair (Item : Store) return Boolean;
+
+   --  Empties the object cache and releases its bytes, for an index that
+   --  repair replaced while the document opens (never while it is shared).
+   procedure Reset_Cache (Item : in out Store);
+
    --  Per-call resolution state. Implements indirect /Length resolution for
    --  the parser with the same cycle guard.
    type Traversal (Owner : not null access Store; Op : not null access Budgets.Operation) is
@@ -78,6 +87,14 @@ package Pdflib.Internal.Resolver is
       Item   : Objects.Object;
       Value  : out Objects.Object;
       Result : out Status);
+
+   --  The object numbers of the members of object stream Number, in order
+   --  (its header, validated as for resolution; repair, SPECIFICATION D28).
+   procedure Object_Stream_Members
+     (Walk    : in out Traversal;
+      Number  : Objects.Object_Number;
+      Members : out Cross_References.Number_Vectors.Vector;
+      Result  : out Status);
 
 private
 
@@ -129,6 +146,7 @@ private
       Cache       : Object_Cache;
       Cache_Pool  : Budgets.Pool;
       Cache_Limit : Byte_Count := 0;
+      Repairing   : Boolean := False;
    end record;
 
    overriding procedure Finalize (Item : in out Store);

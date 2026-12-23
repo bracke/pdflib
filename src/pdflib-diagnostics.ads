@@ -28,8 +28,9 @@ is
    --  External_Stream_Rejected), filter (Filter_Unknown ..
    --  Filter_Trailing_Data), content (Catalog_Invalid .. Feature_Unsupported),
    --  graphics (Font_Invalid .. Transparency_Unsupported), navigation
-   --  (Text_Unmapped .. Optional_Content_Unsupported) and active
-   --  (Active_Content_Present .. Signature_Present). Each literal below names
+   --  (Text_Unmapped .. Optional_Content_Unsupported), active
+   --  (Active_Content_Present .. Signature_Present) and repair
+   --  (Xref_Reconstructed .. Stream_Truncated_Kept). Each literal below names
    --  the condition that emits it and the usual status; "Reserved" marks a
    --  code that the current library never emits. Error diagnostics end the
    --  operation; Warning and Information ones accompany a result.
@@ -225,7 +226,31 @@ is
       --  annotation, argument 1 is its 1-based position in the page's /Annots.
       Attachment_Present,
       --  Reserved: never emitted.
-      Signature_Present);
+      Signature_Present,
+      --  Repair (Documents.Open_File and Open_Memory with Repair => True, SPECIFICATION D28): the
+      --  cross-reference data could not be used, so the index was rebuilt by scanning the file for
+      --  "N G obj"; a warning. Offset is the position of the failure that caused it when known;
+      --  argument 1 is the number of objects found, argument 2 1 when the whole index was rebuilt
+      --  and 0 when only entries that did not point at their object were replaced.
+      Xref_Reconstructed,
+      --  Repair: the "%PDF-" header starts after offset 0 (within the first 1 KiB); a warning. Offset
+      --  is the header position; argument 1 is 1 when the cross-reference offsets were read relative
+      --  to it, 0 when they were used as written.
+      Header_Offset_Applied,
+      --  Repair: a stream's /Length did not lead to "endstream", so its data was taken to end before
+      --  the "endstream" found by scanning (or at the end of the file); a warning. Object_Number
+      --  names the stream; Offset is the start of its data; argument 1 is the length used,
+      --  argument 2 the /Length declared (-1 when it was not a usable integer).
+      Stream_Length_Repaired,
+      --  Repair: the page tree could not be used, so the pages are the /Type /Page objects in file
+      --  order; a warning. Argument 1 is the number of pages found; argument 2 the number of them
+      --  whose MediaBox was missing and set to US Letter (612 x 792).
+      Page_Tree_Rebuilt,
+      --  Best_Effort build: Flate or LZW data of a content stream or image is truncated or corrupt,
+      --  and what was decoded before the error is used; a warning, the result is incomplete.
+      --  Object_Number names the stream; Offset is the position in its encoded data where decoding
+      --  stopped; argument 1 is the number of bytes kept.
+      Stream_Truncated_Kept);
 
    --  Stable textual identifier for a code, "pdf." & group & "." & the
    --  lowercase literal, e.g. "pdf.syntax.xref_bad_offset".

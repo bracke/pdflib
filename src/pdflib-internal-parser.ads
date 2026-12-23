@@ -12,8 +12,9 @@ with Pdflib.Internal.Objects;
 --  dictionary keys are invalid. Every parsed object's approximate footprint
 --  is reserved as operation work bytes and reported in Charged so the caller
 --  can release it when the object is dropped or moved into an accounted
---  cache. A stream's data is located by its validated /Length only (direct,
---  or resolved through a Length_Source), never by scanning for endstream;
+--  cache. A stream's data is located by its validated /Length (direct, or
+--  resolved through a Length_Source), and by scanning for endstream only
+--  when the caller asks for repair (SPECIFICATION D28);
 --  after "stream" exactly CR LF or LF must follow, and after the data an
 --  optional EOL then "endstream" and "endobj". External stream data (/F,
 --  /FFilter, /FDecodeParms) is rejected without any file access.
@@ -66,6 +67,11 @@ package Pdflib.Internal.Parser is
    --  @param Expected Required object number and generation.
    --  @param Lengths Resolver for an indirect /Length.
    --  @param Item The object; a Stream_Object locates its data by offset.
+   --  @param Repair SPECIFICATION D28: when /Length is missing, invalid, beyond
+   --  the input or does not lead to "endstream", the data ends before the EOL
+   --  that precedes the first "endstream" after it (or at the end of the
+   --  input), found by scanning at most Encoded_Stream_Bytes, with a
+   --  Stream_Length_Repaired warning; endobj may then be missing.
    procedure Parse_Indirect
      (Lex      : in out Lexer.Lexer;
       Op       : in out Budgets.Operation;
@@ -73,6 +79,7 @@ package Pdflib.Internal.Parser is
       Lengths  : in out Length_Source'Class;
       Item     : out Objects.Object;
       Charged  : out Byte_Count;
-      Result   : out Status);
+      Result   : out Status;
+      Repair   : Boolean := False);
 
 end Pdflib.Internal.Parser;

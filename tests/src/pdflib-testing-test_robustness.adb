@@ -113,7 +113,8 @@ package body Pdflib.Testing.Test_Robustness is
             Result   : Status;
             Messages : Diagnostics.Diagnostic_List;
          begin
-            Documents.Open_Memory (Doc, Data, H.Fuzz_Profile, Result);
+            --  Without repair (SPECIFICATION D28): the classification of damaged files is the subject.
+            Documents.Open_Memory (Doc, Data, H.Fuzz_Profile, Result, Repair => False);
             Messages := Doc.Open_Diagnostics;
             if Item.Where = Pdflib.Testing.Directed.At_Build then
                Assert (Result = Success, Name & ": opens (" & Result'Image & ")");

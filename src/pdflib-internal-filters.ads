@@ -124,4 +124,32 @@ package Pdflib.Internal.Filters is
       Output : in out Byte_Buffers.Owned;
       Result : out Status);
 
+   --  As Decode_Bytes, for a Best_Effort build (SPECIFICATION D28): when
+   --  FlateDecode or LZWDecode data is truncated or corrupt, the bytes decoded
+   --  before the error (cut to whole predictor rows) are the stage's output,
+   --  later stages decode them, a Stream_Truncated_Kept warning is recorded
+   --  and Truncated is True. Every limit still applies.
+   procedure Decode_Bytes_Partial
+     (Op                 : in out Budgets.Operation;
+      Encoded            : in out Byte_Buffers.Owned;
+      Filters            : Objects.Object;
+      Params             : Objects.Object;
+      Allow_Image        : Boolean;
+      Allow_Abbreviation : Boolean;
+      Output             : in out Byte_Buffers.Owned;
+      Image              : out Image_Stage;
+      Truncated          : out Boolean;
+      Result             : out Status;
+      Crypt_Applied      : Boolean := False);
+
+   --  As Decode_Stream, keeping truncated Flate and LZW data as
+   --  Decode_Bytes_Partial does.
+   procedure Decode_Stream_Partial
+     (Op        : in out Budgets.Operation;
+      Source    : in out Sources.Source;
+      Stream    : Objects.Object;
+      Output    : in out Byte_Buffers.Owned;
+      Truncated : out Boolean;
+      Result    : out Status);
+
 end Pdflib.Internal.Filters;

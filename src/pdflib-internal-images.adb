@@ -468,7 +468,9 @@ package body Pdflib.Internal.Images is
       Output  : in out Byte_Buffers.Owned;
       Opacity : in out Byte_Buffers.Owned;
       Premult : out Boolean;
-      Result  : out Status)
+      Result  : out Status;
+      Keep_Partial : Boolean;
+      Truncated    : out Boolean)
    is
       Op     : constant not null access Budgets.Operation := Walk.Op;
       Filter : Objects.Object;
@@ -477,6 +479,7 @@ package body Pdflib.Internal.Images is
       Bytes  : Byte_Buffers.Owned;
    begin
       Premult := False;
+      Truncated := False;
       Walk.Direct (Entry_Of (Dict, "Filter", "F", Inline), Filter, Result);
       if Result /= Success then
          return;
@@ -485,8 +488,15 @@ package body Pdflib.Internal.Images is
       if Result /= Success then
          return;
       end if;
-      Filters.Decode_Bytes (Op.all, Encoded, Filter, Parms, True, Inline, Bytes, Stage, Result,
-                            Crypt_Applied => not Inline and then Sources.Security (Walk.Owner.Source).Active);
+      Truncated := False;
+      if Keep_Partial then
+         Filters.Decode_Bytes_Partial
+           (Op.all, Encoded, Filter, Parms, True, Inline, Bytes, Stage, Truncated, Result,
+            Crypt_Applied => not Inline and then Sources.Security (Walk.Owner.Source).Active);
+      else
+         Filters.Decode_Bytes (Op.all, Encoded, Filter, Parms, True, Inline, Bytes, Stage, Result,
+                               Crypt_Applied => not Inline and then Sources.Security (Walk.Owner.Source).Active);
+      end if;
       if Result /= Success then
          return;
       end if;
@@ -573,9 +583,11 @@ package body Pdflib.Internal.Images is
       Result    : out Status;
       Intent    : ICC.Intent := ICC.Relative_Colorimetric;
       Want_Width  : Natural := 0;
-      Want_Height : Natural := 0)
+      Want_Height : Natural := 0;
+      Keep_Partial : Boolean := False)
    is
       Op   : constant not null access Budgets.Operation := Walk.Op;
+      Truncated : Boolean := False;
       H    : Header;
       Data : Byte_Buffers.Owned;
       Item : Image_Access;
@@ -618,7 +630,7 @@ package body Pdflib.Internal.Images is
          Op.Fail (Diagnostics.Limit_Exceeded, Resource_Limit_Exceeded, Result);
          return;
       end if;
-      Samples (Walk, Dict, H, Encoded, Inline, Tints, Data, Opacity, Premult, Result);
+      Samples (Walk, Dict, H, Encoded, Inline, Tints, Data, Opacity, Premult, Result, Keep_Partial, Truncated);
       if Result /= Success then
          return;
       end if;
@@ -642,6 +654,25 @@ package body Pdflib.Internal.Images is
             if (Premult or else H.SMask_In_Data = 2) and then not H.Space.Indexed then
                Has_Matte := True;   --  un-premultiply against black
             end if;
+         end;
+      end if;
+      --  Truncated Flate or LZW samples (Best_Effort, SPECIFICATION D28): the missing rows are zero.
+      if Truncated and then not H.JPX
+        and then Long_Long_Integer (Byte_Buffers.Length (Data)) < Row_Bytes (H) * Long_Long_Integer (H.Height)
+      then
+         declare
+            Padded : Byte_Buffers.Owned;
+            Kept   : constant Natural := Byte_Buffers.Length (Data);
+         begin
+            Padded.Allocate (Op.all'Unchecked_Access, Natural (Row_Bytes (H) * Long_Long_Integer (H.Height)), Result);
+            if Result /= Success then
+               Op.Fail (Diagnostics.Limit_Exceeded, Resource_Limit_Exceeded, Result);
+               return;
+            end if;
+            if Kept > 0 then
+               Byte_Buffers.Data (Padded) (1 .. Kept) := Byte_Buffers.Data (Data).all;
+            end if;
+            Byte_Buffers.Move (Data, Padded);
          end;
       end if;
       if Long_Long_Integer (Byte_Buffers.Length (Data)) /= Row_Bytes (H) * Long_Long_Integer (H.Height) then
@@ -907,7 +938,8 @@ package body Pdflib.Internal.Images is
       Result    : out Status;
       Intent    : ICC.Intent := ICC.Relative_Colorimetric;
       Want_Width  : Natural := 0;
-      Want_Height : Natural := 0)
+      Want_Height : Natural := 0;
+      Keep_Partial : Boolean := False)
    is
       Encoded : Byte_Buffers.Owned;
       Saved   : constant Budgets.Location := Walk.Op.Here;
@@ -921,7 +953,7 @@ package body Pdflib.Internal.Images is
       Filters.Read_Encoded (Walk.Op.all, Walk.Owner.Source.all, Stream, Encoded, Result);
       if Result = Success then
          Load (Walk, Objects.Stream_Dictionary (Stream), Encoded, Resources, False, Target, Result, Intent,
-               Want_Width, Want_Height);
+               Want_Width, Want_Height, Keep_Partial);
       end if;
       Walk.Op.Set_Location (Saved);
    end Load_Stream;

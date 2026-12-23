@@ -94,6 +94,7 @@ begin
       end loop;
       Pdflib.Documents.Open_Memory (Doc, Data, Context, Result, Password => "unused");
       Check (Result = Pdflib.Success and then Doc.Is_Open and then Doc.Minor_Version = 7, "document open");
+      Check (not Doc.Was_Repaired, "undamaged document not repaired");
       Check (Pdflib.Pages.Count (Doc) = 1, "page count");
       Check (not Pdflib.Security.Info (Doc).Encrypted, "security info");
       declare
@@ -161,8 +162,11 @@ begin
       end;
       Check (not Doc.Is_Open and then Context.Live_Bytes = 0, "document close");
       Data (1) := 0;
-      Pdflib.Documents.Open_Memory (Doc, Data, Context, Result);
+      Pdflib.Documents.Open_Memory (Doc, Data, Context, Result, Repair => False);
       Check (Result = Pdflib.Invalid_Document and then not Doc.Is_Open, "invalid document");
+      Pdflib.Documents.Open_Memory (Doc, Data, Context, Result);
+      Check (Result = Pdflib.Success and then Doc.Was_Repaired, "damaged document repaired");
+      Doc.Close;
    end;
    Context.Destroy;
    Check (not Context.Is_Open, "context destroy");

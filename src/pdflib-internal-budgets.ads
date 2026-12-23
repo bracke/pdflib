@@ -110,6 +110,15 @@ package Pdflib.Internal.Budgets is
    type Diagnostics_Access is access all Diagnostics.Diagnostic_List;
    function Messages (Item : in out Operation) return Diagnostics_Access;
 
+   --  While quiet, Note and Fail record no diagnostic except the failures that end any operation
+   --  (Limit_Exceeded, Operation_Cancelled, Deadline_Passed, Source_Read_Failed); Fail still returns
+   --  its status. Repair (SPECIFICATION D28) probes possibly damaged objects quietly, so that a
+   --  probe that fails leaves no error behind.
+   procedure Set_Quiet (Item : in out Operation; Quiet : Boolean);
+
+   --  Whether the operation is quiet (see Set_Quiet).
+   function Is_Quiet (Item : Operation) return Boolean;
+
    --  Where in the document an operation is working. Every diagnostic it
    --  records (Note, Fail and the limit, cancellation and deadline failures
    --  of this package) takes its Page, Object_Number, Generation and Operator
@@ -200,6 +209,7 @@ private
       Started    : Boolean := False;
       List       : aliased Diagnostics.Diagnostic_List;
       At_Place   : Location;
+      Quiet      : Boolean := False;
    end record;
 
    overriding procedure Finalize (Item : in out Operation);

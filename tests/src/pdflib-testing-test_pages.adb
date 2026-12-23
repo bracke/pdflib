@@ -67,12 +67,13 @@ package body Pdflib.Testing.Test_Pages is
             [S (Catalog), S ("<< /Type /Pages /Kids [3 0 R] /Count 1 " & Root_Extra & " >>"),
              S ("<< /Type /Page /Parent 2 0 R " & Page_Extra & " >>")]));
 
+   --  Opens Data without repair (SPECIFICATION D28), so structure errors stay failures.
    function Open_Status (Data : Byte_Array; Profile : Limits.Limit_Profile := Limits.Default_Profile) return Status
    is
       Doc : Documents.Document;
       R   : Status;
    begin
-      Documents.Open_Memory (Doc, Data, Profile, R);
+      Documents.Open_Memory (Doc, Data, Profile, R, Repair => False);
       return R;
    end Open_Status;
 
@@ -155,6 +156,18 @@ package body Pdflib.Testing.Test_Pages is
                                  [S (Catalog), S ("<< /Type /Pages /Kids [3 0 R] /Count 1 >>"),
                                   S ("<< /Type /Pages /Parent 2 0 R /Kids [2 0 R] /Count 1 >>")]))
               = Invalid_Document, "page-tree cycle accepted");
+      --  Repair (SPECIFICATION D28) finds no page object in it: the failure stands.
+      declare
+         Doc : Documents.Document;
+         R   : Status;
+      begin
+         Documents.Open_Memory
+           (Doc, File ([S ("1"), S ("2"), S ("3")],
+                       [S (Catalog), S ("<< /Type /Pages /Kids [3 0 R] /Count 1 >>"),
+                        S ("<< /Type /Pages /Parent 2 0 R /Kids [2 0 R] /Count 1 >>")]), Limits.Default_Profile, R);
+         Assert (R = Invalid_Document and then Documents.Open_Diagnostics (Doc).Contains (Diag.Page_Tree_Invalid),
+                 "D28: page-tree cycle without page objects: " & R'Image);
+      end;
       --  Same page twice.
       Assert (Open_Status (File ([S ("1"), S ("2"), S ("3")],
                                  [S (Catalog), S ("<< /Type /Pages /Kids [3 0 R 3 0 R] /Count 2 >>"),

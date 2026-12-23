@@ -11,11 +11,14 @@ package Pdflib.Documents is
    --  @description
    --  A Document is a limited, controlled owner of one opened PDF: its source,
    --  cross-reference index and object cache. Opening reads the header, the
-   --  tail, every cross-reference revision and the trailer, rejects encryption,
-   --  resolves the document catalog and builds the ordered page index (page
-   --  dictionaries and their inherited attributes); no other object is parsed
-   --  until it is needed. A file source is read in bounded chunks, never loaded whole. A
-   --  memory source is copied after its size has been reserved.
+   --  tail, every cross-reference revision and the trailer, authenticates
+   --  encryption, resolves the document catalog and builds the ordered page
+   --  index (page dictionaries and their inherited attributes); no other object
+   --  is parsed until it is needed. A damaged file is repaired while it opens
+   --  unless the caller passes Repair => False; the index and the page list
+   --  are repaired only then and never change once the document is open. A
+   --  file source is read in bounded chunks, never loaded whole. A memory
+   --  source is copied after its size has been reserved.
    --
    --  Opening requires a closed document. A failed open leaves it closed with
    --  nothing retained except the diagnostics of the attempt. Close is
@@ -47,13 +50,24 @@ package Pdflib.Documents is
    --  as the owner password, then as the user password. The default, empty,
    --  opens documents whose user password is empty. pdflib keeps no copy of it
    --  and never records it in a diagnostic.
+   --  @param Repair Whether a damaged file is repaired while it opens
+   --  (SPECIFICATION D28): cross-reference data that cannot be used is
+   --  rebuilt by scanning the file for objects, a header after offset 0 is
+   --  accepted, a page tree that cannot be used is rebuilt from the page
+   --  objects, and streams whose /Length is wrong are delimited by their
+   --  "endstream" whenever they are read. Each repair is reported by a
+   --  warning (Xref_Reconstructed, Header_Offset_Applied, Page_Tree_Rebuilt,
+   --  Stream_Length_Repaired) and Was_Repaired. With False, such a file fails
+   --  with Invalid_Document. Limits, cancellation, I/O errors, unsupported
+   --  versions and features, and encryption are never repaired.
    procedure Open_File
      (Item     : in out Document;
       Path     : String;
       Context  : Contexts.Context;
       Result   : out Status;
       Cancel   : Cancellation.Token_Access := null;
-      Password : String := "");
+      Password : String := "";
+      Repair   : Boolean := True);
 
    --  Opens a caller-supplied file with a private context.
    --  @param Item A closed document.
@@ -62,13 +76,15 @@ package Pdflib.Documents is
    --  @param Result As for the context overload.
    --  @param Cancel Optional token polled while opening.
    --  @param Password As for the first overload.
+   --  @param Repair As for the first overload.
    procedure Open_File
      (Item     : in out Document;
       Path     : String;
       Profile  : Limits.Limit_Profile;
       Result   : out Status;
       Cancel   : Cancellation.Token_Access := null;
-      Password : String := "");
+      Password : String := "";
+      Repair   : Boolean := True);
 
    --  Opens a copy of Data within a shared context. The copy is reserved
    --  (Memory_Source_Bytes, Document_Live_Bytes) before it is allocated.
@@ -78,13 +94,15 @@ package Pdflib.Documents is
    --  @param Result As for Open_File.
    --  @param Cancel Optional token polled while opening.
    --  @param Password As for the first overload.
+   --  @param Repair As for the first overload.
    procedure Open_Memory
      (Item     : in out Document;
       Data     : Byte_Array;
       Context  : Contexts.Context;
       Result   : out Status;
       Cancel   : Cancellation.Token_Access := null;
-      Password : String := "");
+      Password : String := "";
+      Repair   : Boolean := True);
 
    --  Opens a copy of Data with a private context.
    --  @param Item A closed document.
@@ -93,13 +111,15 @@ package Pdflib.Documents is
    --  @param Result As for Open_File.
    --  @param Cancel Optional token polled while opening.
    --  @param Password As for the first overload.
+   --  @param Repair As for the first overload.
    procedure Open_Memory
      (Item     : in out Document;
       Data     : Byte_Array;
       Profile  : Limits.Limit_Profile;
       Result   : out Status;
       Cancel   : Cancellation.Token_Access := null;
-      Password : String := "");
+      Password : String := "";
+      Repair   : Boolean := True);
 
    --  Releases everything the document owns. Idempotent.
    --  @param Item The document.
@@ -140,6 +160,15 @@ package Pdflib.Documents is
    --  @param Item An open document.
    --  @return The revision count.
    function Revision_Count (Item : Document) return Positive
+   with Pre => Is_Open (Item);
+
+   --  Whether opening repaired the document (see Open_File's Repair): its
+   --  index was rebuilt or patched by scanning, its header was found after
+   --  offset 0, its page list was rebuilt, or a stream read while it opened
+   --  had a wrong /Length. Open_Diagnostics says what was repaired.
+   --  @param Item An open document.
+   --  @return True when a repair was applied while it opened.
+   function Was_Repaired (Item : Document) return Boolean
    with Pre => Is_Open (Item);
 
    --  Number of object numbers listed by the merged index.

@@ -197,6 +197,7 @@ package body Pdflib.Internal.Content is
    type Compiler is limited record
       Mode         : Build_Mode := Strict;
       Complete     : Boolean := True;
+      Truncated    : Boolean := False;   --  a page content stream was cut after truncated data (D28)
       GS           : Graphics_State;
       Stack        : State_Vectors.Vector;
       Operands     : Object_Vectors.Vector;
@@ -832,7 +833,8 @@ package body Pdflib.Internal.Content is
       end Store_Image;
 
       --  Decodes an image with its diagnostics recorded for reuse.
-      procedure Decode_Image (Stream : Objects.Object; Image : out Image_Cache.Handle;
+      --  Partial: Best_Effort kept truncated sample data (SPECIFICATION D28); such an image is not shared.
+      procedure Decode_Image (Stream : Objects.Object; Image : out Image_Cache.Handle; Partial : out Boolean;
                               Want_Width, Want_Height : Natural := 0) is
          Before  : constant Diagnostics.Diagnostic_List := Op.Messages.all;
          Decoded : Images.Image_Access;
@@ -840,10 +842,15 @@ package body Pdflib.Internal.Content is
       begin
          Image := Image_Cache.Null_Handle;
          Op.Messages.Clear;
-         Images.Load_Stream (Walk, Stream, C.Resources, Decoded, Result, C.GS.Intent, Want_Width, Want_Height);
+         Images.Load_Stream (Walk, Stream, C.Resources, Decoded, Result, C.GS.Intent, Want_Width, Want_Height,
+                             Keep_Partial => C.Mode = Best_Effort);
          Delta_Messages := Op.Messages.all;
          Op.Messages.all := Before;
          Op.Messages.Append (Delta_Messages);
+         Partial := Result = Success and then Delta_Messages.Contains (Diag.Stream_Truncated_Kept);
+         if Partial then
+            C.Complete := False;
+         end if;
          if Result = Success then
             Image := Image_Cache.Create (Decoded, Delta_Messages);
          end if;
@@ -2464,6 +2471,7 @@ package body Pdflib.Internal.Content is
                Image     : Image_Cache.Handle;
                Id        : Natural;
                Inserted  : Boolean;
+               Partial   : Boolean := False;
             begin
                if Shareable and then C.Image_Index.Contains (Name) then
                   Paint_Image (C.Image_Index (Name));   --  decoded once per build
@@ -2476,13 +2484,13 @@ package body Pdflib.Internal.Content is
                   declare
                      Before : constant Diagnostics.Diagnostic_List := Op.Messages.all;
                   begin
-                     Decode_Image (Stream, Image, Want_W, Want_H);
+                     Decode_Image (Stream, Image, Partial, Want_W, Want_H);
                      if Result /= Success then
                         Image_Failed (Before);
                         return;
                      end if;
                   end;
-                  if Shareable and then Cache /= null then
+                  if Shareable and then Cache /= null and then not Partial then
                      Image_Cache.Insert (Cache.all, Name, Image, Inserted);
                   end if;
                else
@@ -3582,6 +3590,35 @@ package body Pdflib.Internal.Content is
                end;
             end if;
          end loop;
+         --  Page content cut after truncated data (Best_Effort, SPECIFICATION D28):
+         --  what the kept part left open is closed here, as if it ended there.
+         if C.Truncated and then Form_Number = 0 then
+            C.Operands.Clear;
+            if C.Context = Text_Object then
+               Execute (Op_ET);
+               if Result /= Success then
+                  return;
+               end if;
+            elsif C.Context = Path_Object then
+               C.Path.Clear;
+               C.Pending := No_Clip;
+               C.Has_Current := False;
+               C.Context := Page_Level;
+            end if;
+            while C.Marked > Saved_Marked loop
+               Execute (Op_EMC);
+               if Result /= Success then
+                  return;
+               end if;
+            end loop;
+            C.Compat := Saved_Compat;
+            while Natural (C.Stack.Length) > Saved_Depth loop
+               Pop_State;
+               if Result /= Success then
+                  return;
+               end if;
+            end loop;
+         end if;
          --  End of this content: everything opened in it must be closed.
          if not C.Operands.Is_Empty or else C.Context /= Page_Level
            or else Natural (C.Stack.Length) /= Saved_Depth or else C.Marked /= Saved_Marked
@@ -3630,6 +3667,42 @@ package body Pdflib.Internal.Content is
          C.Offset := Saved_Off;
       end Run;
 
+      --  Truncated content (Best_Effort, SPECIFICATION D28): keeps Data up to
+      --  the end of its last complete operator, or before an inline image,
+      --  whose binary data cannot be told apart from what follows it.
+      procedure Cut_To_Operators (Data : in out Byte_Buffers.Owned) is
+         Local     : aliased Sources.Source;
+         Lex       : Lexer.Lexer;
+         Token     : Lexer.Token;
+         Probe     : Status := Success;
+         Keep_To   : Natural := 0;
+         Was_Quiet : constant Boolean := Op.Is_Quiet;
+      begin
+         if Byte_Buffers.Is_Empty (Data) or else Byte_Buffers.Length (Data) = 0 then
+            return;
+         end if;
+         Local.Borrow_Memory (Byte_Buffers.Data (Data));
+         Lex.Initialize (Local'Unchecked_Access, Op, 0, Local.Length);
+         Op.Set_Quiet (True);
+         loop
+            Lex.Next (Token, Probe);
+            exit when Probe /= Success or else Token.Kind = Lexer.End_Of_Input;
+            if Token.Kind = Lexer.Keyword_Token and then not Lex.Is_Keyword (Token, "true")
+              and then not Lex.Is_Keyword (Token, "false") and then not Lex.Is_Keyword (Token, "null")
+            then
+               exit when Lex.Is_Keyword (Token, "BI");
+               Keep_To := Natural (Lex.Position);
+            end if;
+         end loop;
+         Op.Set_Quiet (Was_Quiet);
+         Local.Close;
+         if Probe in Resource_Limit_Exceeded | Cancelled | IO_Error then
+            Result := Probe;
+            return;
+         end if;
+         Data.Shorten (Keep_To, Result);
+      end Cut_To_Operators;
+
       --  Decodes and concatenates the page's Contents.
       procedure Page_Content (Data : in out Byte_Buffers.Owned) is
          Contents : Objects.Object;
@@ -3671,7 +3744,20 @@ package body Pdflib.Internal.Content is
                  (Stream_Part'(Start      => Byte_Count (Builder.Length),
                    Number     => Long_Long_Integer (Objects.Stream_Number (Item)),
                    Generation => Long_Long_Integer (Objects.Stream_Generation (Item))));
-               Filters.Decode_Stream (Op.all, Walk.Owner.Source.all, Item, Decoded, Result);
+               if C.Mode = Best_Effort then
+                  declare
+                     Truncated : Boolean;
+                  begin
+                     Filters.Decode_Stream_Partial (Op.all, Walk.Owner.Source.all, Item, Decoded, Truncated, Result);
+                     if Result = Success and then Truncated then
+                        Cut_To_Operators (Decoded);
+                        C.Truncated := True;
+                        C.Complete := False;
+                     end if;
+                  end;
+               else
+                  Filters.Decode_Stream (Op.all, Walk.Owner.Source.all, Item, Decoded, Result);
+               end if;
                if Result /= Success then
                   return;
                end if;

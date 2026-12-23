@@ -56,6 +56,9 @@ package Pdflib.Internal.Images is
    --  @param Result Success, Invalid_Document, Unsupported_Feature or a limit.
    --  @param Intent The graphics state's rendering intent; the image's own
    --  /Intent, when present, is used instead.
+   --  @param Keep_Partial Best_Effort (SPECIFICATION D28): FlateDecode or LZWDecode
+   --  sample data that is truncated or corrupt is kept as far as it decodes
+   --  and the missing samples are zero, with a Stream_Truncated_Kept warning.
    procedure Load
      (Walk      : in out Resolver.Traversal;
       Dict      : Objects.Object;
@@ -66,12 +69,14 @@ package Pdflib.Internal.Images is
       Result    : out Status;
       Intent    : ICC.Intent := ICC.Relative_Colorimetric;
       Want_Width  : Natural := 0;
-      Want_Height : Natural := 0);
+      Want_Height : Natural := 0;
+      Keep_Partial : Boolean := False);
 
    --  Decodes an Image XObject stream. Want_Width and Want_Height, when
    --  positive, are the samples the image is drawn with: a JPXDecode image
    --  without /SMask or /Mask is then decoded at the lowest resolution level
    --  that still has as many, and the image reports that reduced size.
+   --  Keep_Partial is as for Load.
    procedure Load_Stream
      (Walk      : in out Resolver.Traversal;
       Stream    : Objects.Object;
@@ -80,7 +85,8 @@ package Pdflib.Internal.Images is
       Result    : out Status;
       Intent    : ICC.Intent := ICC.Relative_Colorimetric;
       Want_Width  : Natural := 0;
-      Want_Height : Natural := 0);
+      Want_Height : Natural := 0;
+      Keep_Partial : Boolean := False);
 
    --  Bytes of the unfiltered sample data of an inline image dictionary
    --  (to delimit unfiltered inline data); False when it cannot be known.

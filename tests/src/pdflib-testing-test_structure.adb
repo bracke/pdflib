@@ -33,13 +33,16 @@ package body Pdflib.Testing.Test_Structure is
    Catalog : constant String := "<< /Type /Catalog /Pages 2 0 R >>";
    Pages   : constant String := "<< /Type /Pages /Kids [] /Count 0 >>";
 
-   --  Opens Data with a private default context.
-   function Open_Status (Data : Byte_Array; Profile : Limits.Limit_Profile := Limits.Default_Profile) return Status
+   --  Opens Data with a private default context, without repair unless asked
+   --  (SPECIFICATION D28), so damaged files keep failing as P04 specifies.
+   function Open_Status
+     (Data : Byte_Array; Profile : Limits.Limit_Profile := Limits.Default_Profile; Repair : Boolean := False)
+      return Status
    is
       Doc : Documents.Document;
       R   : Status;
    begin
-      Documents.Open_Memory (Doc, Data, Profile, R);
+      Documents.Open_Memory (Doc, Data, Profile, R, Repair => Repair);
       Assert (Documents.Is_Open (Doc) = (R = Success), "open state disagrees with status");
       return R;
    end Open_Status;
@@ -284,6 +287,7 @@ package body Pdflib.Testing.Test_Structure is
          W.Mark_Offset (3, 99_999);
          W.Classic_Xref ("<< /Size 4 /Root 1 0 R >>");
          Assert (Open_Status (W.Bytes) = Invalid_Document, "offset beyond file accepted");
+         Assert (Open_Status (W.Bytes, Repair => True) = Success, "D28: offset beyond file not repaired");
       end;
       --  Headers.
       declare
@@ -299,6 +303,8 @@ package body Pdflib.Testing.Test_Structure is
          Basic_File (W3);
          W3.Classic_Xref ("<< /Size 4 /Root 1 0 R >>");
          Assert (Open_Status (W3.Bytes) = Invalid_Document, "header not at offset 0 accepted");
+         Assert (Open_Status (W3.Bytes, Repair => True) = Success, "D28: header after offset 0 not repaired");
+         Assert (Open_Status (W2.Bytes, Repair => True) = Unsupported_Version, "D28: repair hid the version");
       end;
       --  Missing /Root.
       declare
@@ -326,6 +332,7 @@ package body Pdflib.Testing.Test_Structure is
          First := W.Last_Xref;
          W.Patch ("/Prev 0000000000", "/Prev " & Pad (First));
          Assert (Open_Status (W.Bytes) = Invalid_Document, "self-referencing Prev accepted");
+         Assert (Open_Status (W.Bytes, Repair => True) = Success, "D28: self-referencing Prev not repaired");
       end;
       --  Two-revision Prev cycle.
       declare
@@ -339,6 +346,7 @@ package body Pdflib.Testing.Test_Structure is
          W.Classic_Xref ("<< /Size 4 /Root 1 0 R /Prev " & Img (Long_Long_Integer (First)) & " >>");
          W.Patch ("/Prev 0000000000", "/Prev " & Pad (W.Last_Xref));
          Assert (Open_Status (W.Bytes) = Invalid_Document, "Prev cycle accepted");
+         Assert (Open_Status (W.Bytes, Repair => True) = Success, "D28: Prev cycle not repaired");
       end;
       --  /XRefStm pointing at its own table.
       declare
@@ -580,6 +588,7 @@ package body Pdflib.Testing.Test_Structure is
          Assert (Open_Status (W.Bytes) = Success, "whitespace after %%EOF rejected");
          W.Raw ("x");
          Assert (Open_Status (W.Bytes) = Invalid_Document, "garbage after %%EOF accepted");
+         Assert (Open_Status (W.Bytes, Repair => True) = Success, "D28: garbage after %%EOF not repaired");
       end;
       declare
          W : Writer.Writer;
@@ -623,7 +632,7 @@ package body Pdflib.Testing.Test_Structure is
          Good.Classic_Xref ("<< /Size 4 /Root 1 0 R >>");
          Basic_File (Bad);
          Bad.Classic_Xref ("<< /Size 4 >>");
-         Documents.Open_Memory (Doc, Bad.Bytes, Limits.Default_Profile, R);
+         Documents.Open_Memory (Doc, Bad.Bytes, Limits.Default_Profile, R, Repair => False);
          Assert (R = Invalid_Document and then not Documents.Is_Open (Doc), "failed open left open");
          Assert (Documents.Open_Diagnostics (Doc).Has_Error, "failed open has error diagnostics");
          Documents.Open_Memory (Doc, Good.Bytes, Limits.Default_Profile, R);
@@ -677,7 +686,7 @@ package body Pdflib.Testing.Test_Structure is
       pragma Unreferenced (T);
       use Pdflib.Testing.Fixtures;
    begin
-      for Id in Fixture_Id loop
+      for Id in Healthy loop
          declare
             Path : constant String := Fixture_Dir & "/structure/" & File_Name (Id);
             Doc  : Documents.Document;

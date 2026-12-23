@@ -24,6 +24,11 @@ name such as `pdf.syntax.xref_cycle`. An encrypted document opens when its passw
 `Password`; without the right one `Open_File` returns `Password_Required`. `docs/ERRORS.md` explains
 every status.
 
+Damaged files (a wrong `startxref`, a broken cross-reference table, junk before `%PDF-`, wrong stream
+lengths, a broken page tree) are repaired while they open, each repair reported as a `pdf.repair.*`
+warning; `Doc.Was_Repaired` says whether one was needed. Pass `Repair => False` to have such files fail
+with `Invalid_Document` instead.
+
 The limit profile bounds memory, work, nesting depth and output size. `Default_Profile` suits ordinary
 documents and untrusted input alike; a field can be raised up to `Maximum_Profile`. To share one memory and
 concurrency account between several documents, create a `Pdflib.Contexts.Context` and open with it.

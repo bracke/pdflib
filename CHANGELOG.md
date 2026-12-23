@@ -8,7 +8,7 @@
 - Phase 3: byte-stream filters (Flate through native zlib, LZW, ASCIIHex, ASCII85, RunLength, TIFF/PNG
   predictors, chains), bounded and cancellable.
 - Phase 4: classic and stream cross references, hybrid files, incremental revisions, no repair of damaged
-  files; encrypted documents reported as Encrypted_Document.
+  files (repair added later, SPECIFICATION D28); encrypted documents reported as Encrypted_Document.
 - Phase 5: catalog, page tree, page geometry, Info metadata and dates, raw XMP.
 - Phase 6: content compiler and immutable display lists for every ISO 32000 content operator.
 - Phase 7: software path renderer with supersampled antialiasing, tiles bit-identical to whole renders.
@@ -75,6 +75,17 @@
   owner access and permissions, which are not enforced. cryptolib is a direct dependency (RC4 added
   upstream at def40e3). Classic cross-reference tables accept generation 65536 on free entries (as
   MuPDF writes for object 0), read as 65535.
+- Repair of damaged files (SPECIFICATION D28, superseding D6 at the user's decision), on by default:
+  `Open_File` and `Open_Memory` take `Repair : Boolean := True`, and `Documents.Was_Repaired` reports
+  whether a repair was applied at open. Opening rebuilds the cross-reference index by bounded scanning
+  when it cannot be loaded or its entries do not point at their objects (last definition wins, object
+  stream members, trailers from `trailer` keywords and xref streams, encryption kept), reads offsets
+  relative to a header found after offset 0, and rebuilds the page list from the page objects when the
+  page tree is missing or broken. Streams whose /Length is wrong end at the `endstream` found by
+  scanning. Best_Effort builds keep what truncated Flate or LZW data decoded to (page content up to its
+  last complete operator, images padded with zero rows). New warnings `pdf.repair.xref_reconstructed`,
+  `header_offset_applied`, `stream_length_repaired`, `page_tree_rebuilt`, `stream_truncated_kept`.
+  `Repair => False` keeps the previous behaviour.
 - NoZoom and NoRotate annotations (SPECIFICATION D25): NoZoom appearances keep their 72 dpi size at every
   resolution and NoRotate ones stay upright on rotated pages, both about the upper-left corner of /Rect;
   most Acrobat note icons now draw. `Display_Commands.Command` gains `Fixed_Size` and `Anchor`.

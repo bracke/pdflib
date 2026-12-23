@@ -231,4 +231,156 @@ package body Pdflib.Internal.Page_Tree is
       Result := Success;
    end Build;
 
+
+   procedure Rebuild
+     (Walk       : in out Resolver.Traversal;
+      Candidates : Cross_References.Reference_Vectors.Vector;
+      Index      : in out Page_Index;
+      Bytes      : out Byte_Count;
+      Result     : out Status)
+   is
+      Op        : constant not null access Budgets.Operation := Walk.Op;
+      Limits_Of : constant Pdflib.Limits.Limit_Profile := Op.Profile;
+      Was_Quiet : constant Boolean := Op.Is_Quiet;
+      Total     : Byte_Count := 0;
+      Lettered  : Long_Long_Integer := 0;
+
+      function Fatal (Value : Status) return Boolean is
+        (Value in Resource_Limit_Exceeded | Cancelled | IO_Error | Internal_Error);
+
+      --  Resolves Ref quietly; Node is Null_Value when it does not resolve.
+      procedure Quiet_Resolve (Ref : Objects.Reference; Node : out Objects.Object) is
+         Probe : Status;
+      begin
+         Op.Set_Quiet (True);
+         Walk.Resolve (Ref, Node, Probe);
+         Op.Set_Quiet (Was_Quiet);
+         if Probe /= Success then
+            Node := Objects.Null_Value;
+            if Fatal (Probe) then
+               Result := Probe;
+            end if;
+         end if;
+      end Quiet_Resolve;
+
+      Letter : Objects.Object;
+   begin
+      Bytes := 0;
+      Index.Pages.Clear;
+      Index.Positions.Clear;
+      Result := Success;
+      declare
+         B : Objects.Array_Builder;
+      begin
+         B.Append (Objects.Make_Integer (0));
+         B.Append (Objects.Make_Integer (0));
+         B.Append (Objects.Make_Integer (612));
+         B.Append (Objects.Make_Integer (792));
+         B.Finish (Letter);
+      end;
+      for Ref of Candidates loop
+         declare
+            Node : Objects.Object;
+         begin
+            Op.Charge (1, Result);
+            if Result /= Success then
+               return;
+            end if;
+            Quiet_Resolve (Ref, Node);
+            if Result /= Success then
+               return;
+            end if;
+            if Objects.Kind (Node) = Objects.Dictionary_Object
+              and then Objects.Is_Name (Objects.Get (Node, "Type"), "Page")
+              and then not Index.Positions.Contains (Ref.Number)
+            then
+               declare
+                  Visited   : Number_Sets.Set;
+                  Current   : Objects.Object := Node;
+                  Depth     : Natural := 0;
+                  Resources : Objects.Object := Objects.Get (Node, "Resources");
+                  Media_Box : Objects.Object := Objects.Get (Node, "MediaBox");
+                  Crop_Box  : Objects.Object := Objects.Get (Node, "CropBox");
+                  Rotate    : Objects.Object := Objects.Get (Node, "Rotate");
+                  Has_Res   : Boolean := Objects.Has_Key (Node, "Resources");
+                  Has_Media : Boolean := Objects.Has_Key (Node, "MediaBox");
+                  Has_Crop  : Boolean := Objects.Has_Key (Node, "CropBox");
+                  Has_Rot   : Boolean := Objects.Has_Key (Node, "Rotate");
+               begin
+                  Visited.Insert (Ref.Number);
+                  loop
+                     declare
+                        Link   : constant Objects.Object := Objects.Get (Current, "Parent");
+                        Parent : Objects.Object;
+                     begin
+                        exit when Objects.Kind (Link) /= Objects.Reference_Object;
+                        if Visited.Contains (Objects.Reference_Value (Link).Number) then
+                           Op.Fail (Diag.Page_Tree_Invalid, Invalid_Document, Result,
+                                    Object => Long_Long_Integer (Objects.Reference_Value (Link).Number),
+                                    Generation => Long_Long_Integer (Objects.Reference_Value (Link).Generation));
+                           return;
+                        end if;
+                        Depth := Depth + 1;
+                        if Depth > Natural (Limits_Of.Page_Tree_Depth) then
+                           Op.Fail (Diag.Limit_Exceeded, Resource_Limit_Exceeded, Result,
+                                    Object => Long_Long_Integer (Ref.Number),
+                                    Generation => Long_Long_Integer (Ref.Generation));
+                           return;
+                        end if;
+                        Visited.Insert (Objects.Reference_Value (Link).Number);
+                        Op.Charge (1, Result);
+                        if Result /= Success then
+                           return;
+                        end if;
+                        Quiet_Resolve (Objects.Reference_Value (Link), Parent);
+                        if Result /= Success then
+                           return;
+                        end if;
+                        exit when Objects.Kind (Parent) /= Objects.Dictionary_Object;
+                        if not Has_Res and then Objects.Has_Key (Parent, "Resources") then
+                           Resources := Objects.Get (Parent, "Resources");
+                           Has_Res := True;
+                        end if;
+                        if not Has_Media and then Objects.Has_Key (Parent, "MediaBox") then
+                           Media_Box := Objects.Get (Parent, "MediaBox");
+                           Has_Media := True;
+                        end if;
+                        if not Has_Crop and then Objects.Has_Key (Parent, "CropBox") then
+                           Crop_Box := Objects.Get (Parent, "CropBox");
+                           Has_Crop := True;
+                        end if;
+                        if not Has_Rot and then Objects.Has_Key (Parent, "Rotate") then
+                           Rotate := Objects.Get (Parent, "Rotate");
+                           Has_Rot := True;
+                        end if;
+                        Current := Parent;
+                     end;
+                  end loop;
+                  if not Has_Media then
+                     Media_Box := Letter;
+                     Lettered := Lettered + 1;
+                  end if;
+                  if Natural (Index.Pages.Length) >= Natural (Limits_Of.Page_Count) then
+                     Op.Fail (Diag.Limit_Exceeded, Resource_Limit_Exceeded, Result, Long_Long_Integer (Ref.Number));
+                     return;
+                  end if;
+                  Index.Pages.Append (Page_Entry'
+                    (Ref        => Ref,
+                     Dictionary => Node,
+                     Resources  => Resources,
+                     Media_Box  => Media_Box,
+                     Crop_Box   => Crop_Box,
+                     Rotate     => Rotate));
+                  Index.Positions.Insert (Ref.Number, Natural (Index.Pages.Length));
+                  Total := Total + Entry_Bytes + Objects.Footprint (Node);
+               end;
+            end if;
+         end;
+      end loop;
+      Op.Note (Diag.Page_Tree_Rebuilt, Diag.Warning,
+               Arguments => [Long_Long_Integer (Index.Pages.Length), Lettered]);
+      Bytes := Total;
+      Result := Success;
+   end Rebuild;
+
 end Pdflib.Internal.Page_Tree;

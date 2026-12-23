@@ -34,6 +34,7 @@ package Pdflib.Internal.Document_State is
       Settings : Limits.Limit_Profile := Limits.Default_Profile;
       Images   : aliased Image_Cache.Cache;   --  decoded images shared by builds
       Fonts    : Font_Setting;                --  standard font directory ("" none)
+      Repaired : Boolean := False;            --  repair was applied at open (SPECIFICATION D28)
    end record;
 
    type State_Access is access all State;

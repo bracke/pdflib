@@ -308,7 +308,8 @@ package body Pdflib.Internal.Parser is
       Lengths  : in out Length_Source'Class;
       Item     : out Objects.Object;
       Charged  : out Byte_Count;
-      Result   : out Status)
+      Result   : out Status;
+      Repair   : Boolean := False)
    is
       Header_Start : Byte_Count;
       Number_Token : Lexer.Token;
@@ -376,8 +377,129 @@ package body Pdflib.Internal.Parser is
          Dictionary : constant Objects.Object := Item;
          Data_Start : Byte_Count := Lex.Position;
          Value      : Byte;
-         Length     : Long_Long_Integer;
+         Length     : Long_Long_Integer := -1;
          Length_Obj : constant Objects.Object := Objects.Get (Dictionary, "Length");
+         Declared   : Long_Long_Integer := -1;   --  /Length as declared, -1 when not a usable integer
+         Usable     : Boolean := False;          --  Length is worth trying
+         Data_End   : Byte_Count := Data_Start;
+         Cursor     : Byte_Count := Data_Start;  --  where endstream is expected
+         Found      : Boolean;
+         Repaired   : Boolean := False;          --  the data was delimited by scanning
+         To_End     : Boolean := False;          --  ... and runs to the end of the input
+         Was_Quiet  : constant Boolean := Op.Is_Quiet;
+
+         --  Failures that end the operation rather than make the length unusable.
+         function Fatal (Value : Status) return Boolean is
+           (Value in Resource_Limit_Exceeded | Cancelled | IO_Error | Internal_Error);
+
+         --  Whether "endstream" follows At_End after an optional EOL; Cursor is where it must start.
+         --  Result is not Success only for a failure that ends the operation, or (without
+         --  Repair) when the lexer rejected the bytes there.
+         procedure Check_End (At_End : Byte_Count; Is_There : out Boolean) is
+            Keyword : Lexer.Token;
+            Probe   : Status;
+         begin
+            Is_There := False;
+            Cursor := At_End;
+            Result := Success;
+            if Cursor < Lex.Limit then
+               Lex.Raw_Byte (Cursor, Value, Probe);
+               if Probe /= Success then
+                  Clean_Fail (Diag.Stream_Terminator_Missing, Cursor, Probe);
+                  return;
+               end if;
+               if Value = 13 then
+                  Cursor := Cursor + 1;
+                  if Cursor < Lex.Limit then
+                     Lex.Raw_Byte (Cursor, Value, Probe);
+                     if Probe = Success and then Value = 10 then
+                        Cursor := Cursor + 1;
+                     end if;
+                  end if;
+               elsif Value = 10 then
+                  Cursor := Cursor + 1;
+               end if;
+            end if;
+            Lex.Seek (Cursor);
+            if Repair then
+               Op.Set_Quiet (True);
+            end if;
+            Lex.Next (Keyword, Probe);
+            Op.Set_Quiet (Was_Quiet);
+            if Probe = Success then
+               Is_There := Lex.Is_Keyword (Keyword, "endstream") and then Keyword.Start = Cursor;
+            elsif Fatal (Probe) then
+               Clean_Fail (Diag.Stream_Terminator_Missing, Cursor, Probe);
+            end if;
+         end Check_End;
+
+         --  Repair: the data ends before the EOL that precedes the first
+         --  "endstream" after Data_Start, or at the end of the input when there
+         --  is none; at most Encoded_Stream_Bytes are scanned.
+         procedure Scan_End is
+            Word    : constant String := "endstream";
+            Ceiling : constant Byte_Count :=
+              Byte_Count'Min (Lex.Limit, Data_Start + Op.Profile.Encoded_Stream_Bytes + 2 + Word'Length);
+            Probe   : Status;
+            P       : Byte_Count := Data_Start;
+            Match   : Boolean;
+            Next_B  : Byte;
+         begin
+            Repaired := True;
+            Result := Success;
+            while P + Word'Length <= Ceiling loop
+               if (P - Data_Start) mod 256 = 0 then
+                  Op.Charge (1, Result);
+                  if Result /= Success then
+                     Item := Objects.Null_Value;
+                     return;
+                  end if;
+               end if;
+               Match := True;
+               for K in Word'Range loop
+                  Lex.Raw_Byte (P + Byte_Count (K - Word'First), Next_B, Probe);
+                  if Probe /= Success then
+                     Clean_Fail (Diag.Stream_Terminator_Missing, P, Probe);
+                     return;
+                  end if;
+                  if Next_B /= Character'Pos (Word (K)) then
+                     Match := False;
+                     exit;
+                  end if;
+               end loop;
+               if Match then
+                  Data_End := P;
+                  if Data_End > Data_Start then
+                     Lex.Raw_Byte (Data_End - 1, Next_B, Probe);
+                     if Probe = Success and then Next_B = 10 then
+                        Data_End := Data_End - 1;
+                        if Data_End > Data_Start then
+                           Lex.Raw_Byte (Data_End - 1, Next_B, Probe);
+                           if Probe = Success and then Next_B = 13 then
+                              Data_End := Data_End - 1;
+                           end if;
+                        end if;
+                     elsif Probe = Success and then Next_B = 13 then
+                        Data_End := Data_End - 1;
+                     end if;
+                  end if;
+                  if Data_End - Data_Start > Op.Profile.Encoded_Stream_Bytes then
+                     Clean_Fail (Diag.Limit_Exceeded, Header_Start, Resource_Limit_Exceeded);
+                     return;
+                  end if;
+                  Lex.Seek (P + Word'Length);
+                  return;
+               end if;
+               P := P + 1;
+            end loop;
+            if Ceiling < Lex.Limit then
+               Clean_Fail (Diag.Limit_Exceeded, Header_Start, Resource_Limit_Exceeded);
+               return;
+            end if;
+            Data_End := Lex.Limit;   --  no endstream before the end of the input
+            To_End := True;
+            Lex.Seek (Lex.Limit);
+         end Scan_End;
       begin
          if Objects.Has_Key (Dictionary, "F") or else Objects.Has_Key (Dictionary, "FFilter")
            or else Objects.Has_Key (Dictionary, "FDecodeParms")
@@ -405,74 +527,104 @@ package body Pdflib.Internal.Parser is
             return;
          end if;
 
+         --  /Length: direct, or resolved through Lengths. With Repair an
+         --  unusable value is not an error: the data is delimited by scanning.
          case Objects.Kind (Length_Obj) is
             when Objects.Integer_Object =>
                Length := Objects.Integer_Value (Length_Obj);
+               Usable := True;
             when Objects.Reference_Object =>
+               if Repair then
+                  Op.Set_Quiet (True);
+               end if;
                Lengths.Resolve_Length (Objects.Reference_Value (Length_Obj), Length, Result);
-               if Result /= Success then
+               Op.Set_Quiet (Was_Quiet);
+               if Result = Success then
+                  Usable := True;
+               elsif not Repair or else Fatal (Result) then
                   Clean_Fail (Diag.Stream_Length_Invalid, Header_Start, Result);
                   return;
                end if;
             when others =>
+               if not Repair then
+                  Clean_Fail (Diag.Stream_Length_Invalid, Header_Start);
+                  return;
+               end if;
+         end case;
+         Declared := (if Usable then Length else -1);
+
+         if Usable and then Length < 0 then
+            if not Repair then
                Clean_Fail (Diag.Stream_Length_Invalid, Header_Start);
                return;
-         end case;
-
-         if Length < 0 or else Long_Long_Integer (Op.Profile.Encoded_Stream_Bytes) < Length then
-            Clean_Fail ((if Length < 0 then Diag.Stream_Length_Invalid else Diag.Limit_Exceeded), Header_Start,
-                        (if Length < 0 then Invalid_Document else Resource_Limit_Exceeded));
-            return;
+            end if;
+            Usable := False;
          end if;
-         if Byte_Count (Length) > Lex.Limit - Data_Start then
-            Clean_Fail (Diag.Stream_Length_Invalid, Header_Start);
+         if Usable and then Byte_Count (Length) > Lex.Limit - Data_Start then
+            if not Repair then
+               Clean_Fail ((if Long_Long_Integer (Op.Profile.Encoded_Stream_Bytes) < Length then Diag.Limit_Exceeded
+                            else Diag.Stream_Length_Invalid), Header_Start,
+                           (if Long_Long_Integer (Op.Profile.Encoded_Stream_Bytes) < Length
+                            then Resource_Limit_Exceeded else Invalid_Document));
+               return;
+            end if;
+            Usable := False;   --  beyond the input
+         end if;
+         if Usable and then Long_Long_Integer (Op.Profile.Encoded_Stream_Bytes) < Length then
+            Clean_Fail (Diag.Limit_Exceeded, Header_Start, Resource_Limit_Exceeded);
             return;
          end if;
 
          --  After the data: optional EOL, then endstream, then endobj.
-         declare
-            Data_End : constant Byte_Count := Data_Start + Byte_Count (Length);
-            Cursor   : Byte_Count := Data_End;
-         begin
-            if Cursor < Lex.Limit then
-               Lex.Raw_Byte (Cursor, Value, Result);
-               if Result /= Success then
-                  Clean_Fail (Diag.Stream_Terminator_Missing, Cursor, Result);
-                  return;
-               end if;
-               if Value = 13 then
-                  Cursor := Cursor + 1;
-                  if Cursor < Lex.Limit then
-                     Lex.Raw_Byte (Cursor, Value, Result);
-                     if Result = Success and then Value = 10 then
-                        Cursor := Cursor + 1;
-                     end if;
-                  end if;
-               elsif Value = 10 then
-                  Cursor := Cursor + 1;
-               end if;
+         if Usable then
+            Data_End := Data_Start + Byte_Count (Length);
+            Check_End (Data_End, Found);
+            if Result /= Success then
+               return;
             end if;
-            Lex.Seek (Cursor);
-            declare
-               Keyword : Lexer.Token;
-            begin
-               Lex.Next (Keyword, Result);
-               if Result /= Success or else not Lex.Is_Keyword (Keyword, "endstream")
-                 or else Keyword.Start /= Cursor
-               then
+            if not Found then
+               if not Repair then
                   Clean_Fail (Diag.Stream_Terminator_Missing, Cursor);
                   return;
                end if;
-            end;
+               Usable := False;
+            end if;
+         end if;
+         if not Usable then
+            Scan_End;
+            if Result /= Success then
+               return;
+            end if;
+            Op.Note (Diag.Stream_Length_Repaired, Diag.Warning, Long_Long_Integer (Data_Start),
+                     Arguments => [Long_Long_Integer (Data_End - Data_Start), Declared],
+                     Object => Long_Long_Integer (Expected.Number),
+                     Generation => Long_Long_Integer (Expected.Generation));
+         end if;
+         if Repaired then
+            --  A repaired stream need not be followed by endobj.
+            if not To_End then
+               declare
+                  Keyword : Lexer.Token;
+               begin
+                  Op.Set_Quiet (True);
+                  Lex.Next (Keyword, Result);
+                  Op.Set_Quiet (Was_Quiet);
+                  if Fatal (Result) then
+                     Clean_Fail (Diag.Object_Malformed, Lex.Position, Result);
+                     return;
+                  end if;
+               end;
+            end if;
+         else
             Expect_Keyword (Lex, Op, "endobj", Result);
             if Result /= Success then
                Clean_Fail (Diag.Object_Malformed, Lex.Position, Result);
                return;
             end if;
-            Item := Objects.Make_Stream (Dictionary, Data_Start, Byte_Count (Length), Expected.Number,
-                                         Expected.Generation);
-            Result := Success;
-         end;
+         end if;
+         Item := Objects.Make_Stream (Dictionary, Data_Start, Data_End - Data_Start, Expected.Number,
+                                      Expected.Generation);
+         Result := Success;
       end;
    end Parse_Indirect;
 

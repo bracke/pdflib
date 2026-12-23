@@ -13,6 +13,8 @@ Pdflib.Contexts.Create (Ctx, P, Result);                        --  one memory/c
 --  Documents
 Pdflib.Documents.Open_File (Doc, "a.pdf", Ctx, Result);         --  or (Doc, Path, Profile, Result)
 Pdflib.Documents.Open_Memory (Doc, Bytes, Ctx, Result);
+Pdflib.Documents.Open_File (Doc, "a.pdf", Ctx, Result, Repair => False);   --  damaged files fail
+Doc.Was_Repaired;                                                --  a repair was applied at open (D28)
 Pdflib.Documents.Set_Standard_Font_Directory (Doc, "share/fonts/urw-base35", Result);
 Doc.Open_Diagnostics;  Doc.Minor_Version;  Doc.Close;
 

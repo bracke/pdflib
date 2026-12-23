@@ -596,16 +596,82 @@ package body Pdflib.Internal.Filters is
       end if;
    end Post_Predict;
 
+   --  Bytes per predicted row including the PNG tag byte, or 0 when Params
+   --  declares no usable predictor.
+   function Predictor_Stride (Params : Objects.Object) return Natural is
+      Predictor, Colors, Bits, Columns : Long_Long_Integer;
+      V1, V2, V3, V4 : Boolean;
+   begin
+      Integer_Parameter (Params, "Predictor", 1, Predictor, V1);
+      Integer_Parameter (Params, "Colors", 1, Colors, V2);
+      Integer_Parameter (Params, "BitsPerComponent", 8, Bits, V3);
+      Integer_Parameter (Params, "Columns", 1, Columns, V4);
+      if not (V1 and V2 and V3 and V4) or else Predictor not in 2 | 10 .. 15 or else Colors not in 1 .. 32
+        or else Bits not in 1 | 2 | 4 | 8 | 16 or else Columns < 1 or else Columns > 2 ** 31 - 1
+      then
+         return 0;
+      end if;
+      declare
+         Row : constant CA.Count_Result :=
+           CA.Row_Bytes (Byte_Count (Columns), Byte_Count (Colors), Byte_Count (Bits));
+      begin
+         if not Row.Valid or else Row.Value >= Byte_Count (Natural'Last) then
+            return 0;
+         end if;
+         return Natural (Row.Value) + (if Predictor = 2 then 0 else 1);
+      end;
+   end Predictor_Stride;
+
+   --  Best_Effort (SPECIFICATION D28): Flate or LZW data stopped being valid
+   --  at Offset of the encoded input; what S holds becomes the output, cut to
+   --  whole predictor rows, and a Stream_Truncated_Kept warning records it.
+   procedure Keep_Partial
+     (Op     : in out Budgets.Operation;
+      S      : in out Sink;
+      Params : Objects.Object;
+      Offset : Natural;
+      Output : in out Byte_Buffers.Owned;
+      Result : out Status)
+   is
+      Stage : Byte_Buffers.Owned;
+   begin
+      Close (S, Stage, Result);
+      if Result /= Success then
+         return;
+      end if;
+      if Has_Predictor (Params) then
+         declare
+            Stride : constant Natural := Predictor_Stride (Params);
+         begin
+            if Stride > 0 and then Stage.Length mod Stride /= 0 then
+               Stage.Shorten (Stage.Length - Stage.Length mod Stride, Result);
+               if Result /= Success then
+                  return;
+               end if;
+            end if;
+         end;
+      end if;
+      Post_Predict (Op, Params, Stage, Result);
+      if Result /= Success then
+         return;
+      end if;
+      Op.Note (Diag.Stream_Truncated_Kept, Diag.Warning, Long_Long_Integer (Offset),
+               Arguments => [1 => Long_Long_Integer (Stage.Length)]);
+      Byte_Buffers.Move (Output, Stage);
+   end Keep_Partial;
+
    ---------------------------------------------------------------------------
    --  FlateDecode through the native zlib streaming API (strict RFC 1950)
    ---------------------------------------------------------------------------
 
-   procedure Flate_Decode
+   procedure Inflate
      (Op     : in out Budgets.Operation;
       Input  : Byte_Array;
       Params : Objects.Object;
       Output : in out Byte_Buffers.Owned;
-      Result : out Status)
+      Result : out Status;
+      Keep   : Boolean;
+      Kept   : out Boolean)
    is
       use Ada.Streams;
       Filter   : Zlib.Filter_Type;
@@ -627,6 +693,7 @@ package body Pdflib.Internal.Filters is
          Put (S, Bytes, Result);
       end Drain;
    begin
+      Kept := False;
       Open (S, Op'Unchecked_Access);
       Zlib.Inflate_Init (Filter, Header => Zlib.Zlib_Header);
       loop
@@ -672,19 +739,38 @@ package body Pdflib.Internal.Filters is
    exception
       when Zlib.Zlib_Error | Zlib.Status_Error =>
          Zlib.Close (Filter, Ignore_Error => True);
-         Corrupt (Op, Result, Next - Input'First);
+         if Keep then
+            Keep_Partial (Op, S, Params, Next - Input'First, Output, Result);
+            Kept := Result = Success;
+         else
+            Corrupt (Op, Result, Next - Input'First);
+         end if;
+   end Inflate;
+
+   procedure Flate_Decode
+     (Op     : in out Budgets.Operation;
+      Input  : Byte_Array;
+      Params : Objects.Object;
+      Output : in out Byte_Buffers.Owned;
+      Result : out Status)
+   is
+      Kept : Boolean;
+   begin
+      Inflate (Op, Input, Params, Output, Result, Keep => False, Kept => Kept);
    end Flate_Decode;
 
    ---------------------------------------------------------------------------
    --  LZWDecode (§7.4.4.2)
    ---------------------------------------------------------------------------
 
-   procedure LZW_Decode
+   procedure Unpack_LZW
      (Op     : in out Budgets.Operation;
       Input  : Byte_Array;
       Params : Objects.Object;
       Output : in out Byte_Buffers.Owned;
-      Result : out Status)
+      Result : out Status;
+      Keep   : Boolean;
+      Kept   : out Boolean)
    is
       Clear_Code : constant := 256;
       EOD_Code   : constant := 257;
@@ -734,7 +820,19 @@ package body Pdflib.Internal.Filters is
          end loop;
          Put (S, Stack (1 .. Length), Result);
       end Emit_Code;
+
+      --  The data is invalid at Bit_Pos: an error, or (Keep) the end of what is kept.
+      procedure Stop is
+      begin
+         if Keep then
+            Keep_Partial (Op, S, Params, Bit_Pos / 8, Output, Result);
+            Kept := Result = Success;
+         else
+            Corrupt (Op, Result, Bit_Pos / 8);
+         end if;
+      end Stop;
    begin
+      Kept := False;
       Integer_Parameter (Params, "EarlyChange", 1, Early, Valid);
       if not Valid or else Early not in 0 | 1 then
          Bad_Parameters (Op, Result);
@@ -749,7 +847,7 @@ package body Pdflib.Internal.Filters is
       loop
          if Total_Bits - Bit_Pos < Width then
             --  Ran out of data before the EOD code.
-            Corrupt (Op, Result, Bit_Pos / 8);
+            Stop;
             return;
          end if;
          declare
@@ -764,7 +862,7 @@ package body Pdflib.Internal.Filters is
             else
                if Previous < 0 then
                   if Code > 255 then
-                     Corrupt (Op, Result, Bit_Pos / 8);
+                     Stop;
                      return;
                   end if;
                   Emit_Code (Code, Result);
@@ -783,7 +881,7 @@ package body Pdflib.Internal.Filters is
                      Emit_Code (Code, Result);
                   end;
                else
-                  Corrupt (Op, Result, Bit_Pos / 8);
+                  Stop;
                   return;
                end if;
                if Result /= Success then
@@ -814,6 +912,18 @@ package body Pdflib.Internal.Filters is
       if Result = Success then
          Byte_Buffers.Move (Output, Stage);
       end if;
+   end Unpack_LZW;
+
+   procedure LZW_Decode
+     (Op     : in out Budgets.Operation;
+      Input  : Byte_Array;
+      Params : Objects.Object;
+      Output : in out Byte_Buffers.Owned;
+      Result : out Status)
+   is
+      Kept : Boolean;
+   begin
+      Unpack_LZW (Op, Input, Params, Output, Result, Keep => False, Kept => Kept);
    end LZW_Decode;
 
    ---------------------------------------------------------------------------
@@ -894,7 +1004,7 @@ package body Pdflib.Internal.Filters is
       end;
    end Read_Encoded;
 
-   procedure Decode_Bytes
+   procedure Decode_Chain
      (Op                 : in out Budgets.Operation;
       Encoded            : in out Byte_Buffers.Owned;
       Filters            : Objects.Object;
@@ -904,11 +1014,15 @@ package body Pdflib.Internal.Filters is
       Output             : in out Byte_Buffers.Owned;
       Image              : out Image_Stage;
       Result             : out Status;
-      Crypt_Applied      : Boolean := False)
+      Crypt_Applied      : Boolean;
+      Keep               : Boolean;
+      Truncated          : out Boolean)
    is
       Count : Natural;
+      Kept  : Boolean;
    begin
       Image := (others => <>);
+      Truncated := False;
       --  Shape validation: Filter is a name or array of names; DecodeParms
       --  is absent, a dictionary (single filter) or an array of equal length.
       case Objects.Kind (Filters) is
@@ -983,9 +1097,11 @@ package body Pdflib.Internal.Filters is
                when Run_Length =>
                   Run_Length_Decode (Op, Output.Data.all, Next, Result);
                when Flate =>
-                  Flate_Decode (Op, Output.Data.all, Stage_Params, Next, Result);
+                  Inflate (Op, Output.Data.all, Stage_Params, Next, Result, Keep, Kept);
+                  Truncated := Truncated or else Kept;
                when LZW =>
-                  LZW_Decode (Op, Output.Data.all, Stage_Params, Next, Result);
+                  Unpack_LZW (Op, Output.Data.all, Stage_Params, Next, Result, Keep, Kept);
+                  Truncated := Truncated or else Kept;
                when Image_Filter =>
                   if not Allow_Image or else Index /= Count then
                      Op.Fail (Diag.Filter_Unsupported, (if Allow_Image then Invalid_Document else Unsupported_Feature),
@@ -1012,14 +1128,52 @@ package body Pdflib.Internal.Filters is
          end;
       end loop;
       Result := Success;
+   end Decode_Chain;
+
+   procedure Decode_Bytes
+     (Op                 : in out Budgets.Operation;
+      Encoded            : in out Byte_Buffers.Owned;
+      Filters            : Objects.Object;
+      Params             : Objects.Object;
+      Allow_Image        : Boolean;
+      Allow_Abbreviation : Boolean;
+      Output             : in out Byte_Buffers.Owned;
+      Image              : out Image_Stage;
+      Result             : out Status;
+      Crypt_Applied      : Boolean := False)
+   is
+      Truncated : Boolean;
+   begin
+      Decode_Chain (Op, Encoded, Filters, Params, Allow_Image, Allow_Abbreviation, Output, Image, Result, Crypt_Applied,
+                    Keep => False, Truncated => Truncated);
    end Decode_Bytes;
 
-   procedure Decode_Stream
-     (Op     : in out Budgets.Operation;
-      Source : in out Sources.Source;
-      Stream : Objects.Object;
-      Output : in out Byte_Buffers.Owned;
-      Result : out Status)
+   procedure Decode_Bytes_Partial
+     (Op                 : in out Budgets.Operation;
+      Encoded            : in out Byte_Buffers.Owned;
+      Filters            : Objects.Object;
+      Params             : Objects.Object;
+      Allow_Image        : Boolean;
+      Allow_Abbreviation : Boolean;
+      Output             : in out Byte_Buffers.Owned;
+      Image              : out Image_Stage;
+      Truncated          : out Boolean;
+      Result             : out Status;
+      Crypt_Applied      : Boolean := False)
+   is
+   begin
+      Decode_Chain (Op, Encoded, Filters, Params, Allow_Image, Allow_Abbreviation, Output, Image, Result, Crypt_Applied,
+                    Keep => True, Truncated => Truncated);
+   end Decode_Bytes_Partial;
+
+   procedure Read_And_Decode
+     (Op        : in out Budgets.Operation;
+      Source    : in out Sources.Source;
+      Stream    : Objects.Object;
+      Output    : in out Byte_Buffers.Owned;
+      Result    : out Status;
+      Keep      : Boolean;
+      Truncated : out Boolean)
    is
       Encoded : Byte_Buffers.Owned;
       Image   : Image_Stage;
@@ -1031,14 +1185,39 @@ package body Pdflib.Internal.Filters is
          Op.Set_Object (Long_Long_Integer (Objects.Stream_Number (Stream)),
                         Long_Long_Integer (Objects.Stream_Generation (Stream)));
       end if;
+      Truncated := False;
       Read_Encoded (Op, Source, Stream, Encoded, Result);
       if Result = Success then
-         Decode_Bytes
+         Decode_Chain
            (Op, Encoded, Objects.Get (Dict, "Filter"), Objects.Get (Dict, "DecodeParms"),
             Allow_Image => False, Allow_Abbreviation => False, Output => Output, Image => Image, Result => Result,
-            Crypt_Applied => Sources.Security (Source'Unchecked_Access).Active);
+            Crypt_Applied => Sources.Security (Source'Unchecked_Access).Active, Keep => Keep, Truncated => Truncated);
       end if;
       Op.Set_Location (Saved);
+   end Read_And_Decode;
+
+   procedure Decode_Stream
+     (Op     : in out Budgets.Operation;
+      Source : in out Sources.Source;
+      Stream : Objects.Object;
+      Output : in out Byte_Buffers.Owned;
+      Result : out Status)
+   is
+      Truncated : Boolean;
+   begin
+      Read_And_Decode (Op, Source, Stream, Output, Result, Keep => False, Truncated => Truncated);
    end Decode_Stream;
+
+   procedure Decode_Stream_Partial
+     (Op        : in out Budgets.Operation;
+      Source    : in out Sources.Source;
+      Stream    : Objects.Object;
+      Output    : in out Byte_Buffers.Owned;
+      Truncated : out Boolean;
+      Result    : out Status)
+   is
+   begin
+      Read_And_Decode (Op, Source, Stream, Output, Result, Keep => True, Truncated => Truncated);
+   end Decode_Stream_Partial;
 
 end Pdflib.Internal.Filters;

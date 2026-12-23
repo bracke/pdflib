@@ -13,7 +13,8 @@ package body Pdflib.Diagnostics is
             when Catalog_Invalid .. Feature_Unsupported => "content",
             when Font_Invalid .. Transparency_Unsupported => "graphics",
             when Text_Unmapped .. Optional_Content_Unsupported => "navigation",
-            when Active_Content_Present .. Signature_Present => "active");
+            when Active_Content_Present .. Signature_Present => "active",
+            when Xref_Reconstructed .. Stream_Truncated_Kept => "repair");
    begin
       return "pdf." & Group & "." & Image;
    end Identifier;

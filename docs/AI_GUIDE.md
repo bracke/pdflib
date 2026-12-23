@@ -28,7 +28,13 @@ that are easy to get wrong.
 
   Programming errors may raise. Never catch them to report success.
 - Best_Effort may omit content only with a warning, a quality flag and an incomplete status. It never
-  repairs malformed syntax. The single tolerance is SPECIFICATION D11 (page-level `n`).
+  repairs malformed content syntax. The tolerances are SPECIFICATION D11 (page-level `n`) and D28's
+  truncated Flate/LZW data, kept in Best_Effort builds only.
+- Repair of damaged files (SPECIFICATION D28) happens only while a document opens (`Repair`, default
+  True): cross-reference reconstruction by bounded scanning, a header after offset 0, the page list
+  from page objects; and, for documents opened with repair, stream data delimited by `endstream` when
+  /Length is wrong. Each repair is a `pdf.repair.*` warning; nothing in the index or page list changes
+  after open. With `Repair => False` the old failures stand, and tests of malformed structure use it.
 - Public specs are documented in GNATdoc's leading style (comments before declarations). They use
   `@summary`, `@description`, `@param`, `@return`, `@field` and `@enum`; GNATdoc 25 ignores `@value`.
   `check_all` lane P16-01 requires zero GNATdoc warnings in public specs.

@@ -95,6 +95,7 @@ package body Pdflib.Internal.Resolver is
          end loop;
          Indexes.Clear;
          Map.Clear;
+         Size := 0;
       end Clear;
       function Bytes return Byte_Count is (Size);
       function Count return Natural is (Natural (Map.Length));
@@ -119,6 +120,19 @@ package body Pdflib.Internal.Resolver is
 
    function Cached_Bytes (Item : Store) return Byte_Count is (Item.Cache.Bytes);
    function Cached_Objects (Item : Store) return Natural is (Item.Cache.Count);
+
+   procedure Set_Repair (Item : in out Store; Value : Boolean) is
+   begin
+      Item.Repairing := Value;
+   end Set_Repair;
+
+   function Repair (Item : Store) return Boolean is (Item.Repairing);
+
+   procedure Reset_Cache (Item : in out Store) is
+   begin
+      Item.Cache.Clear;
+      Item.Cache_Pool.Release (Item.Cache_Pool.Reserved);
+   end Reset_Cache;
 
    procedure Publish (Walk : in out Traversal; Number : Objects.Object_Number; Item : Objects.Object;
                       Charged : Byte_Count)
@@ -205,7 +219,7 @@ package body Pdflib.Internal.Resolver is
             Charged : Byte_Count;
          begin
             Lex.Initialize (Walk.Owner.Doc_Source'Access, Walk.Op, Value.Offset, Walk.Owner.Doc_Source.Length);
-            Parser.Parse_Indirect (Lex, Walk.Op.all, Ref, Walk, Item, Charged, Result);
+            Parser.Parse_Indirect (Lex, Walk.Op.all, Ref, Walk, Item, Charged, Result, Repair => Walk.Owner.Repairing);
             --  Strings of objects in the file are encrypted with the object's key
             --  (§7.6.2); members of object streams come decrypted with their container.
             if Result = Success and then Sources.Security (Walk.Owner.Doc_Source'Access).Active then
@@ -462,6 +476,33 @@ package body Pdflib.Internal.Resolver is
       end if;
       Value := Objects.Integer_Value (Item);
    end Resolve_Length;
+
+   procedure Object_Stream_Members
+     (Walk    : in out Traversal;
+      Number  : Objects.Object_Number;
+      Members : out Cross_References.Number_Vectors.Vector;
+      Result  : out Status)
+   is
+      Index    : Stream_Index_Access;
+      Cached   : Boolean;
+   begin
+      Members.Clear;
+      Walk.Owner.Cache.Lookup_Stream (Number, Index, Cached);
+      if not Cached then
+         Build_Index (Walk, Number, Index, Result);
+         if Result /= Success then
+            return;
+         end if;
+         Walk.Owner.Cache.Insert_Stream (Number, Index, Walk.Owner.Cache_Pool, Walk.Owner.Cache_Limit, Cached);
+      end if;
+      for K in 1 .. Index.Count loop
+         Members.Append (Index.Numbers (K));
+      end loop;
+      if not Cached then
+         Free (Index);
+      end if;
+      Result := Success;
+   end Object_Stream_Members;
 
    procedure Direct
      (Walk   : in out Traversal;

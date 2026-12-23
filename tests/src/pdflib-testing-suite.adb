@@ -19,6 +19,7 @@ with Pdflib.Testing.Test_Navigation;
 with Pdflib.Testing.Test_Annotation_Text;
 with Pdflib.Testing.Test_Tasking;
 with Pdflib.Testing.Test_Transparency;
+with Pdflib.Testing.Test_Repair;
 
 package body Pdflib.Testing.Suite is
 
@@ -35,6 +36,7 @@ package body Pdflib.Testing.Suite is
       Add (Result, new Pdflib.Testing.Test_Filters.Test);
       Add (Result, new Pdflib.Testing.Test_Structure.Test);
       Add (Result, new Pdflib.Testing.Test_Encryption.Test);
+      Add (Result, new Pdflib.Testing.Test_Repair.Test);
       Add (Result, new Pdflib.Testing.Test_Pages.Test);
       Add (Result, new Pdflib.Testing.Test_Content.Test);
       Add (Result, new Pdflib.Testing.Test_Render.Test);
