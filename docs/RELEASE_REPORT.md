@@ -5,7 +5,6 @@ Linux. A release is blocked by three items that cannot be resolved in this repos
 
 | Blocker | What it needs |
 |---|---|
-| B5: no Windows or macOS lane (P15-05) | The `lane (Windows)` and `lane (macOS)` jobs of `.github/workflows/ci.yml` passing on the release commit; `check_all --release` looks them up |
 | B7: native dependencies unpublished (P16-02) | jpeglib, textrender, imagelib, giflib, cryptolib and the native zlib published in an index; the jpeglib, textrender and imagelib `*` constraints replaced by those versions |
 | ada_quality measurement not obtained | ada_quality could not assess pdflib in this session (see below) |
 
@@ -29,8 +28,8 @@ Recorded 2026-12-22 on Linux 7.0.0 x86-64.
 
 ## Commands and results
 
-`alr --chdir=tools exec -- ./bin/check_all`, from the repository root: **0 failed, 23 passed, 2 pending**
-(B5 and B7).
+`alr --chdir=tools exec -- ./bin/check_all`, from the repository root: **0 failed, 1 pending** (B7), at
+commit e217b17. B5 is resolved: the Windows and macOS lanes are CI jobs, counted from CI run 51457814788.
 
 | Lane | Result |
 |---|---|
@@ -47,7 +46,7 @@ Recorded 2026-12-22 on Linux 7.0.0 x86-64.
 | P15-03 line coverage of `src/`, no exclusions | pass: 90.99 % (12,936 of 14,216 lines) |
 | P16-01 GNATdoc: no warning or error in a public spec; every package publishes its own description | pass: 0 warnings, 18 of 18 packages |
 | P15-05 Linux lane | pass |
-| P15-05 Windows and macOS lanes | pending: B5 |
+| P15-05 Windows and macOS lanes | pass: jobs `lane (Windows)` and `lane (macOS)` of CI run 51457814788 passed on e217b17; `check_all` looks them up for the checked-out commit |
 | P16-02 release manifest staged without local pins (`obj/release/pdflib`), checked by project_tools | pass |
 | P16-02 dependencies resolve to native crates of the configured indexes | pending: B7 (with `zlib = "*"`, `alr update` of the staged manifest chose the system zlib 1.3.0; now `^0.1.0` excludes it; no index has jpeglib or textrender) |
 

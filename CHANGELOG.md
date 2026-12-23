@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.1.0-dev (unreleased; not release-ready, see docs/ROADMAP.md B5 and B7)
+## 0.1.0-dev (unreleased; not release-ready, see docs/ROADMAP.md B7 and B8)
 
 - Phase 1: repository foundation, status/diagnostics/limits types, contexts, cancellation, checked
   arithmetic and reservation accounting.

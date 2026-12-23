@@ -19,8 +19,8 @@ acceptance ID passes; otherwise its state and blockers are listed.
 | 12 | Navigation, annotations, forms, optional content | complete (P12-01..05; P12-02 includes text in appearances and appearances drawn from entries, D18 and D21, and NoZoom and NoRotate, D25; P12-03 widgets drawn from field values, D21; P12-04 hidden-text extraction) |
 | 13 | Search and selection | complete (P13-01..04; Unicode 17.0.0 folding/NFC from pinned UCD data; concurrent search and every-poll cancellation tested; examples pdf_render PPM/RGBA, pdf_info, pdf_text) |
 | 14 | Tasking, cache, tile hardening | complete (P14-01..05 on pages with embedded-font text; concurrent extraction; cancellation inside glyph builds, rasterization, extraction and DCT decodes). Search is covered by the same concurrency and cancellation checks in P13-03 |
-| 15 | Security, corpus, robustness | complete (P15-01..05; P15-05 verified on Linux only, release blocked on Windows and macOS lanes: B5; B6 resolved by D11) |
-| 16 | Documentation and release | blocked: documentation, GNATdoc (P16-01), staged release manifest, notices and quickstart lane (P16-03) done and passing; release report written (P16-04) and states not release-ready (P16-05). Open: B5, B7, ada_quality measurement (B8) |
+| 15 | Security, corpus, robustness | complete (P15-01..05; P15-05 verified on Linux, Windows and macOS: B5 resolved; B6 resolved by D11) |
+| 16 | Documentation and release | blocked: documentation, GNATdoc (P16-01), staged release manifest, notices and quickstart lane (P16-03) done and passing; release report written (P16-04) and states not release-ready (P16-05). Open: B7, ada_quality measurement (B8) |
 
 ## Known blockers
 
@@ -36,12 +36,13 @@ acceptance ID passes; otherwise its state and blockers are listed.
   each 4,096 input bytes and each reconstruction row; pdflib polls the operation's token and deadline
   through it, so a DCT decode stops at the next poll.
 
-- B5 (phase 15), open, blocks release: P15-05 requires Linux, Windows and macOS lanes with GNAT 15.2.1.
+- B5 (phase 15), resolved: P15-05 requires Linux, Windows and macOS lanes with GNAT 15.2.1.
   `.github/workflows/ci.yml` runs `alr test` and `check_all` with gnat_native 15.2.1 on ubuntu-latest,
   windows-latest and macos-15-intel, one job per platform named `lane (<platform>)`. `check_all` is the
   lane of the host it runs on; it counts another platform's lane only when that job passed on the
   checked-out commit, looked up with the GitHub CLI (`tools/src/platform_lanes.ads`), and otherwise
-  reports it pending, which fails `check_all --release`. Open until the Windows and macOS jobs pass.
+  reports it pending, which fails `check_all --release`. All three jobs passed on e217b17 (CI run
+  51457814788) and `check_all` counted them; each release commit is checked the same way.
 - B6 (phase 15), resolved by user decision (SPECIFICATION D11): PGF/TikZ ends pictures with `n` outside a
   path object; it is now accepted at page level as a no-op with a warning, so TikZ pages render (corpus:
   technical-lualatex.pdf page 2). Every other out-of-context painting operator stays malformed.

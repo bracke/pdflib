@@ -11,10 +11,9 @@ TIFF colour glyphs (native `imagelib`) and rasterization are all Ada. Every oper
 bounded diagnostics; a failure is never turned into apparent success.
 
 **Status: 0.1.0-dev, not release-ready.** All sixteen implementation phases have their code, tests and
-documentation. A release is blocked on two things outside this repository (`docs/ROADMAP.md`):
-the Windows and macOS lanes have no host to run on (B5), and the native dependencies are not published in an
-Alire index (B7). Without its local pins, `zlib` would resolve to the system C zlib, which pdflib must not
-use. `docs/PDF_SUBSET.md` is the authoritative list of what works; anything not marked implemented there is
+documentation, and its gate passes on Linux, Windows and macOS (CI). A release is blocked on two things
+(`docs/ROADMAP.md`): the native dependencies are not published in an Alire index (B7), and the
+ada_quality measurement has not been obtained (B8). `docs/PDF_SUBSET.md` is the authoritative list of what works; anything not marked implemented there is
 not available. Encrypted documents (standard security handler) open with their password. Notable exclusions:
 public-key encryption and all active content. ICC profiles are
 converted to sRGB, not colour-managed for an output device. Annotations and form fields without an
