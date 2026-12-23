@@ -8,7 +8,7 @@ used through a `Pdflib.Internal.*` adapter that maps status and accounts resourc
 |---|---|---|---|
 | zlib | b381bd8ad764761f0469e6ec3cd80513d8e459f2 (0.1.0) | FlateDecode (phase 3) | usable through streaming API; see notes |
 | cryptolib | def40e3 (0.1.0-dev + `CryptoLib.RC4`, added for pdflib) | decryption (D24): MD5, SHA-256/384/512, AES-CBC, RC4; zlib uses its Adler-32/CRC32 | pure Ada; pinned by path (`../cryptolib`); used by `Pdflib.Internal.Security` only |
-| jpeglib | 6532fc9 (0.1.0-dev + upstream extensions for pdflib: 55dd4db cooperative cancellation; JPEG 2000 and JBIG2 decoders, merged at f1fcf6c; the JBIG2 extended template d3dcc08, JPEG 2000 resolution reduction 6fb6692, JPX files c063ae2; 32-bit tile planes, `Decode_Tiles` and `Working_Bytes_Needed` 0050ac1; decode-time `Max_Width`/`Max_Height` 65d14a7; T.81 conformance fixes a16e29b) | DCTDecode (phase 10), JPXDecode and JBIG2Decode (D19) | usable; see notes |
+| jpeglib | c4b179c (0.1.0-dev + upstream extensions for pdflib: 55dd4db cooperative cancellation; JPEG 2000 and JBIG2 decoders, merged at f1fcf6c; the JBIG2 extended template d3dcc08, JPEG 2000 resolution reduction 6fb6692, JPX files c063ae2; 32-bit tile planes, `Decode_Tiles` and `Working_Bytes_Needed` 0050ac1; decode-time `Max_Width`/`Max_Height` 65d14a7; T.81 conformance fixes a16e29b, 338c0ef, 6532fc9; progressive coefficient clearing 4fcedb0; DC/EOB decision c4b179c) | DCTDecode (phase 10), JPXDecode and JBIG2Decode (D19) | usable; see notes |
 | textrender | e0626ae (1.1.0 + upstream extensions for pdflib: d0d72bf, b688ae4, 3a4fba5, fcb8eb9, e0626ae) | glyph outlines (phase 8) | pinned by path (`../textrender`, all crates); used by `Pdflib.Internal.Fonts` only |
 | imagelib | 093a990 (0.1.0-dev) | sbix TIFF glyphs (D20) | pinned by path (`../imagelib`, all crates); used by `Pdflib.Internal.Glyph_Pictures` only |
 | giflib | 7dd7976 (0.1.0-dev) | none directly; imagelib needs it | pinned by path (`../giflib`, all crates) |
@@ -115,6 +115,10 @@ versions without paths (checked by `check_all` in the release lane, phase 16).
   old one), and one that changes a component's table before another of its scans is refused with
   `Table_Invalid_Definition`, which pdflib's DCT adapter reports as `Filter_Data_Corrupt` with status
   `Invalid_Document`, as for any other corrupt DCT stream.
+- jpeglib 4fcedb0 and c4b179c do not change pdflib's output. 4fcedb0 makes `Decode_Coefficients` clear a
+  progressive frame's blocks before its first scan; pdflib decodes DCT images to samples, never through
+  `Decode_Coefficients`. c4b179c corrects the end-of-block decision in a DC/EOB block decoder that only
+  jpeglib's tests use.
 
 ## textrender — phase 8 font outlines
 
