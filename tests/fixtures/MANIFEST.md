@@ -167,7 +167,7 @@ f1fcf6c; cases "generic.arith.template 0", "generic.mmr.pass_black", "generic.un
 "text.huffman.variant 0", "halftone.variant 2") through a scratch exporter that was not committed. These
 are cases jpeglib's gate requires Poppler 24.02 and MuPDF 1.23.10 to decode to the expected page, so the
 expected pages are not jpeglib's decoder output. `generic-extended-at.*` is the case "generic.extended.at"
-(the T.88 Amendment 2 extended template with moved adaptive pixels) at jpeglib b7a9ca8, exported the
+(the T.88 Amendment 2 extended template with moved adaptive pixels) at jpeglib c063ae2, exported the
 same way; neither Poppler nor MuPDF reads the extended template, so its expected page is the image the
 test encoder coded, not any decoder's output. `tests/src/shared/pdflib-testing-codec_seeds.ads` holds
 hexadecimal copies of `jpx/pillow-rgb-97-pcrl-layers.jp2` and `jbig2/text-arith-corner-0.*` for the fuzz

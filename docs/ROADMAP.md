@@ -59,7 +59,7 @@ acceptance ID passes; otherwise its state and blockers are listed.
     there needs its maintainer); a private index is possible, but how Alire combines one crate name from
     two configured indexes is not yet checked;
   - release versions that contain the commits pdflib needs: jpeglib `Decoding.Options.Continue` (55dd4db), JPEG 2000 and JBIG2 (f1fcf6c), JPX files and the JBIG2
-    extended template (b7a9ca8)
+    extended template (c063ae2)
     and textrender caller-supplied CFF bounds (b688ae4), Type 1 fonts (3a4fba5), bitmap strikes
     (fcb8eb9) and sbix JPEG/TIFF pictures (e0626ae).
 
