@@ -39,8 +39,8 @@ under AGPL-3.0 with a font exception). Otherwise their text is still placed and 
 ```sh
 alr build
 alr test                                   # AUnit suite; nonzero exit on any failure
-alr --chdir tools build
-alr --chdir tools exec -- ./bin/check_all  # the full gate, from the repository root
+alr --chdir=tools build
+alr --chdir=tools exec -- ./bin/check_all  # the full gate, from the repository root
 ```
 
 Tested with Alire 2.1.0 and gnat_native 15.2.1 on Linux x86-64. `AGENTS.md` has the full command list.

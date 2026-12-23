@@ -12,7 +12,7 @@ with Platform_Lanes;
 
 --  The pdflib gate (§17.3). Run from the repository root:
 --
---     alr --chdir tools exec -- ./bin/check_all [--release]
+--     alr --chdir=tools exec -- ./bin/check_all [--release]
 --
 --  Every lane runs a direct command or an in-process Ada check. A lane that
 --  belongs to a phase not yet implemented is reported PENDING; in --release

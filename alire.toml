@@ -52,10 +52,11 @@ giflib = { path = "../giflib" }
 "*" = "development"
 
 # alr test builds the AUnit suite and runs it; a failing test makes the
-# runner exit nonzero, which alr propagates.
+# runner exit nonzero, which alr propagates. "--chdir=tests", not "--chdir tests": alr 2.1.1 rejects
+# the separate argument ("Switch --chdir requires argument").
 [[actions]]
 type = "test"
-command = ["alr", "--chdir", "tests", "build"]
+command = ["alr", "--chdir=tests", "build"]
 
 [[actions]]
 type = "test"

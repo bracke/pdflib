@@ -29,7 +29,7 @@ Recorded 2026-12-22 on Linux 7.0.0 x86-64.
 
 ## Commands and results
 
-`alr --chdir tools exec -- ./bin/check_all`, from the repository root: **0 failed, 23 passed, 2 pending**
+`alr --chdir=tools exec -- ./bin/check_all`, from the repository root: **0 failed, 23 passed, 2 pending**
 (B5 and B7).
 
 | Lane | Result |

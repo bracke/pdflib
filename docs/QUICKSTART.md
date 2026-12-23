@@ -4,7 +4,7 @@ The complete program is `examples/src/pdf_quickstart.adb`. It uses only public p
 runs it on a corpus document (lane P16-03), so it stays correct as the API changes.
 
 ```sh
-alr --chdir examples build
+alr --chdir=examples build
 examples/bin/pdf_quickstart document.pdf share/fonts/urw-base35
 ```
 

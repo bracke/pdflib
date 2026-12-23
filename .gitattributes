@@ -2,5 +2,7 @@
 # endings. Git would otherwise treat a fixture without a NUL byte in its first 8000 bytes as text, and a
 # Windows checkout would rewrite it.
 tests/fixtures/** -text
+# The bundled data under share/ is checked against share/ASSETS.md checksums.
+share/** -text
 *.pdf -text
 *.pgm -text

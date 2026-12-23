@@ -40,14 +40,14 @@ specification is `pdflib_implementation_plan.md` (§ numbers below refer to it);
 alr exec -- gnatls --version
 alr build --validation
 alr test                                   # builds tests/ and runs tests/bin/pdflib_tests; nonzero on failure
-alr --chdir tests build
-alr --chdir tests exec -- ./bin/pdflib_tests
-alr --chdir tests exec -- ./bin/pdflib_tests P15-02   # only routines whose name contains P15-02 (any case)
-alr --chdir public_api_smoke build
-alr --chdir public_api_smoke exec -- ./bin/pdflib_public_api_smoke
-alr --chdir examples build
-alr --chdir tools build
-alr --chdir tools exec -- ./bin/check_all  # the full gate; run from the repository root
+alr --chdir=tests build
+alr --chdir=tests exec -- ./bin/pdflib_tests
+alr --chdir=tests exec -- ./bin/pdflib_tests P15-02   # only routines whose name contains P15-02 (any case)
+alr --chdir=public_api_smoke build
+alr --chdir=public_api_smoke exec -- ./bin/pdflib_public_api_smoke
+alr --chdir=examples build
+alr --chdir=tools build
+alr --chdir=tools exec -- ./bin/check_all  # the full gate; run from the repository root
 alr exec -- gnatdoc -P docs/public_docs.gpr --style leading --generate public --backend html --warnings -O obj/docs/html
 ```
 
