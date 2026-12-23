@@ -376,7 +376,10 @@ during implementation that refine it.
   new defaults: a 4096 x 3072 RGB single-tile image needs 147 MiB (lossy) and 164 MiB (lossless) of
   jpeglib working memory, about half of the 64-bit planes before, and decodes even within the plan's
   256 MiB; 6528 x 4896 (32 million pixels) RGB needs about 562 MiB (lossy) and 652 MiB (lossless) per
-  operation, and four channels about 870 MiB. Tests: decoding succeeds with exactly the compressed size
+  operation, and four channels about 870 MiB; a 6528 x 4896 four-component single-tile DeviceCMYK image
+  (written by ffmpeg with OpenJPEG 2.5, lossy, six resolution levels) decodes under the defaults in 15.2 s
+  with a peak resident size of 769 MB, and its reduced thumbnail decode in 0.04 s (a one-off measurement
+  with scratch files, 2026-12-23, not a committed test). Tests: decoding succeeds with exactly the compressed size
   plus the planes plus jpeglib's need as `Operation_Work_Bytes`, and fails with one byte less, for the
   full and a reduced decode; the session total bounds the same way; every reservation is released on
   success and failure (P10-05).
