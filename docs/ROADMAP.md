@@ -53,7 +53,7 @@ acceptance ID passes; otherwise its state and blockers are listed.
   - publish `jpeglib`, `textrender`, `imagelib`, `giflib`, `cryptolib` and the native zlib in an index
     pdflib's users configure;
   - release versions that contain the commits pdflib needs: jpeglib `Decoding.Options.Continue` (55dd4db), JPEG 2000 and JBIG2 (f1fcf6c), JPX files and the JBIG2
-    extended template (c063ae2), tile output and exact working memory (0050ac1), decode-time width and height limits (65d14a7)
+    extended template (c063ae2), tile output and exact working memory (0050ac1), decode-time width and height limits (65d14a7), T.81 conformance fixes (a16e29b)
     and textrender caller-supplied CFF bounds (b688ae4), Type 1 fonts (3a4fba5), bitmap strikes
     (fcb8eb9) and sbix JPEG/TIFF pictures (e0626ae).
 
