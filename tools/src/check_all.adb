@@ -144,10 +144,18 @@ procedure Check_All is
    --  unimplemented-construct report in a public specification. GNATdoc's leading style matches the
    --  sources (comments precede declarations). Units of the private Pdflib.Internal hierarchy are not
    --  published, so messages about them are not counted.
+   --  GNATdoc reads only the sources, so its result does not depend on the platform. It runs on the Linux
+   --  lane, which every release needs (as this host or as a passed CI job); the Windows and macOS lanes
+   --  skip it, because GNATdoc and its libadalang closure do not build there from source.
    procedure Check_GNATdoc is
+      use type Platform_Lanes.Host_Platform;
       Status : aliased Integer := -1;
       Bad    : Natural := 0;
    begin
+      if Platform_Lanes.Host /= Platform_Lanes.Linux then
+         Ada.Text_IO.Put_Line ("SKIP    P16-01 GNATdoc public documentation: runs on the Linux lane");
+         return;
+      end if;
       Project_Tools.Files.Delete_Tree (Root & "/obj/docs/html");
       Ada.Directories.Create_Path (Root & "/obj/docs");
       Ada.Directories.Set_Directory (Root);

@@ -1,6 +1,6 @@
 name: ci
 
-# The P15-05 platform lanes: alr test and check_all on Linux, Windows and macOS with gnat_native 15.2.1.
+# The P15-05 platform lanes: the test suite and check_all on Linux, Windows and macOS with gnat_native 15.2.1.
 # check_all --release, run from a checkout of the same commit, counts a platform's lane only when its job
 # here, named "lane (<platform>)", passed (tools/src/platform_lanes.ads).
 
@@ -48,17 +48,19 @@ jobs:
         shell: bash
         run: alr settings --global --set solver.timeout 600
 
-      - name: Cache GNATdoc
+      - name: Restore the Alire-installed tools
         # GNATdoc builds from source (about 30 minutes), so the Alire install prefix is cached.
         id: gnatdoc
-        uses: actions/cache@v6
+        uses: actions/cache/restore@v6
         with:
           path: ~/.alire
-          key: gnatdoc-25.2.0-gnatprove-15.1.0-${{ runner.os }}-gnat_native-15.2.1
+          key: tools-gnatdoc-25.2.0-gnatprove-15.1.0-${{ runner.os }}-${{ runner.arch }}
 
       - name: Install GNATdoc
-        # The version check_all's GNATdoc lane is verified with locally.
-        if: steps.gnatdoc.outputs.cache-hit != 'true'
+        # The version check_all's GNATdoc lane is verified with locally. Linux only: check_all runs GNATdoc
+        # on the Linux lane, and GNATdoc's libadalang closure does not build from source on the Windows
+        # and macOS runners.
+        if: runner.os == 'Linux' && steps.gnatdoc.outputs.cache-hit != 'true'
         shell: bash
         run: alr install gnatdoc=25.2.0
 
@@ -67,6 +69,14 @@ jobs:
         if: steps.gnatdoc.outputs.cache-hit != 'true'
         shell: bash
         run: alr install gnatprove=15.1.0
+
+      - name: Save the Alire-installed tools
+        # Saved now rather than at the end of the job, so a later failing step does not lose the build.
+        if: steps.gnatdoc.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: ~/.alire
+          key: tools-gnatdoc-25.2.0-gnatprove-15.1.0-${{ runner.os }}-${{ runner.arch }}
 
       - name: Put Alire-installed tools on PATH
         shell: bash
@@ -77,10 +87,16 @@ jobs:
         shell: bash
         run: alr build --validation
 
-      - name: Run the test suite
+      - name: Build the test suite
         working-directory: pdflib
         shell: bash
-        run: alr test
+        run: alr --chdir tests build
+
+      - name: Run the test suite
+        # Run directly rather than through alr test, so a failure's report appears in the job log.
+        working-directory: pdflib
+        shell: bash
+        run: alr --chdir tests exec -- ./bin/pdflib_tests${{ runner.os == 'Windows' && '.exe' || '' }}
 
       - name: Build the tools
         working-directory: pdflib
