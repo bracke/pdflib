@@ -829,6 +829,16 @@ package body Pdflib.Testing.Test_Images is
       --  JP2: enumerated sRGB, 9/7 with layers, a palette, 16-bit gray, sYCC.
       Draw_JPX (48, 32, "", RGB_Jp2, "rgb jp2");
       Compare (48, 32, RGB_Ref, 3, 0, "sRGB 5/3 CPRL tiles");
+      --  The same file branded JPX (brand and compatibility list "jpx "): read under the JPX rules.
+      declare
+         JPX_File : String := RGB_Jp2;
+      begin
+         Assert (JPX_File (21 .. 24) = "jp2 " and then JPX_File (29 .. 32) = "jp2 ", "the fixture's ftyp");
+         JPX_File (21 .. 24) := "jpx ";
+         JPX_File (29 .. 32) := "jpx ";
+         Draw_JPX (48, 32, "", JPX_File, "jpx brand");
+         Compare (48, 32, RGB_Ref, 3, 0, "a JPX-branded file");
+      end;
       Draw_JPX (60, 42, "", JPX_Fixture ("pillow-rgb-97-pcrl-layers.jp2"), "9/7");
       Compare (60, 42, JPX_Fixture ("pillow-rgb-97-pcrl-layers.oracle.rgb"), 3, 1, "9/7 PCRL layers");
       Draw_JPX (48, 32, "", JPX_Fixture ("ffmpeg-pal8.jp2"), "palette");
@@ -1003,11 +1013,12 @@ package body Pdflib.Testing.Test_Images is
       Symbols       : aliased constant String := "symbols-arith-template-0";
       Huffman       : aliased constant String := "text-huffman-variant-0";
       Halftone      : aliased constant String := "halftone-variant-2";
+      Extended      : aliased constant String := "generic-extended-at";
 
       Cases : constant array (Positive range <>) of Case_Item :=
         [(Generic_Arith'Access, 44, 27, False), (MMR'Access, 23, 6, False), (Unknown'Access, 40, 19, False),
          (Refinement'Access, 40, 26, False), (Text'Access, 60, 30, True), (Symbols'Access, 110, 30, True),
-         (Huffman'Access, 80, 34, True), (Halftone'Access, 60, 50, False)];
+         (Huffman'Access, 80, 34, True), (Halftone'Access, 60, 50, False), (Extended'Access, 52, 25, False)];
 
       --  Whether the expected page (1 = black, rows packed MSB first) is black at (X, Y).
       function Black (Expected : String; Width, X, Y : Natural) return Boolean is

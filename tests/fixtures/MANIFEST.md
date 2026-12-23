@@ -166,7 +166,10 @@ f1fcf6c; cases "generic.arith.template 0", "generic.mmr.pass_black", "generic.un
 "refinement.page_origin.template 0", "text.arith.corner 0", "symbols.arith.template 0",
 "text.huffman.variant 0", "halftone.variant 2") through a scratch exporter that was not committed. These
 are cases jpeglib's gate requires Poppler 24.02 and MuPDF 1.23.10 to decode to the expected page, so the
-expected pages are not jpeglib's decoder output. `tests/src/shared/pdflib-testing-codec_seeds.ads` holds
+expected pages are not jpeglib's decoder output. `generic-extended-at.*` is the case "generic.extended.at"
+(the T.88 Amendment 2 extended template with moved adaptive pixels) at jpeglib b7a9ca8, exported the
+same way; neither Poppler nor MuPDF reads the extended template, so its expected page is the image the
+test encoder coded, not any decoder's output. `tests/src/shared/pdflib-testing-codec_seeds.ads` holds
 hexadecimal copies of `jpx/pillow-rgb-97-pcrl-layers.jp2` and `jbig2/text-arith-corner-0.*` for the fuzz
 seeds; "P10-05 frozen codec seeds" checks them against these files.
 
@@ -178,6 +181,8 @@ seeds; "P10-05 frozen codec seeds" checks them against these files.
 | jbig2/generic-mmr-pass_black.jb2 | 1fd4f30d5609651e6bd6b4c2abc5106ce21d4ec010256ed6ab2cbeb8246417af |
 | jbig2/generic-unknown_length-arith.expected | c8c80c38873008727a76363f886ef15391303b10b477e6f9d5443f1a0250816b |
 | jbig2/generic-unknown_length-arith.jb2 | 975e0949ac88a41c72571630ed941593329486d1ec580df1147de8f5830fbeb1 |
+| jbig2/generic-extended-at.expected | 13746aace7868b9cc65788e04d7b1a98daa0b0a8a4cfead7b1a52e54722bd54e |
+| jbig2/generic-extended-at.jb2 | 225ea16d686ed4d49e60324f3b517a4ca6f014c53534521203e2b4e749822560 |
 | jbig2/halftone-variant-2.expected | 09e9e0dc9390b0c8111afaf2dcc4b3ceb16f103fd438921aba64a7d35f1dded9 |
 | jbig2/halftone-variant-2.jb2 | b70d76d6fd897a8434379c51d89338a7ecf66921006d85176196cb03cf078ac9 |
 | jbig2/refinement-page_origin-template-0.expected | 616ff751bad3ac794306dfb782a8a49c9e9f6f13ec4aab0cf5fd2ab8f582997f |

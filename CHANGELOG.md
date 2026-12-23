@@ -61,3 +61,4 @@
   intent applies when colour paints.
 - Output profiles (SPECIFICATION D23): new public package `Pdflib.Colour_Profiles`; `Render_Options.Output`
   renders to the device RGB of a caller's ICC display or output profile. The default is unchanged sRGB.
+- JPX files (their first codestream) and the JBIG2 extended generic template, through jpeglib b7a9ca8.

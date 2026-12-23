@@ -8,7 +8,7 @@ used through a `Pdflib.Internal.*` adapter that maps status and accounts resourc
 |---|---|---|---|
 | zlib | b381bd8ad764761f0469e6ec3cd80513d8e459f2 (0.1.0) | FlateDecode (phase 3) | usable through streaming API; see notes |
 | cryptolib | transitive via zlib | Adler-32/CRC32 only | pure Ada |
-| jpeglib | f1fcf6c (0.1.0-dev + upstream extensions for pdflib: 55dd4db cooperative cancellation; JPEG 2000 and JBIG2 decoders, merged at f1fcf6c) | DCTDecode (phase 10), JPXDecode and JBIG2Decode (D19) | usable; see notes |
+| jpeglib | b7a9ca8 (0.1.0-dev + upstream extensions for pdflib: 55dd4db cooperative cancellation; JPEG 2000 and JBIG2 decoders, merged at f1fcf6c; the JBIG2 extended template 56cd1db, JPEG 2000 resolution reduction 0991345, JPX files b7a9ca8) | DCTDecode (phase 10), JPXDecode and JBIG2Decode (D19) | usable; see notes |
 | textrender | e0626ae (1.1.0 + upstream extensions for pdflib: d0d72bf, b688ae4, 3a4fba5, fcb8eb9, e0626ae) | glyph outlines (phase 8) | pinned by path (`../textrender`, all crates); used by `Pdflib.Internal.Fonts` only |
 | imagelib | 093a990 (0.1.0-dev) | sbix TIFF glyphs (D20) | pinned by path (`../imagelib`, all crates); used by `Pdflib.Internal.Glyph_Pictures` only |
 | giflib | 7dd7976 (0.1.0-dev) | none directly; imagelib needs it | pinned by path (`../giflib`, all crates) |
@@ -91,6 +91,10 @@ versions without paths (checked by `check_all` in the release lane, phase 16).
   caller-visible limits before allocating, and poll `Options.Continue` like the JPEG decoder, so the
   adapters use the same task-attribute polling. jpeglib's JBIG2 output uses 1 for black; the adapter
   inverts it for PDF.
+- Later jpeglib commits, also for pdflib: the extended generic template of T.88 Amendment 2 (56cd1db),
+  JPEG 2000 resolution reduction (`Options.Reduce`, `Read_Reduced_Header`, 0991345) and the JPX file
+  format's first codestream (Annex M of ISO/IEC 15444-2, b7a9ca8). pdflib reads JPX files through the
+  unchanged adapter; it does not use resolution reduction yet (every image is decoded at full size).
 
 ## textrender — phase 8 font outlines
 

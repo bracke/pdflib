@@ -20,7 +20,7 @@ Recorded 2026-12-22 on Linux 7.0.0 x86-64.
 |---|---|
 | pdflib | 0.1.0-dev, the commit that adds this report (parent 1dc9f3c) |
 | zlib (native Ada, local pin) | 0.1.0 at b381bd8 |
-| jpeglib (local pin) | 0.1.0-dev at f1fcf6c (includes `Decoding.Options.Continue`, `Jpeglib.JPEG2000` and `Jpeglib.JBIG2`); the working tree has only two untracked alire test logs |
+| jpeglib (local pin) | 0.1.0-dev at b7a9ca8 (includes `Decoding.Options.Continue`, `Jpeglib.JPEG2000` with JPX files and `Jpeglib.JBIG2` with the extended template); the working tree has only two untracked alire test logs |
 | textrender (local pin) | 1.1.0 at e0626ae (includes caller-supplied CFF bounds, Type 1 fonts, bitmap strikes and sbix JPEG/TIFF pictures) |
 | imagelib (local pin) | 0.1.0-dev at 093a990 (sbix TIFF glyphs only), with giflib 0.1.0-dev at 7dd7976 |
 | cryptolib (transitive, local pin) | 0.1.0-dev at 2e5c415 |
