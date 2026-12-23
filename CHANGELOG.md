@@ -56,3 +56,8 @@
 - sbix JPEG and TIFF colour glyphs (SPECIFICATION D20): JPEG through the DCTDecode adapter, TIFF through
   imagelib (new dependency, with giflib), turned upright by its Orientation tag. The DCTDecode adapter now
   reports jpeglib's limit and unsupported-feature errors as such instead of as damaged data.
+- Rendering intents (SPECIFICATION D22): `ri`, ExtGState /RI and image /Intent choose an ICC profile's
+  A2B0/A2B1/A2B2 table, with the ICC.1 fallbacks; absolute colorimetric keeps the media white point. The
+  intent applies when colour paints.
+- Output profiles (SPECIFICATION D23): new public package `Pdflib.Colour_Profiles`; `Render_Options.Output`
+  renders to the device RGB of a caller's ICC display or output profile. The default is unchanged sRGB.

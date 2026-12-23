@@ -17,7 +17,8 @@ package body Pdflib.Internal.Shadings is
       Resources : Objects.Object;
       Store     : in out Functions.Store;
       Item      : out Shading;
-      Result    : out Status)
+      Result    : out Status;
+      Intent    : ICC.Intent := ICC.Relative_Colorimetric)
    is
       Op     : constant not null access Budgets.Operation := Walk.Op;
       Object : Objects.Object;
@@ -91,6 +92,7 @@ package body Pdflib.Internal.Shadings is
       if Result /= Success then
          return;
       end if;
+      Item.Space.Intent := Intent;   --  its colours are converted, now and when rendered, under it
       if Item.Space.Indexed then
          Bad;   --  an Indexed space cannot be used with a shading function
          return;

@@ -3,7 +3,6 @@ with Pdflib.Diagnostics;
 with Pdflib.Internal.Budgets;
 with Pdflib.Internal.Byte_Buffers;
 with Pdflib.Internal.Filters;
-with Pdflib.Internal.ICC;
 
 package body Pdflib.Internal.Colour_Spaces is
 
@@ -709,7 +708,7 @@ package body Pdflib.Internal.Colour_Spaces is
             for K in 1 .. N loop
                Device (K) := Clip (Values (K), 0.0, 1.0);
             end loop;
-            Mapped := Functions.Profile_XYZ (Tints, Item.Profile, Device);
+            Mapped := Functions.Profile_XYZ (Tints, Item.Profile, Device, Item.Intent);
             return XYZ_To_RGB ([ICC.D50 (1), ICC.D50 (2), ICC.D50 (3)], [0.0, 0.0, 0.0],
                                [Mapped (1), Mapped (2), Mapped (3)]);
          end;

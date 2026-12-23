@@ -661,8 +661,10 @@ package body Pdflib.Internal.Functions is
       end if;
    end Add_Profile;
 
-   function Profile_XYZ (Source : Store; Id : Profile_Id; Values : ICC.Channel_Values) return ICC.XYZ is
-     (ICC.To_XYZ (Source.Profiles (Positive (Id)), Values));
+   function Profile_XYZ
+     (Source : Store; Id : Profile_Id; Values : ICC.Channel_Values;
+      Which  : ICC.Intent := ICC.Relative_Colorimetric) return ICC.XYZ is
+     (ICC.To_XYZ (Source.Profiles (Positive (Id)), Values, Which));
 
    function Profile_Cost (Source : Store; Id : Profile_Id) return Positive is
      (ICC.Cost (Source.Profiles (Positive (Id))));

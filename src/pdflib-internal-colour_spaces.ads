@@ -1,5 +1,6 @@
 with Pdflib.Display_Commands;
 with Pdflib.Internal.Functions;
+with Pdflib.Internal.ICC;
 with Pdflib.Internal.Objects;
 with Pdflib.Internal.Resolver;
 
@@ -65,6 +66,7 @@ package Pdflib.Internal.Colour_Spaces is
       No_Marks   : Boolean := False;   --  Separation /None, or DeviceN of only /None: never marks the page
       ICC        : Boolean := False;   --  an ICC profile was not applied
       Profile    : Functions.Profile_Id := Functions.No_Profile;   --  the applied profile, in the caller's store
+      Intent     : Internal.ICC.Intent := Internal.ICC.Relative_Colorimetric;   --  the intent it is used under
       Pattern    : Boolean := False;   --  the Pattern space
       Has_Base   : Boolean := False;   --  Pattern with an underlying space (described by the fields above)
       White      : Triple := [0.9505, 1.0, 1.089];

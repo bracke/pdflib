@@ -157,4 +157,80 @@ package body Pdflib.Testing.ICC_Builder is
                      & Identity & Identity & Identity)]);
    end RGB_Lut8;
 
+   function Gray_Intents (Tags : String := "012"; White : Long_Float := 0.8) return String is
+      --  A gray lut16 giving L* (version 2 encoding: 100 at 0xFF00) everywhere.
+      function Constant_Lut (L : Natural) return String is
+         Code : constant String := U16 (L * 16#FF00# / 100) & U16 (16#8000#) & U16 (16#8000#);
+      begin
+         return "mft2" & U32 (0) & U8 (1) & U8 (3) & U8 (2) & U8 (0)
+           & S15 (1.0) & S15 (0.0) & S15 (0.0) & S15 (0.0) & S15 (1.0) & S15 (0.0) & S15 (0.0) & S15 (0.0)
+           & S15 (1.0) & U16 (2) & U16 (2) & Identity_16 (1) & Code & Code & Identity_16 (3);
+      end Constant_Lut;
+      List  : Tag_List (1 .. 1 + Tags'Length);
+      Count : Positive := 1;
+   begin
+      List (1) := T ("wtpt", XYZ_Tag (0.9642 * White, White, 0.8249 * White));
+      for Digit of Tags loop
+         Count := Count + 1;
+         List (Count) :=
+           T ("A2B" & Digit, Constant_Lut (case Digit is when '0' => 25, when '1' => 50, when others => 75));
+      end loop;
+      return Assemble ("mntr", "GRAY", "Lab ", List);
+   end Gray_Intents;
+
+   function RGB_Output_Lut (Tags : String := "01"; White : Long_Float := 0.8) return String is
+      --  A lut16 from Lab: Perceptual a constant 0.25, else the L* axis on every output.
+      function Lut (Constant_Quarter : Boolean) return String is
+         Grid : Unbounded_String;
+      begin
+         for L in 0 .. 1 loop
+            for A in 0 .. 1 loop
+               for B in 0 .. 1 loop
+                  declare
+                     V : constant Natural := (if Constant_Quarter then 16#4000# else L * 16#FFFF#);
+                  begin
+                     Append (Grid, U16 (V) & U16 (V) & U16 (V));
+                  end;
+               end loop;
+            end loop;
+         end loop;
+         return "mft2" & U32 (0) & U8 (3) & U8 (3) & U8 (2) & U8 (0)
+           & S15 (1.0) & S15 (0.0) & S15 (0.0) & S15 (0.0) & S15 (1.0) & S15 (0.0) & S15 (0.0) & S15 (0.0)
+           & S15 (1.0) & U16 (2) & U16 (2) & Identity_16 (3) & To_String (Grid) & Identity_16 (3);
+      end Lut;
+      List  : Tag_List (1 .. 1 + Tags'Length);
+      Count : Positive := 1;
+   begin
+      List (1) := T ("wtpt", XYZ_Tag (0.9642 * White, White, 0.8249 * White));
+      for Digit of Tags loop
+         Count := Count + 1;
+         List (Count) := T ("B2A" & Digit, Lut (Digit = '0'));
+      end loop;
+      return Assemble ("prtr", "RGB ", "Lab ", List);
+   end RGB_Output_Lut;
+
+   function RGB_BtoA return String is
+      Linear_Curves : constant String := Curve_Tag (Linear) & Curve_Tag (Linear) & Curve_Tag (Linear);
+      Values        : Unbounded_String;
+      At_B          : constant Natural := 32;
+      At_Grid       : constant Natural := At_B + Linear_Curves'Length;
+      At_A          : constant Natural := At_Grid + 20 + 8 * 6;
+   begin
+      for X in 0 .. 1 loop
+         for Y in 0 .. 1 loop
+            for Z in 0 .. 1 loop
+               Append (Values, U16 (Y * 16#FFFF#) & U16 (Y * 16#FFFF#) & U16 (Y * 16#FFFF#));
+            end loop;
+         end loop;
+      end loop;
+      return Assemble
+        ("mntr", "RGB ", "XYZ ",
+         [T ("wtpt", XYZ_Tag (0.9642, 1.0, 0.8249)),
+          T ("B2A1", "mBA " & U32 (0) & U8 (3) & U8 (3) & U16 (0) & U32 (At_B) & U32 (0) & U32 (0)
+                     & U32 (At_Grid) & U32 (At_A) & Linear_Curves
+                     & U8 (2) & U8 (2) & U8 (2) & [1 .. 13 => Character'Val (0)]
+                     & U8 (2) & U8 (0) & U16 (0) & To_String (Values) & Linear_Curves)],
+         Version => 4);
+   end RGB_BtoA;
+
 end Pdflib.Testing.ICC_Builder;

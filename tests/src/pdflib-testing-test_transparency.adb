@@ -1,6 +1,8 @@
 with Ada.Strings.Unbounded;
+with Ada.Unchecked_Deallocation;
 with Interfaces;
 with AUnit.Assertions;
+with Pdflib.Colour_Profiles;
 with Pdflib.Diagnostics;
 with Pdflib.Display_Lists;
 with Pdflib.Documents;
@@ -580,6 +582,280 @@ package body Pdflib.Testing.Test_Transparency is
       end;
    end ICC_Profiles;
 
+   --  P11-01 rendering intents
+
+   procedure Rendering_Intents (T : in out AUnit.Test_Cases.Test_Case'Class) is
+      pragma Unreferenced (T);
+      package IB renames ICC_Builder;
+      package ICC renames Internal.ICC;
+      use type ICC.Outcome;
+      use type ICC.Intent;
+      S : R.Surface;
+
+      --  Y of L*, relative to D50.
+      function Lab_Y (L : Long_Float) return Long_Float is (((L + 16.0) / 116.0) ** 3);
+
+      --  The reader's Y for gray 0.5 under Which.
+      procedure Check_Y (Profile : String; Which : ICC.Intent; Y : Long_Float; Label : String) is
+         Data   : Byte_Array (1 .. Profile'Length);
+         Item   : ICC.Profile;
+         Result : ICC.Outcome;
+      begin
+         for K in Data'Range loop
+            Data (K) := Character'Pos (Profile (Profile'First + K - 1));
+         end loop;
+         ICC.Parse (Data, 1, 1_000_000, Item, Result);
+         Assert (Result = ICC.Usable, Label & ": " & Result'Image);
+         declare
+            Got : constant ICC.XYZ := ICC.To_XYZ (Item, [0.5, 0.0, 0.0, 0.0], Which);
+         begin
+            Assert (abs (Got (2) - Y) < 1.0E-4, Label & ":" & Got (2)'Image);
+            Assert (abs (Got (1) / Got (2) - 0.9642) < 1.0E-3 and then abs (Got (3) / Got (2) - 0.8249) < 1.0E-3,
+                    Label & ": stays neutral");
+         end;
+      end Check_Y;
+
+      Gray_Space : constant String :=
+        "/ColorSpace << /CS0 [/ICCBased 5 0 R] /CS1 [/Indexed [/ICCBased 5 0 R] 0 <80>] >>";
+
+      --  A 1 x 1 page drawing Content with the per-intent profile as /CS0 (object 5).
+      function Page (Content : String; Extra : String := "") return Byte_Array is
+        (File (Content, 1, 1, Gray_Space & Extra, [Str ("/N 1", IB.Gray_Intents)]));
+
+      procedure Expect (Content : String; Grey : Natural; Label : String; Extra : String := "") is
+      begin
+         Draw (Page (Content, Extra), S, Label);
+         Check_Grey (S, 0, 0, Grey, 2, Label);
+      end Expect;
+
+      Image_Dict : constant String :=
+        "/Type /XObject /Subtype /Image /Width 1 /Height 1 /BitsPerComponent 8 /ColorSpace [/ICCBased 5 0 R]";
+   begin
+      --  Each intent reads its own tag, with the ICC.1 fallbacks.
+      Check_Y (IB.Gray_Intents, ICC.Perceptual, Lab_Y (25.0), "perceptual reads A2B0");
+      Check_Y (IB.Gray_Intents, ICC.Relative_Colorimetric, Lab_Y (50.0), "relative reads A2B1");
+      Check_Y (IB.Gray_Intents, ICC.Saturation, Lab_Y (75.0), "saturation reads A2B2");
+      Check_Y (IB.Gray_Intents, ICC.Absolute_Colorimetric, 0.8 * Lab_Y (50.0), "absolute scales by the media white");
+      Check_Y (IB.Gray_Intents ("0"), ICC.Relative_Colorimetric, Lab_Y (25.0), "no A2B1: A2B0");
+      Check_Y (IB.Gray_Intents ("0"), ICC.Saturation, Lab_Y (25.0), "no A2B2: A2B0");
+      Check_Y (IB.Gray_Intents ("0"), ICC.Absolute_Colorimetric, 0.8 * Lab_Y (25.0), "absolute from A2B0");
+      Check_Y (IB.Gray_Intents ("01"), ICC.Saturation, Lab_Y (25.0), "no A2B2: A2B0 before A2B1");
+      Check_Y (IB.Gray_Intents ("12"), ICC.Perceptual, Lab_Y (50.0), "no A2B0: A2B1");
+      Check_Y (IB.Gray_Intents ("2"), ICC.Perceptual, Lab_Y (75.0), "only A2B2");
+      Check_Y (IB.Gray_Intents ("2"), ICC.Relative_Colorimetric, Lab_Y (75.0), "only A2B2, colorimetric");
+      Check_Y (IB.Gray_Intents (White => 1.0), ICC.Absolute_Colorimetric, Lab_Y (50.0),
+               "a D50 media white: absolute equals relative");
+      Assert (ICC.Intent_Of ("Perceptual") = ICC.Perceptual and then ICC.Intent_Of ("Saturation") = ICC.Saturation
+              and then ICC.Intent_Of ("AbsoluteColorimetric") = ICC.Absolute_Colorimetric
+              and then ICC.Intent_Of ("RelativeColorimetric") = ICC.Relative_Colorimetric
+              and then ICC.Intent_Of ("Vivid") = ICC.Relative_Colorimetric, "intent names; unknown is relative");
+
+      --  ri and /RI on painted colour (sRGB of Y: L* 25 is 59, 50 is 119, 75 is 185; absolute L* 50 is 107).
+      Expect ("/CS0 cs 0.5 sc 0 0 1 1 re f", 119, "the default intent is relative colorimetric");
+      Expect ("/Perceptual ri /CS0 cs 0.5 sc 0 0 1 1 re f", 59, "ri Perceptual");
+      Expect ("/Saturation ri /CS0 cs 0.5 sc 0 0 1 1 re f", 185, "ri Saturation");
+      Expect ("/AbsoluteColorimetric ri /CS0 cs 0.5 sc 0 0 1 1 re f", 107, "ri AbsoluteColorimetric");
+      Expect ("/Vivid ri /CS0 cs 0.5 sc 0 0 1 1 re f", 119, "an unknown intent is relative colorimetric");
+      Expect ("/CS0 cs 0.5 sc /Saturation ri 0 0 1 1 re f", 185, "the intent applies when the colour paints");
+      Expect ("/CS0 cs 0 0 1 1 re f", 119, "the initial colour (each table is constant)");
+      Expect ("/CS0 cs /Perceptual ri 0 0 1 1 re f", 59, "the initial colour converted again under the new intent");
+      Expect ("/CS0 cs 0.5 sc q /Perceptual ri Q 0 0 1 1 re f", 119, "Q restores the intent and the colour");
+      Expect ("/CS0 CS 0.5 SC /Saturation ri 2 w 0 0.5 m 1 0.5 l S", 185, "stroking colour too");
+      Expect ("/GS0 gs /CS0 cs 0.5 sc 0 0 1 1 re f", 185, "ExtGState /RI",
+              " /ExtGState << /GS0 << /RI /Saturation >> >>");
+      Expect ("/CS1 cs 0 sc 0 0 1 1 re f", 119, "an Indexed space over the profile");
+      Expect ("/CS1 cs 0 sc /Perceptual ri 0 0 1 1 re f", 59, "an Indexed colour converted again under the new intent");
+      Expect ("/DeviceGray cs 0.5 sc /Perceptual ri 0 0 1 1 re f", 128, "device colour does not depend on the intent");
+
+      --  Images: their own /Intent, else the graphics state's; one image under two intents.
+      Draw (File ("q 1 0 0 1 0 0 cm /Im Do Q", 1, 1, "/XObject << /Im 6 0 R >>",
+                  [Str ("/N 1", IB.Gray_Intents), Str (Image_Dict & " /Intent /Saturation", [Character'Val (128)])]),
+            S, "image intent");
+      Check_Grey (S, 0, 0, 185, 2, "an image's /Intent");
+      Draw (File ("/Perceptual ri /Im Do", 1, 1, "/XObject << /Im 6 0 R >>",
+                  [Str ("/N 1", IB.Gray_Intents), Str (Image_Dict, [Character'Val (128)])]), S, "image ri");
+      Check_Grey (S, 0, 0, 59, 2, "an image under ri");
+      Draw (File ("/Im Do /Saturation ri q 1 0 0 1 0 1 cm /Im Do Q", 1, 2,
+                  "/XObject << /Im 6 0 R >>",
+                  [Str ("/N 1", IB.Gray_Intents), Str (Image_Dict, [Character'Val (128)])]), S, "image twice");
+      Check_Grey (S, 0, 1, 119, 2, "the image under the default intent");
+      Check_Grey (S, 0, 0, 185, 2, "the same image under Saturation is decoded again");
+      Draw (File ("/Perceptual ri BI /W 1 /H 1 /BPC 8 /CS /CS0 ID " & Character'Val (128) & " EI", 1, 1, Gray_Space,
+                  [Str ("/N 1", IB.Gray_Intents)]), S, "inline");
+      Check_Grey (S, 0, 0, 59, 2, "an inline image under ri");
+
+      --  Shadings take the intent in force when they paint.
+      Expect ("/Saturation ri /Sh sh", 185, "a shading under ri",
+              " /Shading << /Sh << /ShadingType 2 /ColorSpace [/ICCBased 5 0 R] /Coords [0 0 1 0]"
+              & " /Function << /FunctionType 2 /Domain [0 1] /C0 [0.5] /C1 [0.5] /N 1 >> >> >>");
+   end Rendering_Intents;
+
+   --  P11-01 output profiles
+
+   procedure Output_Profiles (T : in out AUnit.Test_Cases.Test_Case'Class) is
+      pragma Unreferenced (T);
+      package IB renames ICC_Builder;
+      package CP renames Colour_Profiles;
+      use type CP.Rendering_Intent;
+      S : R.Surface;
+
+      function Bytes_Of (Text : String) return Byte_Array is
+        [for K in 1 .. Text'Length => Character'Pos (Text (Text'First + K - 1))];
+
+      function Loaded (Profile : String; Intent : CP.Rendering_Intent := CP.Relative_Colorimetric)
+                       return CP.Output_Profile
+      is
+         Item   : CP.Output_Profile;
+         Result : Status;
+      begin
+         CP.Load (Bytes_Of (Profile), Intent, Item, Result);
+         Assert (Result = Success and then CP.Is_Set (Item), "load: " & Result'Image);
+         Assert (CP.Intent (Item) = Intent, "the intent is kept");
+         return Item;
+      end Loaded;
+
+      procedure Refused (Data : Byte_Array; Expected : Status; Label : String) is
+         Item   : CP.Output_Profile;
+         Result : Status;
+      begin
+         CP.Load (Data, CP.Relative_Colorimetric, Item, Result);
+         Assert (Result = Expected, Label & ": " & Result'Image);
+         Assert (not CP.Is_Set (Item), Label & ": no profile");
+      end Refused;
+
+      function With_Output (Item : CP.Output_Profile) return R.Render_Options is
+        (R.Render_Options'(Output => Item, others => <>));
+
+      --  Byte / 255 as a PDF number, to five decimals.
+      function Fraction (Value : Natural) return String is
+         Scaled : constant Natural := (Value * 100_000 + 127) / 255;
+         Text   : constant String := Natural'Image (100_000 + Scaled mod 100_000);
+      begin
+         return Natural'Image (Scaled / 100_000) (2 .. Natural'Image (Scaled / 100_000)'Last) & "."
+           & Text (3 .. Text'Last);
+      end Fraction;
+
+      --  A 1 x 1 page filled in DeviceGray Gray (an sRGB byte), rendered to Item.
+      procedure Expect_Grey (Item : CP.Output_Profile; Gray : Natural; Grey : Natural; Label : String) is
+      begin
+         Draw (File (Fraction (Gray) & " g 0 0 1 1 re f", 1, 1, ""), S, Label,
+               With_Output (Item));
+         Check_Grey (S, 0, 0, Grey, 2, Label);
+      end Expect_Grey;
+
+      Linear : constant CP.Output_Profile := Loaded (IB.RGB_Matrix);
+   begin
+      --  Matrix/TRC output profiles invert their colorants and curves.
+      Expect_Grey (Linear, 188, 128, "linear TRC: sRGB 188 is linear 0.5");
+      Expect_Grey (Linear, 255, 255, "white stays white");
+      Expect_Grey (Linear, 0, 0, "black stays black");
+      Expect_Grey (Loaded (IB.RGB_Matrix (IB.Gamma_2)), 137, 128, "gamma 2 TRC: the square root of linear 0.25");
+      declare
+         SRGB : constant CP.Output_Profile := Loaded (IB.RGB_Matrix (IB.Parametric, Version => 4));
+      begin
+         Expect_Grey (SRGB, 128, 128, "an sRGB output profile gives the pixels back");
+         Draw (File ("1 0 0 rg 0 0 1 1 re f", 1, 1, ""), S, "red", With_Output (SRGB));
+         Check_Pixel (S, 0, 0, 255, 0, 0, 2, "sRGB red round-trips");
+         Draw (File ("0.2 0.6 0.9 rg 0 0 1 1 re f", 1, 1, ""), S, "blue", With_Output (SRGB));
+         Check_Pixel (S, 0, 0, 51, 153, 230, 2, "a saturated colour round-trips");
+      end;
+
+      --  lut16 B2A tags per intent, with the fallbacks, and absolute colorimetric.
+      Expect_Grey (Loaded (IB.RGB_Output_Lut), 119, 127, "B2A1: L* 50");
+      Expect_Grey (Loaded (IB.RGB_Output_Lut, CP.Perceptual), 119, 64, "B2A0 for perceptual");
+      Expect_Grey (Loaded (IB.RGB_Output_Lut, CP.Saturation), 119, 64, "no B2A2: saturation uses B2A0");
+      Expect_Grey (Loaded (IB.RGB_Output_Lut ("1"), CP.Perceptual), 119, 127, "no B2A0: perceptual uses B2A1");
+      Expect_Grey (Loaded (IB.RGB_Output_Lut, CP.Absolute_Colorimetric), 119, 140,
+                   "absolute colorimetric: back from the media white");
+      Expect_Grey (Loaded (IB.RGB_Output_Lut, CP.Absolute_Colorimetric), 255, 255,
+                   "absolute: paper white is past the media white");
+      --  lutBtoA.
+      Expect_Grey (Loaded (IB.RGB_BtoA), 188, 64, "lutBtoA: the encoded Y");
+      Expect_Grey (Loaded (IB.RGB_BtoA), 0, 0, "lutBtoA: black");
+
+      --  Alpha is kept: colour is converted unpremultiplied.
+      Draw (File ("/GS0 gs 0.73725 g 0 0 1 1 re f", 1, 1, "/ExtGState << /GS0 << /ca 0.5 >> >>"), S, "alpha",
+            R.Render_Options'(Background => R.Transparent, Output => Linear, others => <>));
+      Assert (Natural (R.Pixel (S, 0, 0).A) in 127 .. 128, "alpha unchanged");
+      Assert (Natural (R.Pixel (S, 0, 0).R) in 62 .. 66, "premultiplied device colour" & R.Pixel (S, 0, 0).R'Image);
+      Draw (File ("", 1, 1, ""), S, "transparent", R.Render_Options'(Background => R.Transparent, Output => Linear,
+                                                                    others => <>));
+      Assert (R.Pixel (S, 0, 0) = (0, 0, 0, 0), "transparent pixels stay transparent");
+      --  The background is sRGB and converted with the page; RGB8 too.
+      Draw (File ("", 1, 1, ""), S, "background",
+            R.Render_Options'(Format => R.RGB8, Background => R.Opaque_Colour, Background_Red => 188.0 / 255.0,
+                              Background_Green => 188.0 / 255.0, Background_Blue => 188.0 / 255.0,
+                              Output => Linear, others => <>));
+      Check_Grey (S, 0, 0, 128, 2, "an sRGB background converted, RGB8");
+
+      --  Tiles equal the whole render.
+      declare
+         Page     : constant Byte_Array :=
+           File ("1 0 0 rg 0 0 1 2 re f 0 1 0 rg 1 0 1 2 re f 0.3 0.3 0.8 rg 2 0 1 1 re f", 3, 2, "");
+         List     : DL.Display_List;
+         Messages : Diagnostics.Diagnostic_List;
+         Result   : Status;
+         Whole    : R.Surface;
+         Tile     : R.Surface;
+         Options  : constant R.Render_Options := With_Output (Loaded (IB.RGB_Matrix (IB.Gamma_2)));
+         Device   : Geometry.Matrix;
+      begin
+         Build (Page, List, Messages, Result);
+         Assert (Result = Success, "tiles build");
+         R.Render (List, 72.0, Whole, Messages, Result, Options);
+         Assert (Result = Success, "whole render");
+         Device := R.Page_Transform (List, 72.0);
+         for X in 0 .. 2 loop
+            for Y in 0 .. 1 loop
+               R.Render_Tile (List, Device, (X, Y, 1, 1), Tile, Messages, Result, Options);
+               Assert (Result = Success and then R.Pixel (Tile, 0, 0) = R.Pixel (Whole, X, Y),
+                       "tile" & X'Image & Y'Image & " equals the whole render");
+            end loop;
+         end loop;
+      end;
+
+      --  Copies share the lattice; the default converts nothing.
+      declare
+         Options : R.Render_Options;
+      begin
+         declare
+            Item : CP.Output_Profile := Loaded (IB.RGB_Matrix);
+         begin
+            Options.Output := Item;
+            Item := CP.No_Profile;
+         end;
+         Draw (File ("0.73725 g 0 0 1 1 re f", 1, 1, ""), S, "copy", Options);
+         Check_Grey (S, 0, 0, 128, 2, "a copy outlives the loaded handle");
+         Assert (not CP.Is_Set (R.Default_Options.Output), "the default is sRGB");
+         Draw (File ("0.73725 g 0 0 1 1 re f", 1, 1, ""), S, "default");
+         Check_Grey (S, 0, 0, 188, 1, "without a profile the pixels stay sRGB");
+         declare
+            Red, Green, Blue : CP.Component := 0.25;
+         begin
+            CP.Convert (CP.No_Profile, Red, Green, Blue);
+            Assert (Red = 0.25 and then Green = 0.25 and then Blue = 0.25, "No_Profile converts nothing");
+            CP.Convert (Options.Output, Red, Green, Blue);
+            Assert (abs (Red - 0.0508) < 0.003, "Convert:" & Red'Image);
+         end;
+      end;
+
+      --  Profiles that cannot be used.
+      Refused ([1 .. 0 => 0], Invalid_Argument, "empty");
+      Refused (Bytes_Of (IB.RGB_Matrix (Fault => IB.Truncated)), Invalid_Argument, "truncated");
+      Refused (Bytes_Of (IB.RGB_Matrix (Fault => IB.No_Signature)), Invalid_Argument, "no signature");
+      Refused (Bytes_Of (IB.Gray), Unsupported_Feature, "a gray profile");
+      Refused (Bytes_Of (IB.CMYK_Lut16), Unsupported_Feature, "a CMYK profile");
+      Refused (Bytes_Of (IB.RGB_Matrix (Fault => IB.Device_Link)), Unsupported_Feature, "a device link");
+      declare
+         type Big_Access is access Byte_Array;
+         procedure Free is new Ada.Unchecked_Deallocation (Byte_Array, Big_Access);
+         Big : Big_Access := new Byte_Array'(1 .. 16 * 1_048_576 + 1 => 0);
+      begin
+         Refused (Big.all, Resource_Limit_Exceeded, "above 16 MiB");
+         Free (Big);
+      end;
+   end Output_Profiles;
+
    ------------------------------------------------------------------
    --  P11-02 functions, shadings and patterns
 
@@ -1036,6 +1312,10 @@ package body Pdflib.Testing.Test_Transparency is
                         "P11-01 Cal/Lab/Indexed/Default spaces, Decode, ICC flags, malformed spaces");
       Register_Routine (T, ICC_Profiles'Access,
                         "P11-01 ICCBased colour through matrix/TRC and lookup-table profiles, fallbacks, limits");
+      Register_Routine (T, Rendering_Intents'Access,
+                        "P11-01 rendering intents: ri, /RI and image /Intent choose the profile's A2B0/A2B1/A2B2");
+      Register_Routine (T, Output_Profiles'Access,
+                        "P11-01 output profiles: B2A tags per intent, inverted matrix/TRC, alpha, tiles, refusals");
       Register_Routine (T, Spot_Colours'Access,
                         "P11-01 Separation and DeviceN through tint transforms, /None, images, shadings, limits");
       Register_Routine (T, Functions_Shadings_Patterns'Access,

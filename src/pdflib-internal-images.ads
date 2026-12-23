@@ -1,4 +1,5 @@
 with Pdflib.Internal.Byte_Buffers;
+with Pdflib.Internal.ICC;
 with Pdflib.Internal.Objects;
 with Pdflib.Internal.Resolver;
 
@@ -53,6 +54,8 @@ package Pdflib.Internal.Images is
    --  @param Inline Whether Dict and Encoded come from BI/ID/EI.
    --  @param Target The image; null on failure.
    --  @param Result Success, Invalid_Document, Unsupported_Feature or a limit.
+   --  @param Intent The graphics state's rendering intent; the image's own
+   --  /Intent, when present, is used instead.
    procedure Load
      (Walk      : in out Resolver.Traversal;
       Dict      : Objects.Object;
@@ -60,7 +63,8 @@ package Pdflib.Internal.Images is
       Resources : Objects.Object;
       Inline    : Boolean;
       Target    : out Image_Access;
-      Result    : out Status);
+      Result    : out Status;
+      Intent    : ICC.Intent := ICC.Relative_Colorimetric);
 
    --  Decodes an Image XObject stream.
    procedure Load_Stream
@@ -68,7 +72,8 @@ package Pdflib.Internal.Images is
       Stream    : Objects.Object;
       Resources : Objects.Object;
       Target    : out Image_Access;
-      Result    : out Status);
+      Result    : out Status;
+      Intent    : ICC.Intent := ICC.Relative_Colorimetric);
 
    --  Bytes of the unfiltered sample data of an inline image dictionary
    --  (to delimit unfiltered inline data); False when it cannot be known.

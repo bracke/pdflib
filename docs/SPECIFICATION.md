@@ -118,9 +118,10 @@ during implementation that refine it.
   direction is read: A2B1 (relative colorimetric), else A2B0, as lut8, lut16 or lutAtoB, else the
   matrix/TRC or gray TRC models. The connection-space colour is converted to sRGB with Bradford
   adaptation from D50 to D65 and no black-point compensation, so one intent (relative colorimetric) is
-  used for every rendering intent, as before. This is a conversion to sRGB, not managed colour output:
-  no output profile, soft proofing, gamut mapping or perceptual intent tables of an output device are
-  involved, and no colour-management claim is made beyond that. Lab and XYZ PCS values are decoded with
+  used for every rendering intent, as before (D22 now reads each intent's table). This is a conversion
+  to sRGB, not managed colour output: no output profile (D23 adds a caller's), soft proofing, gamut
+  mapping or perceptual intent tables of an output device are involved, and no colour-management claim
+  is made beyond that. Lab and XYZ PCS values are decoded with
   the ICC.1 encodings (version 2 lut16 Lab with L* 100 at 0xFF00; version 4 and lut8 Lab; u1Fixed15
   XYZ). Table entries count against Function_Samples, so a profile's size is bounded like a sampled
   function's; profiles live in the display list's function store and are read once per stream there.
@@ -180,3 +181,34 @@ during implementation that refine it.
   adapter now maps jpeglib's limit errors to Limit_Exceeded and its unsupported-feature error to
   Filter_Unsupported (both were reported as Filter_Data_Corrupt); PDF images were not affected, since
   their limits are checked from the image dictionary first.
+- D22 (after phase 16, 2026-12-23, extends D17): the rendering intent chooses the profile table that
+  converts ICCBased colour. The intent is a graphics-state parameter set by `ri` and ExtGState /RI and
+  restored by Q; an image's own /Intent takes precedence for that image (ISO 32000-2 §8.6.5.8, §8.9.5).
+  Perceptual reads A2B0, relative colorimetric A2B1, saturation A2B2, with the ICC.1 fallbacks: an
+  absent A2B1 or A2B2 uses A2B0, an absent A2B0 uses A2B1, else A2B2. Absolute colorimetric reads the
+  colorimetric table and scales the result by the media white point (wtpt) over D50; a profile without
+  wtpt is not scaled. Matrix/TRC and gray TRC profiles have one transform for every intent. An unknown
+  intent name is relative colorimetric. The intent applies when colour paints, not when it is set: a
+  change of intent converts the current fill and stroke colours again from their components (also an
+  Indexed index, the initial colour and an uncoloured pattern's colour), shadings take the intent in
+  force at `sh` or when their pattern is selected, and the decoded-image cache keys an image by its
+  intent, so one image drawn under two intents is decoded for each. Colour that no profile converts
+  (device, calibrated, Lab spaces) does not depend on the intent. Tiling-pattern cells and groups run
+  with the intent of the state they start in. The profile is read once per stream; its A2B tables
+  count against Function_Samples together.
+- D23 (after phase 16, 2026-12-23, deviates from the plan's colour rules, "no output profile"): a caller
+  may render to the device RGB of an ICC display or output profile. Pdflib.Colour_Profiles.Load reads the
+  profile the caller passes (never one a document names) for one rendering intent: its B2A0/B2A1/B2A2
+  tag with the D22 fallbacks (lut8, lut16 with its matrix for an XYZ connection space, lutBtoA), else the
+  inverse of its colorants (a singular matrix is Invalid_Argument) and TRCs (bisection over each curve,
+  taken as monotonic); absolute colorimetric divides by the media white point first. Load evaluates the
+  conversion from sRGB, through the exact inverse of pdflib's own XYZ-to-sRGB step, on a 33 x 33 x 33
+  lattice, and Render_Options.Output applies it to each finished pixel by trilinear interpolation,
+  unpremultiplied and premultiplied again, before quantization; tiles, bands, Render_Into and
+  thumbnails all pass through that step, so tiles still equal whole renders. The default No_Profile
+  changes nothing. Pages are still composed in sRGB, so blending and transparency happen in sRGB and the
+  result is converted, not composed in the device space; the Render_Options background is an sRGB
+  colour. Only RGB profiles are read (CMYK and other spaces are Unsupported_Feature), at most 16 MiB and
+  4,000,000 table entries. A loaded profile holds about 430 KiB of caller memory, outside the contexts'
+  accounting, shared by its copies through a protected reference count. Checked against LittleCMS
+  transicc on AdobeRGB1998 to within one level per channel (interactively, not committed).

@@ -17,6 +17,16 @@
 --    diag (0.9642, 1, 0.8249), identity B curves: XYZ = D50 (1 - K ** 2).
 --  - RGB_Lut8: Lab connection space, A2B0 lut8 with a 2-point grid:
 --    L* = 100 R, a* = b* = 0.
+--  - Gray_Intents: Lab connection space, one lut16 per rendering intent
+--    tag, each a constant: A2B0 L* 25, A2B1 L* 50, A2B2 L* 75 (a* = b* = 0),
+--    and the media white point White times D50.
+--  - RGB_Output_Lut: an RGB output profile, Lab connection space, lut16
+--    B2A tags with a 2-point grid: B2A0 a constant 0.25 on R, G and B; B2A1
+--    R = G = B = the encoded L* (version 2: L* 100 is 0xFF00); media white
+--    White times D50.
+--  - RGB_BtoA: version 4, XYZ connection space, B2A1 lutBtoA: identity B
+--    curves, a 2-point 16-bit grid giving the encoded Y on R, G and B, and
+--    identity A curves: device gray Y * 32768 / 65535.
 package Pdflib.Testing.ICC_Builder is
 
    --  A tone curve.
@@ -47,5 +57,15 @@ package Pdflib.Testing.ICC_Builder is
    function CMYK_AtoB (Grid : Positive := 2; Claimed : Natural := 0) return String;
 
    function RGB_Lut8 return String;
+
+   --  @param Tags The tags present, as digits of A2B0, A2B1, A2B2 ("012": all three).
+   --  @param White The media white point as a multiple of D50.
+   function Gray_Intents (Tags : String := "012"; White : Long_Float := 0.8) return String;
+
+   --  @param Tags The tags present, as digits of B2A0, B2A1 ("01": both).
+   --  @param White The media white point as a multiple of D50.
+   function RGB_Output_Lut (Tags : String := "01"; White : Long_Float := 0.8) return String;
+
+   function RGB_BtoA return String;
 
 end Pdflib.Testing.ICC_Builder;

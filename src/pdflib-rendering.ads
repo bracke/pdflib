@@ -1,4 +1,5 @@
 with Pdflib.Cancellation;
+with Pdflib.Colour_Profiles;
 with Pdflib.Diagnostics;
 with Pdflib.Display_Lists;
 with Pdflib.Geometry;
@@ -69,6 +70,8 @@ package Pdflib.Rendering is
    --  @field Background_Green Green of an Opaque_Colour background.
    --  @field Background_Blue Blue of an Opaque_Colour background.
    --  @field Samples Antialiasing grid.
+   --  @field Output The device RGB the pixels are converted to; No_Profile
+   --  (the default) leaves them in sRGB. The background is given in sRGB.
    type Render_Options is record
       Format           : Pixel_Format := RGBA8_Premultiplied;
       Background       : Background_Kind := Opaque_White;
@@ -76,9 +79,10 @@ package Pdflib.Rendering is
       Background_Green : Unit_Interval := 1.0;
       Background_Blue  : Unit_Interval := 1.0;
       Samples          : Antialiasing := Grid_4x4;
+      Output           : Colour_Profiles.Output_Profile := Colour_Profiles.No_Profile;
    end record;
 
-   --  RGBA8_Premultiplied on opaque white with Grid_4x4 antialiasing.
+   --  RGBA8_Premultiplied sRGB on opaque white with Grid_4x4 antialiasing.
    Default_Options : constant Render_Options := (others => <>);
 
    --  An integer pixel rectangle of the device grid.

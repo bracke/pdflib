@@ -2,6 +2,7 @@ with Pdflib.Display_Commands;
 with Pdflib.Geometry;
 with Pdflib.Internal.Colour_Spaces;
 with Pdflib.Internal.Functions;
+with Pdflib.Internal.ICC;
 with Pdflib.Internal.Objects;
 with Pdflib.Internal.Resolver;
 
@@ -57,7 +58,8 @@ package Pdflib.Internal.Shadings is
       Resources : Objects.Object;
       Store     : in out Functions.Store;
       Item      : out Shading;
-      Result    : out Status);
+      Result    : out Status;
+      Intent    : ICC.Intent := ICC.Relative_Colorimetric);
 
    --  The colour at Point (shading space); Defined is False where the
    --  shading paints nothing.

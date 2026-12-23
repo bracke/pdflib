@@ -102,8 +102,11 @@ package Pdflib.Internal.Functions is
    --  @param Source The store.
    --  @param Id A profile of Source.
    --  @param Values Its channel values.
+   --  @param Which The rendering intent.
    --  @return The connection-space colour.
-   function Profile_XYZ (Source : Store; Id : Profile_Id; Values : ICC.Channel_Values) return ICC.XYZ
+   function Profile_XYZ
+     (Source : Store; Id : Profile_Id; Values : ICC.Channel_Values;
+      Which  : ICC.Intent := ICC.Relative_Colorimetric) return ICC.XYZ
    with Pre => Id /= No_Profile;
 
    --  @param Source The store.

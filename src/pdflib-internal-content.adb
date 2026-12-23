@@ -15,6 +15,7 @@ with Pdflib.Internal.Colour_Spaces;
 with Pdflib.Internal.Filters;
 with Pdflib.Internal.Fonts;
 with Pdflib.Internal.Functions;
+with Pdflib.Internal.ICC;
 with Pdflib.Internal.Images;
 with Pdflib.Internal.Shadings;
 with Pdflib.Internal.Lexer;
@@ -91,6 +92,15 @@ package body Pdflib.Internal.Content is
       Font_Entry        : Natural := 0;   --  entry of the compiler's font cache, 0: no Tf yet
    end record;
 
+   --  How a current colour was set, so that a change of rendering intent can
+   --  convert it again: the intent applies when the colour paints.
+   type Source_Kind is (From_Initial, From_Values, From_Index, From_Pattern);
+   type Colour_Source is record
+      Kind   : Source_Kind := From_Initial;
+      Values : CS.Value_Array := [others => 0.0];
+      Index  : Natural := 0;
+   end record;
+
    type Graphics_State is record
       CTM           : Geometry.Matrix := Geometry.Identity;
       Stroke        : DC.Stroke_Style;
@@ -107,6 +117,9 @@ package body Pdflib.Internal.Content is
       Alpha_Shape   : Boolean := False;
       Text          : Text_State;
       Clips         : Natural := 0;   --  Push_Clip commands since this level began
+      Intent        : ICC.Intent := ICC.Relative_Colorimetric;   --  ri, /RI
+      Fill_Source   : Colour_Source;
+      Stroke_Source : Colour_Source;
    end record;
 
    package State_Vectors is new Ada.Containers.Vectors (Positive, Graphics_State);
@@ -626,6 +639,43 @@ package body Pdflib.Internal.Content is
          return C.Empty_Pattern;
       end Empty_Pattern;
 
+      --  Space as the graphics state's rendering intent converts it.
+      function Under_Intent (Space : CS.Space) return CS.Space is
+         Copy : CS.Space := Space;
+      begin
+         Copy.Intent := C.GS.Intent;
+         return Copy;
+      end Under_Intent;
+
+      --  ri and /RI: the new intent, and the current colours converted again
+      --  under it when a profile converts them.
+      procedure Set_Intent (Which : ICC.Intent) is
+         use type ICC.Intent;
+         use type Functions.Profile_Id;
+
+         function Again (Space : CS.Space; Source : Colour_Source; Old : DC.Colour) return DC.Colour is
+            Now : constant CS.Space := Under_Intent (Space);
+         begin
+            if Space.Profile = Functions.No_Profile then
+               return Old;   --  only colour through a profile depends on the intent
+            end if;
+            return
+              (case Source.Kind is
+                  when From_Initial => CS.Initial_Colour (Now, Target.Functions),
+                  when From_Values  => CS.To_Colour (Now, Target.Functions, Source.Values),
+                  when From_Index   => CS.Lookup_Colour (Now, Target.Functions, Source.Index),
+                  when From_Pattern =>
+                    (if Now.Has_Base then CS.To_Colour (Now, Target.Functions, Source.Values) else Old));
+         end Again;
+      begin
+         if Which = C.GS.Intent then
+            return;
+         end if;
+         C.GS.Intent := Which;
+         C.GS.Fill_Colour := Again (C.GS.Fill_Space, C.GS.Fill_Source, C.GS.Fill_Colour);
+         C.GS.Stroke_Colour := Again (C.GS.Stroke_Space, C.GS.Stroke_Source, C.GS.Stroke_Colour);
+      end Set_Intent;
+
       procedure Set_Colour_Space (Stroking : Boolean) is
          Space   : CS.Space;
          Pattern : Natural := 0;
@@ -650,11 +700,13 @@ package body Pdflib.Internal.Content is
          end if;
          if Stroking then
             C.GS.Stroke_Space := Space;
-            C.GS.Stroke_Colour := CS.Initial_Colour (Space, Target.Functions);
+            C.GS.Stroke_Colour := CS.Initial_Colour (Under_Intent (Space), Target.Functions);
+            C.GS.Stroke_Source := (others => <>);
             C.GS.Stroke_Pattern := Pattern;
          else
             C.GS.Fill_Space := Space;
-            C.GS.Fill_Colour := CS.Initial_Colour (Space, Target.Functions);
+            C.GS.Fill_Colour := CS.Initial_Colour (Under_Intent (Space), Target.Functions);
+            C.GS.Fill_Source := (others => <>);
             C.GS.Fill_Pattern := Pattern;
          end if;
          Result := Success;
@@ -663,10 +715,11 @@ package body Pdflib.Internal.Content is
       --  SC, sc, SCN, scn: components of the current colour space (and a
       --  pattern name for SCN/scn in a Pattern space).
       procedure Set_Space_Colour (Stroking : Boolean; Named : Boolean) is
-         Space  : constant CS.Space := (if Stroking then C.GS.Stroke_Space else C.GS.Fill_Space);
+         Space  : constant CS.Space := Under_Intent (if Stroking then C.GS.Stroke_Space else C.GS.Fill_Space);
          N      : constant Natural := CS.Components (Space);
          Value  : DC.Colour;
          Values : CS.Value_Array := [others => 0.0];
+         Source : Colour_Source;
       begin
          if not Colour_Allowed then
             return;
@@ -691,19 +744,22 @@ package body Pdflib.Internal.Content is
             return;
          end if;
          if Space.Indexed then
-            Value := CS.Lookup_Colour
-              (Space, Target.Functions,
-               Natural (Long_Float'Max (0.0, Long_Float'Min (255.0, Long_Float'Rounding (Num (1))))));
+            Source := (Kind  => From_Index, Values => <>,
+                       Index => Natural (Long_Float'Max (0.0, Long_Float'Min (255.0, Long_Float'Rounding (Num (1))))));
+            Value := CS.Lookup_Colour (Space, Target.Functions, Source.Index);
          else
             for K in 1 .. N loop
                Values (K) := Num (K);
             end loop;
+            Source := (Kind => From_Values, Values => Values, Index => 0);
             Value := CS.To_Colour (Space, Target.Functions, Values);
          end if;
          if Stroking then
             C.GS.Stroke_Colour := Value;
+            C.GS.Stroke_Source := Source;
          else
             C.GS.Fill_Colour := Value;
+            C.GS.Fill_Source := Source;
          end if;
          Result := Success;
       end Set_Space_Colour;
@@ -737,14 +793,16 @@ package body Pdflib.Internal.Content is
          for K in 1 .. N loop
             Values (K) := Num (K);
          end loop;
-         Value := CS.To_Colour (Space, Target.Functions, Values);
+         Value := CS.To_Colour (Under_Intent (Space), Target.Functions, Values);
          if Stroking then
             C.GS.Stroke_Space := Space;
             C.GS.Stroke_Colour := Value;
+            C.GS.Stroke_Source := (Kind => From_Values, Values => Values, Index => 0);
             C.GS.Stroke_Pattern := 0;
          else
             C.GS.Fill_Space := Space;
             C.GS.Fill_Colour := Value;
+            C.GS.Fill_Source := (Kind => From_Values, Values => Values, Index => 0);
             C.GS.Fill_Pattern := 0;
          end if;
          Result := Success;
@@ -779,7 +837,7 @@ package body Pdflib.Internal.Content is
       begin
          Image := Image_Cache.Null_Handle;
          Op.Messages.Clear;
-         Images.Load_Stream (Walk, Stream, C.Resources, Decoded, Result);
+         Images.Load_Stream (Walk, Stream, C.Resources, Decoded, Result, C.GS.Intent);
          Delta_Messages := Op.Messages.all;
          Op.Messages.all := Before;
          Op.Messages.Append (Delta_Messages);
@@ -1038,12 +1096,12 @@ package body Pdflib.Internal.Content is
                      C.GS.Fill_Alpha := Clamp (Objects.Number_Value (Value));
                   end if;
                elsif Key = "RI" then
-                  --  Rendering intents are accepted; colour conversion is the
-                  --  same for all of them (documented limitation).
+                  --  The rendering intent of ICC-based colour (SPECIFICATION D22).
                   if Objects.Kind (Value) /= Objects.Name_Object then
                      Fail (Diag.Resource_Invalid);
                      return;
                   end if;
+                  Set_Intent (ICC.Intent_Of (Objects.Name_Text (Value)));
                elsif Key = "FL" or else Key = "SM" then
                   --  Flatness and smoothness are device tolerances; the
                   --  renderer uses its own fixed tolerance.
@@ -1411,6 +1469,7 @@ package body Pdflib.Internal.Content is
                if T.Render_Mode = 1 then
                   C.GS.Fill_Space := Saved.Stroke_Space;
                   C.GS.Fill_Colour := Saved.Stroke_Colour;
+                  C.GS.Fill_Source := Saved.Stroke_Source;
                   C.GS.Fill_Alpha := Saved.Stroke_Alpha;
                   C.GS.Fill_Pattern := Saved.Stroke_Pattern;
                end if;
@@ -2040,7 +2099,7 @@ package body Pdflib.Internal.Content is
          Before : constant Byte_Count := Functions.Footprint (Target.Functions);
       begin
          Id := 0;
-         Shadings.Parse (Walk, Value, C.Resources, Target.Functions, Item, Result);
+         Shadings.Parse (Walk, Value, C.Resources, Target.Functions, Item, Result, C.GS.Intent);
          if Result /= Success then
             return;
          end if;
@@ -2184,14 +2243,16 @@ package body Pdflib.Internal.Content is
          Target.Patterns.Append (Item);
          declare
             Colour : constant DC.Colour :=
-              (if Space.Has_Base then CS.To_Colour (Space, Target.Functions, Values) else DC.Black);
+              (if Space.Has_Base then CS.To_Colour (Under_Intent (Space), Target.Functions, Values) else DC.Black);
          begin
             if Stroking then
                C.GS.Stroke_Pattern := Natural (Target.Patterns.Length);
                C.GS.Stroke_Colour := Colour;
+               C.GS.Stroke_Source := (Kind => From_Pattern, Values => Values, Index => 0);
             else
                C.GS.Fill_Pattern := Natural (Target.Patterns.Length);
                C.GS.Fill_Colour := Colour;
+               C.GS.Fill_Source := (Kind => From_Pattern, Values => Values, Index => 0);
             end if;
          end;
          Result := Success;
@@ -2268,7 +2329,7 @@ package body Pdflib.Internal.Content is
                   end if;
                   Values (K) := Objects.Number_Value (Objects.Element (BC, K));
                end loop;
-               Item.Backdrop := CS.To_Colour (Space, Target.Functions, Values);
+               Item.Backdrop := CS.To_Colour (Under_Intent (Space), Target.Functions, Values);
             end;
          end if;
          if Objects.Has_Key (Value, "TR") then
@@ -2375,8 +2436,10 @@ package body Pdflib.Internal.Content is
                Name      : constant Image_Cache.Key :=
                  (Number     => Ref.Number,
                   Generation => Natural (Ref.Generation),
-                  Context    => (if Objects.Kind (Spaces) = Objects.Reference_Object
-                                 then Natural (Objects.Reference_Value (Spaces).Number) else 0));
+                  --  The intent selects the profile's tables, so it is part of the key.
+                  Context    => 4 * (if Objects.Kind (Spaces) = Objects.Reference_Object
+                                     then Natural (Objects.Reference_Value (Spaces).Number) else 0)
+                                + ICC.Intent'Pos (C.GS.Intent));
                Image     : Image_Cache.Handle;
                Id        : Natural;
                Inserted  : Boolean;
@@ -2776,6 +2839,8 @@ package body Pdflib.Internal.Content is
             when Op_ri =>
                if Count /= 1 or else Objects.Kind (Arg (1)) /= Objects.Name_Object then
                   Bad_Operands;
+               else
+                  Set_Intent (ICC.Intent_Of (Objects.Name_Text (Arg (1))));
                end if;
             when Op_i =>
                if not Numbers (1) or else Num (1) < 0.0 or else Num (1) > 100.0 then
@@ -3341,7 +3406,7 @@ package body Pdflib.Internal.Content is
                if Result /= Success then
                   return;
                end if;
-               Images.Load (Walk, Dict, Data, C.Resources, True, Image, Result);
+               Images.Load (Walk, Dict, Data, C.Resources, True, Image, Result, C.GS.Intent);
                if Result /= Success then
                   Image_Failed (Before);
                   if Result = Success then
@@ -3373,7 +3438,7 @@ package body Pdflib.Internal.Content is
                      if Result /= Success then
                         return;
                      end if;
-                     Images.Load (Walk, Dict, Data, C.Resources, True, Image, Result);
+                     Images.Load (Walk, Dict, Data, C.Resources, True, Image, Result, C.GS.Intent);
                      if Result = Success then
                         Op.Messages.all := Saved;   --  failed candidates are not errors
                         Finish_With (Image, Pos + 3);

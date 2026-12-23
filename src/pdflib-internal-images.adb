@@ -8,7 +8,6 @@ with Pdflib.Internal.Colour_Spaces;
 with Pdflib.Internal.DCT;
 with Pdflib.Internal.Filters;
 with Pdflib.Internal.Functions;
-with Pdflib.Internal.ICC;
 with Pdflib.Internal.JB2;
 with Pdflib.Internal.JPX;
 with Pdflib.Limits;
@@ -563,7 +562,8 @@ package body Pdflib.Internal.Images is
       Resources : Objects.Object;
       Inline    : Boolean;
       Target    : out Image_Access;
-      Result    : out Status)
+      Result    : out Status;
+      Intent    : ICC.Intent := ICC.Relative_Colorimetric)
    is
       Op   : constant not null access Budgets.Operation := Walk.Op;
       H    : Header;
@@ -584,6 +584,13 @@ package body Pdflib.Internal.Images is
       if Result /= Success then
          return;
       end if;
+      --  The image's own rendering intent, else the graphics state's (ISO 32000-2 §8.9.5, Table 87).
+      declare
+         Own : constant Objects.Object := Objects.Get (Dict, "Intent");
+      begin
+         H.Space.Intent :=
+           (if Objects.Kind (Own) = Objects.Name_Object then ICC.Intent_Of (Objects.Name_Text (Own)) else Intent);
+      end;
       if Objects.Has_Key (Dict, "OC") then
          Op.Fail (Diagnostics.Feature_Unsupported, Unsupported_Feature, Result);   --  optional content: phase 12
          return;
@@ -880,7 +887,8 @@ package body Pdflib.Internal.Images is
       Stream    : Objects.Object;
       Resources : Objects.Object;
       Target    : out Image_Access;
-      Result    : out Status)
+      Result    : out Status;
+      Intent    : ICC.Intent := ICC.Relative_Colorimetric)
    is
       Encoded : Byte_Buffers.Owned;
       Saved   : constant Budgets.Location := Walk.Op.Here;
@@ -893,7 +901,7 @@ package body Pdflib.Internal.Images is
       end if;
       Filters.Read_Encoded (Walk.Op.all, Walk.Owner.Source.all, Stream, Encoded, Result);
       if Result = Success then
-         Load (Walk, Objects.Stream_Dictionary (Stream), Encoded, Resources, False, Target, Result);
+         Load (Walk, Objects.Stream_Dictionary (Stream), Encoded, Resources, False, Target, Result, Intent);
       end if;
       Walk.Op.Set_Location (Saved);
    end Load_Stream;

@@ -124,6 +124,32 @@ package body Pdflib.Rendering is
       return Success;
    end Check;
 
+   --  Converts premultiplied sRGB working pixels to Profile's device RGB.
+   procedure To_Device (Band : in out Engine.Float_Array; Profile : Colour_Profiles.Output_Profile) is
+      function Unit (V : Float) return Colour_Profiles.Component is
+        (Long_Float (Float'Max (0.0, Float'Min (1.0, V))));
+   begin
+      for K in 0 .. Band'Length / 4 - 1 loop
+         declare
+            At_Pixel : constant Natural := Band'First + 4 * K;
+            A        : constant Float := Band (At_Pixel + 3);
+         begin
+            if A > 0.0 then
+               declare
+                  R : Colour_Profiles.Component := Unit (Band (At_Pixel) / A);
+                  G : Colour_Profiles.Component := Unit (Band (At_Pixel + 1) / A);
+                  B : Colour_Profiles.Component := Unit (Band (At_Pixel + 2) / A);
+               begin
+                  Colour_Profiles.Convert (Profile, R, G, B);
+                  Band (At_Pixel) := Float (R) * A;
+                  Band (At_Pixel + 1) := Float (G) * A;
+                  Band (At_Pixel + 2) := Float (B) * A;
+               end;
+            end if;
+         end;
+      end loop;
+   end To_Device;
+
    --  Most cells of one band: the float working buffer of a render is at
    --  most Band_Cells * 16 bytes (16 MiB), whatever the output size.
    Band_Cells : constant := 1_048_576;
@@ -199,6 +225,11 @@ package body Pdflib.Rendering is
                   (X0 => Region.X, Y0 => Region.Y + Row, Width => Region.Width, Height => Rows),
                   Grid_Of (Options.Samples), Back, Band, Op, Result);
                exit when Result /= Success;
+               if Colour_Profiles.Is_Set (Options.Output) then
+                  To_Device (Band, Options.Output);
+                  Result := Op.Poll;
+                  exit when Result /= Success;
+               end if;
                for K in 0 .. Region.Width * Rows - 1 loop
                   for C in 0 .. Bpp - 1 loop
                      Output (1 + (Row * Region.Width + K) * Bpp + C) := Quantize (Band (4 * K + C));
