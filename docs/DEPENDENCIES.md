@@ -8,7 +8,7 @@ used through a `Pdflib.Internal.*` adapter that maps status and accounts resourc
 |---|---|---|---|
 | zlib | b381bd8ad764761f0469e6ec3cd80513d8e459f2 (0.1.0) | FlateDecode (phase 3) | usable through streaming API; see notes |
 | cryptolib | def40e3 (0.1.0-dev + `CryptoLib.RC4`, added for pdflib) | decryption (D24): MD5, SHA-256/384/512, AES-CBC, RC4; zlib uses its Adler-32/CRC32 | pure Ada; pinned by path (`../cryptolib`); used by `Pdflib.Internal.Security` only |
-| jpeglib | 0050ac1 (0.1.0-dev + upstream extensions for pdflib: 55dd4db cooperative cancellation; JPEG 2000 and JBIG2 decoders, merged at f1fcf6c; the JBIG2 extended template d3dcc08, JPEG 2000 resolution reduction 6fb6692, JPX files c063ae2; 32-bit tile planes, `Decode_Tiles` and `Working_Bytes_Needed` 0050ac1) | DCTDecode (phase 10), JPXDecode and JBIG2Decode (D19) | usable; see notes |
+| jpeglib | 65d14a7 (0.1.0-dev + upstream extensions for pdflib: 55dd4db cooperative cancellation; JPEG 2000 and JBIG2 decoders, merged at f1fcf6c; the JBIG2 extended template d3dcc08, JPEG 2000 resolution reduction 6fb6692, JPX files c063ae2; 32-bit tile planes, `Decode_Tiles` and `Working_Bytes_Needed` 0050ac1; decode-time `Max_Width`/`Max_Height` 65d14a7) | DCTDecode (phase 10), JPXDecode and JBIG2Decode (D19) | usable; see notes |
 | textrender | e0626ae (1.1.0 + upstream extensions for pdflib: d0d72bf, b688ae4, 3a4fba5, fcb8eb9, e0626ae) | glyph outlines (phase 8) | pinned by path (`../textrender`, all crates); used by `Pdflib.Internal.Fonts` only |
 | imagelib | 093a990 (0.1.0-dev) | sbix TIFF glyphs (D20) | pinned by path (`../imagelib`, all crates); used by `Pdflib.Internal.Glyph_Pictures` only |
 | giflib | 7dd7976 (0.1.0-dev) | none directly; imagelib needs it | pinned by path (`../giflib`, all crates) |
@@ -94,6 +94,9 @@ versions without paths (checked by `check_all` in the release lane, phase 16).
   each tile to the caller without a whole-image buffer, and `Working_Bytes_Needed`, the exact working
   memory a decode will hold. pdflib reserves that figure, its own copy of the compressed data and its
   2-byte sample planes as operation work before decoding.
+- jpeglib 65d14a7: a decode now enforces `Limits.Max_Width` and `Max_Height`, which pdflib's DCT adapter sets
+  from its own image limits (before, only `Max_Pixels` held), and requires the output view's format to be
+  `Options.Output_Format`, which the adapter already passes.
 
 ## textrender — phase 8 font outlines
 
