@@ -110,3 +110,10 @@ jobs:
         working-directory: pdflib/tools
         shell: bash
         run: alr exec -- ./bin/check_all${{ runner.os == 'Windows' && '.exe' || '' }}
+
+      - name: Show the alr test log
+        # check_all runs alr test quietly; alr writes the suite's report here.
+        if: failure()
+        working-directory: pdflib
+        shell: bash
+        run: cat alire/alr_test_local.log

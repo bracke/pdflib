@@ -1,0 +1,6 @@
+# Test fixtures and baselines are byte-exact data (PDF, PGM, raw samples): never convert their line
+# endings. Git would otherwise treat a fixture without a NUL byte in its first 8000 bytes as text, and a
+# Windows checkout would rewrite it.
+tests/fixtures/** -text
+*.pdf -text
+*.pgm -text
