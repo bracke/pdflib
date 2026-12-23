@@ -16,7 +16,8 @@ the Windows and macOS lanes have no host to run on (B5), and the native dependen
 Alire index (B7). Without its local pins, `zlib` would resolve to the system C zlib, which pdflib must not
 use. `docs/PDF_SUBSET.md` is the authoritative list of what works; anything not marked implemented there is
 not available. Notable exclusions: encrypted documents and all active content. ICC profiles are
-converted to sRGB, not colour-managed for an output device.
+converted to sRGB, not colour-managed for an output device. Annotations and form fields without an
+appearance stream are drawn by a simple, documented fallback (SPECIFICATION D18, D21), not as a viewer would.
 
 ## Use
 

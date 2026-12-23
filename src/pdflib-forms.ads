@@ -13,9 +13,11 @@ package Pdflib.Forms is
    --
    --  @description
    --  Fields are read as inert data: nothing is filled, calculated, formatted,
-   --  validated, submitted or reset, XFA is never interpreted, and widget
-   --  appearances are only those stored in the file (painted by
-   --  Display_Lists.Build). Values of password text fields are withheld.
+   --  validated, submitted or reset, and XFA is never interpreted.
+   --  Display_Lists.Build paints the appearances stored in the file; a widget
+   --  without one is drawn from its field's stored value as a simple fallback
+   --  (docs/SPECIFICATION.md D21), never from a password field's value.
+   --  Values of password text fields are withheld.
    --  Signature fields report whether a signature value is present; pdflib
    --  never verifies signatures, so no field is ever reported as validly
    --  signed. The tree is bounded by Outline_Depth and Navigation_Entries and
@@ -84,7 +86,8 @@ package Pdflib.Forms is
    --  Form-level entries of the catalog's /AcroForm.
    --  @field Present Whether the catalog has /AcroForm.
    --  @field Need_Appearances /NeedAppearances is true: stored appearances
-   --  may be out of date; missing ones are reported, never generated.
+   --  may be out of date; they are used as stored, and missing ones are drawn
+   --  by the simple fallback of docs/SPECIFICATION.md D21.
    --  @field XFA An XFA form is present (never interpreted).
    --  @field Signature_Flags /SigFlags.
    --  @field Calculation_Order /CO is present (calculations never run).

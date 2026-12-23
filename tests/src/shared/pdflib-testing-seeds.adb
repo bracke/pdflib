@@ -422,14 +422,16 @@ package body Pdflib.Testing.Seeds is
            & " /JavaScript << /Names [(js) << /S /JavaScript /JS (app.alert(1)) >>] >>"
            & " /EmbeddedFiles << /Names [(f) << /Type /Filespec /F (x.txt) >>] >> >>"
            & " /PageLabels << /Nums [0 << /S /r /P (p-) >> 1 << /S /A /St 3 >>] >>"
-           & " /AcroForm << /Fields [20 0 R 23 0 R 24 0 R] /DA (/Helv 0 Tf 0 g) /NeedAppearances true >>"
+           & " /AcroForm << /Fields [20 0 R 23 0 R 24 0 R] /DA (/Helv 0 Tf 0 g) /NeedAppearances true"
+           & " /DR << /Font << /Helv << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> >> >> /Q 1 >>"
            & " /OCProperties << /OCGs [30 0 R 31 0 R] /D << /BaseState /ON /OFF [31 0 R] /Order [30 0 R]"
            & " /AS [<< /Event /View /OCGs [30 0 R] /Category [/View] >>] >> >>"
            & " /OpenAction << /S /JavaScript /JS (1) >> /Dests << /Old [3 0 R /Fit] >> >>");
       Add (Item, 2, "<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 3 /MediaBox [0 0 200 200]"
            & " /Resources << /Properties << /L1 30 0 R /L2 31 0 R /M1 32 0 R >> >> >>");
       Add (Item, 3, "<< /Type /Page /Parent 2 0 R /Contents 5 0 R /Annots [40 0 R 41 0 R 42 0 R 43 0 R 21 0 R"
-           & " 45 0 R 46 0 R 47 0 R 48 0 R 49 0 R 60 0 R 61 0 R 62 0 R]"
+           & " 45 0 R 46 0 R 47 0 R 48 0 R 49 0 R 60 0 R 61 0 R 62 0 R 63 0 R 64 0 R 65 0 R 66 0 R 67 0 R"
+           & " 68 0 R 69 0 R 70 0 R 71 0 R]"
            & " /CropBox [10 10 190 190] /Rotate 90 /UserUnit 2 >>");
       Add (Item, 4, "<< /Type /Pages /Parent 2 0 R /Kids [6 0 R 7 0 R] /Count 2 /Rotate 180 >>");
       Add_Stream (Item, 5, "", "/OC /L1 BDC 0 0 10 10 re f EMC /OC /L2 BDC 20 0 10 10 re f EMC"
@@ -481,6 +483,23 @@ package body Pdflib.Testing.Seeds is
            & " /IC [0.5 0.5 0.5] /LE [/Butt /Slash] >>");
       Add (Item, 62, "<< /Type /Annot /Subtype /Widget /FT /Btn /T (box) /AS /Off /Rect [150 150 170 170] /F 4"
            & " /MK << /BG [1 1 1] /BC [0 0 0] >> /BS << /W 1 /S /B >> >>");
+      --  Text, icons, stamps and field values drawn from entries (SPECIFICATION D21).
+      Add (Item, 63, "<< /Type /Annot /Subtype /FreeText /Rect [20 20 120 60] /F 4 /DA (/Helv 0 Tf 1 0 0 rg)"
+           & " /IT /FreeTextCallout /CL [5 5 15 15 20 30] /LE /OpenArrow /C [1 1 0.8] /Q 2 /RD [1 1 1 1]"
+           & " /RC (<body><p>Rich &amp; <b>bold</b></p><p>two</p></body>) /BS << /W 1 >> >>");
+      Add (Item, 64, "<< /Type /Annot /Subtype /Stamp /Rect [120 20 190 50] /Name /NotForPublicRelease /F 4 >>");
+      Add (Item, 65, "<< /Type /Annot /Subtype /Caret /Rect [5 60 15 72] /RD [1 1 1 1] /C [0 0 1] /F 4 >>");
+      Add (Item, 66, "<< /Type /Annot /Subtype /FileAttachment /Rect [150 60 160 70] /Name /Graph /F 4 >>");
+      Add (Item, 67, "<< /Type /Annot /Subtype /Line /Rect [0 0 200 200] /L [20 180 180 170] /Cap true /CP /Top"
+           & " /CO [5 2] /Contents <FEFF0043263A> /DA (/TiRo 8 Tf 0 0 1 rg) /F 4 >>");
+      Add (Item, 68, "<< /Type /Annot /Subtype /Widget /FT /Tx /T (comb) /Ff 16777216 /MaxLen 4 /V (1234)"
+           & " /Rect [20 80 100 95] /DA (/Cour 0 Tf 0 g) /MK << /BG [0.9] /BC [0 0 1] >> /F 4 >>");
+      Add (Item, 69, "<< /Type /Annot /Subtype /Widget /FT /Ch /T (list) /Opt [(a) [(b) (Bee)] (c)] /TI 1 /V (b)"
+           & " /Rect [110 80 190 110] /DA (/Helv 9 Tf 0 0 1 rg) /F 4 >>");
+      Add (Item, 70, "<< /Type /Annot /Subtype /Widget /FT /Btn /Ff 32768 /T (radio) /AS /On /Rect [20 100 32 112]"
+           & " /MK << /BC [0 0 0] /CA (u) >> /DA (/ZaDb 0 Tf 0 g) /F 4 >>");
+      Add (Item, 71, "<< /Type /Annot /Subtype /Widget /FT /Btn /Ff 65536 /T (push) /Rect [40 100 100 115]"
+           & " /MK << /CA (Press) /BG [0.8 0.8 0.8] >> /DA (/HeBo 10 Tf 0 g) /F 4 >>");
       Add (Item, 50, "<< /Title (Smoke) /Author <FEFF00C5> /CreationDate (D:20240102030405+01'00') /ModDate (D:2024)"
            & " /Trapped /True >>");
       Item.Trailer_Extra := U (" /Info 50 0 R /ID [<00112233> <44556677>]");

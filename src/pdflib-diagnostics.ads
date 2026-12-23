@@ -165,7 +165,9 @@ is
       --  Font_Substituted flag.
       Font_Substituted_Note,
       --  A glyph is missing from its font: an error (Unsupported_Feature) in Strict mode, a
-      --  warning in Best_Effort mode.
+      --  warning in Best_Effort mode. Also a warning, in both modes, when text drawn for an
+      --  annotation without appearance stream has a character its font cannot encode (shown as
+      --  '?' or left out; SPECIFICATION D21).
       Glyph_Missing,
       --  A CMap is invalid: a warning for a ToUnicode map, which is then ignored; an error
       --  (Invalid_Document or Unsupported_Feature) for an encoding CMap.

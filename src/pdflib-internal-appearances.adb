@@ -1,15 +1,23 @@
 with Ada.Numerics.Long_Elementary_Functions;
+with Ada.Strings.Wide_Wide_Unbounded;
+with Pdflib.Diagnostics;
+with Pdflib.Internal.Appearance_Text;
+with Pdflib.Internal.Fonts;
+with Pdflib.Internal.Text_Strings;
 
 package body Pdflib.Internal.Appearances is
 
    use Ada.Strings.Unbounded;
+   use Ada.Strings.Wide_Wide_Unbounded;
    use type Objects.Object_Kind;
+   package Texts renames Pdflib.Internal.Appearance_Text;
    package Math renames Ada.Numerics.Long_Elementary_Functions;
 
    --  Raised by the readers below; handled in Synthesize alone.
    Malformed_Entry : exception;
    Oversized_Entry : exception;
    Resolve_Failed  : exception;
+   Unavailable_Entry : exception;
 
    Kappa : constant := 0.552_284_749_8;   --  Bezier control distance of a quarter circle
 
@@ -42,6 +50,7 @@ package body Pdflib.Internal.Appearances is
      (Walk            : in out Resolver.Traversal;
       Dict            : Objects.Object;
       Annotation_Kind : String;
+      Catalog         : Objects.Object;
       Max_Points      : Natural;
       Max_Magnitude   : Long_Float;
       Content         : out Unbounded_String;
@@ -387,6 +396,304 @@ package body Pdflib.Internal.Appearances is
       Opacity : Long_Float := 1.0;
       Blend   : Boolean := False;   --  multiply (Highlight)
 
+      ------------------------------------------------------------------
+      --  Text (SPECIFICATION D21)
+
+      Line_Factor : constant := 1.15;   --  baseline distance, in font sizes
+      Padding     : constant := 2.0;    --  between a widget's border and its text
+
+      --  A coordinate that the generated content may hold.
+      function Checked (Value : Long_Float) return Long_Float is
+        (if not Value'Valid or else abs Value > Max_Magnitude then raise Oversized_Entry else Value);
+
+      --  The catalog's /AcroForm, or null.
+      function Form return Objects.Object is (Get (Catalog, "AcroForm"));
+
+      --  The decoded text of a text string; "" for other objects.
+      function Text_Of (Item : Objects.Object) return Wide_Wide_String is
+         Value    : Unbounded_Wide_Wide_String;
+         Encoding : Text_Strings.Text_Encoding;
+         Valid    : Boolean;
+      begin
+         if Objects.Kind (Item) /= Objects.String_Object then
+            return "";
+         end if;
+         Text_Strings.Decode (Objects.Bytes (Item), Value, Encoding, Valid);
+         return To_Wide_Wide_String (Value);
+      end Text_Of;
+
+      --  Latin-1 text of a name.
+      function Name_Of (Item : String) return Wide_Wide_String is
+        ([for C of Item => Wide_Wide_Character'Val (Character'Pos (C))]);
+
+      --  The default appearance string Item (a string, or null for none).
+      function Appearance_Of (Item : Objects.Object) return Texts.Default_Appearance is
+         Value : Texts.Default_Appearance;
+         Valid : Boolean;
+      begin
+         if Objects.Is_Null (Item) then
+            return Value;
+         elsif Objects.Kind (Item) /= Objects.String_Object then
+            raise Malformed_Entry;
+         end if;
+         Texts.Parse_DA (Objects.Bytes (Item), Value, Valid);
+         if not Valid then
+            raise Malformed_Entry;
+         end if;
+         return Value;
+      end Appearance_Of;
+
+      type Object_Pair is array (1 .. 2) of Objects.Object;
+
+      --  The font of the generated text: Faces (Chosen), shown as /F1 (Font_Resource).
+      Faces         : array (1 .. 2) of Fonts.Font;
+      Chosen        : Natural := 0;
+      Encoder       : Texts.Encoder;
+      Font_Resource : Objects.Object := Objects.Null_Value;
+      Warned        : Boolean := False;
+
+      --  A standard 14 font dictionary; Latin fonts in WinAnsiEncoding.
+      function Standard_Dictionary (Base_Font : String) return Objects.Object is
+         Builder : Objects.Dictionary_Builder;
+         Value   : Objects.Object;
+         Inserted : Boolean;
+
+         function Name (Text : String) return Objects.Object is
+           (Objects.Make_Name ([for C of Text => Character'Pos (C)]));
+      begin
+         Builder.Insert ("Type", Name ("Font"), Inserted);
+         Builder.Insert ("Subtype", Name ("Type1"), Inserted);
+         Builder.Insert ("BaseFont", Name (Base_Font), Inserted);
+         if Base_Font not in "Symbol" | "ZapfDingbats" then
+            Builder.Insert ("Encoding", Name ("WinAnsiEncoding"), Inserted);
+         end if;
+         Builder.Finish (Value);
+         return Value;
+      end Standard_Dictionary;
+
+      --  Selects standard font Base_Font; Direct_Codes: characters are their own codes.
+      procedure Use_Standard (Base_Font : String; Direct_Codes : Boolean := False) is
+         Dictionary : constant Objects.Object := Standard_Dictionary (Base_Font);
+         Outcome    : Status;
+      begin
+         --  Widths and codes only: the content compiler draws it from the caller's directory.
+         Fonts.Load (Walk, Dictionary, "", Faces (2), Outcome);
+         if Outcome /= Success then
+            Result := Outcome;
+            raise Resolve_Failed;
+         end if;
+         Chosen := 2;
+         Font_Resource := Dictionary;
+         if Direct_Codes then
+            Texts.Build_Direct (Encoder, Faces (2));
+         else
+            Texts.Build (Encoder, Faces (2));
+         end if;
+      end Use_Standard;
+
+      --  Selects the font a DA names: the annotation's /DR, else the form's,
+      --  else the standard 14 font the name suggests.
+      procedure Choose_Font (Resource_Name : String) is
+         Raw : Objects.Object := Objects.Null_Value;
+      begin
+         if Resource_Name'Length > 0 then
+            for Resources_Of of Object_Pair'[Get (Dict, "DR"), Get (Form, "DR")] loop
+               declare
+                  Font_Table : constant Objects.Object := Get (Resources_Of, "Font");
+               begin
+                  if Objects.Kind (Font_Table) = Objects.Dictionary_Object
+                    and then Objects.Has_Key (Font_Table, Resource_Name)
+                  then
+                     Raw := Objects.Get (Font_Table, Resource_Name);
+                     exit;
+                  end if;
+               end;
+            end loop;
+         end if;
+         declare
+            Font_Dict : constant Objects.Object := Direct (Raw);
+         begin
+            if Objects.Kind (Font_Dict) = Objects.Dictionary_Object then
+               declare
+                  Subtype_Name : constant Objects.Object := Get (Font_Dict, "Subtype");
+                  Saved        : constant Diagnostics.Diagnostic_List := Walk.Op.Messages.all;
+                  Outcome      : Status;
+               begin
+                  if Objects.Is_Name (Subtype_Name, "Type0") or else Objects.Is_Name (Subtype_Name, "Type3") then
+                     raise Unavailable_Entry;   --  two-byte codes and glyph procedures are not generated
+                  end if;
+                  Fonts.Load (Walk, Font_Dict, "", Faces (1), Outcome);
+                  if Outcome = Success and then not Fonts.Is_Composite (Faces (1)) then
+                     Chosen := 1;
+                     Font_Resource := Raw;
+                     Texts.Build (Encoder, Faces (1));
+                     return;
+                  elsif Outcome not in Success | Unsupported_Feature | Invalid_Document then
+                     Result := Outcome;
+                     raise Resolve_Failed;
+                  end if;
+                  --  An unusable /DR font: the standard 14 font its name suggests.
+                  Walk.Op.Messages.all := Saved;
+                  Walk.Op.Note (Diagnostics.Font_Invalid, Diagnostics.Warning);
+               end;
+            end if;
+         end;
+         Use_Standard (Texts.Standard_Name (Resource_Name));
+      end Choose_Font;
+
+      --  Text in the chosen font; a character it cannot show is reported once.
+      procedure Encode (Text : Wide_Wide_String; Lines : Boolean; Glyphs : out Texts.Glyph_Vectors.Vector) is
+         Missing : Boolean;
+      begin
+         Texts.Encode (Encoder, Text, Lines, Glyphs, Missing);
+         if Missing and then not Warned then
+            Warned := True;
+            Walk.Op.Note (Diagnostics.Glyph_Missing, Diagnostics.Warning);
+         end if;
+      end Encode;
+
+      function Ascent return Long_Float is (Fonts.Ascent (Faces (Chosen)) / 1_000.0);
+      function Descent return Long_Float is (Fonts.Descent (Faces (Chosen)) / 1_000.0);
+
+      --  Shows line Item of Glyphs with its origin at (X, Y), inside BT .. ET.
+      procedure Show (Glyphs : Texts.Glyph_Vectors.Vector; Item : Texts.Line; X, Y : Long_Float) is
+      begin
+         if Item.Last >= Item.First then
+            Emit ("1 0 0 1 " & Image (Checked (X)) & " " & Image (Checked (Y)) & " Tm " & Texts.Hex (Glyphs, Item)
+                  & " Tj");
+         end if;
+      end Show;
+
+      --  How Text_Block lays text out.
+      type Layout_Kind is (Single_Line, Wrapped, Comb_Cells);
+
+      --  Shows Text in Box in the chosen font: one line centred vertically,
+      --  lines wrapped from the top, or Cells comb cells. Size 0 is automatic:
+      --  one line fills the box's height or width, wrapped text shrinks from
+      --  Auto_Start by half points to 4 points until it fits.
+      procedure Text_Block
+        (Words      : Wide_Wide_String;
+         Box        : Point_Pair;
+         Size       : Long_Float;
+         Fill       : String;
+         Align      : Natural;
+         Mode       : Layout_Kind;
+         Cells      : Natural := 0;
+         Auto_Start : Long_Float := 12.0)
+      is
+         W      : constant Long_Float := Box.High.X - Box.Low.X;
+         H      : constant Long_Float := Box.High.Y - Box.Low.Y;
+         Glyphs : Texts.Glyph_Vectors.Vector;
+         Lines  : Texts.Line_Vectors.Vector;
+         S      : Long_Float := Size;
+         Whole  : Texts.Line;
+
+         function Start_X (Line_Width : Long_Float) return Long_Float is
+           (case Align is
+               when 1 => Box.Low.X + (W - Line_Width) / 2.0,
+               when 2 => Box.High.X - Line_Width,
+               when others => Box.Low.X);
+
+         function Single_Baseline return Long_Float is
+           (Box.Low.Y + (H - (Ascent - Descent) * S) / 2.0 - Descent * S);
+      begin
+         if W <= 0.0 or else H <= 0.0 then
+            return;
+         end if;
+         Encode (Words, Mode = Wrapped, Glyphs);
+         if Glyphs.Is_Empty then
+            return;
+         end if;
+         Whole := (First => 1, Last => Natural (Glyphs.Length));
+         case Mode is
+            when Single_Line =>
+               if S = 0.0 then
+                  S := H / Line_Factor;
+                  if Texts.Width_Of (Glyphs, Whole) > 0.0 then
+                     S := Long_Float'Min (S, W * 1_000.0 / Texts.Width_Of (Glyphs, Whole));
+                  end if;
+               end if;
+            when Comb_Cells =>
+               if S = 0.0 then
+                  S := H / Line_Factor;
+                  for G of Glyphs loop
+                     if G.Width > 0.0 then
+                        S := Long_Float'Min (S, W / Long_Float (Cells) * 1_000.0 / G.Width);
+                     end if;
+                  end loop;
+               end if;
+            when Wrapped =>
+               if S = 0.0 then
+                  S := Auto_Start;
+                  loop
+                     Lines := Texts.Layout (Glyphs, W * 1_000.0 / S, Wrap => True);
+                     exit when Long_Float (Lines.Length) * Line_Factor * S <= H or else S <= 4.0;
+                     S := S - 0.5;
+                  end loop;
+               else
+                  Lines := Texts.Layout (Glyphs, W * 1_000.0 / S, Wrap => True);
+               end if;
+         end case;
+         if S <= 0.0 then
+            return;
+         end if;
+         Emit ("BT /F1 " & Image (Checked (S)) & " Tf " & Fill);
+         case Mode is
+            when Single_Line =>
+               Show (Glyphs, Whole, Start_X (Texts.Width_Of (Glyphs, Whole) * S / 1_000.0), Single_Baseline);
+            when Comb_Cells =>
+               declare
+                  Cell : constant Long_Float := W / Long_Float (Cells);
+               begin
+                  for K in 1 .. Natural'Min (Cells, Natural (Glyphs.Length)) loop
+                     Show (Glyphs, (First => K, Last => K),
+                           Box.Low.X + Long_Float (K - 1) * Cell + (Cell - Glyphs (K).Width * S / 1_000.0) / 2.0,
+                           Single_Baseline);
+                  end loop;
+               end;
+            when Wrapped =>
+               declare
+                  Y : Long_Float := Box.High.Y - Ascent * S;
+               begin
+                  for L of Lines loop
+                     exit when Y < Box.Low.Y - S;   --  the rest is clipped away
+                     Show (Glyphs, L, Start_X (Texts.Width_Of (Glyphs, L) * S / 1_000.0), Y);
+                     Y := Y - Line_Factor * S;
+                  end loop;
+               end;
+         end case;
+         Emit ("ET");
+      end Text_Block;
+
+      --  The /Q of Item when it is 0, 1 or 2, else 0.
+      function Alignment (Item : Objects.Object) return Natural is
+        (if Objects.Kind (Item) = Objects.Integer_Object and then Objects.Integer_Value (Item) in 0 .. 2
+         then Natural (Objects.Integer_Value (Item)) else 0);
+
+      --  The fill colour of a DA, black when it sets none.
+      function Fill_Of (DA : Texts.Default_Appearance) return String is
+        (if Length (DA.Fill) > 0 then To_String (DA.Fill) else "0 g");
+
+      function Stroke_Of (DA : Texts.Default_Appearance) return String is
+        (if Length (DA.Stroke) > 0 then To_String (DA.Stroke) else "0 G");
+
+      --  The text of /Contents, else the character data of a /RC string.
+      function Annotation_Text return Wide_Wide_String is
+         Contents : constant Objects.Object := Get (Dict, "Contents");
+      begin
+         if Objects.Kind (Contents) = Objects.String_Object then
+            return Text_Of (Contents);
+         end if;
+         return Texts.Plain_Text (Text_Of (Get (Dict, "RC")));
+      end Annotation_Text;
+
+      --  The DA of a FreeText or Line: its own, else the form's.
+      function Annotation_Appearance return Texts.Default_Appearance is
+         Own : constant Objects.Object := Get (Dict, "DA");
+      begin
+         return Appearance_Of (if Objects.Is_Null (Own) then Get (Form, "DA") else Own);
+      end Annotation_Appearance;
+
       procedure Line_Annotation is
          L      : constant Objects.Object := Numbers (Objects.Get (Dict, "L"), 4, 4);
          P1     : constant Point := Point_At (L, 1);
@@ -413,9 +720,70 @@ package body Pdflib.Internal.Appearances is
             Sign   : constant Long_Float := (if LL < 0.0 then -1.0 else 1.0);
             Q1     : constant Point := P1 + LL * Normal;
             Q2     : constant Point := P2 + LL * Normal;
+            --  The caption (Cap, CP, CO; SPECIFICATION D21).
+            Cap    : constant Objects.Object := Get (Dict, "Cap");
+            Words  : constant Wide_Wide_String :=
+              (if Objects.Kind (Cap) = Objects.Boolean_Object and then Objects.Boolean_Value (Cap)
+               and then Length_Of > 0.0 then Annotation_Text else "");
+            Inline : constant Boolean := not Objects.Is_Name (Get (Dict, "CP"), "Top");
+            Unit   : constant Point := (if Length_Of > 0.0 then (1.0 / Length_Of) * Along else (1.0, 0.0));
+            Glyphs : Texts.Glyph_Vectors.Vector;
+            DA     : Texts.Default_Appearance;
+            Size   : Long_Float := 9.0;
+            Caption_Width : Long_Float := 0.0;
+            Shift, Lift   : Long_Float := 0.0;   --  CO: along the line and to its left
          begin
+            if Words'Length > 0 then
+               DA := Annotation_Appearance;
+               if DA.Size > 0.0 then
+                  Size := DA.Size;   --  else 9 points, as PDFBox draws captions
+               end if;
+               Choose_Font (To_String (DA.Font_Name));
+               Encode (Words, False, Glyphs);
+               if not Glyphs.Is_Empty then
+                  Caption_Width := Texts.Width_Of (Glyphs, (1, Natural (Glyphs.Length))) * Size / 1_000.0;
+               end if;
+               declare
+                  CO : constant Objects.Object := Get (Dict, "CO");
+               begin
+                  if not Objects.Is_Null (CO) then
+                     declare
+                        Value : constant Objects.Object := Numbers (CO, 2, 2);
+                     begin
+                        Shift := Number (Objects.Element (Value, 1));
+                        Lift := Number (Objects.Element (Value, 2));
+                     end;
+                  end if;
+               end;
+            end if;
             Emit (Stroke_Setup (To_String (Stroke_Op), Width) & " " & To_String (Fill_Op));
-            Emit (Image (Q1) & " m " & Image (Q2) & " l S");
+            declare
+               Middle : constant Point := 0.5 * (Q1 + Q2) + Shift * Unit;
+               Gap    : constant Long_Float := Caption_Width / 2.0 + 2.0;
+            begin
+               if Inline and then Caption_Width > 0.0 and then Lift = 0.0 and then 2.0 * Gap < Length_Of then
+                  --  An inline caption interrupts the line.
+                  Emit (Image (Q1) & " m " & Image (Middle - Gap * Unit) & " l " & Image (Middle + Gap * Unit) & " m "
+                        & Image (Q2) & " l S");
+               else
+                  Emit (Image (Q1) & " m " & Image (Q2) & " l S");
+               end if;
+               if Caption_Width > 0.0 then
+                  declare
+                     Up     : constant Point := (-Unit.Y, Unit.X);
+                     Raise_By : constant Long_Float :=
+                       (if Inline then -(Ascent + Descent) / 2.0 * Size else Width / 2.0 + 1.0 - Descent * Size);
+                     Origin : constant Point := Middle - (Caption_Width / 2.0) * Unit + (Lift + Raise_By) * Up;
+                  begin
+                     Emit ("BT /F1 " & Image (Checked (Size)) & " Tf "
+                           & (if Length (DA.Fill) > 0 then To_String (DA.Fill)
+                              else Colour (Objects.Get (Dict, "C"), False, "0 g"))
+                           & " " & Image (Unit.X) & " " & Image (Unit.Y) & " " & Image (Up.X) & " " & Image (Up.Y) & " "
+                           & Image (Checked (Origin.X)) & " " & Image (Checked (Origin.Y)) & " Tm "
+                           & Texts.Hex (Glyphs, (1, Natural (Glyphs.Length))) & " Tj ET");
+                  end;
+               end if;
+            end;
             if LL /= 0.0 or else LLE /= 0.0 then
                Count (4);
                Emit ("[] 0 d " & Image (P1 + (Sign * LLO) * Normal) & " m " & Image (P1 + (LL + Sign * LLE) * Normal)
@@ -542,15 +910,461 @@ package body Pdflib.Internal.Appearances is
            & Text;
       end Markup;
 
+      ------------------------------------------------------------------
+      --  Text and icon annotations (SPECIFICATION D21)
+
+
+      procedure Free_Text is
+         DA       : Texts.Default_Appearance := Annotation_Appearance;
+         Box      : constant Point_Pair := Inner_Box;
+         Background : constant String := Colour (Objects.Get (Dict, "C"), False, "");
+         Border   : constant Boolean := Width > 0.0 and then Fits (Box, Width / 2.0);
+         Callout  : constant Boolean := Objects.Is_Name (Get (Dict, "IT"), "FreeTextCallout");
+         CL       : constant Objects.Object := Get (Dict, "CL");
+         Inset    : constant Long_Float := (if Border then Width else 0.0);
+         Words    : constant Wide_Wide_String := Annotation_Text;
+      begin
+         Count (8);
+         --  ISO 32000-2 12.5.6.6 leaves the border colour open: Acrobat and PDFBox use the DA colour.
+         Stroke_Op := To_Unbounded_String (Stroke_Of (DA));
+         Fill_Op := To_Unbounded_String (Background);   --  closed callout endings are filled with it
+         if Background'Length > 0 then
+            Emit (Background & " " & Box_Path (Box, 0.0) & " f");
+         end if;
+         if Border then
+            Emit (Stroke_Setup (To_String (Stroke_Op), Width) & " " & Box_Path (Box, Width / 2.0) & " S");
+         end if;
+         if Callout and then not Objects.Is_Null (CL) then
+            declare
+               Points : constant Objects.Object := Point_List (CL, 2);
+               N      : constant Positive := Objects.Length (Points) / 2;
+            begin
+               if N > 3 then
+                  raise Malformed_Entry;
+               end if;
+               if Width > 0.0 then
+                  Emit (Stroke_Setup (To_String (Stroke_Op), Width) & " " & Image (Point_At (Points, 1)) & " m");
+                  for K in 2 .. N loop
+                     Emit (Image (Point_At (Points, K)) & " l");
+                  end loop;
+                  Emit ("S");
+                  declare
+                     LE : constant Objects.Object := Get (Dict, "LE");
+                     D  : constant Point := Point_At (Points, 1) - Point_At (Points, 2);
+                  begin
+                     if Objects.Kind (LE) = Objects.Name_Object and then Norm (D) > 0.0 then
+                        Ending (Objects.Name_Text (LE), Point_At (Points, 1), (1.0 / Norm (D)) * D);
+                     elsif not Objects.Is_Null (LE) and then Objects.Kind (LE) /= Objects.Name_Object then
+                        raise Malformed_Entry;
+                     end if;
+                  end;
+               end if;
+            end;
+         end if;
+         if Words'Length > 0 then
+            if Length (DA.Font_Name) = 0 then
+               DA.Size := 10.0;   --  no Tf: Helvetica 10, as PDFBox and pdf.js default
+            end if;
+            Choose_Font (To_String (DA.Font_Name));
+            declare
+               Clip : constant Point_Pair := ((Box.Low.X + Inset, Box.Low.Y + Inset),
+                                              (Box.High.X - Inset, Box.High.Y - Inset));
+            begin
+               if Fits (Clip, Padding) then
+                  Emit ("q " & Box_Path (Clip, 0.0) & " W n");
+                  Text_Block (Words, ((Clip.Low.X + Padding, Clip.Low.Y + Padding),
+                                     (Clip.High.X - Padding, Clip.High.Y - Padding)),
+                              DA.Size, Fill_Of (DA), Alignment (Get (Dict, "Q")), Wrapped);
+                  Emit ("Q");
+               end if;
+            end;
+         end if;
+         if Length (Text) = 0 then
+            Kind := Nothing;
+         end if;
+      end Free_Text;
+
+      --  The fixed 20 x 20 icon box at Rect's upper left corner, scaled down to fit a smaller Rect.
+      procedure Begin_Icon is
+         Scale : constant Long_Float :=
+           Long_Float'Min (1.0, Long_Float'Min ((Rect (3) - Rect (1)) / 20.0, (Rect (4) - Rect (2)) / 20.0));
+      begin
+         if Scale <= 0.0 then
+            raise Malformed_Entry;
+         end if;
+         Emit ("q " & Image (Scale) & " 0 0 " & Image (Scale) & " " & Image (Rect (1)) & " "
+               & Image (Rect (4) - 20.0 * Scale) & " cm");
+      end Begin_Icon;
+
+      --  Text (note) icons, filled with /C (white when absent, as Acrobat does according to PDFBox) and
+      --  outlined in black; unknown names draw the Note icon.
+      procedure Note_Icon is
+         Fill   : constant String := Colour (Objects.Get (Dict, "C"), False, "1 g");
+         Name_E : constant Objects.Object := Get (Dict, "Name");
+         Name   : constant String := (if Objects.Kind (Name_E) = Objects.Name_Object then Objects.Name_Text (Name_E)
+                                      else "Note");
+         Paint_Op : constant String := (if Fill'Length > 0 then "B" else "S");
+      begin
+         Count (40);
+         Begin_Icon;
+         Emit ((if Fill'Length > 0 then Fill & " " else "") & "0 G 1 w 1 j");
+         if Name = "Comment" then
+            Emit ("1 6 m 1 19 l 19 19 l 19 6 l 9 6 l 4 1 l 5 6 l h " & Paint_Op);
+            Emit ("4 15 m 16 15 l 4 11 m 13 11 l S");
+         elsif Name = "Key" then
+            Emit (Ellipse_Path (((1.5, 8.5), (10.5, 17.5)), 0.0) & " " & Paint_Op);
+            Emit ("2 w 9.5 10 m 18 2 l 15 5 m 17 7 l 12.5 7.5 m 14.5 9.5 l S");
+         elsif Name = "Help" then
+            Emit (Ellipse_Path (((1.0, 1.0), (19.0, 19.0)), 0.0) & " " & Paint_Op);
+            Emit ("2 w 7 13 m 7 16.5 13 16.5 13 13 c 13 10.5 10 10.5 10 8 c 10 7 l S 0 g 9 3 2 2 re f");
+         elsif Name = "NewParagraph" then
+            Emit ("10 19 m 17 10 l 3 10 l h " & Paint_Op);
+            Emit ("3 1 m 3 7 l 8 1 l 8 7 l 11 1 m 11 7 l 14 7 l 16.5 7 16.5 4 14 4 c 11 4 l S");
+         elsif Name = "Paragraph" then
+            Emit ("11 19 m 7 19 4 17 4 14 c 4 11 7 9 11 9 c h " & Paint_Op);
+            Emit ("2 w 11 19 m 11 1 l 15 19 m 15 1 l 10 19 m 17 19 l S");
+         elsif Name = "Insert" then
+            Emit ("2 2 m 10 18 l 18 2 l 14 2 l 10 10 l 6 2 l h " & Paint_Op);
+         else   --  Note
+            Emit ("3 1 m 3 19 l 13 19 l 17 15 l 17 1 l h " & Paint_Op);
+            Emit ("13 19 m 13 15 l 17 15 l 5 12 m 15 12 l 5 9 m 15 9 l 5 6 m 15 6 l S");
+         end if;
+         Emit ("Q");
+      end Note_Icon;
+
+      --  FileAttachment and Sound icons: silhouettes in /C (black when absent, the default fill colour
+      --  PDFBox leaves its file attachment icons in).
+      procedure Symbol_Icon is
+         Fill   : constant String := Colour (Objects.Get (Dict, "C"), False, "0 g");
+         Line   : constant String := Colour (Objects.Get (Dict, "C"), True, "0 G");
+         Name_E : constant Objects.Object := Get (Dict, "Name");
+         Name   : constant String := (if Objects.Kind (Name_E) = Objects.Name_Object then Objects.Name_Text (Name_E)
+                                      else "");
+      begin
+         Count (40);
+         if Fill'Length = 0 then
+            Kind := Nothing;
+            return;
+         end if;
+         Begin_Icon;
+         Emit (Fill & " " & Line & " 1.5 w 1 j 1 J");
+         if Annotation_Kind = "Sound" then
+            if Name = "Mic" then
+               Emit ("7 10 m 7 18 l 13 18 l 13 10 l h f 5 11 m 5 4 15 4 15 11 c 10 5 m 10 1 l 6 1 m 14 1 l S");
+            else   --  Speaker
+               Emit ("2 7 4 6 re f 6 7 m 11 3 l 11 17 l 6 13 l h f");
+               Emit ("13 7 m 15 9 15 11 13 13 c 15 4 m 18.5 8 18.5 12 15 16 c S");
+            end if;
+         elsif Name = "Paperclip" then
+            Emit ("7 4 m 7 15 l 7 18.5 13 18.5 13 15 c 13 6 l 13 3.5 10 3.5 10 6 c 10 14 l S");
+         elsif Name = "Graph" then
+            Emit ("2 2 m 2 18 l 2 2 m 18 2 l S 4 2 3 8 re 9 2 3 13 re 14 2 3 6 re f");
+         elsif Name = "Tag" then
+            Emit ("2 10 m 8 18 l 18 18 l 18 2 l 8 2 l h f");
+         else   --  PushPin
+            Emit ("6 15 8 4 re f 4 11 m 16 11 l 13 15 l 7 15 l h f 10 11 m 10 1 l S");
+         end if;
+         Emit ("Q");
+      end Symbol_Icon;
+
+      --  A caret over Rect less /RD, filled with /C (black when absent).
+      procedure Caret is
+         Box  : constant Point_Pair := Inner_Box;
+         Fill : constant String := Colour (Objects.Get (Dict, "C"), False, "0 g");
+         Mid  : constant Long_Float := (Box.Low.X + Box.High.X) / 2.0;
+      begin
+         Count (4);
+         if Fill'Length = 0 or else not Fits (Box, 0.0) then
+            Kind := Nothing;
+            return;
+         end if;
+         Emit (Fill & " " & Image (Box.Low) & " m " & Image (Point'(Mid, Box.High.Y)) & " l "
+               & Image (Point'(Box.High.X, Box.Low.Y)) & " l "
+               & Image (Point'(Mid, Box.Low.Y + (Box.High.Y - Box.Low.Y) / 3.0)) & " l h f");
+      end Caret;
+
+      --  A Stamp: its label framed in the colour of Texts.Stamp_Colour, in Helvetica-Bold.
+      procedure Stamp is
+         Name_E : constant Objects.Object := Get (Dict, "Name");
+         Name   : constant String := (if Objects.Kind (Name_E) = Objects.Name_Object then Objects.Name_Text (Name_E)
+                                      else "Draft");
+         Colour_Text : constant String := Texts.Stamp_Colour (Name);
+         Box    : constant Point_Pair := ((Rect (1), Rect (2)), (Rect (3), Rect (4)));
+         Frame  : constant Long_Float :=
+           Long_Float'Max (1.0, Long_Float'Min (Box.High.X - Box.Low.X, Box.High.Y - Box.Low.Y) / 15.0);
+      begin
+         Count (4);
+         if not Fits (Box, 2.0 * Frame) then
+            Kind := Nothing;
+            return;
+         end if;
+         Emit (Image (Frame) & " w " & Colour_Text & " RG " & Box_Path (Box, Frame / 2.0) & " S");
+         Use_Standard ("Helvetica-Bold");
+         declare
+            Inner : constant Point_Pair :=
+              ((Box.Low.X + 2.0 * Frame, Box.Low.Y + 2.0 * Frame),
+               (Box.High.X - 2.0 * Frame, Box.High.Y - 2.0 * Frame));
+         begin
+            Text_Block (Name_Of (Texts.Stamp_Label (Name)), Inner, 0.0, Colour_Text & " rg", 1, Single_Line);
+         end;
+      end Stamp;
+
+      ------------------------------------------------------------------
+      --  Widgets that show their field (SPECIFICATION D21)
+
+      --  Key of the widget's field, inherited from its ancestors.
+      function Inherited (Key : String) return Objects.Object is
+         Field : Objects.Object := Dict;
+      begin
+         for Depth in 1 .. Field_Depth loop
+            declare
+               Value : constant Objects.Object := Get (Field, Key);
+            begin
+               if not Objects.Is_Null (Value) then
+                  return Value;
+               end if;
+            end;
+            Field := Get (Field, "Parent");
+            exit when Objects.Kind (Field) /= Objects.Dictionary_Object;
+         end loop;
+         return Objects.Null_Value;
+      end Inherited;
+
+      Field_Flags : Long_Long_Integer := 0;
+
+      function Flag_Set (Bit : Natural) return Boolean is ((Field_Flags / 2 ** Bit) mod 2 = 1);
+
+      --  The field's content inside Clip (Rect less its border); Round for radio buttons.
+      procedure Field_Content (Clip : Point_Pair) is
+         Field_Type : constant Objects.Object := Inherited ("FT");
+         MK         : constant Objects.Object := Get (Dict, "MK");
+         Own_DA     : constant Objects.Object := Inherited ("DA");
+         DA         : constant Texts.Default_Appearance :=
+           Appearance_Of (if Objects.Is_Null (Own_DA) then Get (Form, "DA") else Own_DA);
+         Own_Q      : constant Objects.Object := Inherited ("Q");
+         Align      : constant Natural := Alignment (if Objects.Is_Null (Own_Q) then Get (Form, "Q") else Own_Q);
+         Inner      : constant Point_Pair :=
+           ((Clip.Low.X + Padding, Clip.Low.Y + Padding), (Clip.High.X - Padding, Clip.High.Y - Padding));
+
+         procedure Begin_Clip is
+         begin
+            Emit ("q " & Box_Path (Clip, 0.0) & " W n");
+         end Begin_Clip;
+
+         --  Option K of /Opt: its export value (Export) or the text shown.
+         function Option (Opt : Objects.Object; K : Positive; Export : Boolean) return Wide_Wide_String is
+            Item : constant Objects.Object := Direct (Objects.Element (Opt, K));
+         begin
+            if Objects.Kind (Item) = Objects.String_Object then
+               return Text_Of (Item);
+            elsif Objects.Kind (Item) = Objects.Array_Object and then Objects.Length (Item) = 2 then
+               return Text_Of (Direct (Objects.Element (Item, (if Export then 1 else 2))));
+            end if;
+            raise Malformed_Entry;
+         end Option;
+
+         procedure Text_Field is
+            Value  : constant Objects.Object := Inherited ("V");
+            Max    : constant Objects.Object := Inherited ("MaxLen");
+            Comb   : constant Boolean :=
+              Flag_Set (24) and then not Flag_Set (12) and then not Flag_Set (20)
+              and then Objects.Kind (Max) = Objects.Integer_Object and then Objects.Integer_Value (Max) in 1 .. 10_000;
+         begin
+            if Flag_Set (13) then
+               return;   --  a password field: its value is never drawn
+            end if;
+            if Objects.Kind (Value) = Objects.Stream_Object then
+               raise Unavailable_Entry;   --  a text stream value is not read
+            end if;
+            declare
+               Words : constant Wide_Wide_String :=
+                 (if Objects.Kind (Value) = Objects.String_Object then Text_Of (Value)
+                  else Texts.Plain_Text (Text_Of (Inherited ("RV"))));
+            begin
+               if Words'Length = 0 then
+                  return;
+               end if;
+               Choose_Font (To_String (DA.Font_Name));
+               Begin_Clip;
+               if Comb then
+                  Text_Block (Words, ((Clip.Low.X, Inner.Low.Y), (Clip.High.X, Inner.High.Y)), DA.Size, Fill_Of (DA),
+                              0, Comb_Cells, Cells => Natural (Objects.Integer_Value (Max)));
+               else
+                  Text_Block (Words, Inner, DA.Size, Fill_Of (DA), Align,
+                              (if Flag_Set (12) then Wrapped else Single_Line));
+               end if;
+               Emit ("Q");
+            end;
+         end Text_Field;
+
+         procedure Choice_Field is
+            Opt   : constant Objects.Object := Inherited ("Opt");
+            Value : constant Objects.Object := Inherited ("V");
+            Count_Of : constant Natural :=
+              (if Objects.Kind (Opt) = Objects.Array_Object then Objects.Length (Opt)
+               elsif Objects.Is_Null (Opt) then 0 else raise Malformed_Entry);
+
+            --  Whether Value (a string or an array of strings) holds Export.
+            function Holds (Export : Wide_Wide_String) return Boolean is
+            begin
+               if Objects.Kind (Value) = Objects.String_Object then
+                  return Text_Of (Value) = Export;
+               elsif Objects.Kind (Value) = Objects.Array_Object then
+                  for K in 1 .. Objects.Length (Value) loop
+                     if Text_Of (Direct (Objects.Element (Value, K))) = Export then
+                        return True;
+                     end if;
+                  end loop;
+               end if;
+               return False;
+            end Holds;
+         begin
+            if Flag_Set (17) then   --  combo box: the value, shown by its option's text
+               declare
+                  Shown : constant Wide_Wide_String :=
+                    (if Objects.Kind (Value) = Objects.String_Object then Text_Of (Value)
+                     elsif Objects.Kind (Value) = Objects.Array_Object and then Objects.Length (Value) > 0
+                     then Text_Of (Direct (Objects.Element (Value, 1))) else "");
+
+                  function Display return Wide_Wide_String is
+                  begin
+                     for K in 1 .. Count_Of loop
+                        if Option (Opt, K, Export => True) = Shown then
+                           return Option (Opt, K, Export => False);
+                        end if;
+                     end loop;
+                     return Shown;
+                  end Display;
+               begin
+                  if Shown'Length = 0 then
+                     return;
+                  end if;
+                  Choose_Font (To_String (DA.Font_Name));
+                  Begin_Clip;
+                  Text_Block (Display, Inner, DA.Size, Fill_Of (DA), Align, Single_Line);
+                  Emit ("Q");
+               end;
+               return;
+            end if;
+            --  List box: the options from /TI down, selected ones (/I, else /V) highlighted.
+            declare
+               TI       : constant Objects.Object := Inherited ("TI");
+               Indices  : constant Objects.Object := Inherited ("I");
+               First    : constant Natural :=
+                 (if Objects.Kind (TI) = Objects.Integer_Object and then Objects.Integer_Value (TI) in 0 .. 1_000_000
+                  then Natural (Objects.Integer_Value (TI)) else 0);
+               Size     : constant Long_Float := (if DA.Size > 0.0 then DA.Size else 12.0);
+               Step     : constant Long_Float := Line_Factor * Size;
+               Top      : Long_Float := Inner.High.Y;
+
+               function Selected (K : Positive) return Boolean is
+               begin
+                  if Objects.Kind (Indices) = Objects.Array_Object then
+                     for J in 1 .. Objects.Length (Indices) loop
+                        declare
+                           E : constant Objects.Object := Direct (Objects.Element (Indices, J));
+                        begin
+                           if Objects.Kind (E) = Objects.Integer_Object
+                             and then Objects.Integer_Value (E) = Long_Long_Integer (K - 1)
+                           then
+                              return True;
+                           end if;
+                        end;
+                     end loop;
+                     return False;
+                  end if;
+                  return Holds (Option (Opt, K, Export => True));
+               end Selected;
+            begin
+               if Count_Of = 0 then
+                  return;
+               end if;
+               Choose_Font (To_String (DA.Font_Name));
+               Begin_Clip;
+               for K in First + 1 .. Count_Of loop
+                  exit when Top <= Clip.Low.Y;
+                  if Selected (K) then
+                     --  pdf.js's selection colour; ISO 32000-2 leaves it to the viewer.
+                     Emit ("0.6 0.7569 0.8549 rg " & Image (Checked (Clip.Low.X)) & " " & Image (Checked (Top - Step))
+                           & " " & Image (Checked (Clip.High.X - Clip.Low.X)) & " " & Image (Checked (Step)) & " re f");
+                  end if;
+                  Text_Block (Option (Opt, K, Export => False), ((Inner.Low.X, Top - Step), (Inner.High.X, Top)), Size,
+                              Fill_Of (DA), Align, Single_Line);
+                  Top := Top - Step;
+               end loop;
+               Emit ("Q");
+            end;
+         end Choice_Field;
+
+         procedure Button_Field is
+         begin
+            if Flag_Set (16) then   --  push button: the caption; an icon is not drawn
+               if not Objects.Is_Null (Get (MK, "I")) then
+                  raise Unavailable_Entry;
+               end if;
+               declare
+                  Caption : constant Wide_Wide_String := Text_Of (Get (MK, "CA"));
+               begin
+                  if Caption'Length = 0 then
+                     return;
+                  end if;
+                  Choose_Font (To_String (DA.Font_Name));
+                  Begin_Clip;
+                  Text_Block (Caption, Inner, DA.Size, Fill_Of (DA), 1, Single_Line);
+                  Emit ("Q");
+               end;
+               return;
+            end if;
+            declare
+               State : constant Objects.Object := Get (Dict, "AS");
+               On    : constant Objects.Object := (if Objects.Is_Null (State) then Inherited ("V") else State);
+               Radio : constant Boolean := Flag_Set (15);
+               Mark  : constant Objects.Object := Get (MK, "CA");
+               Glyphs : Texts.Glyph_Vectors.Vector;
+               W     : constant Long_Float := Clip.High.X - Clip.Low.X;
+               H     : constant Long_Float := Clip.High.Y - Clip.Low.Y;
+               Size  : constant Long_Float := (if DA.Size > 0.0 then DA.Size else 0.8 * Long_Float'Min (W, H));
+            begin
+               if Objects.Kind (On) /= Objects.Name_Object or else Objects.Is_Name (On, "Off") or else W <= 0.0
+                 or else H <= 0.0
+               then
+                  return;
+               end if;
+               --  The /MK /CA character in ZapfDingbats: by default '4' (check mark) or 'l' (filled circle).
+               Use_Standard ("ZapfDingbats", Direct_Codes => True);
+               Encode ((if Objects.Kind (Mark) = Objects.String_Object and then Text_Of (Mark)'Length > 0
+                        then Text_Of (Mark) elsif Radio then "l" else "4"), False, Glyphs);
+               if Glyphs.Is_Empty then
+                  return;
+               end if;
+               declare
+                  Whole : constant Texts.Line := (First => 1, Last => Natural (Glyphs.Length));
+                  Mark_Width : constant Long_Float := Texts.Width_Of (Glyphs, Whole) * Size / 1_000.0;
+               begin
+                  Begin_Clip;
+                  Emit ("BT /F1 " & Image (Checked (Size)) & " Tf " & Fill_Of (DA));
+                  --  Centred; ZapfDingbats marks stand about 0.7 of the size high.
+                  Show (Glyphs, Whole, (Clip.Low.X + Clip.High.X - Mark_Width) / 2.0,
+                        (Clip.Low.Y + Clip.High.Y) / 2.0 - 0.35 * Size);
+                  Emit ("ET Q");
+               end;
+            end;
+         end Button_Field;
+      begin
+         if Objects.Is_Name (Field_Type, "Tx") then
+            Text_Field;
+         elsif Objects.Is_Name (Field_Type, "Ch") then
+            Choice_Field;
+         elsif Objects.Is_Name (Field_Type, "Btn") then
+            Button_Field;
+         end if;
+      end Field_Content;
+
       --  Whether a Widget's field would show something besides its background and border.
       function Shows_Field return Boolean is
-         Field_Type, Flags, Value : Objects.Object := Objects.Null_Value;
-         Field : Objects.Object := Dict;
-         MK    : constant Objects.Object := Get (Dict, "MK");
-
-         function Has_Bit (Bit : Long_Long_Integer) return Boolean is
-           (Objects.Kind (Flags) = Objects.Integer_Object and then Objects.Integer_Value (Flags) >= 0
-            and then (Objects.Integer_Value (Flags) / Bit) mod 2 = 1);
+         Field_Type : constant Objects.Object := Inherited ("FT");
+         Value      : constant Objects.Object := Inherited ("V");
+         MK         : constant Objects.Object := Get (Dict, "MK");
 
          function Non_Empty (Item : Objects.Object) return Boolean is
            (case Objects.Kind (Item) is
@@ -560,25 +1374,12 @@ package body Pdflib.Internal.Appearances is
                when Objects.Name_Object => not Objects.Is_Name (Item, "Off"),
                when others => True);
       begin
-         for Depth in 1 .. Field_Depth loop
-            if Objects.Is_Null (Field_Type) then
-               Field_Type := Get (Field, "FT");
-            end if;
-            if Objects.Is_Null (Flags) then
-               Flags := Get (Field, "Ff");
-            end if;
-            if Objects.Is_Null (Value) then
-               Value := Get (Field, "V");
-            end if;
-            Field := Get (Field, "Parent");
-            exit when Objects.Kind (Field) /= Objects.Dictionary_Object;
-         end loop;
          if Objects.Is_Name (Field_Type, "Tx") then
-            return Non_Empty (Value) or else not Objects.Is_Null (Get (Dict, "RV"));
+            return Non_Empty (Value) or else not Objects.Is_Null (Inherited ("RV"));
          elsif Objects.Is_Name (Field_Type, "Ch") then
-            return Non_Empty (Value) or else (not Has_Bit (2 ** 17) and then Non_Empty (Get (Dict, "Opt")));
+            return Non_Empty (Value) or else (not Flag_Set (17) and then Non_Empty (Inherited ("Opt")));
          elsif Objects.Is_Name (Field_Type, "Btn") then
-            if Has_Bit (2 ** 16) then   --  push button: a caption or an icon
+            if Flag_Set (16) then   --  push button: a caption or an icon
                return Non_Empty (Get (MK, "CA")) or else not Objects.Is_Null (Get (MK, "I"));
             end if;
             declare
@@ -596,23 +1397,46 @@ package body Pdflib.Internal.Appearances is
          Border     : constant String := Colour (Entry_Of (MK, "BC"), True, "");
          Box        : constant Point_Pair := ((Rect (1), Rect (2)), (Rect (3), Rect (4)));
          Stroke     : constant Boolean := Border'Length > 0 and then Width > 0.0;
+         Flags      : constant Objects.Object := Inherited ("Ff");
+         Radio      : Boolean;
+         Inset      : constant Long_Float := (if Stroke then Width else 0.0);
       begin
-         if Shows_Field then
-            Kind := Unavailable;
-            return;
+         if Objects.Kind (Flags) = Objects.Integer_Object and then Objects.Integer_Value (Flags) >= 0 then
+            Field_Flags := Objects.Integer_Value (Flags) mod 2 ** 32;
          end if;
-         Count (8);
-         if Background'Length > 0 then
-            Emit (Background & " " & Box_Path (Box, 0.0) & " f");
-         end if;
-         if Stroke and then Fits (Box, Width / 2.0) then
-            Emit (Stroke_Setup (Border, Width));
-            if Style = 'U' then
-               Emit (Image (Point'(Rect (1), Rect (2) + Width / 2.0)) & " m "
-                     & Image (Point'(Rect (3), Rect (2) + Width / 2.0)) & " l S");
-            else
-               Emit (Box_Path (Box, Width / 2.0) & " S");
+         --  Radio buttons (bit 16 without bit 17) are round, as viewers draw them.
+         Radio := Objects.Is_Name (Inherited ("FT"), "Btn") and then Flag_Set (15) and then not Flag_Set (16);
+         Count (16);
+         if Radio then
+            declare
+               Side   : constant Long_Float := Long_Float'Min (Rect (3) - Rect (1), Rect (4) - Rect (2));
+               Centre : constant Point := ((Rect (1) + Rect (3)) / 2.0, (Rect (2) + Rect (4)) / 2.0);
+               Circle : constant Point_Pair := ((Centre.X - Side / 2.0, Centre.Y - Side / 2.0),
+                                                (Centre.X + Side / 2.0, Centre.Y + Side / 2.0));
+            begin
+               if Background'Length > 0 and then Side > 0.0 then
+                  Emit (Background & " " & Ellipse_Path (Circle, 0.0) & " f");
+               end if;
+               if Stroke and then Fits (Circle, Width / 2.0) then
+                  Emit (Stroke_Setup (Border, Width) & " " & Ellipse_Path (Circle, Width / 2.0) & " S");
+               end if;
+            end;
+         else
+            if Background'Length > 0 then
+               Emit (Background & " " & Box_Path (Box, 0.0) & " f");
             end if;
+            if Stroke and then Fits (Box, Width / 2.0) then
+               Emit (Stroke_Setup (Border, Width));
+               if Style = 'U' then
+                  Emit (Image (Point'(Rect (1), Rect (2) + Width / 2.0)) & " m "
+                        & Image (Point'(Rect (3), Rect (2) + Width / 2.0)) & " l S");
+               else
+                  Emit (Box_Path (Box, Width / 2.0) & " S");
+               end if;
+            end if;
+         end if;
+         if Shows_Field and then Fits (Box, Inset) then
+            Field_Content (((Rect (1) + Inset, Rect (2) + Inset), (Rect (3) - Inset, Rect (4) - Inset)));
          end if;
          if Length (Text) = 0 then
             Kind := Nothing;
@@ -656,7 +1480,8 @@ package body Pdflib.Internal.Appearances is
       Kind := Drawn;
       Result := Success;
       if Annotation_Kind not in "Link" | "Square" | "Circle" | "Line" | "Polygon" | "PolyLine" | "Ink" | "Highlight"
-        | "Underline" | "StrikeOut" | "Squiggly" | "Widget"
+        | "Underline" | "StrikeOut" | "Squiggly" | "Widget" | "FreeText" | "Text" | "Caret" | "FileAttachment"
+        | "Sound" | "Stamp"
       then
          Kind := Unavailable;
          return;
@@ -701,34 +1526,59 @@ package body Pdflib.Internal.Appearances is
          Ink;
       elsif Annotation_Kind = "Widget" then
          Widget;
+      elsif Annotation_Kind = "FreeText" then
+         Free_Text;
+      elsif Annotation_Kind = "Text" then
+         Note_Icon;
+      elsif Annotation_Kind in "FileAttachment" | "Sound" then
+         Symbol_Icon;
+      elsif Annotation_Kind = "Caret" then
+         Caret;
+      elsif Annotation_Kind = "Stamp" then
+         Stamp;
       else
          Markup;
       end if;
       if Kind /= Drawn then
          return;
       end if;
-      if Opacity < 1.0 or else Blend then
-         declare
-            State, Table, Whole : Objects.Object;
-            B1, B2, B3 : Objects.Dictionary_Builder;
-            Inserted : Boolean;
-         begin
-            B1.Insert ("CA", Objects.Make_Real (Opacity), Inserted);
-            B1.Insert ("ca", Objects.Make_Real (Opacity), Inserted);
-            if Blend then
-               B1.Insert ("BM", Objects.Make_Name ([for C of String'("Multiply") => Character'Pos (C)]), Inserted);
-            end if;
-            B1.Finish (State);
-            B2.Insert ("A", State, Inserted);
-            B2.Finish (Table);
-            B3.Insert ("ExtGState", Table, Inserted);
-            B3.Finish (Whole);
-            Resources := Whole;
-         end;
-         Content := "/A gs " & Text;
-      else
-         Content := Text;
-      end if;
+      declare
+         Builder  : Objects.Dictionary_Builder;
+         Whole    : Objects.Object;
+         Inserted : Boolean;
+      begin
+         if Opacity < 1.0 or else Blend then
+            declare
+               State, Table : Objects.Object;
+               B1, B2 : Objects.Dictionary_Builder;
+            begin
+               B1.Insert ("CA", Objects.Make_Real (Opacity), Inserted);
+               B1.Insert ("ca", Objects.Make_Real (Opacity), Inserted);
+               if Blend then
+                  B1.Insert ("BM", Objects.Make_Name ([for C of String'("Multiply") => Character'Pos (C)]), Inserted);
+               end if;
+               B1.Finish (State);
+               B2.Insert ("A", State, Inserted);
+               B2.Finish (Table);
+               Builder.Insert ("ExtGState", Table, Inserted);
+            end;
+            Content := "/A gs " & Text;
+         else
+            Content := Text;
+         end if;
+         if not Objects.Is_Null (Font_Resource) then
+            declare
+               Table : Objects.Object;
+               B2    : Objects.Dictionary_Builder;
+            begin
+               B2.Insert ("F1", Font_Resource, Inserted);
+               B2.Finish (Table);
+               Builder.Insert ("Font", Table, Inserted);
+            end;
+         end if;
+         Builder.Finish (Whole);
+         Resources := (if Objects.Length (Whole) > 0 then Whole else Objects.Null_Value);
+      end;
    exception
       when Malformed_Entry =>
          Content := Null_Unbounded_String;
@@ -742,6 +1592,10 @@ package body Pdflib.Internal.Appearances is
          Content := Null_Unbounded_String;
          Resources := Objects.Null_Value;
          Kind := Nothing;
+      when Unavailable_Entry =>
+         Content := Null_Unbounded_String;
+         Resources := Objects.Null_Value;
+         Kind := Unavailable;
    end Synthesize;
 
 end Pdflib.Internal.Appearances;

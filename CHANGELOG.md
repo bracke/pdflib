@@ -56,9 +56,17 @@
 - sbix JPEG and TIFF colour glyphs (SPECIFICATION D20): JPEG through the DCTDecode adapter, TIFF through
   imagelib (new dependency, with giflib), turned upright by its Orientation tag. The DCTDecode adapter now
   reports jpeglib's limit and unsupported-feature errors as such instead of as damaged data.
+- Annotations without appearance stream whose look is text or an icon, and widgets that show a value, are
+  drawn as an explicit simple fallback (SPECIFICATION D21, deviating from the plan at the user's
+  decision): FreeText (DA font, wrapping, Q, RD, border and callouts), Line captions, note, caret,
+  attachment and sound icons, Stamp labels, and text, comb, combo, list, check-box, radio and push-button
+  widgets. Fonts come from /DR or are the standard 14 font the DA names, drawn from the caller's font
+  directory; password values are never drawn; push-button icons, Redact and the other subtypes remain
+  reported as missing. `Glyph_Missing` is also a warning for a character such text cannot encode.
 - Rendering intents (SPECIFICATION D22): `ri`, ExtGState /RI and image /Intent choose an ICC profile's
   A2B0/A2B1/A2B2 table, with the ICC.1 fallbacks; absolute colorimetric keeps the media white point. The
   intent applies when colour paints.
 - Output profiles (SPECIFICATION D23): new public package `Pdflib.Colour_Profiles`; `Render_Options.Output`
   renders to the device RGB of a caller's ICC display or output profile. The default is unchanged sRGB.
 - JPX files (their first codestream) and the JBIG2 extended generic template, through jpeglib b7a9ca8.
+||||||| parent of 53e49c1 (Draw text, icon, stamp and form-field appearances from annotation entries (SPECIFICATION D21))

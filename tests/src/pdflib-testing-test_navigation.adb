@@ -374,7 +374,7 @@ package body Pdflib.Testing.Test_Navigation is
       --  A visible annotation without appearance: explicit.
       declare
          Missing_AP : constant Byte_Array :=
-           Annotated_Page ("4 0 R 5 0 R", [4 => O ("<< /Type /Annot /Subtype /Text /Rect [10 10 30 30] /F 4 >>"),
+           Annotated_Page ("4 0 R 5 0 R", [4 => O ("<< /Type /Annot /Subtype /Redact /Rect [10 10 30 30] /F 4 >>"),
                                            5 => O ("<< /Type /Annot /Subtype /Link /Rect [40 10 60 30] >>")]);
          List     : DL.Display_List;
          Messages : Diagnostics.Diagnostic_List;
@@ -558,18 +558,23 @@ package body Pdflib.Testing.Test_Navigation is
       Show ("/Subtype /Widget /FT /Btn /T (c) /AS /Off /Rect [10 10 90 90] /MK << /BG [0 1 0] >>", "check box off");
       Check (50, 50, 'g', "an unchecked box shows its background");
       Nothing_Drawn ("/Subtype /Widget /FT /Btn /Ff 65537 /T (pbs) /Rect [1 1 4 4]", "ocgx2's empty push button");
+      --  Widgets that show a value and text annotations are drawn with fonts (SPECIFICATION D21): without a
+      --  standard font directory Strict mode reports the font (Test_Annotation_Text draws them).
       Expect_Build (One ("/Subtype /Widget /FT /Tx /T (a) /V (Ann) /Rect [10 10 90 90]"), Unsupported_Feature,
-                    Diagnostics.Annotation_Appearance_Missing, "a text value needs text");
+                    Diagnostics.Font_Unsupported, "a text value needs a font");
       Expect_Build (One ("/Subtype /Widget /FT /Btn /T (c) /AS /Yes /Rect [10 10 90 90]"), Unsupported_Feature,
-                    Diagnostics.Annotation_Appearance_Missing, "a checked box needs its mark");
+                    Diagnostics.Font_Unsupported, "a checked box needs ZapfDingbats");
       Expect_Build (One ("/Subtype /Widget /FT /Btn /Ff 65536 /T (b) /MK << /CA (OK) >> /Rect [10 10 90 90]"),
-                    Unsupported_Feature, Diagnostics.Annotation_Appearance_Missing, "a caption needs text");
+                    Unsupported_Feature, Diagnostics.Font_Unsupported, "a caption needs a font");
       Expect_Build (Annotated_Page ("4 0 R", [4 => O ("<< /Type /Annot /F 4 /Subtype /Widget /Parent 5 0 R"
                                                       & " /Rect [10 10 90 90] >>"),
                                               5 => O ("<< /FT /Tx /T (name) /V (Ann) /Kids [4 0 R] >>")]),
-                    Unsupported_Feature, Diagnostics.Annotation_Appearance_Missing, "an inherited text value");
-      Expect_Build (One ("/Subtype /FreeText /Rect [10 10 90 90] /DA (/Helv 12 Tf)"), Unsupported_Feature,
-                    Diagnostics.Annotation_Appearance_Missing, "FreeText needs text");
+                    Unsupported_Feature, Diagnostics.Font_Unsupported, "an inherited text value");
+      Expect_Build (One ("/Subtype /FreeText /Rect [10 10 90 90] /DA (/Helv 12 Tf) /Contents (x)"), Unsupported_Feature,
+                    Diagnostics.Font_Unsupported, "FreeText needs a font");
+      Expect_Build (One ("/Subtype /Widget /FT /Btn /Ff 65536 /T (b) /MK << /I << /Subtype /Form >> >>"
+                         & " /Rect [10 10 90 90]"),
+                    Unsupported_Feature, Diagnostics.Annotation_Appearance_Missing, "push-button icons are not drawn");
       --  Malformed entries draw nothing, with a warning; coordinates past the page magnitude are a limit.
       declare
          List     : DL.Display_List;
@@ -641,8 +646,9 @@ package body Pdflib.Testing.Test_Navigation is
               "multi-select choice merged with its widget");
       Assert (Fields.Element (6).Kind = Pdflib.Forms.Signature and then Fields.Element (6).Signed
               and then Fields.Element (6).Value.Kind = Pdflib.Forms.Other_Value, "signature present, not verified");
-      --  The widget without appearance (NeedAppearances) is reported, not generated.
-      Expect_Build (Data, Unsupported_Feature, Diagnostics.Annotation_Appearance_Missing, "missing widget appearance");
+      --  The checked widget without appearance is drawn from its field (SPECIFICATION D21): its mark needs
+      --  ZapfDingbats, which this build has no directory for.
+      Expect_Build (Data, Unsupported_Feature, Diagnostics.Font_Unsupported, "missing widget appearance");
       declare
          List    : DL.Display_List;
          Surface : R.Surface;
@@ -815,7 +821,7 @@ package body Pdflib.Testing.Test_Navigation is
       begin
          Build (Data, List, Messages, Result, Mode => DL.Best_Effort);
          Assert (Messages.Flags (Diagnostics.Active_Content_Ignored), "page actions flagged");
-         Assert (Result = Incomplete_Rendering, "the attachment icon has no appearance: " & Result'Image);
+         Assert (Result = Success, "the attachment icon is drawn (SPECIFICATION D21): " & Result'Image);
          R.Render (List, 72.0, Surface, Messages, Result);
          Assert (At_Point (Surface, 20, 20) = 'r', "static content correct");
       end;
@@ -845,7 +851,7 @@ package body Pdflib.Testing.Test_Navigation is
       Register_Routine (T, Synthesized_Appearances'Access,
                         "P12-02 appearances drawn from Link, shape, line, Ink, markup and Widget entries");
       Register_Routine (T, Form_Fields'Access,
-                        "P12-03 field hierarchy and values, password withheld, signatures unverified, no synthesis");
+                        "P12-03 field hierarchy and values, password withheld, signatures unverified, nothing filled");
       Register_Routine (T, Optional_Content'Access,
                         "P12-04 BaseState/ON/OFF, usage, four OCMD policies, hidden state, VE/zoom explicit");
       Register_Routine (T, Active_Content'Access,

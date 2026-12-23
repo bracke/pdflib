@@ -215,8 +215,11 @@ package body Pdflib.Testing.Directed is
             Resource_Limit_Exceeded, D.Limit_Exceeded),
          C ("InkList entry that is not a point list", Annotation_Page ("/Subtype /Ink /Rect [0 0 10 10] /InkList [7]"),
             At_Build, Success, D.Object_Malformed),
-         C ("synthesized appearance of a FreeText", Annotation_Page ("/Subtype /FreeText /Rect [0 0 10 10]"),
+         C ("no synthesized appearance for a Redact", Annotation_Page ("/Subtype /Redact /Rect [0 0 10 10]"),
             At_Build, Unsupported_Feature, D.Annotation_Appearance_Missing),
+         C ("FreeText DA with a string operand", Annotation_Page ("/Subtype /FreeText /Rect [0 0 10 10]"
+                                                                  & " /DA ((x) Tj) /Contents (a)"),
+            At_Build, Success, D.Object_Malformed),
          C ("truncated ICC profile", ICC_Page (ICC_Builder.RGB_Matrix (Fault => ICC_Builder.Truncated), 3),
             At_Build, Success, D.Resource_Invalid),
          C ("ICC device link", ICC_Page (ICC_Builder.RGB_Matrix (Fault => ICC_Builder.Device_Link), 3), At_Build,

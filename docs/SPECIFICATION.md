@@ -181,6 +181,86 @@ during implementation that refine it.
   adapter now maps jpeglib's limit errors to Limit_Exceeded and its unsupported-feature error to
   Filter_Unsupported (both were reported as Filter_Data_Corrupt); PDF images were not affected, since
   their limits are checked from the image dictionary first.
+- D21 (after phase 16, 2026-12-23, extends D18 and deviates from the plan's annotation and AcroForm rows,
+  "No dynamic appearance synthesis except explicit simple fallback" and "If NeedAppearances and missing
+  appearance, report explicit incompleteness rather than generate a misleading field"): by the user's
+  decision, annotations without appearance stream whose look is text or an icon, and widgets whose field
+  shows a value, are drawn from their entries as an explicit simple fallback. The plan's concern is met by
+  keeping the fallback simple, documented and inert, not by refusing it; a viewer that shows nothing where
+  a form has a value misleads too. Pdflib.Internal.Appearances (with Pdflib.Internal.Appearance_Text)
+  generates a content stream with a /Font resource, run by the content compiler like any appearance, so
+  every operator check, limit, font rule and the Best_Effort per-annotation recovery applies; generated
+  text is extracted like other appearance text. Nothing in the document is executed: /DA is read by a
+  mini-parser that keeps Tf, g, rg and k (numbers and names only; other operators are skipped with their
+  operands, any other token makes the DA malformed: nothing drawn, `Object_Malformed` warning), and /RC is
+  reduced to its character data (tags dropped, the five XML entities and numeric references decoded, the
+  ends of p and div and br break lines). What is drawn:
+  - FreeText: Rect less /RD; /C fills it (ISO 32000-2 defines no colour for the box; PDFBox's handler,
+    following Acrobat, fills with /C and strokes the border and callout in the DA colour, and so does
+    pdflib); the border from /BS or /Border (default width 1); /CL callout lines of 2 or 3 points with the
+    /LE ending at the first point (closed endings filled with /C) when /IT is FreeTextCallout; /Contents,
+    else the plain text of a /RC string (an /RC stream is not read), wrapped at spaces (a word wider than
+    the line is broken), aligned by /Q, starting at the top, inset by the border width and 2 points and
+    clipped to the box inside the border. A DA without Tf is Helvetica 10 (PDFBox and pdf.js default
+    10); size 0 shrinks from 12 by half points to 4 until the lines fit. /DS is ignored: CSS cannot be
+    applied faithfully without a style engine; /IT FreeTextTypeWriter is drawn like plain FreeText.
+  - Line captions (/Cap true): /Contents in the DA font (default Helvetica) at the DA size (else 9, as
+    PDFBox), in the DA colour else /C, centred on the line's middle moved by /CO; /CP Inline centres the
+    text on the line and interrupts it (when the caption is shorter than the line and /CO has no vertical
+    offset), /CP Top puts it above the line; the text turns with the line.
+  - Text (notes): a fixed 20 x 20 icon at Rect's upper left corner (scaled down to fit a smaller Rect),
+    distinct shapes for Note, Comment, Key, Help, NewParagraph, Paragraph and Insert (unknown names draw
+    Note), filled with /C and outlined in black; without /C the fill is white, which PDFBox reports as
+    Acrobat's behaviour. The shapes are pdflib's own simple drawings, not Acrobat's.
+  - FileAttachment (PushPin, Paperclip, Graph, Tag; default PushPin) and Sound (Speaker, Mic; default
+    Speaker): a 20 x 20 silhouette like the note icons, in /C, black without /C (the default fill PDFBox
+    leaves its attachment icons in); an empty /C draws nothing.
+  - Caret: a caret filling Rect less /RD, in /C, black without /C (the caret's size is its rectangle,
+    not a fixed icon); /Sy is ignored.
+  - Stamp: the label of /Name (default Draft) in Helvetica-Bold, centred and sized to fit inside a frame
+    of width max(1, short side / 15). The fourteen standard names show their words in upper case ("NOT
+    APPROVED"); other names show themselves. Colours, pdflib's choice (the standard gives none): NotApproved,
+    Expired, NotForPublicRelease, Confidential and TopSecret red (0.8 0 0); Approved, Final and
+    ForPublicRelease green (0 0.5 0); the others and unknown names blue (0 0 0.8).
+  - Widgets (the field's FT, Ff, V, DA, Q, MaxLen, Opt, TI and I inherited through /Parent as ISO
+    32000-2 Table 228 says, bounded at 32 levels; DA and Q default to the AcroForm's): the /MK background
+    and border as in D18, then, clipped to Rect less the border width and inset 2 points more: text fields
+    as one line centred vertically, multiline (Ff bit 13) wrapped from the top, comb (bit 25 with /MaxLen,
+    not multiline, password or file select) one character centred in each of MaxLen cells; size 0 fills
+    the height of one line (1.15 sizes) or the width, multiline text shrinks from 12; a value held in a
+    stream is unavailable, /RV is used as plain text when /V is absent. A password field (bit 14) draws
+    its background and border only: its value is never read for drawing. Combo boxes (bit 18) show the
+    text of the option whose export value is /V (else /V itself); list boxes show /Opt from /TI, with the
+    options /I selects (else those /V names) highlighted in pdf.js's selection colour (0.6 0.757 0.855).
+    Check boxes and radio buttons whose state (/AS, else /V) is not Off show their /MK /CA character
+    (default '4', check mark, and 'l', filled circle, the characters the user specified) in ZapfDingbats,
+    the DA colour, the DA size else 0.8 of the smaller side (pdf.js's ratio), centred; radio buttons
+    (bit 16) are round. Push buttons show /MK /CA centred; a push button with an /MK /I icon is
+    unavailable (icons are not drawn). Signature fields draw only their background and border.
+  Fonts: the DA's font name is looked up in the annotation's /DR, then the AcroForm's /DR. A simple font
+  found there is used through its own encoding and widths. A Type0 or Type3 font there makes the
+  appearance unavailable (two-byte encoding and glyph procedures are not generated). A name not found,
+  or a font that fails to load (then with a `Font_Invalid` warning), becomes the standard 14 font the
+  name suggests (Helv, HeBo, HeOb, HeBO, TiRo, TiBo, TiIt, TiBI, Cour, CoBo, CoOb, CoBO, Symb, ZaDb,
+  or a standard name or alias), else Helvetica, as a Type1 dictionary in WinAnsiEncoding (Symbol and
+  ZapfDingbats in their own encodings); check marks always use ZapfDingbats, Stamps Helvetica-Bold. A
+  standard font is drawn from the caller's standard font directory exactly as page text is: without one,
+  Strict fails with `Font_Unsupported` and Best_Effort omits the glyphs (Incomplete_Rendering). Text
+  strings (PDFDocEncoding, UTF-16BE, UTF-8) are encoded through the font's code-to-Unicode mapping
+  (ToUnicode, else the glyph names of its encoding and Differences through the Adobe Glyph List; the
+  lowest code wins); check-box characters are codes themselves. A character without a code is shown as
+  '?' when the font has one, else skipped, with one `Glyph_Missing` warning per annotation; a no-break
+  space without a code is shown as a space. Widths are the font's /Widths, else the standard 14 metrics.
+  Line spacing is 1.15 times the size and the first baseline sits the font's ascent below the top.
+  NoZoom appearances and NoRotate on rotated pages stay unsupported as before (Hidden, NoView, Print and
+  /OC handling are unchanged), so most note icons Acrobat writes, which set NoZoom and NoRotate, are still
+  reported. Unavailable (Annotation_Appearance_Missing as before): Redact, Movie, Screen, PrinterMark,
+  TrapNet, Watermark, 3D, Projection, RichMedia and unknown subtypes, push-button icons, stream values,
+  Type0 and Type3 /DR fonts. Sources consulted where ISO 32000-2 is silent: Apache PDFBox's annotation
+  appearance handlers (PDFreeTextAppearanceHandler, PDTextAppearanceHandler, PDFileAttachmentAppearance-
+  Handler, PDCaretAppearanceHandler, PDLineAppearanceHandler) and pdf.js's src/core/annotation.js; the
+  ISO text itself could not be consulted for this decision, so the /C background of FreeText follows
+  PDFBox's statement that no /IC is defined for it.
 - D22 (after phase 16, 2026-12-23, extends D17): the rendering intent chooses the profile table that
   converts ICCBased colour. The intent is a graphics-state parameter set by `ri` and ExtGState /RI and
   restored by Q; an image's own /Intent takes precedence for that image (ISO 32000-2 §8.6.5.8, §8.9.5).
@@ -212,3 +292,4 @@ during implementation that refine it.
   4,000,000 table entries. A loaded profile holds about 430 KiB of caller memory, outside the contexts'
   accounting, shared by its copies through a protected reference count. Checked against LittleCMS
   transicc on AdobeRGB1998 to within one level per channel (interactively, not committed).
+||||||| parent of 53e49c1 (Draw text, icon, stamp and form-field appearances from annotation entries (SPECIFICATION D21))

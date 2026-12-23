@@ -3835,7 +3835,7 @@ package body Pdflib.Internal.Content is
                Appearances.Synthesize
                  (Walk, Dict, (if Objects.Kind (Kind_Name) = Objects.Name_Object then Objects.Name_Text (Kind_Name)
                                else ""),
-                  Natural (Op.Profile.Path_Segments), Magnitude, Generated, Generated_Resources, Kind, Result);
+                  Catalog, Natural (Op.Profile.Path_Segments), Magnitude, Generated, Generated_Resources, Kind, Result);
                if Result /= Success then
                   return;
                end if;
@@ -3845,7 +3845,7 @@ package body Pdflib.Internal.Content is
                   when Appearances.Nothing =>
                      return;   --  transparent colours or no width: nothing to draw
                   when Appearances.Unavailable =>
-                     Missing_Appearance;   --  text or icons
+                     Missing_Appearance;   --  what Appearances does not draw
                      return;
                   when Appearances.Malformed =>
                      Op.Note (Diag.Object_Malformed, Diag.Warning, Arguments => [1 => Long_Long_Integer (Position)]);

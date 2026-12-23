@@ -15,6 +15,7 @@ with Pdflib.Testing.Test_Content;
 with Pdflib.Testing.Test_Render;
 with Pdflib.Testing.Test_Images;
 with Pdflib.Testing.Test_Navigation;
+with Pdflib.Testing.Test_Annotation_Text;
 with Pdflib.Testing.Test_Tasking;
 with Pdflib.Testing.Test_Transparency;
 
@@ -44,6 +45,7 @@ package body Pdflib.Testing.Suite is
       Add (Result, new Pdflib.Testing.Test_Images.Test);
       Add (Result, new Pdflib.Testing.Test_Transparency.Test);
       Add (Result, new Pdflib.Testing.Test_Navigation.Test);
+      Add (Result, new Pdflib.Testing.Test_Annotation_Text.Test);
       Add (Result, new Pdflib.Testing.Test_Tasking.Test);
       if Ada.Environment_Variables.Value (Test_Foundation.Demonstration_Variable, "")
         = Test_Foundation.Demonstration_Value
