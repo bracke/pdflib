@@ -86,4 +86,7 @@ All run by `tools/bin/check_all` (lane names carry the acceptance ID):
   that commit's jobs for the other two platforms concluded, and counts each lane only when its job
   passed; otherwise the lane is pending. The P16-01 GNATdoc check reads only the sources, so it runs on
   the Linux lane, which every release needs, and the Windows and macOS lanes report it as SKIP: GNATdoc's
-  libadalang closure does not build from source on those runners.
+  libadalang closure does not build from source on those runners. The P15-03 coverage gate likewise runs on
+  the Linux lane only: it measures one suite over one set of sources, and pdflib has no platform-specific
+  code, while gcov miscounts on macOS (lines attributed to the wrong file) and names files with
+  backslashes on Windows.

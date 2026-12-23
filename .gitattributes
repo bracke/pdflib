@@ -1,8 +1,4 @@
-# Test fixtures and baselines are byte-exact data (PDF, PGM, raw samples): never convert their line
-# endings. Git would otherwise treat a fixture without a NUL byte in its first 8000 bytes as text, and a
-# Windows checkout would rewrite it.
-tests/fixtures/** -text
-# The bundled data under share/ is checked against share/ASSETS.md checksums.
-share/** -text
-*.pdf -text
-*.pgm -text
+# Every file keeps the bytes committed, on every platform: no line-ending conversion. The fixtures,
+# baselines and share/ data are byte-exact; check_all compares generated data units and alire.toml line
+# by line with LF endings, which a Windows checkout's CRLF would break. GNAT reads LF sources on Windows.
+* -text

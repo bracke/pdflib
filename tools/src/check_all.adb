@@ -553,10 +553,22 @@ begin
                                  Processes.Arguments ([A ("--count"), A ("10000"), A ("--seed"), A ("1502")]),
                                  Quiet => True) = 0);
    --  Rebuilds the suite instrumented and then normally again; last, so the
-   --  link-closure lane above reads the development binder file.
-   Report ("P15-03 90% line coverage of src/, no exclusions (check_coverage)",
-           Processes.Run_Status ("check_coverage", Root, Root & "/tools/bin/check_coverage", Processes.No_Arguments,
-                                 Quiet => True) = 0);
+   --  link-closure lane above reads the development binder file. Coverage measures one suite over one
+   --  set of sources, and pdflib has no platform-specific code, so it runs on the Linux lane, which every
+   --  release needs. The Windows and macOS lanes skip it: macOS's gcov attributes lines to the wrong
+   --  file (a 57-line spec reported with 111,223 executable lines), and Windows' gcov names files with
+   --  backslashes.
+   declare
+      use type Platform_Lanes.Host_Platform;
+   begin
+      if Platform_Lanes.Host = Platform_Lanes.Linux then
+         Report ("P15-03 90% line coverage of src/, no exclusions (check_coverage)",
+                 Processes.Run_Status ("check_coverage", Root, Root & "/tools/bin/check_coverage",
+                                       Processes.No_Arguments, Quiet => True) = 0);
+      else
+         Ada.Text_IO.Put_Line ("SKIP    P15-03 90% line coverage of src/: runs on the Linux lane");
+      end if;
+   end;
    Check_GNATdoc;
    --  P15-05: this gate is the lane of the platform it runs on; the other two count only when the CI
    --  workflow's job for that platform passed on this exact commit (Platform_Lanes). A lane without that
