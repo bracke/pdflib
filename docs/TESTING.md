@@ -6,6 +6,10 @@
   suite registers one always-failing test, and `check_all` requires `alr test` to exit nonzero.
 - Test routine names carry the acceptance ID they cover (for example `P01-03 concurrent reserve race`),
   so `tools/check_subset` can map `docs/PDF_SUBSET.md` rows to tests.
+- Running part of the suite: arguments to `pdflib_tests` select the routines whose name
+  ("case : routine", as the report prints it) contains one of them, ignoring case, for example
+  `alr --chdir tests exec -- ./bin/pdflib_tests P15-02 d28-`. With no arguments the whole suite runs;
+  arguments that select nothing make the run fail, so a mistyped name cannot pass.
 - Test packages are `Pdflib.Testing.*`: public children of `Pdflib`, which lets their bodies use the
   private `Pdflib.Internal.*` units. The public API smoke crate checks the opposite boundary.
 - Fixtures: `tests/fixtures/`, provenance in `tests/fixtures/MANIFEST.md`. Byte-exact structural
