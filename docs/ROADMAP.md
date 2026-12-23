@@ -47,17 +47,11 @@ acceptance ID passes; otherwise its state and blockers are listed.
 
 - B7 (phase 16), open, blocks release: the release manifest is the root manifest without its local pins
   (`check_all` stages it in `obj/release/pdflib` and validates it with project_tools). Without the pins the
-  native dependencies do not resolve. `jpeglib` and `textrender` are in no configured Alire index. The
-  community index knows `zlib` only as an external, the system C library (`zlib1g-dev`), which §4 forbids.
-  With the earlier `zlib = "*"` an `alr update` of the staged manifest chose `zlib 1.3.0 (system package)`;
-  pdflib now requires `zlib = "^0.1.0"` (as Files does), which the system crate cannot satisfy, so an
-  unpinned build fails to resolve rather than use C zlib. jpeglib and textrender were reported missing.
-  Needed, in the dependency projects and with the user's authorization:
+  native dependencies do not resolve: `jpeglib` and `textrender` are in no configured Alire index.
+  pdflib requires `zlib = "^0.1.0"` (as Files does), so an unpinned build never falls back to the system
+  C library. Needed, in the dependency projects and with the user's authorization:
   - publish `jpeglib`, `textrender`, `imagelib`, `giflib`, `cryptolib` and the native zlib in an index
     pdflib's users configure;
-  - for the native zlib, settle the name: the community index's `zlib` is the system external (publishing
-    there needs its maintainer); a private index is possible, but how Alire combines one crate name from
-    two configured indexes is not yet checked;
   - release versions that contain the commits pdflib needs: jpeglib `Decoding.Options.Continue` (55dd4db), JPEG 2000 and JBIG2 (f1fcf6c), JPX files and the JBIG2
     extended template (c063ae2), tile output and exact working memory (0050ac1)
     and textrender caller-supplied CFF bounds (b688ae4), Type 1 fonts (3a4fba5), bitmap strikes

@@ -6,7 +6,7 @@ Linux. A release is blocked by three items that cannot be resolved in this repos
 | Blocker | What it needs |
 |---|---|
 | B5: no Windows or macOS lane (P15-05) | A Windows and a macOS host, or CI runners, running `alr test` and `check_all` with gnat_native 15.2.1 |
-| B7: native dependencies unpublished (P16-02) | jpeglib, textrender, imagelib, giflib, cryptolib and the native zlib published in an index; the native zlib's published name settled (the community `zlib` is the system external; pdflib's `^0.1.0` constraint already excludes it); the jpeglib, textrender and imagelib `*` constraints replaced by those versions |
+| B7: native dependencies unpublished (P16-02) | jpeglib, textrender, imagelib, giflib, cryptolib and the native zlib published in an index; the jpeglib, textrender and imagelib `*` constraints replaced by those versions |
 | ada_quality measurement not obtained | ada_quality could not assess pdflib in this session (see below) |
 
 `tools/bin/check_all --release` fails while any lane is pending, so it reports these blockers instead of a

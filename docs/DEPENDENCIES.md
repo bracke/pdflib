@@ -43,14 +43,8 @@ versions without paths (checked by `check_all` in the release lane, phase 16).
   the adapter maps them to `Invalid_Document` with `Filter_Data_Corrupt`. `Filter_Type` is not
   controlled, so the adapter closes it on every path.
 - Upstream improvement worth proposing (not required): a public status code on `Zlib_Error`.
-- **Finding (phase 16), part of ROADMAP B7:** with the local pin (development, and every sibling crate
-  such as Files) the name is no problem: the pin always builds the native crate. Unpinned, the community
-  index knows `zlib` only as an external, the system C library (`zlib1g-dev`, Msys2
-  `mingw-w64-x86_64-zlib`, ...). pdflib therefore requires `zlib = "^0.1.0"`, which the system crate
-  (1.3.x) cannot satisfy: an unpinned build fails to resolve instead of using C zlib. To release, the
-  native zlib must be published where pdflib's users resolve it; the community index's `zlib` name
-  belongs to that external, so publishing there needs its maintainer, and how Alire combines one crate
-  name from two configured indexes is not yet checked.
+- pdflib requires `zlib = "^0.1.0"` (as Files does), so an unpinned build can never resolve to the
+  system C library (1.3.x), which §4 forbids.
 - **Finding (phase 15), fixed upstream in zlib 64325f2:** `Zlib.Deflate` at levels 8-9 was quadratic on
   repetitive input (100 KB with a 37-byte period took 64 s), and its output was larger than level 6's
   (100 KB of zeros: 313 bytes against 245). The causes were a match-chain walk that only stopped early
