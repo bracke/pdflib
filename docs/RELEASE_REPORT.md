@@ -6,7 +6,7 @@ Linux. A release is blocked by three items that cannot be resolved in this repos
 | Blocker | What it needs |
 |---|---|
 | B5: no Windows or macOS lane (P15-05) | A Windows and a macOS host, or CI runners, running `alr test` and `check_all` with gnat_native 15.2.1 |
-| B7: native dependencies unpublished (P16-02) | jpeglib, textrender, cryptolib and the native zlib published in an index; the native zlib's published name settled (the community `zlib` is the system external; pdflib's `^0.1.0` constraint already excludes it); the jpeglib and textrender `*` constraints replaced by those versions |
+| B7: native dependencies unpublished (P16-02) | jpeglib, textrender, imagelib, giflib, cryptolib and the native zlib published in an index; the native zlib's published name settled (the community `zlib` is the system external; pdflib's `^0.1.0` constraint already excludes it); the jpeglib, textrender and imagelib `*` constraints replaced by those versions |
 | ada_quality measurement not obtained | ada_quality could not assess pdflib in this session (see below) |
 
 `tools/bin/check_all --release` fails while any lane is pending, so it reports these blockers instead of a
@@ -21,7 +21,8 @@ Recorded 2026-12-22 on Linux 7.0.0 x86-64.
 | pdflib | 0.1.0-dev, the commit that adds this report (parent 1dc9f3c) |
 | zlib (native Ada, local pin) | 0.1.0 at b381bd8 |
 | jpeglib (local pin) | 0.1.0-dev at f1fcf6c (includes `Decoding.Options.Continue`, `Jpeglib.JPEG2000` and `Jpeglib.JBIG2`); the working tree has only two untracked alire test logs |
-| textrender (local pin) | 1.1.0 at fcb8eb9 (includes caller-supplied CFF bounds, Type 1 fonts and bitmap strikes) |
+| textrender (local pin) | 1.1.0 at e0626ae (includes caller-supplied CFF bounds, Type 1 fonts, bitmap strikes and sbix JPEG/TIFF pictures) |
+| imagelib (local pin) | 0.1.0-dev at 093a990 (sbix TIFF glyphs only), with giflib 0.1.0-dev at 7dd7976 |
 | cryptolib (transitive, local pin) | 0.1.0-dev at 2e5c415 |
 | project_tools (tools crate only) | 0.1.0 at f52d685 |
 | Toolchain | Alire 2.1.0, gnat_native 15.2.1 (GNATLS 15.2.0), GPRbuild 25.0.0, GNATprove FSF 15 (Why3 1.7.1), GNATdoc 25.2.0 |

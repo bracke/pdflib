@@ -94,7 +94,7 @@ during implementation that refine it.
   own PNG decoder, since textrender has no inflate. Text shown in a clipping mode is Feature_Unsupported:
   a picture has no outline to join a clip. A glyph no strike holds is Glyph_Missing; an unreadable
   bitmap or PNG is Font_Invalid, and a decoded glyph image's planes count against Work_Bytes until the
-  font is released. sbix JPEG and TIFF glyphs count as missing.
+  font is released. sbix JPEG and TIFF glyphs counted as missing until D20.
 - D16 (after phase 16, 2026-12-22, deviates from the plan's colour table, which deferred Separation and
   DeviceN and allowed a later profile "only if finite non-script tint transform is supported"):
   Separation and DeviceN are drawn the way ISO 32000-2 §8.6.6.4–5 says a device without the named
@@ -165,3 +165,18 @@ during implementation that refine it.
   poll cancellation and the deadline while they run. Not decoded (Unsupported_Feature): JPEG 2000 Part 2
   (JPX extensions) and Part 15, codestreams after the first, resolution reduction; JBIG2's extended
   template, colour palettes and colour extension, and extension segments marked necessary.
+- D20 (after phase 16, 2026-12-23, extends D15): sbix glyphs whose picture is a JPEG ("jpg ") or a TIFF
+  ("tiff") are drawn like the PNG ones. textrender offers them only to a caller that asks
+  (`Colour_Bitmap_For (..., Any_Format => True)`, commit e0626ae), reading their size from the JPEG frame
+  header or the first TIFF directory. A JPEG is decoded by the DCTDecode adapter without DecodeParms;
+  CMYK becomes RGB as DeviceCMYK does and the image is flagged approximate. A TIFF is decoded by
+  imagelib (a new dependency, with giflib, which imagelib needs) through its public `Decode`, but only
+  after `Imagelib.Detect` has identified the bytes as TIFF, so imagelib's other formats (SVG with its
+  system-font lookup among them) and its file reader are never reached from a document. imagelib turns
+  the picture upright by its Orientation tag, and the glyph's box is the upright picture's size, not the
+  stored one the font reader reports. Both are checked against Image_Width, Image_Height and
+  Image_Pixels before decoding and their planes are charged to the operation; a damaged picture is
+  Font_Invalid, one that uses a feature its decoder does not read counts as missing. The DCTDecode
+  adapter now maps jpeglib's limit errors to Limit_Exceeded and its unsupported-feature error to
+  Filter_Unsupported (both were reported as Filter_Data_Corrupt); PDF images were not affected, since
+  their limits are checked from the image dictionary first.

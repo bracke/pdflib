@@ -3,6 +3,7 @@ with Pdflib.Internal.Byte_Buffers;
 with Pdflib.Internal.Encodings;
 with Pdflib.Internal.Filters;
 with Pdflib.Internal.Images;
+with Pdflib.Internal.Glyph_Pictures;
 with Pdflib.Internal.PNG;
 with Pdflib.Internal.Sources;
 with Pdflib.Internal.Standard_Font_Data;
@@ -1900,10 +1901,11 @@ package body Pdflib.Internal.Fonts is
       end if;
       declare
          Colour : constant TF.Colour_Bitmap :=
-           (if TF.Has_Colour_Bitmaps (Face) then TF.Colour_Bitmap_For (Face, Glyph, Largest) else (others => <>));
+           (if TF.Has_Colour_Bitmaps (Face) then TF.Colour_Bitmap_For (Face, Glyph, Largest, Any_Format => True)
+            else (others => <>));
       begin
-         if Colour.Format = TF.Png_Colour_Image then
-            --  A colour glyph: a PNG within the font, decoded here.
+         if Colour.Format /= TF.No_Colour_Image then
+            --  A colour glyph: a PNG (CBDT, sbix), JPEG or TIFF (sbix) within the font, decoded here.
             declare
                Data     : Byte_Array (1 .. Colour.Data_Length);
                Image    : Images.Image_Access;
@@ -1914,18 +1916,33 @@ package body Pdflib.Internal.Fonts is
                for I in Data'Range loop
                   Data (I) := Byte (TF.Byte_At (Face, Colour.Data_Offset + I - 1));
                end loop;
-               PNG.Decode (Op.all, Data, Image, Reserved, Result);
+               case Colour.Format is
+                  when TF.Jpeg_Colour_Image =>
+                     Glyph_Pictures.Decode (Op.all, Glyph_Pictures.Jpeg_Picture, Data, Image, Reserved, Result);
+                  when TF.Tiff_Colour_Image =>
+                     Glyph_Pictures.Decode (Op.all, Glyph_Pictures.Tiff_Picture, Data, Image, Reserved, Result);
+                  when others =>
+                     PNG.Decode (Op.all, Data, Image, Reserved, Result);
+               end case;
                if Result = Invalid_Document then
                   Op.Messages.all := Before;   --  reported by the caller as the font's
                   Found.Outcome := Malformed;
+                  Keep;
+                  return;
+               elsif Result = Unsupported_Feature then
+                  Op.Messages.all := Before;   --  a picture feature its decoder does not read
+                  Result := Success;
+                  Found.Outcome := Missing;
                   Keep;
                   return;
                elsif Result /= Success then
                   return;
                end if;
                Item.Program.Reserved := Item.Program.Reserved + Reserved;
-               Found.Glyph.Width := Long_Float (Colour.Width) / Ppem;
-               Found.Glyph.Height := Long_Float (Colour.Height) / Ppem;
+               --  The decoded picture's size: a TIFF turned a quarter by its Orientation
+               --  tag has its stored width and height (which the font reader reports) swapped.
+               Found.Glyph.Width := Long_Float (Image.Width) / Ppem;
+               Found.Glyph.Height := Long_Float (Image.Height) / Ppem;
                Found.Glyph.Left := Long_Float (Colour.Bearing_X) / Ppem;
                --  CBDT gives the top edge, sbix the bottom.
                Found.Glyph.Bottom :=

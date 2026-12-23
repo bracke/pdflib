@@ -1,5 +1,12 @@
+with Ada.Unchecked_Deallocation;
 with Ada.Strings.Unbounded;
 with Interfaces;
+
+with Jpeglib;
+with Jpeglib.Encoding;
+with Jpeglib.Images;
+with Jpeglib.Results;
+with Jpeglib.Streams;
 
 package body Pdflib.Testing.Font_Builder is
 
@@ -507,6 +514,79 @@ package body Pdflib.Testing.Font_Builder is
                 Interlaced => True, Filter => 5)
       else PNG (5, 5, 6, 8, [for I in 1 .. 100 => (if I mod 4 in 1 | 0 then 255 else 0)], Filter => 5));
 
+   function TIFF
+     (Width, Height : Positive;
+      Pixels        : String;
+      Alpha         : Boolean := False;
+      Orientation   : Positive := 1;
+      Strip_Past    : Boolean := False) return String
+   is
+      Samples : constant Natural := (if Alpha then 4 else 3);
+      Count   : constant Natural := (if Alpha then 11 else 10);
+      Bits_At : constant Natural := 8 + 2 + 12 * Count + 4;   --  BitsPerSample's values, after the directory
+      Data_At : constant Natural := Bits_At + 2 * Samples;
+
+      function L16 (V : Natural) return String is (U8 (V mod 256) & U8 (V / 256 mod 256));
+      function L32 (V : Natural) return String is (L16 (V mod 65_536) & L16 (V / 65_536));
+      function W16 (V : Natural) return String is (if Alpha then L16 (V) else U16 (V));
+      function W32 (V : Natural) return String is (if Alpha then L32 (V) else U32 (V));
+      --  A directory entry: SHORT (3) or LONG (4), one value unless Count is given.
+      function Short (Tag, V : Natural) return String is (W16 (Tag) & W16 (3) & W32 (1) & W16 (V) & W16 (0));
+      function Long (Tag, V : Natural) return String is (W16 (Tag) & W16 (4) & W32 (1) & W32 (V));
+
+      Bits : Unbounded_String;
+   begin
+      for I in 1 .. Samples loop
+         Append (Bits, W16 (8));
+      end loop;
+      return (if Alpha then "II" & L16 (42) & L32 (8) else "MM" & U16 (42) & U32 (8))
+        & W16 (Count)
+        & Long (256, Width) & Long (257, Height)
+        & W16 (258) & W16 (3) & W32 (Samples) & W32 (Bits_At)
+        & Short (259, 1) & Short (262, 2)
+        & Long (273, (if Strip_Past then Data_At + Pixels'Length + 100 else Data_At))
+        & Short (274, Orientation) & Short (277, Samples) & Long (278, Height) & Long (279, Pixels'Length)
+        & (if Alpha then Short (338, 2) else "")
+        & W32 (0) & To_String (Bits) & Pixels;
+   end TIFF;
+
+   function JPEG (Width, Height : Positive; Pixels : String) return String is
+      Input   : aliased Jpeglib.Streams.Byte_Array := [1 .. Pixels'Length => 0];
+      Storage : Jpeglib.Streams.Byte_Array_Access := new Jpeglib.Streams.Byte_Array (1 .. Pixels'Length + 65_536);
+      Target  : aliased Jpeglib.Streams.Fixed_Buffer_Destination;
+      Coder   : Jpeglib.Encoding.Encoder;
+      Outcome : Jpeglib.Results.Result;
+      procedure Free is new Ada.Unchecked_Deallocation
+        (Jpeglib.Streams.Byte_Array, Jpeglib.Streams.Byte_Array_Access);
+   begin
+      for K in Pixels'Range loop
+         Input (K - Pixels'First + 1) := Jpeglib.Byte (Character'Pos (Pixels (K)));
+      end loop;
+      Jpeglib.Streams.Open (Target, Storage);
+      Jpeglib.Encoding.Initialize (Coder, Target'Access, (Quality => 95, others => <>));
+      Outcome := Jpeglib.Encoding.Encode_Image
+        (Coder, (Descriptor => (Width => Jpeglib.Image_Width (Width), Height => Jpeglib.Image_Height (Height),
+                                Format => Jpeglib.Images.RGB_24, Stride => Jpeglib.Row_Stride (Width * 3),
+                                Accessible_Bytes => Jpeglib.Byte_Count (Input'Length)),
+                 Storage => Input'Unchecked_Access));
+      if not Jpeglib.Results.Succeeded (Outcome) then
+         raise Program_Error with "test JPEG encode failed";
+      end if;
+      declare
+         Last   : constant Natural := Natural (Jpeglib.Streams.Offset (Target));
+         Result : String (1 .. Last);
+      begin
+         for K in 1 .. Last loop
+            Result (K) := Character'Val (Natural (Storage (K)));
+         end loop;
+         Free (Storage);
+         return Result;
+      end;
+   end JPEG;
+
+   --  5 x 5 opaque red as RGB samples.
+   Red_Pixels : constant String := [for I in 1 .. 75 => Character'Val (if I mod 3 = 1 then 255 else 0)];
+
    function Bitmap_Font (Kind : Bitmap_Kind; Corrupt : Boolean := False) return String is
       Common : constant Table_Array :=
         [Make ("head", Head), Make ("hhea", Hhea (6)), Make ("maxp", U32 (16#0000_5000#) & U16 (6)),
@@ -540,21 +620,40 @@ package body Pdflib.Testing.Font_Builder is
                             Common & Table_Array'[Make ("CBLC", Strike_Index (16#0003_0000#, 32, 17, Image'Length)),
                                       Make ("CBDT", U32 (16#0003_0000#) & Image)]);
             end;
-         when Sbix_Strike =>
+         when Sbix_Strike | Sbix_Jpeg_Strike | Sbix_Tiff_Strike =>
             declare
-               Picture : constant String := Broken (Red_Square (Palette => True));
-               Record_Data : constant String := I16 (1) & I16 (0) & "png " & Picture;
-               --  Strike: ppem, ppi, then 7 glyph offsets from the strike's start.
-               Offsets : constant String :=
-                 U32 (32) & U32 (32) & U32 (32 + Record_Data'Length) & U32 (32 + Record_Data'Length)
-                 & U32 (32 + Record_Data'Length) & U32 (32 + Record_Data'Length) & U32 (32 + Record_Data'Length);
+               --  A damaged JPEG ends inside its scan (jpeglib writes the frame header after the
+               --  Huffman tables, so a deeper cut leaves no size to read: the glyph would be
+               --  missing, not damaged); a damaged TIFF's strip lies past its end.
+               Picture : constant String :=
+                 (case Kind is
+                     when Sbix_Jpeg_Strike =>
+                       (if Corrupt then JPEG (5, 5, Red_Pixels) (1 .. JPEG (5, 5, Red_Pixels)'Length - 10)
+                        else JPEG (5, 5, Red_Pixels)),
+                     when Sbix_Tiff_Strike => TIFF (5, 5, Red_Pixels, Strip_Past => Corrupt),
+                     when others => Broken (Red_Square (Palette => True)));
+               Tag : constant String :=
+                 (case Kind is when Sbix_Jpeg_Strike => "jpg ", when Sbix_Tiff_Strike => "tiff", when others => "png ");
             begin
-               return Sfnt (U32 (16#0001_0000#),
-                            Common & Table_Array'[Make ("sbix", U16 (1) & U16 (1) & U32 (1) & U32 (12)
-                                               & U16 (10) & U16 (72) & Offsets & Record_Data)]);
+               return Sbix_Font (Tag, Picture);
             end;
       end case;
    end Bitmap_Font;
+
+   function Sbix_Font (Tag, Picture : String) return String is
+      Common : constant Table_Array :=
+        [Make ("head", Head), Make ("hhea", Hhea (6)), Make ("maxp", U32 (16#0000_5000#) & U16 (6)),
+         Make ("hmtx", Hmtx), Make ("cmap", Cmap (Unicode_And_Mac))];
+      Record_Data : constant String := I16 (1) & I16 (0) & Tag & Picture;
+      --  Strike: ppem, ppi, then 7 glyph offsets from the strike's start.
+      Offsets : constant String :=
+        U32 (32) & U32 (32) & U32 (32 + Record_Data'Length) & U32 (32 + Record_Data'Length)
+        & U32 (32 + Record_Data'Length) & U32 (32 + Record_Data'Length) & U32 (32 + Record_Data'Length);
+   begin
+      return Sfnt (U32 (16#0001_0000#),
+                   Common & Table_Array'[Make ("sbix", U16 (1) & U16 (1) & U32 (1) & U32 (12)
+                                      & U16 (10) & U16 (72) & Offsets & Record_Data)]);
+   end Sbix_Font;
 
    ---------------------------------------------------------------------------
    --  CFF2

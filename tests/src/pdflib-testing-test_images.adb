@@ -339,6 +339,17 @@ package body Pdflib.Testing.Test_Images is
       Expect_Failure (Image_Page (16, 16, "/ColorSpace /DeviceGray /BitsPerComponent 8 /Filter /DCTDecode",
                                   Gray_Data (1 .. Gray_Data'Length / 2)),
                       Invalid_Document, Diagnostics.Filter_Data_Corrupt, "truncated JPEG");
+      --  An image over the pixel limit is a limit, refused from its dictionary before the decoder runs.
+      --  (The DCT adapter's own mapping of jpeglib's limit errors is reached by sbix JPEG glyphs, which
+      --  have no dictionary: P08-03 "JPEG pixel limit".)
+      declare
+         Small : Limits.Limit_Profile := Limits.Default_Profile;
+      begin
+         Small.Image_Pixels := 255;
+         Expect_Failure (Image_Page (16, 16, "/ColorSpace /DeviceGray /BitsPerComponent 8 /Filter /DCTDecode",
+                                     Gray_Data),
+                         Resource_Limit_Exceeded, Diagnostics.Limit_Exceeded, "JPEG over the pixel limit", Small);
+      end;
    end JPEG_Images;
 
    ------------------------------------------------------------------

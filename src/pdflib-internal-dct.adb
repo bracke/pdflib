@@ -2,6 +2,7 @@ with Ada.Task_Attributes;
 with Ada.Unchecked_Deallocation;
 with Jpeglib;
 with Jpeglib.Decoding;
+with Jpeglib.Errors;
 with Jpeglib.Images;
 with Jpeglib.Limits;
 with Jpeglib.Results;
@@ -91,10 +92,23 @@ package body Pdflib.Internal.DCT is
          Free_Jpeg (Data);
       end Clean;
 
-      procedure Corrupt is
+      --  Fails by jpeglib's first error: a limit, a feature it does not decode, or damaged data.
+      procedure Corrupt (Item : Jpeglib.Results.Result) is
+         use type Jpeglib.Errors.Error_Code;
+         Code : constant Jpeglib.Errors.Error_Code := Item.First_Error.Code;
       begin
          Clean;
-         Op.Fail (Diagnostics.Filter_Data_Corrupt, Invalid_Document, Result);
+         if Code in Jpeglib.Errors.Pixel_Count_Exceeded | Jpeglib.Errors.Output_Limit_Exceeded
+           | Jpeglib.Errors.Metadata_Limit_Exceeded
+         then
+            Op.Fail (Diagnostics.Limit_Exceeded, Resource_Limit_Exceeded, Result);
+         elsif Code = Jpeglib.Errors.Unsupported_Feature then
+            Op.Fail (Diagnostics.Filter_Unsupported, Unsupported_Feature, Result);
+         elsif Code = Jpeglib.Errors.Internal_Invariant_Failed then
+            Op.Fail (Diagnostics.Internal_Consistency, Internal_Error, Result);
+         else
+            Op.Fail (Diagnostics.Filter_Data_Corrupt, Invalid_Document, Result);
+         end if;
       end Corrupt;
    begin
       Width := 0;
@@ -120,7 +134,7 @@ package body Pdflib.Internal.DCT is
       Jpeglib.Decoding.Initialize (Decoder, Source'Access, Options, Bounds);
       R := Jpeglib.Decoding.Read_Header (Decoder);
       if not Jpeglib.Results.Succeeded (R) then
-         Corrupt;
+         Corrupt (R);
          return;
       end if;
       Info := Jpeglib.Decoding.Header (Decoder);
@@ -212,7 +226,7 @@ package body Pdflib.Internal.DCT is
          if not Jpeglib.Results.Succeeded (R) then
             Free_Jpeg (Pixels);
             Op.Release_Work (Bytes);
-            Corrupt;
+            Corrupt (R);
             return;
          end if;
          Builder.Start (Op'Unchecked_Access, Bytes);

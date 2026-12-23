@@ -9,7 +9,9 @@ used through a `Pdflib.Internal.*` adapter that maps status and accounts resourc
 | zlib | b381bd8ad764761f0469e6ec3cd80513d8e459f2 (0.1.0) | FlateDecode (phase 3) | usable through streaming API; see notes |
 | cryptolib | transitive via zlib | Adler-32/CRC32 only | pure Ada |
 | jpeglib | f1fcf6c (0.1.0-dev + upstream extensions for pdflib: 55dd4db cooperative cancellation; JPEG 2000 and JBIG2 decoders, merged at f1fcf6c) | DCTDecode (phase 10), JPXDecode and JBIG2Decode (D19) | usable; see notes |
-| textrender | fcb8eb9 (1.1.0 + upstream extensions for pdflib: d0d72bf, b688ae4, 3a4fba5, fcb8eb9) | glyph outlines (phase 8) | pinned by path (`../textrender`, all crates); used by `Pdflib.Internal.Fonts` only |
+| textrender | e0626ae (1.1.0 + upstream extensions for pdflib: d0d72bf, b688ae4, 3a4fba5, fcb8eb9, e0626ae) | glyph outlines (phase 8) | pinned by path (`../textrender`, all crates); used by `Pdflib.Internal.Fonts` only |
+| imagelib | 093a990 (0.1.0-dev) | sbix TIFF glyphs (D20) | pinned by path (`../imagelib`, all crates); used by `Pdflib.Internal.Glyph_Pictures` only |
+| giflib | 7dd7976 (0.1.0-dev) | none directly; imagelib needs it | pinned by path (`../giflib`, all crates) |
 | i18n | 7e942449656da48f208d2982eea7b31a7e1fbe73 (1.1.0) | not adopted | see notes |
 | project_tools | f52d6857c2fb7da97329105a1d34769b1e479d25 (0.1.0) | tools crate only | not a runtime dependency |
 | aunit | 26.0.0 (Alire index) | tests crate only | |
@@ -141,6 +143,28 @@ authorization (SPECIFICATION D15):
     image formats 1, 2, 5, 6, 7, 8, 9 (composites one level deep), 1, 2, 4 and 8-bit coverage; data must
     lie within the EBDT table. Fonts with such strikes and no outlines load and are `Is_Bitmap_Only`;
     `Colour_Bitmap.Source` now tells CBDT bearings (top-left) from sbix ones (bottom-left origin).
+
+Added upstream by textrender commit e0626ae, with the user's authorization (SPECIFICATION D20):
+
+12. `Colour_Bitmap_For (F, Glyph, Size, Any_Format => True)` also offers sbix "jpg " and "tiff" pictures
+    (`Jpeg_Colour_Image`, `Tiff_Colour_Image`), their size read from the JPEG frame header or the first
+    TIFF image directory; without `Any_Format` only PNG is offered, as before, so other callers that
+    decode PNG alone are unaffected.
+
+## imagelib and giflib
+
+- Pure Ada, no imports (checked by `check_all`'s link-closure lane, which scans `../imagelib/src` and
+  `../giflib/src`). imagelib decodes many formats from memory to straight-alpha RGBA under explicit
+  `Limits` (side, pixels, input bytes), returning an `Outcome` rather than raising; it has no cooperative
+  cancellation, so pdflib uses it only for sbix TIFF glyphs, whose size the profile's image limits bound
+  before the decode starts.
+- Its private codec packages are not visible to pdflib, so `Pdflib.Internal.Glyph_Pictures` calls the
+  public `Imagelib.Decode`, which picks a decoder by `Detect`. pdflib calls it only when `Detect` says
+  TIFF, so the SVG renderer (which looks up system fonts) and `Decode_File` (which reads files) are
+  linked but never reached from a document.
+- giflib is a dependency of imagelib only. Its library project warns at build time that some internal
+  units are not in its interface set; that is giflib's own build configuration and does not affect
+  pdflib.
 
 ## i18n
 

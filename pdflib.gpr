@@ -1,6 +1,7 @@
 with "zlib";
 with "jpeglib";
 with "textrender";
+with "imagelib";
 
 library project Pdflib is
    for Languages use ("Ada");

@@ -97,6 +97,13 @@ package Pdflib.Testing.Font_Files is
       Obj (6, "<< /Type /FontDescriptor /FontName /TestBitmap /Flags 32" & Descriptor_Tail & " /FontFile2 7 0 R >>"),
       Str (7, "", FB.Bitmap_Font (Kind, Corrupt))]);
 
+   --  /F1 5 0 R: Bitmap_Objects' font over FB.Sbix_Font (Tag, Picture).
+   function Sbix_Objects (Tag, Picture : String) return Extra_List is
+     (Extra_List'[Obj (5, "<< /Type /Font /Subtype /TrueType /BaseFont /TestBitmap /FirstChar 32 /LastChar 97"
+           & " /Widths " & Widths & " /Encoding /WinAnsiEncoding /FontDescriptor 6 0 R >>"),
+      Obj (6, "<< /Type /FontDescriptor /FontName /TestBitmap /Flags 32" & Descriptor_Tail & " /FontFile2 7 0 R >>"),
+      Str (7, "", FB.Sbix_Font (Tag, Picture))]);
+
    --  /F1 5 0 R: a Type0 font with the CID-keyed CFF program.
    function CID_Objects (Encoding : String := "/Identity-H"; Metrics : String := "/DW 1000";
                          Extra_Objects : Extra_List := [1 .. 0 => Obj (1, "")]) return Extra_List is

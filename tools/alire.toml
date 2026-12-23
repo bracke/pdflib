@@ -42,6 +42,12 @@ jpeglib = { path = "../../jpeglib" }
 textrender = { path = "../../textrender" }
 
 [[pins]]
+imagelib = { path = "../../imagelib" }
+
+[[pins]]
+giflib = { path = "../../giflib" }
+
+[[pins]]
 project_tools = { path = "../../project_tools" }
 
 [build-profiles]

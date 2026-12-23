@@ -29,5 +29,11 @@ jpeglib = { path = "../../jpeglib" }
 [[pins]]
 textrender = { path = "../../textrender" }
 
+[[pins]]
+imagelib = { path = "../../imagelib" }
+
+[[pins]]
+giflib = { path = "../../giflib" }
+
 [build-profiles]
 "*" = "development"

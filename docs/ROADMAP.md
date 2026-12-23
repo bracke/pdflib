@@ -53,13 +53,14 @@ acceptance ID passes; otherwise its state and blockers are listed.
   pdflib now requires `zlib = "^0.1.0"` (as Files does), which the system crate cannot satisfy, so an
   unpinned build fails to resolve rather than use C zlib. jpeglib and textrender were reported missing.
   Needed, in the dependency projects and with the user's authorization:
-  - publish `jpeglib`, `textrender`, `cryptolib` and the native zlib in an index pdflib's users configure;
+  - publish `jpeglib`, `textrender`, `imagelib`, `giflib`, `cryptolib` and the native zlib in an index
+    pdflib's users configure;
   - for the native zlib, settle the name: the community index's `zlib` is the system external (publishing
     there needs its maintainer); a private index is possible, but how Alire combines one crate name from
     two configured indexes is not yet checked;
   - release versions that contain the commits pdflib needs: jpeglib `Decoding.Options.Continue` (55dd4db)
-    and textrender caller-supplied CFF bounds (b688ae4), Type 1 fonts (3a4fba5) and bitmap strikes
-    (fcb8eb9).
+    and textrender caller-supplied CFF bounds (b688ae4), Type 1 fonts (3a4fba5), bitmap strikes
+    (fcb8eb9) and sbix JPEG/TIFF pictures (e0626ae).
 
   Then replace the remaining `*` constraints (jpeglib, textrender) in `alire.toml` with those versions.
 - B8 (phase 16), open: ada_quality measurement not obtained. The user's ada_quality database is reported

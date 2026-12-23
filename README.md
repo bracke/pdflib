@@ -6,8 +6,8 @@ and extracts, searches and selects Unicode text.
 
 pdflib is read-only and inert. It executes no scripts, actions or form calculations, performs no I/O that a
 document asks for, and binds no foreign PDF, font, codec or rasterization engine: parsing, Flate (through the
-native Ada `zlib` crate), DCT (native `jpeglib`), font outlines (native `textrender`) and rasterization are
-all Ada. Every operation is bounded by a limit profile, cancellable, and reports a `Pdflib.Status` with
+native Ada `zlib` crate), DCT, JPEG 2000 and JBIG2 (native `jpeglib`), font outlines (native `textrender`),
+TIFF colour glyphs (native `imagelib`) and rasterization are all Ada. Every operation is bounded by a limit profile, cancellable, and reports a `Pdflib.Status` with
 bounded diagnostics; a failure is never turned into apparent success.
 
 **Status: 0.1.0-dev, not release-ready.** All sixteen implementation phases have their code, tests and

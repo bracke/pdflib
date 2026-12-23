@@ -86,7 +86,23 @@ package Pdflib.Testing.Font_Builder is
    --  @enum Coverage_Strike An EBLC/EBDT strike, 1 bit.
    --  @enum CBDT_Strike A CBLC/CBDT strike of RGBA PNG.
    --  @enum Sbix_Strike An sbix strike of a palette PNG, interlaced.
-   type Bitmap_Kind is (Coverage_Strike, CBDT_Strike, Sbix_Strike);
+   --  @enum Sbix_Jpeg_Strike An sbix strike of a baseline JPEG (jpeglib's encoder).
+   --  @enum Sbix_Tiff_Strike An sbix strike of an uncompressed big-endian RGB TIFF.
+   type Bitmap_Kind is (Coverage_Strike, CBDT_Strike, Sbix_Strike, Sbix_Jpeg_Strike, Sbix_Tiff_Strike);
+
+   --  A Width x Height uncompressed 8-bit TIFF, one strip: big-endian RGB, or
+   --  little-endian RGBA with unassociated alpha when Alpha. Pixels holds 3
+   --  (or 4) bytes per pixel, rows top first. Orientation is the tag's value;
+   --  Strip_Past moves the strip past the end of the file.
+   function TIFF
+     (Width, Height : Positive;
+      Pixels        : String;
+      Alpha         : Boolean := False;
+      Orientation   : Positive := 1;
+      Strip_Past    : Boolean := False) return String;
+
+   --  A Width x Height baseline JPEG (quality 95) of RGB Pixels, from jpeglib's encoder.
+   function JPEG (Width, Height : Positive; Pixels : String) return String;
 
    --  A bitmap-only TrueType font (no glyf), with the tables and cmap of
    --  TrueType: one strike at 10 ppem in which glyph 1 is a 5 x 5 square
@@ -98,6 +114,10 @@ package Pdflib.Testing.Font_Builder is
    --  PNG's CRC is wrong (colour).
    --  @return The font file.
    function Bitmap_Font (Kind : Bitmap_Kind; Corrupt : Boolean := False) return String;
+
+   --  The font of Bitmap_Font's sbix strikes, glyph 1's picture being Picture
+   --  with its four-character graphic type Tag.
+   function Sbix_Font (Tag, Picture : String) return String;
 
    --  A CFF2 table with the glyphs of Name_Keyed_CFF (no names, no
    --  encoding): an item variation store with one region, and glyph 1
