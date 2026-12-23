@@ -27,7 +27,8 @@ package body Pdflib.Display_Lists is
       Mode     : Build_Mode := Strict;
       Cancel   : Cancellation.Token_Access := null;
       Intent   : Render_Intent := View;
-      Annotations : Boolean := True)
+      Annotations : Boolean := True;
+      Image_Resolution : Long_Float := 0.0)
    is
       State      : constant Internal.Document_State.State_Access := Internal.Document_State.Get (Doc);
       Descriptor : Pages.Page_Descriptor;
@@ -37,7 +38,8 @@ package body Pdflib.Display_Lists is
    begin
       Clear (List);
       Messages.Clear;
-      if Page > Pages.Count (Doc) then
+      if Page > Pages.Count (Doc) or else not (Image_Resolution >= 0.0 and then Image_Resolution <= Long_Float'Last)
+      then
          Result := Invalid_Argument;
          return;
       end if;
@@ -68,7 +70,7 @@ package body Pdflib.Display_Lists is
             State.Catalog,
             (if Intent = View then Internal.Optional_Content.View else Internal.Optional_Content.Print),
             Annotations, Descriptor.Rotation /= 0, State.Images'Access, State.Fonts.Get,
-            Snapshot.all, Complete, Result);
+            Snapshot.all, Complete, Result, Image_Resolution);
       end;
       Messages := Op.Messages.all;
       if Result /= Success then

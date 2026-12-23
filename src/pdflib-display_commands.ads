@@ -211,6 +211,12 @@ is
    --  @field Isolated Whether the group is isolated (Begin_Group).
    --  @field Knockout Whether the group is a knockout group (Begin_Group).
    --  @field Annotation Annotation position in /Annots (Begin/End_Annotation).
+   --  @field Fixed_Size Begin_Annotation of a NoZoom annotation: its
+   --  appearance keeps its size at every magnification, scaled about Anchor
+   --  when rendered (ISO 32000-2 12.5.3).
+   --  @field Anchor Begin_Annotation: the upper-left corner of the
+   --  annotation's /Rect in canonical page space, the point a NoZoom or
+   --  NoRotate appearance keeps fixed.
    type Command is record
       Kind          : Command_Kind := Fill_Path;
       Offset        : Byte_Count := 0;
@@ -236,6 +242,8 @@ is
       Isolated      : Boolean := False;
       Knockout      : Boolean := False;
       Annotation    : Natural := 0;
+      Fixed_Size    : Boolean := False;
+      Anchor        : Geometry.Point;
    end record;
 
 end Pdflib.Display_Commands;

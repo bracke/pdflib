@@ -3,6 +3,7 @@ with Pdflib.Colour_Profiles;
 with Pdflib.Diagnostics;
 with Pdflib.Display_Lists;
 with Pdflib.Geometry;
+with Pdflib.Pages;
 private with Ada.Finalization;
 private with Pdflib.Internal.Budgets;
 
@@ -240,6 +241,19 @@ package Pdflib.Rendering is
       Options  : Render_Options := Default_Options;
       Cancel   : Cancellation.Token_Access := null)
    with Pre => List.Is_Built;
+
+   --  The scale Thumbnail uses for a page: device pixels per canonical unit,
+   --  to pass as Display_Lists.Build's Image_Resolution so that its JPEG
+   --  2000 images are decoded no larger than the thumbnail needs.
+   --  @param Page The page's descriptor (Pages.Get).
+   --  @param Max_Width Largest thumbnail width.
+   --  @param Max_Height Largest thumbnail height.
+   --  @return The fitted scale; 0.0 for a page without area.
+   function Thumbnail_Resolution
+     (Page : Pages.Page_Descriptor; Max_Width : Positive; Max_Height : Positive) return Long_Float is
+     (if Page.Width > 0.0 and then Page.Height > 0.0
+      then Long_Float'Min (Long_Float (Max_Width) / Page.Width, Long_Float (Max_Height) / Page.Height)
+      else 0.0);
 
    --  Renders the whole page fitted into Max_Width x Max_Height pixels with
    --  its aspect ratio preserved (ordinary rendering at the fitted scale).

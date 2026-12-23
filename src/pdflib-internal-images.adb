@@ -63,6 +63,8 @@ package body Pdflib.Internal.Images is
       JPX           : Boolean := False;   --  the last filter is JPXDecode (SPECIFICATION D19)
       From_Data     : Boolean := False;   --  JPX without /ColorSpace: the space comes from the data
       SMask_In_Data : Natural := 0;       --  JPX /SMaskInData: 0, 1 or 2 (premultiplied)
+      Want_Width    : Natural := 0;       --  JPX: samples enough for drawing (0: decode in full)
+      Want_Height   : Natural := 0;
    end record;
 
    procedure Read_Header
@@ -312,14 +314,18 @@ package body Pdflib.Internal.Images is
       JPX.Decode (Op.all, Byte_Buffers.Data (Bytes) (1 .. Byte_Buffers.Length (Bytes)),
                   Want_Alpha => H.SMask_In_Data /= 0 and then not H.Stencil,
                   Raw_Index  => not H.Stencil and then not H.From_Data and then H.Space.Indexed,
-                  Item       => D, Result => Result);
+                  Item       => D, Result => Result,
+                  Min_Width  => H.Want_Width, Min_Height => H.Want_Height);
       if Result /= Success then
          return;
       end if;
-      if D.Width /= H.Width or else D.Height /= H.Height then
+      if D.Full_Width /= H.Width or else D.Full_Height /= H.Height then
          Op.Fail (Diagnostics.Image_Invalid, Invalid_Document, Result);   --  codec/dictionary mismatch
          return;
       end if;
+      --  A reduced decode: the image is the smaller grid from here on.
+      H.Width := D.Width;
+      H.Height := D.Height;
       if H.Stencil then
          if D.Colours /= 1 then
             Op.Fail (Diagnostics.Image_Invalid, Invalid_Document, Result);
@@ -565,7 +571,9 @@ package body Pdflib.Internal.Images is
       Inline    : Boolean;
       Target    : out Image_Access;
       Result    : out Status;
-      Intent    : ICC.Intent := ICC.Relative_Colorimetric)
+      Intent    : ICC.Intent := ICC.Relative_Colorimetric;
+      Want_Width  : Natural := 0;
+      Want_Height : Natural := 0)
    is
       Op   : constant not null access Budgets.Operation := Walk.Op;
       H    : Header;
@@ -596,6 +604,13 @@ package body Pdflib.Internal.Images is
       if Objects.Has_Key (Dict, "OC") then
          Op.Fail (Diagnostics.Feature_Unsupported, Unsupported_Feature, Result);   --  optional content: phase 12
          return;
+      end if;
+      --  Reduced decoding keeps the image's own grid for its masks: only an image without them.
+      if H.JPX and then not Inline and then not Objects.Has_Key (Dict, "SMask")
+        and then not Objects.Has_Key (Dict, "Mask")
+      then
+         H.Want_Width := Want_Width;
+         H.Want_Height := Want_Height;
       end if;
       if not H.JPX
         and then Row_Bytes (H) * Long_Long_Integer (H.Height) > Long_Long_Integer (Op.Profile.Image_Decoded_Bytes)
@@ -890,7 +905,9 @@ package body Pdflib.Internal.Images is
       Resources : Objects.Object;
       Target    : out Image_Access;
       Result    : out Status;
-      Intent    : ICC.Intent := ICC.Relative_Colorimetric)
+      Intent    : ICC.Intent := ICC.Relative_Colorimetric;
+      Want_Width  : Natural := 0;
+      Want_Height : Natural := 0)
    is
       Encoded : Byte_Buffers.Owned;
       Saved   : constant Budgets.Location := Walk.Op.Here;
@@ -903,7 +920,8 @@ package body Pdflib.Internal.Images is
       end if;
       Filters.Read_Encoded (Walk.Op.all, Walk.Owner.Source.all, Stream, Encoded, Result);
       if Result = Success then
-         Load (Walk, Objects.Stream_Dictionary (Stream), Encoded, Resources, False, Target, Result, Intent);
+         Load (Walk, Objects.Stream_Dictionary (Stream), Encoded, Resources, False, Target, Result, Intent,
+               Want_Width, Want_Height);
       end if;
       Walk.Op.Set_Location (Saved);
    end Load_Stream;

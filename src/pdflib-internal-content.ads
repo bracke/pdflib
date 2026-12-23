@@ -51,6 +51,8 @@ package Pdflib.Internal.Content is
    --  @param Complete Whether every operator was fully represented.
    --  @param Result Success, Invalid_Document, Unsupported_Feature,
    --  Resource_Limit_Exceeded or Cancelled.
+   --  @param Image_Resolution Device pixels per canonical unit JPXDecode
+   --  images are decoded for (0: in full; Display_Lists.Build).
    procedure Compile_Page
      (Walk            : in out Resolver.Traversal;
       Page_Dictionary : Objects.Object;
@@ -65,7 +67,8 @@ package Pdflib.Internal.Content is
       Font_Directory  : String;
       Target          : in out Display_Data.Snapshot;
       Complete        : out Boolean;
-      Result          : out Status);
+      Result          : out Status;
+      Image_Resolution : Long_Float := 0.0);
 
    --  The operator table, in a fixed order; exposed for the operator
    --  inventory tests.

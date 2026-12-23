@@ -62,7 +62,13 @@ package body Pdflib.Internal.Image_Cache is
      (Left.Number < Right.Number
       or else (Left.Number = Right.Number
                and then (Left.Generation < Right.Generation
-                         or else (Left.Generation = Right.Generation and then Left.Context < Right.Context))));
+                         or else (Left.Generation = Right.Generation
+                                  and then (Left.Context < Right.Context
+                                            or else (Left.Context = Right.Context
+                                                     and then (Left.Want_Width < Right.Want_Width
+                                                               or else (Left.Want_Width = Right.Want_Width
+                                                                        and then Left.Want_Height
+                                                                                 < Right.Want_Height))))))));
 
    protected body Store is
 

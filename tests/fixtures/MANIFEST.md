@@ -155,7 +155,9 @@ interactively, from `ffmpeg -f lavfi -i testsrc2=size=48x32:rate=1 -frames:v 1 s
 num_resolutions=3` (cdef: colour channels 1-3, channel 4 whole-image opacity); its oracle is
 `ffmpeg -i pillow-rgba-alpha-53.jp2 -f rawvideo -pix_fmt rgba`, which ImageMagick (OpenJPEG) reproduces
 byte for byte. `.gray`, `.rgb`, `.rgba` oracles are 8-bit interleaved, `.gray16le` 16-bit little-endian,
-`.yuv` 8-bit planes.
+`.yuv` 8-bit planes. The three `.reduceN.oracle.*` files (SPECIFICATION D26) are OpenJPEG 2.5.0's decodes
+of `pillow-gray-53-lrcp.j2k` and `ffmpeg-rgb-53-cprl-tiles.jp2` with N resolution levels discarded, made
+interactively with Pillow 10.2.0 (`im.reduce = N; im.load(); im.tobytes()`), not committed as code.
 
 | File | SHA-256 |
 |---|---|
@@ -165,10 +167,13 @@ byte for byte. `.gray`, `.rgb`, `.rgba` oracles are 8-bit interleaved, `.gray16l
 | jpx/ffmpeg-pal8.oracle.rgb | f8f9a2cc5ac17fff05b6969b91b2330d954735ccb93e30680f978fee75742e0a |
 | jpx/ffmpeg-rgb-53-cprl-tiles.jp2 | 462b83bc45251d4a47fcaa8dd68e15542d8068cede4ece5aad820ade6ac30a4a |
 | jpx/ffmpeg-rgb-53-cprl-tiles.oracle.rgb | db33a05cbbaeb371863808b3c3fad4b1912444aaffbe5bba8e19baf99c87cfc8 |
+| jpx/ffmpeg-rgb-53-cprl-tiles.reduce1.oracle.rgb | 33b31b9abe6d469811661273fc5ff92cde36740349add51350dd7214e3d1a30b |
+| jpx/ffmpeg-rgb-53-cprl-tiles.reduce2.oracle.rgb | 55f7c21cb6f256819448ff058a4f4fb4a2c81243bd55a46ae93641640b3ae2e6 |
 | jpx/ffmpeg-yuv420-53-sop-eph.jp2 | ca436389f8a7dbf54e0e9500d61fd908d37195705b65f404a9a2702c5fa1dae8 |
 | jpx/ffmpeg-yuv420-53-sop-eph.oracle.yuv | 9d146cb1551122b3c82ff63bfe6f968343f87aa758f510fd9c23964d0baa3236 |
 | jpx/pillow-gray-53-lrcp.j2k | 18cc18fc321fa36b5cbb596821c9c2ee56250830a7cc87cc1d6eea88758ada68 |
 | jpx/pillow-gray-53-lrcp.oracle.gray | 062bb845bada29491c073040ca9120a2e226ee06f0ee80b57c050c882d20612e |
+| jpx/pillow-gray-53-lrcp.reduce1.oracle.gray | 18d6139c91ddc19c5c7ded75c41dd107432a09018e20df896325887055425bbe |
 | jpx/pillow-rgb-53-rpcl-tiles.j2k | e20ebdabdc756f87657236092339198aa4cc3cba41212a1a1a23100cec03cca4 |
 | jpx/pillow-rgb-53-rpcl-tiles.oracle.rgb | cb3adb904e46db7da2fab5b901a8567c5268f1cadefc05d4c3d460d9bf993110 |
 | jpx/pillow-rgb-97-pcrl-layers.jp2 | b3ece3dcbcdead77c53d6328382343b996915659788276d5710494cb0f416fa3 |

@@ -1,3 +1,4 @@
+with Ada.Numerics.Long_Elementary_Functions;
 with Interfaces;
 with Ada.Containers.Ordered_Maps;
 with Ada.Containers.Ordered_Sets;
@@ -254,7 +255,8 @@ package body Pdflib.Internal.Content is
       Font_Directory  : String;
       Target          : in out Display_Data.Snapshot;
       Complete        : out Boolean;
-      Result          : out Status)
+      Result          : out Status;
+      Image_Resolution : Long_Float := 0.0)
    is
       Op : constant not null access Budgets.Operation := Walk.Op;
       C  : Compiler;
@@ -830,14 +832,15 @@ package body Pdflib.Internal.Content is
       end Store_Image;
 
       --  Decodes an image with its diagnostics recorded for reuse.
-      procedure Decode_Image (Stream : Objects.Object; Image : out Image_Cache.Handle) is
+      procedure Decode_Image (Stream : Objects.Object; Image : out Image_Cache.Handle;
+                              Want_Width, Want_Height : Natural := 0) is
          Before  : constant Diagnostics.Diagnostic_List := Op.Messages.all;
          Decoded : Images.Image_Access;
          Delta_Messages : Diagnostics.Diagnostic_List;
       begin
          Image := Image_Cache.Null_Handle;
          Op.Messages.Clear;
-         Images.Load_Stream (Walk, Stream, C.Resources, Decoded, Result, C.GS.Intent);
+         Images.Load_Stream (Walk, Stream, C.Resources, Decoded, Result, C.GS.Intent, Want_Width, Want_Height);
          Delta_Messages := Op.Messages.all;
          Op.Messages.all := Before;
          Op.Messages.Append (Delta_Messages);
@@ -2433,13 +2436,31 @@ package body Pdflib.Internal.Content is
                   else Objects.Null_Value);
                Shareable : constant Boolean :=
                  Objects.Is_Null (Spaces) or else Objects.Kind (Spaces) = Objects.Reference_Object;
+               --  With Image_Resolution, a JPXDecode image is decoded for the samples it is drawn with.
+               Last_Filter : constant Objects.Object :=
+                 (if Objects.Kind (Objects.Get (Dict, "Filter")) = Objects.Array_Object
+                    and then Objects.Length (Objects.Get (Dict, "Filter")) > 0
+                  then Objects.Element (Objects.Get (Dict, "Filter"), Objects.Length (Objects.Get (Dict, "Filter")))
+                  else Objects.Get (Dict, "Filter"));
+               Reducible : constant Boolean :=
+                 Image_Resolution > 0.0 and then Objects.Is_Name (Last_Filter, "JPXDecode");
+               --  Device pixels along an image axis of canonical length |(X, Y)|.
+               function Samples_For (X, Y : Long_Float) return Natural is
+                 (if not Reducible then 0
+                  else Natural (Long_Float'Ceiling
+                    (Long_Float'Min
+                       (Image_Resolution * Ada.Numerics.Long_Elementary_Functions.Sqrt (X * X + Y * Y), 2.0 ** 30))));
+               Want_W    : constant Natural := Samples_For (C.GS.CTM.A, C.GS.CTM.B);
+               Want_H    : constant Natural := Samples_For (C.GS.CTM.C, C.GS.CTM.D);
                Name      : constant Image_Cache.Key :=
                  (Number     => Ref.Number,
                   Generation => Natural (Ref.Generation),
                   --  The intent selects the profile's tables, so it is part of the key.
                   Context    => 4 * (if Objects.Kind (Spaces) = Objects.Reference_Object
                                      then Natural (Objects.Reference_Value (Spaces).Number) else 0)
-                                + ICC.Intent'Pos (C.GS.Intent));
+                                + ICC.Intent'Pos (C.GS.Intent),
+                  Want_Width  => Want_W,
+                  Want_Height => Want_H);
                Image     : Image_Cache.Handle;
                Id        : Natural;
                Inserted  : Boolean;
@@ -2455,7 +2476,7 @@ package body Pdflib.Internal.Content is
                   declare
                      Before : constant Diagnostics.Diagnostic_List := Op.Messages.all;
                   begin
-                     Decode_Image (Stream, Image);
+                     Decode_Image (Stream, Image, Want_W, Want_H);
                      if Result /= Success then
                         Image_Failed (Before);
                         return;
@@ -3678,6 +3699,34 @@ package body Pdflib.Internal.Content is
       function Has_Flag (Flags : Long_Long_Integer; Bit : Long_Long_Integer) return Boolean is
         ((Flags / Bit) mod 2 = 1);
 
+      --  The upper-left corner of an annotation's /Rect in default user space,
+      --  the point NoZoom and NoRotate keep fixed (the origin without a /Rect).
+      function Upper_Left (Dict : Objects.Object) return Geometry.Point is
+         Rect : DD.Box_Values;
+      begin
+         if not Box_Entry (Dict, "Rect", Rect) then
+            return (0.0, 0.0);
+         end if;
+         declare
+            R : constant Geometry.Rectangle := Geometry.Normalize (Rect (1), Rect (2), Rect (3), Rect (4));
+         begin
+            return (R.Lower_Left.X, R.Upper_Right.Y);
+         end;
+      end Upper_Left;
+
+      --  Default user space to canonical space for a NoRotate appearance on a
+      --  rotated page: the page's UserUnit scale without its rotation, about
+      --  Anchor, which keeps its canonical place.
+      function Unrotated (Anchor : Geometry.Point) return Geometry.Matrix is
+         Unit : constant Long_Float :=
+           Ada.Numerics.Long_Elementary_Functions.Sqrt
+             (abs (To_Canonical.A * To_Canonical.D - To_Canonical.B * To_Canonical.C));
+         Fixed : constant Geometry.Point := Geometry.Apply (To_Canonical, Anchor);
+      begin
+         return (A => Unit, B => 0.0, C => 0.0, D => Unit,
+                 E => Fixed.X - Unit * Anchor.X, F => Fixed.Y - Unit * Anchor.Y);
+      end Unrotated;
+
       --  Standard annotation subtypes (Invisible applies to the others only).
       function Is_Standard (Name : String) return Boolean is
         (Name in "Text" | "Link" | "FreeText" | "Line" | "Square" | "Circle" | "Polygon" | "PolyLine"
@@ -3856,15 +3905,17 @@ package body Pdflib.Internal.Content is
                end case;
             end;
          end if;
-         if Has_Flag (Flags, Flag_No_Zoom) or else (Rotated and then Has_Flag (Flags, Flag_No_Rotate)) then
-            Later_Phase;   --  fixed-size or unrotated appearances depend on the viewer
-            return;
-         end if;
          declare
             Saved_Length   : constant Natural := Natural (Target.Commands.Length);
             Saved_Clusters : constant Ada.Containers.Count_Type := Target.Clusters.Length;
             Saved_Spans    : constant Ada.Containers.Count_Type := Target.Spans.Length;
             Saved_Messages : constant Diagnostics.Diagnostic_List := Op.Messages.all;
+            --  NoZoom is applied when rendering, about Anchor; NoRotate here.
+            Fixed_Size     : constant Boolean := Has_Flag (Flags, Flag_No_Zoom);
+            Corner         : constant Geometry.Point := Upper_Left (Dict);
+            Anchor         : constant Geometry.Point := Geometry.Apply (To_Canonical, Corner);
+            Placement      : constant Geometry.Matrix :=
+              (if Rotated and then Has_Flag (Flags, Flag_No_Rotate) then Unrotated (Corner) else To_Canonical);
 
             --  Runs the synthesized appearance, which is in default user space.
             procedure Paint_Generated is
@@ -3886,11 +3937,13 @@ package body Pdflib.Internal.Content is
                end if;
                Byte_Buffers.Give_To_Source (Buffer, Bytes);
                C.GS := (others => <>);
-               C.GS.CTM := To_Canonical;
+               C.GS.CTM := Placement;
                C.Resources := Objects.Null_Value;
-               C.Default_Space := To_Canonical;
+               C.Default_Space := Placement;
                Item := Base_Command (DC.Begin_Annotation);
                Item.Annotation := Position;
+               Item.Fixed_Size := Fixed_Size;
+               Item.Anchor := Anchor;
                Emit (Item);
                if Result = Success then
                   Run (Bytes, Generated_Resources,
@@ -3944,15 +3997,17 @@ package body Pdflib.Internal.Content is
                      Item : DC.Command;
                   begin
                      C.GS := (others => <>);
-                     C.GS.CTM := Geometry.Multiply (A, To_Canonical);
+                     C.GS.CTM := Geometry.Multiply (A, Placement);
                      if not Bounded (C.GS.CTM) then
                         Fail (Diag.Limit_Exceeded, Resource_Limit_Exceeded);
                         return;
                      end if;
                      C.Resources := Objects.Null_Value;
-                     C.Default_Space := To_Canonical;
+                     C.Default_Space := Placement;
                      Item := Base_Command (DC.Begin_Annotation);
                      Item.Annotation := Position;
+                     Item.Fixed_Size := Fixed_Size;
+                     Item.Anchor := Anchor;
                      Emit (Item);
                      if Result = Success then
                         Draw_Stream (Raw, Stream, Appearance => True);

@@ -64,16 +64,23 @@ package Pdflib.Internal.Images is
       Inline    : Boolean;
       Target    : out Image_Access;
       Result    : out Status;
-      Intent    : ICC.Intent := ICC.Relative_Colorimetric);
+      Intent    : ICC.Intent := ICC.Relative_Colorimetric;
+      Want_Width  : Natural := 0;
+      Want_Height : Natural := 0);
 
-   --  Decodes an Image XObject stream.
+   --  Decodes an Image XObject stream. Want_Width and Want_Height, when
+   --  positive, are the samples the image is drawn with: a JPXDecode image
+   --  without /SMask or /Mask is then decoded at the lowest resolution level
+   --  that still has as many, and the image reports that reduced size.
    procedure Load_Stream
      (Walk      : in out Resolver.Traversal;
       Stream    : Objects.Object;
       Resources : Objects.Object;
       Target    : out Image_Access;
       Result    : out Status;
-      Intent    : ICC.Intent := ICC.Relative_Colorimetric);
+      Intent    : ICC.Intent := ICC.Relative_Colorimetric;
+      Want_Width  : Natural := 0;
+      Want_Height : Natural := 0);
 
    --  Bytes of the unfiltered sample data of an inline image dictionary
    --  (to delimit unfiltered inline data); False when it cannot be known.

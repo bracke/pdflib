@@ -56,8 +56,10 @@ begin
       Cl.Set_Exit_Status (Cl.Failure);
       return;
    end if;
+   --  The list is only rendered at DPI: JPEG 2000 images need no more samples than that.
    Pdflib.Display_Lists.Build
-     (List, Doc, Positive'Value (Cl.Argument (2)), Messages, Result, Pdflib.Display_Lists.Best_Effort);
+     (List, Doc, Positive'Value (Cl.Argument (2)), Messages, Result, Pdflib.Display_Lists.Best_Effort,
+      Image_Resolution => Long_Float'Value (Cl.Argument (3)) / 72.0);
    Report ("build");
    if Result not in Pdflib.Success | Pdflib.Incomplete_Rendering then
       Ada.Text_IO.Put_Line ("build: " & Result'Image);

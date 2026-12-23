@@ -59,7 +59,9 @@ package body Pdflib.Internal.JPX is
       Want_Alpha : Boolean;
       Raw_Index  : Boolean;
       Item       : in out Decoded;
-      Result     : out Status)
+      Result     : out Status;
+      Min_Width  : Natural := 0;
+      Min_Height : Natural := 0)
    is
       Bounds  : constant Pdflib.Limits.Limit_Profile := Op.Profile;
       Data    : Jpeglib.Streams.Byte_Array_Access;
@@ -134,6 +136,51 @@ package body Pdflib.Internal.JPX is
          Free_Data (Data);
          Op.Fail (Diagnostics.Limit_Exceeded, Resource_Limit_Exceeded, Result);
          return;
+      end if;
+      Item.Full_Width := Natural (Info.Width);
+      Item.Full_Height := Natural (Info.Height);
+      Item.Reduced := 0;
+
+      --  Resolution reduction: the most levels that still leave the size asked for. The levels are
+      --  counted over every tile-part header (Read_Reduced_Header), not the main header alone.
+      if Min_Width > 0 or else Min_Height > 0 then
+         declare
+            All_Levels : J2K.Header_Info;
+            Levels     : Natural;
+            Drop       : Natural := 0;
+         begin
+            J2K.Read_Reduced_Header (Data.all, Opts, All_Levels, R);
+            if not Jpeglib.Results.Succeeded (R) then
+               Fail_With (R);
+               Current.Set_Value ((Op => null, Stopped => Success));
+               Free_Data (Data);
+               return;
+            end if;
+            Levels := All_Levels.Levels;
+            while Drop < Levels and then Drop < 30
+              and then Long_Float (Info.Width) / 2.0 ** (Drop + 1) >= Long_Float (Min_Width)
+              and then Long_Float (Info.Height) / 2.0 ** (Drop + 1) >= Long_Float (Min_Height)
+            loop
+               Drop := Drop + 1;
+            end loop;
+            if Drop > 0 then
+               Opts.Reduce := Drop;
+               J2K.Read_Reduced_Header (Data.all, Opts, Info, R);
+               if not Jpeglib.Results.Succeeded (R) then
+                  Fail_With (R);
+                  Current.Set_Value ((Op => null, Stopped => Success));
+                  Free_Data (Data);
+                  return;
+               end if;
+               if Info.Width = 0 or else Info.Height = 0 then
+                  Current.Set_Value ((Op => null, Stopped => Success));
+                  Free_Data (Data);
+                  Op.Fail (Diagnostics.Internal_Consistency, Internal_Error, Result);
+                  return;
+               end if;
+               Item.Reduced := Drop;
+            end if;
+         end;
       end if;
 
       --  Colour and opacity channels.

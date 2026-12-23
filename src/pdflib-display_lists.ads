@@ -60,6 +60,15 @@ package Pdflib.Display_Lists is
    --  @param Intent View or Print (optional content and annotation visibility).
    --  @param Annotations Whether the normal appearances of the page's
    --  annotations are appended after the page content (§15).
+   --  @param Image_Resolution 0 (the default) decodes every image in full.
+   --  A positive value is the device pixels per canonical unit the list is
+   --  meant for (DPI / 72; Rendering.Thumbnail_Resolution for a thumbnail):
+   --  a JPEG 2000 image without /SMask or /Mask is then decoded at the
+   --  lowest of its resolution levels that still has at least as many
+   --  samples as it covers pixels there, which is faster and smaller. The
+   --  list renders at any resolution, those images coarser above this one;
+   --  Image reports the size decoded. Negative or non-finite values are
+   --  Invalid_Argument.
    procedure Build
      (List     : in out Display_List;
       Doc      : Documents.Document;
@@ -69,7 +78,8 @@ package Pdflib.Display_Lists is
       Mode     : Build_Mode := Strict;
       Cancel   : Cancellation.Token_Access := null;
       Intent   : Render_Intent := View;
-      Annotations : Boolean := True)
+      Annotations : Boolean := True;
+      Image_Resolution : Long_Float := 0.0)
    with Pre => Doc.Is_Open;
 
    --  Releases the snapshot. Idempotent.

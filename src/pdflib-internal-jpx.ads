@@ -37,6 +37,9 @@ package Pdflib.Internal.JPX is
    --  @field Premultiplied Whether the colour samples are premultiplied by Alpha.
    --  @field Colour The colour space of the samples.
    --  @field ICC The ICC profile when Colour = Profile.
+   --  @field Full_Width The image's width before any resolution reduction.
+   --  @field Full_Height Its height before any resolution reduction.
+   --  @field Reduced Resolution levels discarded (0: the full image).
    type Decoded is limited record
       Width         : Natural := 0;
       Height        : Natural := 0;
@@ -47,6 +50,9 @@ package Pdflib.Internal.JPX is
       Premultiplied : Boolean := False;
       Colour        : Colour_Source := By_Count;
       ICC           : Byte_Buffers.Owned;
+      Full_Width    : Natural := 0;
+      Full_Height   : Natural := 0;
+      Reduced       : Natural := 0;
    end record;
 
    --  @param Op Accounting, cancellation and limits.
@@ -54,6 +60,11 @@ package Pdflib.Internal.JPX is
    --  @param Want_Alpha Whether an opacity channel is returned (/SMaskInData 1 or 2).
    --  @param Raw_Index Whether the single colour channel holds palette indices
    --  for an /Indexed space: kept unscaled at 8 bits (precision at most 8).
+   --  @param Min_Width With Min_Height, when either is positive: the image
+   --  is decoded at the lowest resolution level (ISO/IEC 15444-1 B.5) that is
+   --  still at least Min_Width x Min_Height samples, discarding the levels
+   --  above it; 0 and 0 decode it in full.
+   --  @param Min_Height See Min_Width.
    --  @param Item The samples.
    --  @param Result Success, Invalid_Document, Unsupported_Feature, a limit or Cancelled.
    procedure Decode
@@ -62,6 +73,8 @@ package Pdflib.Internal.JPX is
       Want_Alpha : Boolean;
       Raw_Index  : Boolean;
       Item       : in out Decoded;
-      Result     : out Status);
+      Result     : out Status;
+      Min_Width  : Natural := 0;
+      Min_Height : Natural := 0);
 
 end Pdflib.Internal.JPX;

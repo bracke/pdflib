@@ -252,9 +252,8 @@ during implementation that refine it.
   '?' when the font has one, else skipped, with one `Glyph_Missing` warning per annotation; a no-break
   space without a code is shown as a space. Widths are the font's /Widths, else the standard 14 metrics.
   Line spacing is 1.15 times the size and the first baseline sits the font's ascent below the top.
-  NoZoom appearances and NoRotate on rotated pages stay unsupported as before (Hidden, NoView, Print and
-  /OC handling are unchanged), so most note icons Acrobat writes, which set NoZoom and NoRotate, are still
-  reported. Unavailable (Annotation_Appearance_Missing as before): Redact, Movie, Screen, PrinterMark,
+  NoZoom and NoRotate were unsupported here (Hidden, NoView, Print and /OC handling are unchanged); D25
+  draws them. Unavailable (Annotation_Appearance_Missing as before): Redact, Movie, Screen, PrinterMark,
   TrapNet, Watermark, 3D, Projection, RichMedia and unknown subtypes, push-button icons, stream values,
   Type0 and Type3 /DR fonts. Sources consulted where ISO 32000-2 is silent: Apache PDFBox's annotation
   appearance handlers (PDFreeTextAppearanceHandler, PDTextAppearanceHandler, PDFileAttachmentAppearance-
@@ -338,3 +337,28 @@ during implementation that refine it.
     title, interactively, not committed. Two of those tools' limits are not pdflib's: MuPDF reads
     crypt filters named /StdCF only, and decrypts metadata streams even when /EncryptMetadata is false;
     Poppler reads no V4 document with identity strings and AESV2 streams.
+- D25 (after phase 16, 2026-12-23): NoZoom and NoRotate annotation flags (ISO 32000-2 §12.5.3) are
+  honoured instead of reported as unsupported, for appearance streams and for the appearances of D18 and
+  D21 alike.
+  - NoRotate: on a page with a non-zero /Rotate the appearance is placed upright about the upper-left
+    corner of /Rect, which stays where the page rotation puts it; the scale of /UserUnit is kept. Decided
+    when the list is built; on an unrotated page the flag changes nothing.
+  - NoZoom: the magnification is the square root of the absolute determinant of the device matrix the
+    list is rendered with, 1 at 72 dpi. The renderer scales the appearance by its reciprocal about the
+    same corner, so its size in device pixels is the size it has at 72 dpi, whatever the resolution, in
+    whole-page renders, tiles and thumbnails alike (a thumbnail therefore shows such icons relatively
+    large, as the standard intends). Tiles stay identical to whole renders.
+  - Text extraction, search and hit testing, which have no device, use the appearance at magnification 1.
+  - Tests: exact device boxes at 36, 72 and 144 dpi, every /Rotate, both flags together, a note icon from
+    D21 and tiles against the whole render (P12-02).
+- D26 (after phase 16, 2026-12-23): `Display_Lists.Build` takes `Image_Resolution`, the device pixels per
+  canonical unit the list is meant for; 0 (the default) changes nothing. When positive, a JPXDecode image
+  XObject without /SMask or /Mask is decoded at the lowest resolution level (ISO/IEC 15444-1 B.5, through
+  jpeglib's reduced decoding) whose size is still at least the device pixels it covers at that resolution
+  along each image axis, rounded up; never more levels than every tile has. Images with masks keep their
+  grid, because a /Matte soft mask must match it; inline images and other filters are decoded in full.
+  The image's reported size is the decoded one, a reduced and a full decode of one image are cached
+  separately, and the list renders at any resolution, those images coarser above the intended one.
+  `Rendering.Thumbnail_Resolution` gives the scale `Thumbnail` uses, and `examples/pdf_render` passes its
+  DPI. Tests compare reduced decodes pixel for pixel with OpenJPEG's (Pillow `reduce`) and check the
+  level choice, the mask rule, the cache and invalid values (P10-05).

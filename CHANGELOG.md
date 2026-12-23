@@ -75,3 +75,9 @@
   owner access and permissions, which are not enforced. cryptolib is a direct dependency (RC4 added
   upstream at def40e3). Classic cross-reference tables accept generation 65536 on free entries (as
   MuPDF writes for object 0), read as 65535.
+- NoZoom and NoRotate annotations (SPECIFICATION D25): NoZoom appearances keep their 72 dpi size at every
+  resolution and NoRotate ones stay upright on rotated pages, both about the upper-left corner of /Rect;
+  most Acrobat note icons now draw. `Display_Commands.Command` gains `Fixed_Size` and `Anchor`.
+- Reduced-resolution JPEG 2000 (SPECIFICATION D26): `Display_Lists.Build` takes `Image_Resolution`, and a
+  JPXDecode image without masks is then decoded at the lowest level that still covers its device pixels;
+  `Rendering.Thumbnail_Resolution` gives the scale for thumbnails.

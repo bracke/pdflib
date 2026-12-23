@@ -1,3 +1,4 @@
+with Ada.Numerics.Long_Elementary_Functions;
 with Ada.Containers.Vectors;
 with Ada.Numerics.Elementary_Functions;
 with Ada.Unchecked_Deallocation;
@@ -155,6 +156,8 @@ package body Pdflib.Internal.Render_Engine is
       Mask_Cache  : Mask_Caches.Vector;
       Tiles_Used  : Long_Long_Integer := 0;
       Current     : Geometry.Matrix := Device;   --  space of the running program to device
+      Unzoomed    : Geometry.Matrix := Device;   --  Current outside a NoZoom appearance
+      In_Fixed    : Boolean := False;            --  inside a NoZoom appearance
 
       ------------------------------------------------------------------
       --  Accounted buffers
@@ -1002,7 +1005,36 @@ package body Pdflib.Internal.Render_Engine is
                      end;
                   when DC.End_Group =>
                      Pop_Layer;
-                  when DC.Begin_Form | DC.End_Form | DC.Begin_Annotation | DC.End_Annotation | DC.Text_Run
+                  when DC.Begin_Annotation =>
+                     --  NoZoom (ISO 32000-2 12.5.3): the appearance keeps the size it has at
+                     --  magnification 1 (72 dpi per canonical unit), about its /Rect's
+                     --  upper-left corner. The magnification is the device transform's.
+                     if Item.Fixed_Size and then From_Main and then not In_Fixed then
+                        declare
+                           Zoom : constant Long_Float :=
+                             Ada.Numerics.Long_Elementary_Functions.Sqrt
+                               (abs (Device.A * Device.D - Device.B * Device.C));
+                        begin
+                           if Zoom > 0.0 then
+                              declare
+                                 F : constant Long_Float := 1.0 / Zoom;
+                                 S : constant Geometry.Matrix :=
+                                   (A => F, B => 0.0, C => 0.0, D => F,
+                                    E => Item.Anchor.X * (1.0 - F), F => Item.Anchor.Y * (1.0 - F));
+                              begin
+                                 Unzoomed := Current;
+                                 Current := Geometry.Multiply (S, Current);
+                                 In_Fixed := True;
+                              end;
+                           end if;
+                        end;
+                     end if;
+                  when DC.End_Annotation =>
+                     if In_Fixed and then From_Main then
+                        Current := Unzoomed;
+                        In_Fixed := False;
+                     end if;
+                  when DC.Begin_Form | DC.End_Form | DC.Text_Run
                      | DC.Begin_Marked_Content | DC.End_Marked_Content
                      | DC.Marked_Point =>
                      null;   --  structure only; a text run's glyphs follow it as path commands
