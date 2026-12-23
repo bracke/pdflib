@@ -8,6 +8,7 @@ with GNAT.OS_Lib;
 with Project_Tools.Alire_Manifests;
 with Project_Tools.Files;
 with Project_Tools.Processes;
+with Platform_Lanes;
 
 --  The pdflib gate (§17.3). Run from the repository root:
 --
@@ -549,11 +550,33 @@ begin
            Processes.Run_Status ("check_coverage", Root, Root & "/tools/bin/check_coverage", Processes.No_Arguments,
                                  Quiet => True) = 0);
    Check_GNATdoc;
-   Report ("P15-05 Linux lane: every lane above passed on this POSIX host",
-           Failures = 0 and then GNAT.OS_Lib.Directory_Separator = '/');
-   --  P15-05: this gate is the Linux lane. No Windows or macOS host is available (ROADMAP B5): the
-   --  release stays blocked, so --release fails here instead of inferring success.
-   Report_Pending ("P15-05 Windows and macOS lanes (release blocked, ROADMAP B5)", "no host");
+   --  P15-05: this gate is the lane of the platform it runs on; the other two count only when the CI
+   --  workflow's job for that platform passed on this exact commit (Platform_Lanes). A lane without that
+   --  record stays pending, so --release fails instead of inferring success.
+   declare
+      use type Platform_Lanes.Host_Platform;
+      Here : constant Platform_Lanes.Host_Platform := Platform_Lanes.Host;
+   begin
+      if Here = Platform_Lanes.None then
+         Report ("P15-05 host lane: this host is not Linux, Windows or macOS", False);
+      end if;
+      for Lane in Platform_Lanes.Platform loop
+         if Platform_Lanes.Host_Platform'Val (Platform_Lanes.Platform'Pos (Lane) + 1) = Here then
+            Report ("P15-05 " & Platform_Lanes.Name (Lane) & " lane: every lane above passed on this host",
+                    Failures = 0);
+         else
+            declare
+               Found : constant Platform_Lanes.Evidence := Platform_Lanes.CI_Result (Root, Lane);
+            begin
+               if Found.Verified then
+                  Report ("P15-05 " & Platform_Lanes.Name (Lane) & " lane: " & Found.Detail, True);
+               else
+                  Report_Pending ("P15-05 " & Platform_Lanes.Name (Lane) & " lane", Found.Detail);
+               end if;
+            end;
+         end if;
+      end loop;
+   end;
    Check_Release_Manifest;
 
    Ada.Text_IO.Put_Line

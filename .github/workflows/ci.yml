@@ -1,0 +1,93 @@
+name: ci
+
+# The P15-05 platform lanes: alr test and check_all on Linux, Windows and macOS with gnat_native 15.2.1.
+# check_all --release, run from a checkout of the same commit, counts a platform's lane only when its job
+# here, named "lane (<platform>)", passed (tools/src/platform_lanes.ads).
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  lane:
+    name: lane (${{ matrix.lane }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 180
+    env:
+      ALIRE_NONINTERACTIVE: "true"
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - lane: Linux
+            os: ubuntu-latest
+          - lane: Windows
+            os: windows-latest
+          # The Intel image: gnat_native 15.2.1, the toolchain the plan mandates, has no Apple silicon
+          # build. pdflib needs no Homebrew packages, so the Intel image's slow bottles do not matter.
+          - lane: macOS
+            os: macos-15-intel
+    steps:
+      - name: Check out pdflib
+        uses: actions/checkout@v7
+        with:
+          path: pdflib
+
+      - name: Check out sibling crates (transitive pin closure)
+        uses: bracke/project_tools/.github/actions/checkout-ada-siblings@main
+        with:
+          root: pdflib
+
+      - name: Set up Alire
+        uses: alire-project/setup-alire@v6
+        with:
+          toolchain: gnat_native=15.2.1 gprbuild=25.0.1
+
+      - name: Raise Alire solver timeout so slow runners get a complete solution
+        shell: bash
+        run: alr settings --global --set solver.timeout 600
+
+      - name: Cache GNATdoc
+        # GNATdoc builds from source (about 30 minutes), so the Alire install prefix is cached.
+        id: gnatdoc
+        uses: actions/cache@v6
+        with:
+          path: ~/.alire
+          key: gnatdoc-25.2.0-gnatprove-15.1.0-${{ runner.os }}-gnat_native-15.2.1
+
+      - name: Install GNATdoc
+        # The version check_all's GNATdoc lane is verified with locally.
+        if: steps.gnatdoc.outputs.cache-hit != 'true'
+        shell: bash
+        run: alr install gnatdoc=25.2.0
+
+      - name: Install GNATprove
+        # The version local proofs run; check_all proves pdflib.gpr with it.
+        if: steps.gnatdoc.outputs.cache-hit != 'true'
+        shell: bash
+        run: alr install gnatprove=15.1.0
+
+      - name: Put Alire-installed tools on PATH
+        shell: bash
+        run: echo "${{ runner.os == 'Windows' && '$USERPROFILE\.alire\bin' || '$HOME/.alire/bin' }}" >> "$GITHUB_PATH"
+
+      - name: Build the library
+        working-directory: pdflib
+        shell: bash
+        run: alr build --validation
+
+      - name: Run the test suite
+        working-directory: pdflib
+        shell: bash
+        run: alr test
+
+      - name: Build the tools
+        working-directory: pdflib
+        shell: bash
+        run: alr --chdir tools build
+
+      - name: Run the gate
+        working-directory: pdflib
+        shell: bash
+        run: alr --chdir tools exec -- ./bin/check_all${{ runner.os == 'Windows' && '.exe' || '' }}

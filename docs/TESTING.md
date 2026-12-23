@@ -79,3 +79,9 @@ All run by `tools/bin/check_all` (lane names carry the acceptance ID):
   distinct warning and error identifiers, text in reading order, and a 24 DPI grayscale pixel baseline.
   Baselines are recorded only with `PDFLIB_CORPUS_RECORD=1`, and that run fails on purpose, after the
   renders were reviewed.
+- **P15-05 platform lanes.** `check_all` is the lane of the platform it runs on (Linux, Windows or
+  macOS). `.github/workflows/ci.yml` runs `alr test` and `check_all` on all three, with gnat_native
+  15.2.1, in jobs named `lane (Linux)`, `lane (Windows)` and `lane (macOS)`. Run outside CI from a
+  checkout whose tracked files match a pushed commit, `check_all` asks GitHub, with the `gh` CLI, how
+  that commit's jobs for the other two platforms concluded, and counts each lane only when its job
+  passed; otherwise the lane is pending.

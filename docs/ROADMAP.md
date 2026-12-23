@@ -37,10 +37,11 @@ acceptance ID passes; otherwise its state and blockers are listed.
   through it, so a DCT decode stops at the next poll.
 
 - B5 (phase 15), open, blocks release: P15-05 requires Linux, Windows and macOS lanes with GNAT 15.2.1.
-  Only Linux (x86-64, gnat_native 15.2.1) is available; `check_all` is the Linux lane and reports the
-  Windows and macOS lanes as pending, which fails `check_all --release`. Nothing is claimed for the
-  other platforms. Needed: a Windows and a macOS host (or CI runners) running `alr test` and
-  `check_all`.
+  `.github/workflows/ci.yml` runs `alr test` and `check_all` with gnat_native 15.2.1 on ubuntu-latest,
+  windows-latest and macos-15-intel, one job per platform named `lane (<platform>)`. `check_all` is the
+  lane of the host it runs on; it counts another platform's lane only when that job passed on the
+  checked-out commit, looked up with the GitHub CLI (`tools/src/platform_lanes.ads`), and otherwise
+  reports it pending, which fails `check_all --release`. Open until the Windows and macOS jobs pass.
 - B6 (phase 15), resolved by user decision (SPECIFICATION D11): PGF/TikZ ends pictures with `n` outside a
   path object; it is now accepted at page level as a no-op with a warning, so TikZ pages render (corpus:
   technical-lualatex.pdf page 2). Every other out-of-context painting operator stays malformed.
