@@ -8,7 +8,7 @@ used through a `Pdflib.Internal.*` adapter that maps status and accounts resourc
 |---|---|---|---|
 | zlib | b381bd8ad764761f0469e6ec3cd80513d8e459f2 (0.1.0) | FlateDecode (phase 3) | usable through streaming API; see notes |
 | cryptolib | def40e3 (0.1.0-dev + `CryptoLib.RC4`, added for pdflib) | decryption (D24): MD5, SHA-256/384/512, AES-CBC, RC4; zlib uses its Adler-32/CRC32 | pure Ada; pinned by path (`../cryptolib`); used by `Pdflib.Internal.Security` only |
-| jpeglib | c4b179c (0.1.0-dev + upstream extensions for pdflib: 55dd4db cooperative cancellation; JPEG 2000 and JBIG2 decoders, merged at f1fcf6c; the JBIG2 extended template d3dcc08, JPEG 2000 resolution reduction 6fb6692, JPX files c063ae2; 32-bit tile planes, `Decode_Tiles` and `Working_Bytes_Needed` 0050ac1; decode-time `Max_Width`/`Max_Height` 65d14a7; T.81 conformance fixes a16e29b, 338c0ef, 6532fc9; progressive coefficient clearing 4fcedb0; DC/EOB decision c4b179c) | DCTDecode (phase 10), JPXDecode and JBIG2Decode (D19) | usable; see notes |
+| jpeglib | b4bf967 (0.1.0-dev + upstream extensions for pdflib: 55dd4db cooperative cancellation; JPEG 2000 and JBIG2 decoders, merged at f1fcf6c; the JBIG2 extended template d3dcc08, JPEG 2000 resolution reduction 6fb6692, JPX files c063ae2; 32-bit tile planes, `Decode_Tiles` and `Working_Bytes_Needed` 0050ac1; decode-time `Max_Width`/`Max_Height` 65d14a7; T.81 conformance fixes a16e29b, 338c0ef, 6532fc9; progressive coefficient clearing 4fcedb0; DC/EOB decision c4b179c; 64 KiB stack bound d5d429b, b4bf967) | DCTDecode (phase 10), JPXDecode and JBIG2Decode (D19) | usable; see notes |
 | textrender | e0626ae (1.1.0 + upstream extensions for pdflib: d0d72bf, b688ae4, 3a4fba5, fcb8eb9, e0626ae) | glyph outlines (phase 8) | pinned by path (`../textrender`, all crates); used by `Pdflib.Internal.Fonts` only |
 | imagelib | 093a990 (0.1.0-dev) | sbix TIFF glyphs (D20) | pinned by path (`../imagelib`, all crates); used by `Pdflib.Internal.Glyph_Pictures` only |
 | giflib | 7dd7976 (0.1.0-dev) | none directly; imagelib needs it | pinned by path (`../giflib`, all crates) |
@@ -119,6 +119,10 @@ versions without paths (checked by `check_all` in the release lane, phase 16).
   progressive frame's blocks before its first scan; pdflib decodes DCT images to samples, never through
   `Decode_Coefficients`. c4b179c corrects the end-of-block decision in a DC/EOB block decoder that only
   jpeglib's tests use.
+- jpeglib d5d429b and b4bf967 keep its large decoder records and input-sized working arrays on the heap, so
+  every decode and encode path runs in a 64 KiB task stack (measured peak 40 KiB on x86_64 Linux, was up to
+  344 KiB); jpeglib's stack_budget test holds it. Decoded samples and errors are unchanged. pdflib decodes
+  DCT, JPEG 2000 and JBIG2 images in the caller's task, so a caller needs that much less stack.
 
 ## textrender — phase 8 font outlines
 
