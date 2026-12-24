@@ -76,6 +76,22 @@ package body Pdflib.Internal.Glyph_Names is
 
    --  One component: the AGL, uniXXXX..., uXXXX[XX].
    procedure Component (Name : String; Values : out Scalar_Array; Count : out Natural) is
+      --  The scalars of a uniXXXX[XXXX...] name; Count stays 0 when a group is not a BMP scalar.
+      procedure Uni_Scalars is
+         N : Natural := 0;
+         V : Natural;
+      begin
+         for G in 0 .. (Name'Length - 3) / 4 - 1 loop
+            if not Hex_Value (Name (Name'First + 3 + 4 * G .. Name'First + 6 + 4 * G), V)
+              or else V in 16#D800# .. 16#DFFF#
+            then
+               return;
+            end if;
+            N := N + 1;
+            Values (N) := V;
+         end loop;
+         Count := N;
+      end Uni_Scalars;
    begin
       Values := [others => 0];
       Count := 0;
@@ -110,22 +126,8 @@ package body Pdflib.Internal.Glyph_Names is
       if Name'Length >= 7 and then Name (Name'First .. Name'First + 2) = "uni"
         and then (Name'Length - 3) mod 4 = 0 and then (Name'Length - 3) / 4 <= Max_Scalars
       then
-         declare
-            N : Natural := 0;
-            V : Natural;
-         begin
-            for G in 0 .. (Name'Length - 3) / 4 - 1 loop
-               if not Hex_Value (Name (Name'First + 3 + 4 * G .. Name'First + 6 + 4 * G), V)
-                 or else V in 16#D800# .. 16#DFFF#
-               then
-                  return;
-               end if;
-               N := N + 1;
-               Values (N) := V;
-            end loop;
-            Count := N;
-            return;
-         end;
+         Uni_Scalars;
+         return;
       end if;
       --  uXXXX .. uXXXXXX: one scalar.
       if Name'Length in 5 .. 7 and then Name (Name'First) = 'u' then

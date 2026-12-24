@@ -487,100 +487,140 @@ package body Pdflib.Internal.CMaps is
          Lo, Hi       : Interfaces.Unsigned_32;
          Lo_L, Hi_L   : Code_Length;
          Lo_B, Hi_B   : Byte_Bounds;
-         Value        : Natural;
-      begin
-         if N > Max_Block then
-            Fail ("block too long");
-            return;
-         end if;
-         for K in 1 .. N loop
+
+         --  Reads the entry's code, or its low and high codes, and checks the range.
+         procedure Read_Range is
+         begin
             Read_Code (Lo, Lo_L, Lo_B);
-            exit when Result /= Success;
+            if Result /= Success then
+               return;
+            end if;
             if Kind in "char" | "notdefchar" | "bfchar" then
                Hi := Lo;
                Hi_L := Lo_L;
                Hi_B := Lo_B;
             else
                Read_Code (Hi, Hi_L, Hi_B);
-               exit when Result /= Success;
+               if Result /= Success then
+                  return;
+               end if;
             end if;
             if Hi_L /= Lo_L or else Hi < Lo then
                Fail ("range");
+            end if;
+         end Read_Range;
+
+         --  A codespacerange entry.
+         procedure Space_Entry is
+         begin
+            for B in 1 .. Lo_L loop
+               if Lo_B (B) > Hi_B (B) then
+                  Fail ("code space");
+                  return;
+               end if;
+            end loop;
+            Item.Spaces.Append (Code_Space'(Length => Lo_L, Low => Lo_B, High => Hi_B));
+         end Space_Entry;
+
+         --  The rest of a bfrange entry with an array of destinations, one per code.
+         procedure BF_Array is
+            Codes : constant Natural := Natural (Hi - Lo) + 1;
+            Table : constant Positive := Natural (Item.Destinations.Length) + 1;
+         begin
+            if Hi - Lo > 255 then
+               Fail ("array range");
                return;
             end if;
-            if Kind = "codespacerange" then
-               for B in 1 .. Lo_L loop
-                  if Lo_B (B) > Hi_B (B) then
-                     Fail ("code space");
-                     return;
-                  end if;
-               end loop;
-               Item.Spaces.Append (Code_Space'(Length => Lo_L, Low => Lo_B, High => Hi_B));
-            elsif Kind in "bfchar" | "bfrange" then
+            for C in 1 .. Codes loop
                Lex.Next (Token, Result);
                exit when Result /= Success;
-               if Token.Kind = Lexer.Hex_String_Token then
-                  declare
-                     First, Units : Natural;
-                  begin
-                     Store_Destination (First, Units);
-                     exit when Result /= Success;
-                     Own.BF.Append (Range_Entry'(Length => Lo_L, Low => Lo, High => Hi, Value => First, Units => Units,
-                                     Listed => False));
-                  end;
-               elsif Token.Kind = Lexer.Array_Open and then Kind = "bfrange" then
-                  --  One destination per code.
-                  declare
-                     Codes : constant Natural := Natural (Hi - Lo) + 1;
-                     Table : constant Positive := Natural (Item.Destinations.Length) + 1;
-                  begin
-                     if Hi - Lo > 255 then
-                        Fail ("array range");
-                        return;
-                     end if;
-                     for C in 1 .. Codes loop
-                        Lex.Next (Token, Result);
-                        exit when Result /= Success;
-                        if Token.Kind /= Lexer.Hex_String_Token then
-                           Fail ("array destination");
-                           return;
-                        end if;
-                        declare
-                           First, Units : Natural;
-                        begin
-                           Store_Destination (First, Units);
-                           exit when Result /= Success;
-                           Item.Destinations.Append (Destination'(First => First, Count => Units));
-                        end;
-                     end loop;
-                     exit when Result /= Success;
-                     Lex.Next (Token, Result);
-                     exit when Result /= Success;
-                     if Token.Kind /= Lexer.Array_Close then
-                        Fail ("array end");
-                        return;
-                     end if;
-                     Own.BF.Append (Range_Entry'(Length => Lo_L, Low => Lo, High => Hi, Value => Table, Units => 0,
-                                     Listed => True));
-                  end;
-               else
-                  Fail ("bf destination");
+               if Token.Kind /= Lexer.Hex_String_Token then
+                  Fail ("array destination");
                   return;
                end if;
-            else
-               Read_Integer (Value);
-               exit when Result /= Success;
-               if not Has_Space (Lo_L) then
-                  Fail ("code outside the code spaces");
-                  return;
-               end if;
-               if Kind in "char" | "range" then
-                  Own.CIDs.Append (Range_Entry'(Length => Lo_L, Low => Lo, High => Hi, Value => Value, others => <>));
-               else
-                  Own.Notdefs.Append
-                    (Range_Entry'(Length => Lo_L, Low => Lo, High => Hi, Value => Value, others => <>));
-               end if;
+               declare
+                  First, Units : Natural;
+               begin
+                  Store_Destination (First, Units);
+                  exit when Result /= Success;
+                  Item.Destinations.Append (Destination'(First => First, Count => Units));
+               end;
+            end loop;
+            if Result /= Success then
+               return;
             end if;
+            Lex.Next (Token, Result);
+            if Result /= Success then
+               return;
+            end if;
+            if Token.Kind /= Lexer.Array_Close then
+               Fail ("array end");
+               return;
+            end if;
+            Own.BF.Append (Range_Entry'(Length => Lo_L, Low => Lo, High => Hi, Value => Table, Units => 0,
+                            Listed => True));
+         end BF_Array;
+
+         --  The destination of a bfchar or bfrange entry.
+         procedure BF_Entry is
+         begin
+            Lex.Next (Token, Result);
+            if Result /= Success then
+               return;
+            end if;
+            if Token.Kind = Lexer.Hex_String_Token then
+               declare
+                  First, Units : Natural;
+               begin
+                  Store_Destination (First, Units);
+                  if Result /= Success then
+                     return;
+                  end if;
+                  Own.BF.Append (Range_Entry'(Length => Lo_L, Low => Lo, High => Hi, Value => First, Units => Units,
+                                  Listed => False));
+               end;
+            elsif Token.Kind = Lexer.Array_Open and then Kind = "bfrange" then
+               BF_Array;
+            else
+               Fail ("bf destination");
+            end if;
+         end BF_Entry;
+
+         --  The CID of a cid or notdef entry.
+         procedure CID_Entry is
+            Value : Natural;
+         begin
+            Read_Integer (Value);
+            if Result /= Success then
+               return;
+            end if;
+            if not Has_Space (Lo_L) then
+               Fail ("code outside the code spaces");
+               return;
+            end if;
+            if Kind in "char" | "range" then
+               Own.CIDs.Append (Range_Entry'(Length => Lo_L, Low => Lo, High => Hi, Value => Value, others => <>));
+            else
+               Own.Notdefs.Append
+                 (Range_Entry'(Length => Lo_L, Low => Lo, High => Hi, Value => Value, others => <>));
+            end if;
+         end CID_Entry;
+      begin
+         if N > Max_Block then
+            Fail ("block too long");
+            return;
+         end if;
+         for K in 1 .. N loop
+            Read_Range;
+            exit when Result /= Success;
+            if Kind = "codespacerange" then
+               Space_Entry;
+            elsif Kind in "bfchar" | "bfrange" then
+               BF_Entry;
+            else
+               CID_Entry;
+            end if;
+            exit when Result /= Success;
             Count_Entry;
             exit when Result /= Success;
          end loop;
@@ -624,6 +664,59 @@ package body Pdflib.Internal.CMaps is
       --  The kind Block takes.
       function Kind_Of (B : Block_Index) return String is
         (case B is when 2 => "range", when 3 => "char", when others => Block_Name (B));
+
+      --  A begin...block keyword: its count operand, then the block.
+      procedure Block_Keyword (B : Block_Index) is
+      begin
+         if Count = 0 or else Operands (Count).Kind /= Lexer.Integer_Token
+           or else Operands (Count).Integer not in 0 .. Max_Block
+         then
+            Fail ("block count");
+            return;
+         end if;
+         Block (Kind_Of (B), Natural (Operands (Count).Integer));
+      end Block_Keyword;
+
+      --  Whether the current keyword is "def" with the operands /WMode and a value.
+      function Is_WMode_Def return Boolean is
+        (Lex.Is_Keyword (Token, "def") and then Count >= 2
+         and then Operands (Count - 1).Kind = Lexer.Name_Token
+         and then Name_Of (Operands (Count - 1)) = "WMode");
+
+      --  The other keywords: usecmap and the /WMode definition; the rest are ignored.
+      procedure Other_Keyword is
+      begin
+         if Lex.Is_Keyword (Token, "usecmap") then
+            if Count = 0 or else Operands (Count).Kind /= Lexer.Name_Token then
+               Fail ("usecmap operand");
+               return;
+            end if;
+            Use_Map (Name_Of (Operands (Count)));
+         elsif Is_WMode_Def then
+            if Operands (Count).Kind /= Lexer.Integer_Token or else Operands (Count).Integer not in 0 .. 1
+            then
+               Fail ("WMode");
+               return;
+            end if;
+            Item.WMode := Natural (Operands (Count).Integer);
+         end if;
+      end Other_Keyword;
+
+      --  Handles the keyword in Token; Result is not Success when parsing must stop.
+      procedure Keyword is
+         Handled : Boolean := False;
+      begin
+         for B in Block_Index loop
+            if Lex.Is_Keyword (Token, "begin" & Block_Name (B)) then
+               Handled := True;
+               Block_Keyword (B);
+               exit when Result /= Success;
+            end if;
+         end loop;
+         if Result = Success and then not Handled then
+            Other_Keyword;
+         end if;
+      end Keyword;
    begin
       Result := Success;
       Source.Borrow_Memory (Copy);
@@ -632,43 +725,8 @@ package body Pdflib.Internal.CMaps is
          Lex.Next (Token, Result);
          exit Main when Result /= Success or else Token.Kind = Lexer.End_Of_Input;
          if Token.Kind = Lexer.Keyword_Token then
-            declare
-               Handled : Boolean := False;
-            begin
-               for B in Block_Index loop
-                  if Lex.Is_Keyword (Token, "begin" & Block_Name (B)) then
-                     Handled := True;
-                     if Count = 0 or else Operands (Count).Kind /= Lexer.Integer_Token
-                       or else Operands (Count).Integer not in 0 .. Max_Block
-                     then
-                        Fail ("block count");
-                        exit Main;
-                     end if;
-                     Block (Kind_Of (B), Natural (Operands (Count).Integer));
-                     exit Main when Result /= Success;
-                  end if;
-               end loop;
-               if not Handled then
-                  if Lex.Is_Keyword (Token, "usecmap") then
-                     if Count = 0 or else Operands (Count).Kind /= Lexer.Name_Token then
-                        Fail ("usecmap operand");
-                        exit Main;
-                     end if;
-                     Use_Map (Name_Of (Operands (Count)));
-                     exit Main when Result /= Success;
-                  elsif Lex.Is_Keyword (Token, "def") and then Count >= 2
-                    and then Operands (Count - 1).Kind = Lexer.Name_Token
-                    and then Name_Of (Operands (Count - 1)) = "WMode"
-                  then
-                     if Operands (Count).Kind /= Lexer.Integer_Token or else Operands (Count).Integer not in 0 .. 1
-                     then
-                        Fail ("WMode");
-                        exit Main;
-                     end if;
-                     Item.WMode := Natural (Operands (Count).Integer);
-                  end if;
-               end if;
-            end;
+            Keyword;
+            exit Main when Result /= Success;
             Count := 0;
          else
             Push (Token);

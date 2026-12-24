@@ -47,6 +47,33 @@ package body Pdflib.Selection is
         and then abs Cross (Minus (Q (2), Q (1)), Minus (Q (4), Q (1))) > 0.0;
    end Contains;
 
+   --  Distance from P to the edges of the quad Q.
+   function Edge_Distance (Q : Text.Quad; P : Geometry.Point) return Long_Float is
+      D : Long_Float := Long_Float'Last;
+   begin
+      for J in 1 .. 4 loop
+         D := Long_Float'Min (D, Segment_Distance (P, Q (J), Q (if J = 4 then 1 else J + 1)));
+      end loop;
+      return D;
+   end Edge_Distance;
+
+   --  Position of P along the cluster's advance, as a fraction of the quad's own extent (0.0 when the
+   --  extent is empty).
+   function Advance_Fraction (C : Text.Text_Cluster; P : Geometry.Point) return Long_Float is
+      Axis : Geometry.Point := C.Advance;
+      Low  : Long_Float := Long_Float'Last;
+      High : Long_Float := Long_Float'First;
+   begin
+      if Dot (Axis, Axis) = 0.0 then
+         Axis := Minus (C.Baseline_End, C.Baseline_Start);
+      end if;
+      for J in 1 .. 4 loop
+         Low := Long_Float'Min (Low, Dot (C.Box (J), Axis));
+         High := Long_Float'Max (High, Dot (C.Box (J), Axis));
+      end loop;
+      return (if High > Low then (Dot (P, Axis) - Low) / (High - Low) else 0.0);
+   end Advance_Fraction;
+
    function Hit_Test (Item : Text.Extracted_Text; Point : Geometry.Point; Max_Distance : Long_Float := Long_Float'Last)
                       return Hit
    is
@@ -57,40 +84,16 @@ package body Pdflib.Selection is
          declare
             C      : constant Text.Text_Cluster := Text.Cluster (Item, K);
             Inside : constant Boolean := Contains (C.Box, Point);
-            D      : Long_Float := 0.0;
+            D      : constant Long_Float := (if Inside then 0.0 else Edge_Distance (C.Box, Point));
          begin
-            if not Inside then
-               D := Long_Float'Last;
-               for J in 1 .. 4 loop
-                  D := Long_Float'Min (D, Segment_Distance (Point, C.Box (J), C.Box (if J = 4 then 1 else J + 1)));
-               end loop;
-            end if;
             if D <= Max_Distance
               and then (not Best.Found or else D < Best.Distance
                         or else (D = Best.Distance and then C.Text_First < Best_First))
             then
                declare
-                  Axis : Geometry.Point := C.Advance;
-                  T    : Long_Float := 0.0;
-                  Side : Edge;
+                  T    : constant Long_Float := Advance_Fraction (C, Point);
+                  Side : constant Edge := (if (T < 0.5) /= C.Right_To_Left then Leading else Trailing);
                begin
-                  if Dot (Axis, Axis) = 0.0 then
-                     Axis := Minus (C.Baseline_End, C.Baseline_Start);
-                  end if;
-                  --  Position along the advance, over the quad's own extent.
-                  declare
-                     Low  : Long_Float := Long_Float'Last;
-                     High : Long_Float := Long_Float'First;
-                  begin
-                     for J in 1 .. 4 loop
-                        Low := Long_Float'Min (Low, Dot (C.Box (J), Axis));
-                        High := Long_Float'Max (High, Dot (C.Box (J), Axis));
-                     end loop;
-                     if High > Low then
-                        T := (Dot (Point, Axis) - Low) / (High - Low);
-                     end if;
-                  end;
-                  Side := (if (T < 0.5) /= C.Right_To_Left then Leading else Trailing);
                   Best := (Found    => True,
                            Cluster  => K,
                            Distance => D,

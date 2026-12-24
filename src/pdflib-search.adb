@@ -173,6 +173,48 @@ package body Pdflib.Search is
          end if;
          Target.Matches.Append (M);
       end Record_Match;
+
+      --  Collects the clusters with text into Firsts, Lasts and Indexes; Ordered tells whether they are in
+      --  text order.
+      procedure Collect_Clusters is
+      begin
+         for K in 1 .. Count loop
+            declare
+               C : constant Text.Text_Cluster := Text.Cluster (Content, K);
+            begin
+               if C.Text_Last >= C.Text_First then
+                  With_Text := With_Text + 1;
+                  Firsts (With_Text) := C.Text_First;
+                  Lasts (With_Text) := C.Text_Last;
+                  Indexes (With_Text) := K;
+                  if With_Text > 1
+                    and then (Firsts (With_Text) < Firsts (With_Text - 1)
+                              or else Lasts (With_Text) < Lasts (With_Text - 1))
+                  then
+                     Ordered := False;
+                  end if;
+               end if;
+            end;
+         end loop;
+      end Collect_Clusters;
+
+      --  Whether the match of units S .. K (of N) satisfies the whole-word option.
+      function Is_Whole (S, K, N : Positive) return Boolean is
+        (not Options.Whole_Word
+         or else ((S = 1 or else not UC.Is_Word (P.Values (1)) or else not UC.Is_Word (Units (S - 1).Value))
+                  and then (K = N or else not UC.Is_Word (P.Values (P.Length))
+                            or else not UC.Is_Word (Units (K + 1).Value))));
+
+      --  The source characters F .. L covered by units S .. K.
+      procedure Span_Of (S, K : Positive; F, L : out Positive) is
+      begin
+         F := Units (S).First;
+         L := Units (S).Last;
+         for J in S .. K loop
+            F := Positive'Min (F, Units (J).First);
+            L := Positive'Max (L, Units (J).Last);
+         end loop;
+      end Span_Of;
    begin
       Cut := False;
       Last := After;
@@ -189,24 +231,7 @@ package body Pdflib.Search is
          return;
       end if;
       UC.Normalize (Source, Transform_Of (Options), Units);
-      for K in 1 .. Count loop
-         declare
-            C : constant Text.Text_Cluster := Text.Cluster (Content, K);
-         begin
-            if C.Text_Last >= C.Text_First then
-               With_Text := With_Text + 1;
-               Firsts (With_Text) := C.Text_First;
-               Lasts (With_Text) := C.Text_Last;
-               Indexes (With_Text) := K;
-               if With_Text > 1
-                 and then (Firsts (With_Text) < Firsts (With_Text - 1)
-                           or else Lasts (With_Text) < Lasts (With_Text - 1))
-               then
-                  Ordered := False;
-               end if;
-            end if;
-         end;
-      end loop;
+      Collect_Clusters;
       declare
          N : constant Natural := Natural (Units.Length);
          Q : Natural := 0;   --  matched length
@@ -225,22 +250,14 @@ package body Pdflib.Search is
             end if;
             if Q = P.Length then
                declare
-                  S     : constant Positive := K - P.Length + 1;
-                  Whole : constant Boolean :=
-                    not Options.Whole_Word
-                    or else ((S = 1 or else not UC.Is_Word (P.Values (1)) or else not UC.Is_Word (Units (S - 1).Value))
-                             and then (K = N or else not UC.Is_Word (P.Values (P.Length))
-                                       or else not UC.Is_Word (Units (K + 1).Value)));
+                  S : constant Positive := K - P.Length + 1;
                begin
-                  if Whole then
+                  if Is_Whole (S, K, N) then
                      declare
-                        F : Positive := Units (S).First;
-                        L : Positive := Units (S).Last;
+                        F : Positive;
+                        L : Positive;
                      begin
-                        for J in S .. K loop
-                           F := Positive'Min (F, Units (J).First);
-                           L := Positive'Max (L, Units (J).Last);
-                        end loop;
+                        Span_Of (S, K, F, L);
                         if F > After then
                            if Room = 0 then
                               Cut := True;
@@ -343,6 +360,12 @@ package body Pdflib.Search is
       Op.Finish;
    end Page_Step;
 
+   --  Whether First_Page .. Last_Page lies in a document of Pages_In pages and From resumes inside it.
+   function Valid_Range (First_Page, Last_Page : Positive; Pages_In : Natural; From : Search_Cursor)
+                         return Boolean is
+     (not (Last_Page > Pages_In or else First_Page > Last_Page
+           or else (From.Page /= 0 and then From.Page not in First_Page .. Last_Page)));
+
    procedure Find
      (Doc        : Documents.Document;
       Query      : Wide_Wide_String;
@@ -366,9 +389,7 @@ package body Pdflib.Search is
       if Result /= Success then
          return;
       end if;
-      if Last_Page > Pages_In or else First_Page > Last_Page
-        or else (From.Page /= 0 and then From.Page not in First_Page .. Last_Page)
-      then
+      if not Valid_Range (First_Page, Last_Page, Pages_In, From) then
          Messages.Add (Diag.Invalid_Argument_Value, Diag.Error);
          Result := Invalid_Argument;
          return;

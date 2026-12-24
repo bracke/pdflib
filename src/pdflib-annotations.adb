@@ -19,15 +19,19 @@ package body Pdflib.Annotations is
 
    function Element (List : Annotation_List; Index : Positive) return Annotation_Info is (List.Items (Index));
 
-   function Kind_Of (Name : String) return Annotation_Kind is
-     (if Name = "Text" then Text elsif Name = "Link" then Link elsif Name = "FreeText" then Free_Text
-      elsif Name = "Line" then Line elsif Name = "Square" then Square elsif Name = "Circle" then Circle
-      elsif Name = "Polygon" then Polygon elsif Name = "PolyLine" then Poly_Line
-      elsif Name = "Highlight" then Highlight elsif Name = "Underline" then Underline
+   --  The kinds of Kind_Of from Highlight on.
+   function Markup_Kind_Of (Name : String) return Annotation_Kind is
+     (if Name = "Highlight" then Highlight elsif Name = "Underline" then Underline
       elsif Name = "Squiggly" then Squiggly elsif Name = "StrikeOut" then Strike_Out
       elsif Name = "Caret" then Caret elsif Name = "Stamp" then Stamp elsif Name = "Ink" then Ink
       elsif Name = "Popup" then Popup elsif Name = "FileAttachment" then File_Attachment
       elsif Name = "Widget" then Widget elsif Name = "Redact" then Redact else Other_Kind);
+
+   function Kind_Of (Name : String) return Annotation_Kind is
+     (if Name = "Text" then Text elsif Name = "Link" then Link elsif Name = "FreeText" then Free_Text
+      elsif Name = "Line" then Line elsif Name = "Square" then Square elsif Name = "Circle" then Circle
+      elsif Name = "Polygon" then Polygon elsif Name = "PolyLine" then Poly_Line
+      else Markup_Kind_Of (Name));
 
    procedure Get_Annotations
      (Doc      : Documents.Document;
@@ -79,29 +83,9 @@ package body Pdflib.Annotations is
 
          function Latin_1 (Name : String) return Unbounded_String is (To_Unbounded_String (Name));
 
-         procedure Read (Position : Positive; Value : Objects.Object) is
-            Dict  : Objects.Object;
-            Kind  : Objects.Object;
-            Rect  : Objects.Object;
-            Flags : Objects.Object;
-            AP    : Objects.Object;
-            State_Name : Objects.Object;
-            Info  : Annotation_Info;
-            N     : array (1 .. 4) of Long_Float := [others => 0.0];
+         --  Resolves the /Subtype, /Rect, /F, /AP and /AS entries of Dict.
+         procedure Resolve_Entries (Dict : Objects.Object; Kind, Rect, Flags, AP, State_Name : out Objects.Object) is
          begin
-            Walk.Direct (Value, Dict, Result);
-            if Result /= Success then
-               return;
-            end if;
-            if Objects.Kind (Dict) /= Objects.Dictionary_Object then
-               Op.Note (Diag.Object_Malformed, Diag.Warning, Arguments => [1 => Long_Long_Integer (Position)]);
-               return;
-            end if;
-            Internal.Name_Trees.Count_Entry (Walk, Budget, Result);
-            if Result /= Success then
-               return;
-            end if;
-            Info.Position := Position;
             Walk.Direct (Objects.Get (Dict, "Subtype"), Kind, Result);
             if Result = Success then
                Walk.Direct (Objects.Get (Dict, "Rect"), Rect, Result);
@@ -115,14 +99,16 @@ package body Pdflib.Annotations is
             if Result = Success then
                Walk.Direct (Objects.Get (Dict, "AS"), State_Name, Result);
             end if;
-            if Result /= Success then
-               return;
-            end if;
-            if Objects.Kind (Kind) = Objects.Name_Object then
-               Info.Subtype_Name := Latin_1 (Objects.Name_Text (Kind));
-               Info.Kind := Kind_Of (Objects.Name_Text (Kind));
-            end if;
-            --  Rect: four bounded numbers, mapped to canonical space.
+         end Resolve_Entries;
+
+         --  Maps the /Rect array to canonical space in Info.Rect; Ok is False (with a warning) when it is not
+         --  four bounded numbers.
+         procedure Read_Rect
+           (Rect : Objects.Object; Position : Positive; Info : in out Annotation_Info; Ok : out Boolean)
+         is
+            N : array (1 .. 4) of Long_Float := [others => 0.0];
+         begin
+            Ok := False;
             if Objects.Kind (Rect) /= Objects.Array_Object or else Objects.Length (Rect) /= 4 then
                Op.Note (Diag.Object_Malformed, Diag.Warning, Arguments => [1 => Long_Long_Integer (Position)]);
                return;
@@ -146,6 +132,12 @@ package body Pdflib.Annotations is
             begin
                Info.Rect := Geometry.Normalize (P.X, P.Y, Q.X, Q.Y);
             end;
+            Ok := True;
+         end Read_Rect;
+
+         --  Sets Info.Flags from the /F value, warning when it is neither an integer nor null.
+         procedure Read_Flags (Flags : Objects.Object; Position : Positive; Info : in out Annotation_Info) is
+         begin
             if Objects.Kind (Flags) = Objects.Integer_Object and then Objects.Integer_Value (Flags) >= 0 then
                declare
                   F : constant Long_Long_Integer := Objects.Integer_Value (Flags);
@@ -157,6 +149,11 @@ package body Pdflib.Annotations is
             elsif not Objects.Is_Null (Flags) then
                Op.Note (Diag.Object_Malformed, Diag.Warning, Arguments => [1 => Long_Long_Integer (Position)]);
             end if;
+         end Read_Flags;
+
+         --  Reads /Contents, /NM, /T and /M of Dict into Info.
+         procedure Read_Texts (Dict : Objects.Object; Info : in out Annotation_Info) is
+         begin
             Read_Text (Dict, "Contents", Info.Contents);
             if Result = Success then
                Read_Text (Dict, "NM", Info.Name);
@@ -178,34 +175,83 @@ package body Pdflib.Annotations is
                   Info.Modified := Metadata.Parse_Date (Ada.Strings.Wide_Wide_Unbounded.To_Wide_Wide_String (Raw.Text));
                end if;
             end;
+         end Read_Texts;
+
+         --  Sets Info.Has_Appearance from the appearance dictionary AP and the state name.
+         procedure Read_Appearance (AP, State_Name : Objects.Object; Info : in out Annotation_Info) is
+            Normal : Objects.Object;
+         begin
+            Walk.Direct (Objects.Get (AP, "N"), Normal, Result);
+            if Result /= Success then
+               return;
+            end if;
+            if Objects.Kind (Normal) = Objects.Stream_Object then
+               Info.Has_Appearance := True;
+            elsif Objects.Kind (Normal) = Objects.Dictionary_Object
+              and then Objects.Kind (State_Name) = Objects.Name_Object
+              and then Objects.Has_Key (Normal, Objects.Name_Text (State_Name))
+            then
+               declare
+                  Stream : Objects.Object;
+               begin
+                  Walk.Direct (Objects.Get (Normal, Objects.Name_Text (State_Name)), Stream, Result);
+                  if Result /= Success then
+                     return;
+                  end if;
+                  Info.Has_Appearance := Objects.Kind (Stream) = Objects.Stream_Object;
+               end;
+            end if;
+         end Read_Appearance;
+
+         procedure Read (Position : Positive; Value : Objects.Object) is
+            Dict  : Objects.Object;
+            Kind  : Objects.Object;
+            Rect  : Objects.Object;
+            Flags : Objects.Object;
+            AP    : Objects.Object;
+            State_Name : Objects.Object;
+            Info  : Annotation_Info;
+            Ok    : Boolean;
+         begin
+            Walk.Direct (Value, Dict, Result);
+            if Result /= Success then
+               return;
+            end if;
+            if Objects.Kind (Dict) /= Objects.Dictionary_Object then
+               Op.Note (Diag.Object_Malformed, Diag.Warning, Arguments => [1 => Long_Long_Integer (Position)]);
+               return;
+            end if;
+            Internal.Name_Trees.Count_Entry (Walk, Budget, Result);
+            if Result /= Success then
+               return;
+            end if;
+            Info.Position := Position;
+            Resolve_Entries (Dict, Kind, Rect, Flags, AP, State_Name);
+            if Result /= Success then
+               return;
+            end if;
+            if Objects.Kind (Kind) = Objects.Name_Object then
+               Info.Subtype_Name := Latin_1 (Objects.Name_Text (Kind));
+               Info.Kind := Kind_Of (Objects.Name_Text (Kind));
+            end if;
+            --  Rect: four bounded numbers, mapped to canonical space.
+            Read_Rect (Rect, Position, Info, Ok);
+            if not Ok then
+               return;
+            end if;
+            Read_Flags (Flags, Position, Info);
+            Read_Texts (Dict, Info);
+            if Result /= Success then
+               return;
+            end if;
             if Objects.Kind (State_Name) = Objects.Name_Object then
                Info.Appearance_State := Latin_1 (Objects.Name_Text (State_Name));
             end if;
             if Objects.Kind (AP) = Objects.Dictionary_Object then
-               declare
-                  Normal : Objects.Object;
-               begin
-                  Walk.Direct (Objects.Get (AP, "N"), Normal, Result);
-                  if Result /= Success then
-                     return;
-                  end if;
-                  if Objects.Kind (Normal) = Objects.Stream_Object then
-                     Info.Has_Appearance := True;
-                  elsif Objects.Kind (Normal) = Objects.Dictionary_Object
-                    and then Objects.Kind (State_Name) = Objects.Name_Object
-                    and then Objects.Has_Key (Normal, Objects.Name_Text (State_Name))
-                  then
-                     declare
-                        Stream : Objects.Object;
-                     begin
-                        Walk.Direct (Objects.Get (Normal, Objects.Name_Text (State_Name)), Stream, Result);
-                        if Result /= Success then
-                           return;
-                        end if;
-                        Info.Has_Appearance := Objects.Kind (Stream) = Objects.Stream_Object;
-                     end;
-                  end if;
-               end;
+               Read_Appearance (AP, State_Name, Info);
+               if Result /= Success then
+                  return;
+               end if;
             end if;
             Info.Has_Actions := Objects.Has_Key (Dict, "AA") or else Objects.Has_Key (Dict, "A");
             if Objects.Has_Key (Dict, "AA") then
