@@ -240,7 +240,9 @@ package body Pdflib.Testing.Test_Tasking is
          Equal := Same;
       end Report;
    exception
-      when others =>
+      --  An exception in a task body is otherwise silent and Report would never be accepted, leaving the
+      --  test waiting: every exception is reported as unequal output.
+      when others =>  --  AQ: audited exception boundary
          accept Report (Equal : out Boolean) do
             Equal := False;
          end Report;
