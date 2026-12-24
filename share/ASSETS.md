@@ -33,6 +33,12 @@ SHA-256 values below, and `tools/bin/import_assets --check` verifies that the ge
 | `share/data/mapping-resources-pdf` | The four collection-to-Unicode maps `pdf2unicode/Adobe-GB1-UCS2`, `Adobe-CNS1-UCS2`, `Adobe-Japan1-UCS2`, `Adobe-Korea1-UCS2` (CID to Unicode for text extraction), `LICENSE.txt`, `README.md` | https://github.com/adobe-type-tools/mapping-resources-pdf (obtained from TeX Live 2024 `fonts/cmap/adobemapping/mapping-resources-pdf`) | BSD-3-Clause (`LICENSE.txt`) | `pdflib-internal-predefined_cmap_data.ads` |
 | `share/data/unicode` | Unicode Character Database 17.0.0: `UnicodeData.txt`, `CompositionExclusions.txt`, `CaseFolding.txt`, `PropList.txt`; `LICENSE.txt` (https://www.unicode.org/license.txt) | https://www.unicode.org/Public/17.0.0/ucd/ (identical to the pinned copy in the i18n project, `cldr/upstream/ucd`) | Unicode License v3 (`LICENSE.txt`) | `pdflib-internal-unicode_data.ads` |
 
+Each generated unit keeps its data in part packages of at most 1,000 lines, so that no source file exceeds
+ada_quality's SRC-06 limit: `pdflib-internal-glyph_list_parts*.ads`, `pdflib-internal-standard_font_parts*.ads`,
+`pdflib-internal-predefined_cmap_parts*.ads` and `pdflib-internal-unicode_parts*.ads`. The unit named above joins
+them under the names the library uses. `import_assets` writes all of them, deletes part files it no longer
+writes, and `--check` fails on a missing, changed or left-over one.
+
 ## Checksums (SHA-256)
 
 | File (under `share/`) | SHA-256 |
