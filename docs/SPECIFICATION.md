@@ -510,25 +510,49 @@ during implementation that refine it.
     curves flattened at parameters k / N, N fixed by each curve's own control points (at most 0.02 device
     pixel of error, at most 1,024 steps, counted against Path_Segments) and the terms summed in an order
     reversal keeps, so a curve shared by two patches gives both the same points, scan converted together
-    (nonzero), BBox tested per added sample. This closes the cracks the chords of adjacent pieces of
-    different depth leave (before, pixel centres in them stayed unpainted); folded parts outside an
-    outline's nonzero region rely on the triangles. The buffer has a ring of one pixel around the painted
+    (nonzero), BBox tested per added sample. Inside a patch the grid below leaves no cracks; the outline
+    closes those between two patches sharing a curve, whose grids differ along it (each patch's count
+    along the curve comes from the whole patch, so the two chord sets differ and leave slivers on the
+    curve's either side, inside one of the two outlines). Evaluating shared curves at a common resolution
+    instead would need each patch's boundary row stitched to its own grid (the counts differ), which the
+    outline makes unnecessary. The buffer has a ring of one pixel around the painted
     block so tiles equal whole renders, and the sample buffer (8 bytes a pixel) and the outline mask are
     reserved as operation work like the colour buffer; the sample work is charged (Grid units per pixel
     a triangle touches). At one sample per
     pixel all of this reduces to the centre rule. AntiAlias is ignored (it is a hint, and MuPDF 1.23.10 and
     Poppler 24.02 ignore it too; both draw mesh edges aliased, at pixel centres).
-    Patches are transformed to device space and subdivided adaptively, depth first, lower parameters
-    first: a piece is split along u (v) when a row (column) of its control points departs more than 0.5
-    device pixel from evenly spaced points on its chord, or, when both are within that, along its longer
-    direction when the corners' bilinear twist exceeds 0.5 pixel or the colour twist of any value exceeds
-    1/255 of its Decode range (the error of drawing it as two Gouraud triangles); a piece whose control
-    points span at most a pixel each way is drawn as it is, and no parameter is halved more than
-    Curve_Subdivision_Depth times. Pieces whose control points lie outside the block are skipped.
+    Patches are transformed to device space and drawn as a uniform grid of N_u x N_v cells in (u, v),
+    one count per direction and patch, each cell as two triangles of its corners ((u0, v0), (u1, v0),
+    (u1, v1), then (u0, v0), (u1, v1), (u0, v1)). Each grid point is evaluated once (its four Bernstein
+    weights from the integers k and N, the row's u-control points first, then the point) and shared by
+    the cells around it, so neighbouring cells have bit-identical shared edges and, with the canonical
+    crossings above, the cells tile the patch's (u, v) domain without T-junctions in device space, folds
+    included (the adaptive subdivision used before split neighbouring pieces to different depths; the
+    T-junctions it left showed as white pixel centres at one sample per pixel and, inside folds, as
+    lines of the lower sheet's colour). The counts keep the old criteria everywhere: with D_u and D_v
+    the largest second differences of the control net along u and v and D_uv its largest mixed
+    difference (device pixels), 0.75 D_u / N_u² + 0.75 D_v / N_v² + 2.25 D_uv / (N_u N_v) bounds the
+    distance between the surface and the triangles, each term is held to a third of 0.5 pixel, and the
+    colour twist of a cell, that of the patch divided by N_u N_v, to 1/255 of each value's Decode range
+    (more cells for the twists are shared in proportion to the patch's lengths along u and v); neither
+    count exceeds the longest control polygon along its direction in pixels (cells at most a pixel long;
+    a patch whose control points span at most a pixel each way is one cell) or 2 ** Curve_Subdivision_Depth.
+    A patch whose control points lie outside the block is skipped (one piece); cells outside it are
+    not drawn. Painting order: patches in stream order, later over earlier; within a patch the cells in
+    order of v, then u, both ascending, later over earlier. ISO 32000-2 8.7.4.5.7 says that if more than
+    one point (u, v) maps to the same device point, the one with the largest v is selected, and among
+    those with the same v the one with the largest u; the grid order gives exactly that at cell
+    resolution (the depth-first adaptive order did not: a piece split along u first painted its whole
+    high-u half over the low-u half, so a fold whose sheets met at different u showed the smaller v).
+    The cost stays within measurement noise (user CPU, mean of three runs on a loaded machine, scratch,
+    2026-12-24, adaptive then grid): the three-patch Coons file 1.56 / 1.70 s at 600 dpi and 6.08 /
+    5.97 s at 1,200 dpi, the tensor patch 1.44 / 1.61 s and the tensor patch with Function 2.15 / 1.73 s
+    at 600 dpi. On the Coons file the grid changes two interior pixels by more than 16 at 72 dpi, both to
+    the exact surface's colour (solved numerically; MuPDF and Poppler keep the old wrong value there).
   - Limit `Shading_Pieces` (default 4,000,000, maximum 1,000,000,000): mesh triangles drawn and patch
-    pieces drawn or skipped, per render pass (a tile, or a band of a whole-page render); passing it is
+    cells drawn (a skipped patch counts one), per render pass (a tile, or a band of a whole-page render); passing it is
     `Resource_Limit_Exceeded` (`Limit_Exceeded`). The default lets a 2,000 x 1,000 lattice (4 million
-    triangles) or thousands of adaptively subdivided patches render, while bounding the per-piece overhead
+    triangles) or thousands of subdivided patches render, while bounding the per-piece overhead
     (setup and culling) independently of the pixel work, which Work_Units already bounds: a 1,400 x 1,400
     lattice (3.9 million triangles, Flate) builds and renders at 72 dpi in 7.8 s within the defaults
     (scratch measurement, 2026-12-24). The criteria above keep typical patches to tens or hundreds of
@@ -546,7 +570,11 @@ during implementation that refine it.
     Coons patch both references are 9 off the exact Coons surface (solved numerically) and pdflib is
     within 1. Tests (P11-02): those cases rebuilt in Ada with expected values from MuPDF where Poppler agrees
     within 4, the Indexed rule, Background, BBox and clip, stream order, tiles equal to the whole render,
-    malformed and damaged data in both modes, and Shading_Pieces.
+    malformed and damaged data in both modes, Shading_Pieces, a folded Coons patch (a flap outside its
+    outline) and a folded tensor patch in black without pinholes or crack pixels at 72, 150 and 300 dpi on
+    the four sample grids, and the fold order of a sheared patch folded in v and one folded in u against
+    the largest parameter solved numerically (MuPDF 1.23.10 gets 383 and 4,108 of those pixels wrong,
+    Poppler 24.02 149 and 0, the adaptive order 1,016 and 0).
 - D30 (after phase 16, 2026-12-24, at the user's decision, on by default): DeviceCMYK is converted through
   the document's CMYK output intent profile. ISO 32000-2 §14.11.5 lets a document describe its intended
   output device by /OutputIntents; PDF/X and PDF/A use it to give DeviceCMYK its meaning (PDF/A-1 allows

@@ -33,6 +33,9 @@
 - Mesh shading edges (types 4–7) and the Domain boundary of type 1 are antialiased on the render's sample
   grid; interior pixels are unchanged, shared triangle edges leave no seams, and the pinholes that cracks
   between patch pieces of different subdivision depth left are closed (SPECIFICATION D29).
+- Coons and tensor patches are drawn as a uniform grid per patch whose cells share their grid points: no
+  T-junctions inside a patch, so folded patches show no pinholes or crack lines, and where a patch folds the
+  part with the larger v (then u) is on top, as ISO 32000-2 8.7.4.5.7 requires (SPECIFICATION D29).
 - Diagnostics now fill their location fields: page, object number and generation of the object being
   parsed, decoded or run, the content operator, offsets local to that object, and per-code arguments
   (`docs/ERRORS.md`).
