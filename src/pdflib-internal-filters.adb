@@ -107,12 +107,8 @@ package body Pdflib.Internal.Filters is
    --  Names
    ---------------------------------------------------------------------------
 
-   procedure Lookup
-     (Name               : String;
-      Allow_Abbreviation : Boolean;
-      Kind               : out Filter_Kind;
-      Known              : out Boolean)
-   is
+   --  Looks Name up among the full filter names.
+   procedure Lookup_Full_Name (Name : String; Kind : out Filter_Kind; Known : out Boolean) is
    begin
       Known := True;
       Kind := ASCII_Hex;
@@ -136,22 +132,45 @@ package body Pdflib.Internal.Filters is
          Kind := JBIG2;
       elsif Name = "Crypt" then
          Kind := Crypt;
-      elsif Allow_Abbreviation and then Name = "AHx" then
+      else
+         Known := False;
+      end if;
+   end Lookup_Full_Name;
+
+   --  Looks Name up among the inline-image filter abbreviations.
+   procedure Lookup_Abbreviation (Name : String; Kind : out Filter_Kind; Known : out Boolean) is
+   begin
+      Known := True;
+      Kind := ASCII_Hex;
+      if Name = "AHx" then
          Kind := ASCII_Hex;
-      elsif Allow_Abbreviation and then Name = "A85" then
+      elsif Name = "A85" then
          Kind := ASCII_85;
-      elsif Allow_Abbreviation and then Name = "RL" then
+      elsif Name = "RL" then
          Kind := Run_Length;
-      elsif Allow_Abbreviation and then Name = "Fl" then
+      elsif Name = "Fl" then
          Kind := Flate;
-      elsif Allow_Abbreviation and then Name = "LZW" then
+      elsif Name = "LZW" then
          Kind := LZW;
-      elsif Allow_Abbreviation and then Name = "CCF" then
+      elsif Name = "CCF" then
          Kind := CCITT_Fax;
-      elsif Allow_Abbreviation and then Name = "DCT" then
+      elsif Name = "DCT" then
          Kind := DCT;
       else
          Known := False;
+      end if;
+   end Lookup_Abbreviation;
+
+   procedure Lookup
+     (Name               : String;
+      Allow_Abbreviation : Boolean;
+      Kind               : out Filter_Kind;
+      Known              : out Boolean)
+   is
+   begin
+      Lookup_Full_Name (Name, Kind, Known);
+      if not Known and then Allow_Abbreviation then
+         Lookup_Abbreviation (Name, Kind, Known);
       end if;
    end Lookup;
 
@@ -251,6 +270,35 @@ package body Pdflib.Internal.Filters is
          end loop;
          Put (S, Bytes (1 .. Characters - 1), Result);
       end Emit;
+
+      --  Ends the data at the '~' at I: requires '>', flushes the final partial group, rejects
+      --  anything but whitespace after it and closes S into Output.
+      procedure End_Of_Data is
+      begin
+         if I = Input'Last or else Input (I + 1) /= Character'Pos ('>') then
+            Corrupt (Op, Result, I - Input'First);
+            return;
+         end if;
+         if Count = 1 then
+            --  A final partial group of one character is invalid.
+            Corrupt (Op, Result, I - Input'First);
+            return;
+         elsif Count > 1 then
+            Emit (Count, Result);
+            if Result /= Success then
+               return;
+            end if;
+         end if;
+         declare
+            Bad : constant Natural := Only_White (Input, I + 2);
+         begin
+            if Bad /= 0 then
+               Trailing (Op, Result, Bad - Input'First);
+               return;
+            end if;
+         end;
+         Close (S, Output, Result);
+      end End_Of_Data;
    begin
       Open (S, Op'Unchecked_Access);
       while I <= Input'Last loop
@@ -260,29 +308,7 @@ package body Pdflib.Internal.Filters is
             if Is_White (Value) then
                null;
             elsif Value = Character'Pos ('~') then
-               if I = Input'Last or else Input (I + 1) /= Character'Pos ('>') then
-                  Corrupt (Op, Result, I - Input'First);
-                  return;
-               end if;
-               if Count = 1 then
-                  --  A final partial group of one character is invalid.
-                  Corrupt (Op, Result, I - Input'First);
-                  return;
-               elsif Count > 1 then
-                  Emit (Count, Result);
-                  if Result /= Success then
-                     return;
-                  end if;
-               end if;
-               declare
-                  Bad : constant Natural := Only_White (Input, I + 2);
-               begin
-                  if Bad /= 0 then
-                     Trailing (Op, Result, Bad - Input'First);
-                     return;
-                  end if;
-               end;
-               Close (S, Output, Result);
+               End_Of_Data;
                return;
             elsif Value = Character'Pos ('z') then
                if Count /= 0 then
@@ -407,178 +433,7 @@ package body Pdflib.Internal.Filters is
       Params : Objects.Object;
       Output : in out Byte_Buffers.Owned;
       Result : out Status)
-   is
-      Predictor, Colors, Bits, Columns : Long_Long_Integer;
-      V1, V2, V3, V4 : Boolean;
-      S : Sink;
-   begin
-      Integer_Parameter (Params, "Predictor", 1, Predictor, V1);
-      Integer_Parameter (Params, "Colors", 1, Colors, V2);
-      Integer_Parameter (Params, "BitsPerComponent", 8, Bits, V3);
-      Integer_Parameter (Params, "Columns", 1, Columns, V4);
-      if not (V1 and V2 and V3 and V4)
-        or else Predictor not in 1 | 2 | 10 .. 15
-        or else Colors not in 1 .. 32
-        or else Bits not in 1 | 2 | 4 | 8 | 16
-        or else Columns < 1 or else Columns > 2 ** 31 - 1
-      then
-         Bad_Parameters (Op, Result);
-         return;
-      end if;
-      Open (S, Op'Unchecked_Access);
-      if Predictor = 1 then
-         Put (S, Input, Result);
-         if Result = Success then
-            Close (S, Output, Result);
-         end if;
-         return;
-      end if;
-      declare
-         Row : constant CA.Count_Result :=
-           CA.Row_Bytes (Byte_Count (Columns), Byte_Count (Colors), Byte_Count (Bits));
-      begin
-         if not Row.Valid or else Row.Value > Op.Profile.Decoded_Stream_Bytes then
-            Bad_Parameters (Op, Result);
-            return;
-         end if;
-         declare
-            Row_Length : constant Natural := Natural (Row.Value);
-            Pixel_Bytes : constant Natural := Natural'Max (1, Natural ((Colors * Bits + 7) / 8));
-            Previous   : Byte_Array (1 .. Row_Length) := [others => 0];
-            Current    : Byte_Array (1 .. Row_Length);
-            I          : Natural := Input'First;
-            Stride     : constant Natural := (if Predictor = 2 then Row_Length else Row_Length + 1);
-         begin
-            if Input'Length mod Stride /= 0 then
-               --  Only complete rows are valid input.
-               Corrupt (Op, Result, Input'Length);
-               return;
-            end if;
-            while I <= Input'Last loop
-               if Predictor = 2 then
-                  Current := Input (I .. I + Row_Length - 1);
-                  if Bits = 8 then
-                     for K in Pixel_Bytes + 1 .. Row_Length loop
-                        Current (K) := Current (K) + Current (K - Pixel_Bytes);
-                     end loop;
-                  elsif Bits = 16 then
-                     declare
-                        Step : constant Natural := Natural (Colors) * 2;
-                        K    : Natural := Step + 1;
-                     begin
-                        while K + 1 <= Row_Length loop
-                           declare
-                              use type Interfaces.Unsigned_16;
-                              Left : constant Interfaces.Unsigned_16 :=
-                                Interfaces.Unsigned_16 (Current (K - Step)) * 256
-                                + Interfaces.Unsigned_16 (Current (K - Step + 1));
-                              This : constant Interfaces.Unsigned_16 :=
-                                Interfaces.Unsigned_16 (Current (K)) * 256 + Interfaces.Unsigned_16 (Current (K + 1));
-                              Sum  : constant Interfaces.Unsigned_16 := Left + This;
-                           begin
-                              Current (K) := Byte (Sum / 256);
-                              Current (K + 1) := Byte (Sum mod 256);
-                           end;
-                           K := K + 2;
-                        end loop;
-                     end;
-                  else
-                     --  Sub-byte samples: accumulate at sample depth per component.
-                     declare
-                        B       : constant Natural := Natural (Bits);
-                        Mask    : constant Natural := 2 ** B - 1;
-                        Samples : constant Natural := Natural (Columns) * Natural (Colors);
-                        Prior   : array (1 .. Natural (Colors)) of Natural := [others => 0];
-
-                        function Get (Index : Natural) return Natural is
-                           Bit_Pos : constant Natural := Index * B;
-                           Value   : constant Natural := Natural (Current (Bit_Pos / 8 + 1));
-                           Shift   : constant Natural := 8 - B - Bit_Pos mod 8;
-                        begin
-                           return (Value / 2 ** Shift) mod 2 ** B;
-                        end Get;
-
-                        procedure Set (Index : Natural; Sample : Natural) is
-                           Bit_Pos : constant Natural := Index * B;
-                           Pos     : constant Positive := Bit_Pos / 8 + 1;
-                           Shift   : constant Natural := 8 - B - Bit_Pos mod 8;
-                           Cleared : constant Natural := Natural (Current (Pos)) - (Get (Index) * 2 ** Shift);
-                        begin
-                           Current (Pos) := Byte (Cleared + Sample * 2 ** Shift);
-                        end Set;
-                     begin
-                        for Index in 0 .. Samples - 1 loop
-                           declare
-                              Component : constant Positive := Index mod Natural (Colors) + 1;
-                              Value     : constant Natural := (Get (Index) + Prior (Component)) mod (Mask + 1);
-                           begin
-                              Set (Index, Value);
-                              Prior (Component) := Value;
-                           end;
-                        end loop;
-                     end;
-                  end if;
-                  I := I + Row_Length;
-               else
-                  declare
-                     Kind : constant Byte := Input (I);
-                  begin
-                     Current := Input (I + 1 .. I + Row_Length);
-                     case Kind is
-                        when 0 =>
-                           null;
-                        when 1 =>
-                           for K in Pixel_Bytes + 1 .. Row_Length loop
-                              Current (K) := Current (K) + Current (K - Pixel_Bytes);
-                           end loop;
-                        when 2 =>
-                           for K in Current'Range loop
-                              Current (K) := Current (K) + Previous (K);
-                           end loop;
-                        when 3 =>
-                           for K in Current'Range loop
-                              declare
-                                 Left : constant Natural :=
-                                   (if K > Pixel_Bytes then Natural (Current (K - Pixel_Bytes)) else 0);
-                              begin
-                                 Current (K) := Current (K) + Byte ((Left + Natural (Previous (K))) / 2);
-                              end;
-                           end loop;
-                        when 4 =>
-                           for K in Current'Range loop
-                              declare
-                                 A  : constant Integer := (if K > Pixel_Bytes then Integer (Current (K - Pixel_Bytes))
-                                                          else 0);
-                                 Bv : constant Integer := Integer (Previous (K));
-                                 C  : constant Integer := (if K > Pixel_Bytes then Integer (Previous (K - Pixel_Bytes))
-                                                          else 0);
-                                 P  : constant Integer := A + Bv - C;
-                                 PA : constant Integer := abs (P - A);
-                                 PB : constant Integer := abs (P - Bv);
-                                 PC : constant Integer := abs (P - C);
-                                 Predict : constant Integer :=
-                                   (if PA <= PB and then PA <= PC then A elsif PB <= PC then Bv else C);
-                              begin
-                                 Current (K) := Current (K) + Byte (Predict);
-                              end;
-                           end loop;
-                        when others =>
-                           Corrupt (Op, Result, I - Input'First);
-                           return;
-                     end case;
-                  end;
-                  I := I + Row_Length + 1;
-               end if;
-               Previous := Current;
-               Put (S, Current, Result);
-               if Result /= Success then
-                  return;
-               end if;
-            end loop;
-            Close (S, Output, Result);
-         end;
-      end;
-   end Apply_Predictor;
+   is separate;
 
    --  Applies the predictor of Params to Stage when one is declared.
    procedure Post_Predict
@@ -771,148 +626,7 @@ package body Pdflib.Internal.Filters is
       Result : out Status;
       Keep   : Boolean;
       Kept   : out Boolean)
-   is
-      Clear_Code : constant := 256;
-      EOD_Code   : constant := 257;
-      Max_Codes  : constant := 4_096;
-
-      type Code_Array is array (0 .. Max_Codes - 1) of Natural;
-      type Byte_Table is array (0 .. Max_Codes - 1) of Byte;
-
-      Prefix     : Code_Array := [others => 0];
-      Suffix     : Byte_Table := [others => 0];
-      First_Byte : Byte_Table := [others => 0];
-      Lengths    : Code_Array := [others => 0];
-      Early      : Long_Long_Integer;
-      Valid      : Boolean;
-      Next_Code  : Natural := 258;
-      Width      : Natural := 9;
-      Bit_Pos    : Natural := 0;
-      Total_Bits : constant Natural := Input'Length * 8;
-      Previous   : Integer := -1;
-      S          : Sink;
-      Stage      : Byte_Buffers.Owned;
-      Stack      : Byte_Array (1 .. Max_Codes);
-
-      function Read_Code return Natural is
-         Value : Natural := 0;
-      begin
-         for K in 1 .. Width loop
-            declare
-               Index : constant Natural := Bit_Pos / 8;
-               Shift : constant Natural := 7 - Bit_Pos mod 8;
-               Bit   : constant Natural := (Natural (Input (Input'First + Index)) / 2 ** Shift) mod 2;
-            begin
-               Value := Value * 2 + Bit;
-               Bit_Pos := Bit_Pos + 1;
-            end;
-         end loop;
-         return Value;
-      end Read_Code;
-
-      procedure Emit_Code (Code : Natural; Result : out Status) is
-         Length : constant Natural := Lengths (Code);
-         Cursor : Natural := Code;
-      begin
-         for K in reverse 1 .. Length loop
-            Stack (K) := Suffix (Cursor);
-            Cursor := Prefix (Cursor);
-         end loop;
-         Put (S, Stack (1 .. Length), Result);
-      end Emit_Code;
-
-      --  The data is invalid at Bit_Pos: an error, or (Keep) the end of what is kept.
-      procedure Stop is
-      begin
-         if Keep then
-            Keep_Partial (Op, S, Params, Bit_Pos / 8, Output, Result);
-            Kept := Result = Success;
-         else
-            Corrupt (Op, Result, Bit_Pos / 8);
-         end if;
-      end Stop;
-   begin
-      Kept := False;
-      Integer_Parameter (Params, "EarlyChange", 1, Early, Valid);
-      if not Valid or else Early not in 0 | 1 then
-         Bad_Parameters (Op, Result);
-         return;
-      end if;
-      for Code in 0 .. 255 loop
-         Suffix (Code) := Byte (Code);
-         First_Byte (Code) := Byte (Code);
-         Lengths (Code) := 1;
-      end loop;
-      Open (S, Op'Unchecked_Access);
-      loop
-         if Total_Bits - Bit_Pos < Width then
-            --  Ran out of data before the EOD code.
-            Stop;
-            return;
-         end if;
-         declare
-            Code : constant Natural := Read_Code;
-         begin
-            if Code = Clear_Code then
-               Next_Code := 258;
-               Width := 9;
-               Previous := -1;
-            elsif Code = EOD_Code then
-               exit;
-            else
-               if Previous < 0 then
-                  if Code > 255 then
-                     Stop;
-                     return;
-                  end if;
-                  Emit_Code (Code, Result);
-               elsif Code < Next_Code or else (Code = Next_Code and then Next_Code < Max_Codes) then
-                  declare
-                     Known : constant Boolean := Code < Next_Code;
-                     Head  : constant Byte := (if Known then First_Byte (Code) else First_Byte (Previous));
-                  begin
-                     if Next_Code < Max_Codes then
-                        Prefix (Next_Code) := Previous;
-                        Suffix (Next_Code) := Head;
-                        First_Byte (Next_Code) := First_Byte (Previous);
-                        Lengths (Next_Code) := Lengths (Previous) + 1;
-                        Next_Code := Next_Code + 1;
-                     end if;
-                     Emit_Code (Code, Result);
-                  end;
-               else
-                  Stop;
-                  return;
-               end if;
-               if Result /= Success then
-                  return;
-               end if;
-               Previous := Code;
-               if Width < 12 and then Next_Code + Natural (Early) >= 2 ** Width then
-                  Width := Width + 1;
-               end if;
-            end if;
-         end;
-      end loop;
-      --  Only the padding bits of the last byte, then whitespace, may follow EOD.
-      declare
-         Used : constant Natural := (Bit_Pos + 7) / 8;
-         Bad  : constant Natural := (if Used < Input'Length then Only_White (Input, Input'First + Used) else 0);
-      begin
-         if Bad /= 0 then
-            Trailing (Op, Result, Bad - Input'First);
-            return;
-         end if;
-      end;
-      Close (S, Stage, Result);
-      if Result /= Success then
-         return;
-      end if;
-      Post_Predict (Op, Params, Stage, Result);
-      if Result = Success then
-         Byte_Buffers.Move (Output, Stage);
-      end if;
-   end Unpack_LZW;
+   is separate;
 
    procedure LZW_Decode
      (Op     : in out Budgets.Operation;
@@ -940,6 +654,38 @@ package body Pdflib.Internal.Filters is
       Builder : Byte_Buffers.Builder;
       Offset  : Byte_Count := Objects.Stream_Offset (Stream);
       Remain  : Byte_Count := Objects.Stream_Length (Stream);
+
+      --  Decrypts Output in place when the document is encrypted.
+      procedure Decrypt_Output is
+         Guard : constant not null access Security.Handler := Sources.Security (Source'Unchecked_Access);
+         Which : Security.Method;
+         Clear : Byte_Buffers.Owned;
+         Last  : Natural;
+      begin
+         if not Guard.Active or else Output.Length = 0 then
+            return;
+         end if;
+         Which := Guard.Stream_Method (Objects.Stream_Dictionary (Stream));
+         case Which is
+            when Security.Identity =>
+               null;
+            when Security.Unsupported =>
+               Op.Fail (Diag.Encryption_Present, Encrypted_Document, Result);
+            when Security.RC4 | Security.AES_128 | Security.AES_256 =>
+               Clear.Allocate (Op'Unchecked_Access, Output.Length, Result);
+               if Result = Success then
+                  Guard.Decrypt (Op, Which, Objects.Stream_Number (Stream), Objects.Stream_Generation (Stream),
+                                 Output.Data.all, Clear.Data.all, Last, Result);
+               end if;
+               if Result = Success then
+                  Output.Free;
+                  Clear.Shorten (Last, Result);
+               end if;
+               if Result = Success then
+                  Byte_Buffers.Move (Output, Clear);
+               end if;
+         end case;
+      end Decrypt_Output;
    begin
       if Remain > Op.Profile.Encoded_Stream_Bytes then
          Op.Fail (Diag.Limit_Exceeded, Resource_Limit_Exceeded, Result);
@@ -972,36 +718,7 @@ package body Pdflib.Internal.Filters is
       if Result /= Success then
          return;
       end if;
-      declare
-         Guard : constant not null access Security.Handler := Sources.Security (Source'Unchecked_Access);
-         Which : Security.Method;
-         Clear : Byte_Buffers.Owned;
-         Last  : Natural;
-      begin
-         if not Guard.Active or else Output.Length = 0 then
-            return;
-         end if;
-         Which := Guard.Stream_Method (Objects.Stream_Dictionary (Stream));
-         case Which is
-            when Security.Identity =>
-               null;
-            when Security.Unsupported =>
-               Op.Fail (Diag.Encryption_Present, Encrypted_Document, Result);
-            when Security.RC4 | Security.AES_128 | Security.AES_256 =>
-               Clear.Allocate (Op'Unchecked_Access, Output.Length, Result);
-               if Result = Success then
-                  Guard.Decrypt (Op, Which, Objects.Stream_Number (Stream), Objects.Stream_Generation (Stream),
-                                 Output.Data.all, Clear.Data.all, Last, Result);
-               end if;
-               if Result = Success then
-                  Output.Free;
-                  Clear.Shorten (Last, Result);
-               end if;
-               if Result = Success then
-                  Byte_Buffers.Move (Output, Clear);
-               end if;
-         end case;
-      end;
+      Decrypt_Output;
    end Read_Encoded;
 
    procedure Decode_Chain
@@ -1017,118 +734,7 @@ package body Pdflib.Internal.Filters is
       Crypt_Applied      : Boolean;
       Keep               : Boolean;
       Truncated          : out Boolean)
-   is
-      Count : Natural;
-      Kept  : Boolean;
-   begin
-      Image := (others => <>);
-      Truncated := False;
-      --  Shape validation: Filter is a name or array of names; DecodeParms
-      --  is absent, a dictionary (single filter) or an array of equal length.
-      case Objects.Kind (Filters) is
-         when Objects.Null_Object =>
-            Count := 0;
-         when Objects.Name_Object =>
-            Count := 1;
-         when Objects.Array_Object =>
-            Count := Objects.Length (Filters);
-         when others =>
-            Bad_Parameters (Op, Result);
-            return;
-      end case;
-      if Count > Natural (Op.Profile.Filter_Chain_Length) then
-         Op.Fail (Diag.Limit_Exceeded, Resource_Limit_Exceeded, Result);
-         return;
-      end if;
-      case Objects.Kind (Params) is
-         when Objects.Null_Object =>
-            null;
-         when Objects.Dictionary_Object =>
-            if Count /= 1 then
-               Bad_Parameters (Op, Result);
-               return;
-            end if;
-         when Objects.Array_Object =>
-            if Objects.Length (Params) /= Count then
-               Bad_Parameters (Op, Result);
-               return;
-            end if;
-         when others =>
-            Bad_Parameters (Op, Result);
-            return;
-      end case;
-
-      --  Unfiltered data is itself the decoded result and obeys the same
-      --  per-stream ceiling.
-      if Count = 0 and then Byte_Count (Encoded.Length) > Op.Profile.Decoded_Stream_Bytes then
-         Op.Fail (Diag.Limit_Exceeded, Resource_Limit_Exceeded, Result);
-         return;
-      end if;
-      Byte_Buffers.Move (Output, Encoded);
-      for Index in 1 .. Count loop
-         declare
-            Name : constant Objects.Object :=
-              (if Objects.Kind (Filters) = Objects.Name_Object then Filters else Objects.Element (Filters, Index));
-            Stage_Params : constant Objects.Object :=
-              (case Objects.Kind (Params) is
-                  when Objects.Dictionary_Object => Params,
-                  when Objects.Array_Object => Objects.Element (Params, Index),
-                  when others => Objects.Null_Value);
-            Kind  : Filter_Kind;
-            Known : Boolean;
-            Next  : Byte_Buffers.Owned;
-         begin
-            if Objects.Kind (Name) /= Objects.Name_Object
-              or else Objects.Kind (Stage_Params) not in Objects.Null_Object | Objects.Dictionary_Object
-            then
-               Bad_Parameters (Op, Result);
-               return;
-            end if;
-            Lookup (Objects.Name_Text (Name), Allow_Abbreviation, Kind, Known);
-            if not Known then
-               Op.Fail (Diag.Filter_Unknown, Unsupported_Feature, Result);
-               return;
-            end if;
-            case Kind is
-               when ASCII_Hex =>
-                  ASCII_Hex_Decode (Op, Output.Data.all, Next, Result);
-               when ASCII_85 =>
-                  ASCII_85_Decode (Op, Output.Data.all, Next, Result);
-               when Run_Length =>
-                  Run_Length_Decode (Op, Output.Data.all, Next, Result);
-               when Flate =>
-                  Inflate (Op, Output.Data.all, Stage_Params, Next, Result, Keep, Kept);
-                  Truncated := Truncated or else Kept;
-               when LZW =>
-                  Unpack_LZW (Op, Output.Data.all, Stage_Params, Next, Result, Keep, Kept);
-                  Truncated := Truncated or else Kept;
-               when Image_Filter =>
-                  if not Allow_Image or else Index /= Count then
-                     Op.Fail (Diag.Filter_Unsupported, (if Allow_Image then Invalid_Document else Unsupported_Feature),
-                              Result);
-                     return;
-                  end if;
-                  Image := (Present => True, Kind => Kind, Params => Stage_Params);
-                  Result := Success;
-                  return;
-               when Crypt =>
-                  if not Crypt_Applied or else Index /= 1 then
-                     Op.Fail (Diag.Filter_Unsupported, Unsupported_Feature, Result);
-                     return;
-                  end if;
-                  Result := Success;   --  Read_Encoded decrypted the data
-            end case;
-            if Result /= Success then
-               return;
-            end if;
-            --  The consumed stage is released before the next one runs.
-            if Kind /= Crypt then
-               Byte_Buffers.Move (Output, Next);
-            end if;
-         end;
-      end loop;
-      Result := Success;
-   end Decode_Chain;
+   is separate;
 
    procedure Decode_Bytes
      (Op                 : in out Budgets.Operation;
