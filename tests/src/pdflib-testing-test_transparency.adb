@@ -11,6 +11,7 @@ with Pdflib.Internal.ICC;
 with Pdflib.Limits;
 with Pdflib.Rendering;
 with Pdflib.Testing.ICC_Builder;
+with Pdflib.Testing.Seeds;
 with Pdflib.Testing.Writer;
 
 package body Pdflib.Testing.Test_Transparency is
@@ -21,6 +22,7 @@ package body Pdflib.Testing.Test_Transparency is
 
    package DL renames Pdflib.Display_Lists;
    package R renames Pdflib.Rendering;
+   package Seeds renames Pdflib.Testing.Seeds;
 
    overriding function Name (T : Test) return AUnit.Message_String is
       pragma Unreferenced (T);
@@ -2143,6 +2145,240 @@ package body Pdflib.Testing.Test_Transparency is
       end;
    end Combined;
 
+   --  P11-02 shading dictionaries and meshes at their edges: malformed and
+   --  unresolvable entries, damaged mesh data (Strict fails, Best_Effort keeps
+   --  the complete pieces), degenerate axes and radii, singular spaces, meshes
+   --  off the page, degenerate triangles and edges through sample centres.
+   procedure Shading_Edges (T : in out AUnit.Test_Cases.Test_Case'Class) is
+      pragma Unreferenced (T);
+      S      : R.Surface;
+      Grey_F : constant String := "<< /FunctionType 2 /Domain [0 1] /C0 [0] /C1 [1] /N 1 >>";
+      RGB_F  : constant String := "<< /FunctionType 2 /Domain [0 1] /C0 [1 0 0] /C1 [0 0 1] /N 1 >>";
+      Broken : constant Extra := Obj ("<< /Broken");
+
+      function Page (Shading : String; Content : String := "/Sh sh") return Byte_Array is
+        (File (Content, 20, 20, "/Shading << /Sh 5 0 R >> /Pattern << /P << /PatternType 2 /Shading 5 0 R >> >>",
+               [Obj (Shading), Broken]));
+
+      function Axial (Extra_Entries : String) return String is
+        ("<< /ShadingType 2 /ColorSpace /DeviceRGB /Coords [0 0 20 0] /Function " & RGB_F & " " & Extra_Entries
+         & " >>");
+
+      procedure Invalid (Data : Byte_Array; Id : Diagnostics.Code; Label : String) is
+      begin
+         Expect_Failure (Data, Invalid_Document, Id, Label);
+      end Invalid;
+
+      Mal : constant Diagnostics.Code := Diagnostics.Object_Malformed;
+      Pat : constant Diagnostics.Code := Diagnostics.Pattern_Invalid;
+
+      --  Mesh streams whose data ends inside a vertex or patch, or between them.
+      function Mesh (Kind : Positive; Data : String; Extra_Entries : String := "") return Byte_Array is
+        (File ("/Sh sh", 200, 200, "/Shading << /Sh 5 0 R >>",
+               [Str ("/ShadingType" & Kind'Image & Extra_Entries
+                     & (if Kind = 5 then " /VerticesPerRow 2" else " /BitsPerFlag 8") & RGB_Mesh, Data)]));
+
+      procedure Damaged (Data : Byte_Array; Label : String) is
+         List     : DL.Display_List;
+         Messages : Diagnostics.Diagnostic_List;
+         Result   : Status;
+      begin
+         Expect_Failure (Data, Invalid_Document, Pat, Label);
+         Build (Data, List, Messages, Result, DL.Best_Effort);
+         Assert (Result = Incomplete_Rendering and then Messages.Contains (Pat), Label & " Best_Effort: "
+                 & Result'Image);
+      end Damaged;
+
+      W1, W2, W3, W4, W5, W6 : Bit_Writer;
+   begin
+      Invalid (Page ("<< /ShadingType 6 0 R /ColorSpace /DeviceRGB >>"), Mal, "ShadingType unresolvable");
+      Invalid (Page ("<< /ShadingType 2 /ColorSpace /DeviceRGB /Coords 6 0 R /Function " & RGB_F & " >>"), Mal,
+               "Coords unresolvable");
+      Invalid (Page ("<< /ShadingType 2 /ColorSpace /DeviceRGB /Coords [0 0 /x 0] /Function " & RGB_F & " >>"), Pat,
+               "Coords with a name");
+      Invalid (Page ("<< /ShadingType 2 /ColorSpace 6 0 R /Coords [0 0 1 0] /Function " & RGB_F & " >>"), Mal,
+               "ColorSpace unresolvable");
+      Invalid (Page ("<< /ShadingType 3 /ColorSpace /DeviceRGB /Coords [0 0 -1 0 0 5] /Function " & RGB_F & " >>"),
+               Pat, "negative radius");
+      Invalid (Page (Axial ("/Extend 6 0 R")), Mal, "Extend unresolvable");
+      Invalid (Page (Axial ("/BBox [0 0 1]")), Pat, "BBox of three numbers");
+      Invalid (Page (Axial ("/Background [1]")), Pat, "Background of one component in RGB");
+      Invalid (Page ("<< /ShadingType 1 /ColorSpace /DeviceRGB /Domain [1 0 0 1] /Function " & RGB_F & " >>"), Pat,
+               "Domain decreasing");
+      Invalid (Page ("<< /ShadingType 1 /ColorSpace /DeviceRGB /Matrix [1 0 0] /Function " & RGB_F & " >>"), Pat,
+               "Matrix of three numbers");
+      Invalid (Page ("<< /ShadingType 2 /ColorSpace /DeviceRGB /Coords [0 0 1 0] /Function [" & Grey_F
+                     & " 6 0 R " & Grey_F & "] >>"), Mal, "Function array with an unresolvable member");
+      Invalid (Page ("<< /ShadingType 4 /ColorSpace /DeviceRGB /BitsPerCoordinate 8 /BitsPerComponent 8"
+                     & " /BitsPerFlag 8 /Decode [0 1 0 1 0 1 0 1 0 1] >>"), Pat, "mesh shading not a stream");
+      Invalid (File ("/Sh sh", 20, 20, "/Shading << /Sh 5 0 R >>",
+                     [Str ("/ShadingType 4 /ColorSpace /DeviceRGB /BitsPerCoordinate 6 0 R /BitsPerComponent 8"
+                           & " /BitsPerFlag 8 /Decode [0 1 0 1 0 1 0 1 0 1]", ""), Broken]),
+               Mal, "BitsPerCoordinate unresolvable");
+      Invalid (Page ("<< /PatternType 2 >>", "/Pattern cs /P scn 0 0 1 1 re f"), Pat, "pattern without Shading");
+      Expect_Failure (File ("/Pattern cs /P scn 0 0 1 1 re f", 20, 20,
+                            "/Pattern << /P << /PatternType 2 /Shading 5 0 R >> >>", [Broken]),
+                      Invalid_Document, Mal, "pattern Shading unresolvable");
+      Expect_Failure (File ("/Sh sh", 200, 200, "/Shading << /Sh 5 0 R >>",
+                            [Str ("/ShadingType 4 /BitsPerFlag 8 /Filter /FlateDecode" & RGB_Mesh, "garbage")]),
+                      Invalid_Document, Diagnostics.Filter_Data_Corrupt, "undecodable mesh");
+      --  Damaged mesh data.
+      Put (W1, 0, 8);
+      Put (W1, 100, 16);
+      Damaged (Mesh (4, Data (W1)), "type 4 vertex cut inside its coordinates");
+      Vertex (W2, 0, 10.0, 10.0, [1.0, 0.0, 0.0]);
+      Damaged (Mesh (4, Data (W2)), "type 4 triangle of one vertex");
+      Vertex (W3, No_Flag, 10.0, 10.0, [1.0, 0.0, 0.0]);
+      Damaged (Mesh (5, Data (W3)), "type 5 row of one vertex");
+      Put (W4, 100, 16);
+      Damaged (Mesh (5, Data (W4)), "type 5 vertex cut inside its coordinates");
+      Put (W5, 0, 8);
+      for K in 1 .. 3 loop
+         Vertex (W5, No_Flag, 10.0 * Long_Float (K), 10.0, []);
+      end loop;
+      Damaged (Mesh (6, Data (W5)), "type 6 patch of three points");
+      Put (W6, 0, 8);
+      for K in 1 .. 14 loop
+         Vertex (W6, No_Flag, 10.0 * Long_Float (K), 10.0, []);
+      end loop;
+      Damaged (Mesh (7, Data (W6)), "type 7 patch cut inside its interior points");
+      --  Truncated Flate mesh data: Best_Effort keeps the decoded triangles.
+      declare
+         Packed   : constant String := Seeds.Flate (Gouraud);
+         Cut      : constant Byte_Array :=
+           File ("/Sh sh", 200, 200, "/Shading << /Sh 5 0 R >>",
+                 [Str ("/ShadingType 4 /BitsPerFlag 8 /Filter /FlateDecode" & RGB_Mesh,
+                       Packed (Packed'First .. Packed'Last - 8))]);
+         List     : DL.Display_List;
+         Messages : Diagnostics.Diagnostic_List;
+         Result   : Status;
+      begin
+         Build (Cut, List, Messages, Result, DL.Best_Effort);
+         Assert (Result = Incomplete_Rendering and then Messages.Contains (Diagnostics.Stream_Truncated_Kept),
+                 "truncated mesh data kept: " & Result'Image & " " & Messages.Primary_Failure.Id'Image);
+      end;
+      --  An Indexed mesh's Background is an index; of the wrong length it is invalid.
+      declare
+         Indexed : constant String := "/ShadingType 4 /ColorSpace [/Indexed /DeviceRGB 1 <FF0000 0000FF>]"
+           & " /BitsPerCoordinate 16 /BitsPerComponent 8 /BitsPerFlag 8 /Decode [0 200 0 200 0 1]";
+         Small : Bit_Writer;
+      begin
+         Vertex (Small, 0, 0.0, 0.0, [0.0]);
+         Vertex (Small, 0, 10.0, 0.0, [0.0]);
+         Vertex (Small, 0, 0.0, 10.0, [0.0]);
+         Draw (Mesh_Page (Indexed & " /Background [1]", Data (Small), "/Pattern cs /P scn 0 0 200 200 re f",
+                          "/Pattern << /P << /PatternType 2 /Shading 5 0 R >> >>"), S, "indexed Background");
+         Check_Pixel (S, 100, 100, 0, 0, 255, 0, "Background entry 1 of the Indexed space");
+         Expect_Failure (Mesh_Page (Indexed & " /Background [0 1]", Data (Small)), Invalid_Document, Pat,
+                         "Indexed Background of two numbers");
+      end;
+      --  Degenerate geometry paints nothing; a radial pair whose quadratic is linear paints.
+      Draw (Page ("<< /ShadingType 2 /ColorSpace /DeviceRGB /Coords [5 5 5 5] /Extend [true true] /Function "
+                  & RGB_F & " >>"), S, "degenerate axis");
+      Check_Pixel (S, 10, 10, 255, 255, 255, 0, "a degenerate axis paints nothing");
+      Draw (Page ("<< /ShadingType 3 /ColorSpace /DeviceRGB /Coords [0 10 0 10 10 10] /Function " & RGB_F
+                  & " /Extend [true true] >>"), S, "linear radial");
+      Check_Pixel (S, 15, 10, 57, 0, 198, 8, "touching circles: the linear root");
+      declare
+         Content : constant String := "1 0 0 0 0 0 cm /Sh sh";
+      begin
+         Draw (Page (Axial (""), Content), S, "singular axial");
+         Check_Pixel (S, 10, 10, 255, 255, 255, 0, "a singular space paints no axial shading");
+         Draw (File (Content, 20, 20, "/Shading << /Sh << /ShadingType 1 /ColorSpace /DeviceRGB /Function 5 0 R >> >>",
+                     [Str ("/FunctionType 0 /Domain [0 1 0 1] /Range [0 1 0 1 0 1] /Size [2 2] /BitsPerSample 8",
+                           [for K in 1 .. 12 => Character'Val (if K mod 3 = 1 then 255 else 0)])]), S,
+               "singular function-based");
+         Check_Pixel (S, 10, 10, 255, 255, 255, 0, "a singular space paints no function-based shading");
+         Draw (Mesh_Page (Coons_Dict & " /BBox [0 0 200 200]", Coons, Content), S, "singular mesh");
+         Check_Pixel (S, 36, 120, 255, 255, 255, 0, "a singular space paints no mesh");
+      end;
+      Draw (Mesh_Page ("/ShadingType 4 /BitsPerFlag 8" & RGB_Mesh, Gouraud, "1 0 0 1 1000 1000 cm /Sh sh"), S,
+            "mesh off the page");
+      Check_Pixel (S, 130, 179, 255, 255, 255, 0, "a mesh off the page paints nothing");
+      --  A zero-area triangle paints nothing; an edge through sample centres is exact.
+      declare
+         W : Bit_Writer;
+         Half : constant String :=
+           " /ColorSpace /DeviceRGB /BitsPerCoordinate 8 /BitsPerComponent 8 /Decode [0 127.5 0 127.5 0 1 0 1 0 1]";
+         procedure Half_Vertex (X2, Y2 : Natural) is
+         begin
+            Put (W, 0, 8);
+            Put (W, X2, 8);
+            Put (W, Y2, 8);
+            Put (W, 255, 8);
+            Put (W, 0, 8);
+            Put (W, 0, 8);
+         end Half_Vertex;
+      begin
+         Half_Vertex (20, 20);
+         Half_Vertex (100, 100);
+         Half_Vertex (180, 180);
+         Half_Vertex (20, 199);   --  y 99.5: device row 100's centre
+         Half_Vertex (180, 199);
+         Half_Vertex (100, 250);
+         Draw (Mesh_Page ("/ShadingType 4 /BitsPerFlag 8" & Half, Data (W)), S, "degenerate and exact edges");
+         Check_Pixel (S, 50, 150, 255, 255, 255, 0, "a zero-area triangle paints nothing");
+         Check_Pixel (S, 50, 99, 255, 0, 0, 0, "inside above the horizontal edge");
+         Check_Pixel (S, 50, 101, 255, 255, 255, 0, "below the horizontal edge");
+      end;
+   end Shading_Edges;
+
+   --  P11-03 separable blend modes at their clamps (ColorDodge of a black
+   --  backdrop or white source, ColorBurn of a white backdrop or black source,
+   --  Exclusion), one soft mask shared by two fills, a non-isolated group
+   --  nested in another group.
+   procedure Blend_Extremes (T : in out AUnit.Test_Cases.Test_Case'Class) is
+      pragma Unreferenced (T);
+      S : R.Surface;
+      Group : constant String := "/Type /XObject /Subtype /Form /BBox [0 0 50 10] /Group << /S /Transparency >>";
+   begin
+      Draw (File ("q 0 g 0 0 10 10 re f /Dodge gs 0.5 g 0 0 10 10 re f Q"
+                  & " q 0.5 g 10 0 10 10 re f /Dodge gs 1 g 10 0 10 10 re f Q"
+                  & " q /Burn gs 0.5 g 20 0 10 10 re f Q"
+                  & " q 0.5 g 30 0 10 10 re f /Burn gs 0 g 30 0 10 10 re f Q"
+                  & " q 0.2 g 40 0 10 10 re f /Excl gs 0.6 g 40 0 10 10 re f Q", 50, 10,
+                  "/ExtGState << /Dodge << /BM /ColorDodge >> /Burn << /BM /ColorBurn >>"
+                  & " /Excl << /BM /Exclusion >> >>"),
+            S, "blend clamps");
+      Check_Grey (S, 5, 5, 0, 0, "ColorDodge of a black backdrop");
+      Check_Grey (S, 15, 5, 255, 0, "ColorDodge of a white source");
+      Check_Grey (S, 25, 5, 255, 0, "ColorBurn of a white backdrop");
+      Check_Grey (S, 35, 5, 0, 0, "ColorBurn of a black source");
+      Check_Grey (S, 45, 5, 143, 1, "Exclusion: 0.2 + 0.6 - 2 * 0.12");
+      --  One soft mask, two fills: the second reuses the evaluated mask.
+      Draw (File ("/SM gs 1 0 0 rg 0 0 10 10 re f 0 0 1 rg 20 0 10 10 re f", 50, 10,
+                  "/ExtGState << /SM << /SMask << /S /Luminosity /G 5 0 R >> >> >>",
+                  [Str (Group, "0.5 g 0 0 50 10 re f")]), S, "shared mask");
+      Check_Pixel (S, 5, 5, 255, 128, 128, 2, "first fill through the mask");
+      Check_Pixel (S, 25, 5, 128, 128, 255, 2, "second fill through the same mask");
+      --  A non-isolated group inside a group starts from the enclosing group.
+      Draw (File ("0 1 0 rg 0 0 50 10 re f /G1 Do", 50, 10, "/XObject << /G1 5 0 R >>",
+                  [Str (Group & " /Resources << /XObject << /G2 6 0 R >> >>", "/G2 Do"),
+                   Str (Group & " /Resources << /ExtGState << /M << /BM /Multiply >> >> >>",
+                        "/M gs 1 0 0 rg 0 0 10 10 re f")]), S, "nested groups");
+      Check_Pixel (S, 5, 5, 0, 0, 0, 0, "red multiplied onto the green backdrop");
+      Check_Pixel (S, 25, 5, 0, 255, 0, 0, "backdrop elsewhere");
+   end Blend_Extremes;
+
+   --  P11-02 tiling patterns at their edges: negative steps, a singular
+   --  pattern matrix, cells that never meet the painted area.
+   procedure Tiling_Edges (T : in out AUnit.Test_Cases.Test_Case'Class) is
+      pragma Unreferenced (T);
+      S : R.Surface;
+      function Tiled (Entries : String) return Byte_Array is
+        (File ("/Pattern cs /P scn 0 0 20 20 re f", 20, 20, "/Pattern << /P 5 0 R >>",
+               [Str ("/PatternType 1 /PaintType 1 /TilingType 1 " & Entries, "1 0 0 rg 0 0 5 5 re f")]));
+   begin
+      Draw (Tiled ("/BBox [0 0 5 5] /XStep -10 /YStep -10"), S, "negative steps");
+      Check_Pixel (S, 2, 17, 255, 0, 0, 0, "cell at the origin");
+      Check_Pixel (S, 12, 7, 255, 0, 0, 0, "cell one step away");
+      Check_Pixel (S, 7, 17, 255, 255, 255, 0, "between cells");
+      Draw (Tiled ("/BBox [0 0 5 5] /XStep 10 /YStep 10 /Matrix [0 0 0 0 0 0]"), S, "singular matrix");
+      Check_Pixel (S, 2, 17, 255, 255, 255, 0, "a singular pattern matrix paints nothing");
+      Draw (Tiled ("/BBox [100 100 105 105] /XStep 1000 /YStep 1000"), S, "cells outside");
+      Check_Pixel (S, 2, 17, 255, 255, 255, 0, "no cell meets the area");
+   end Tiling_Edges;
+
    overriding procedure Register_Tests (T : in out Test) is
       use AUnit.Test_Cases.Registration;
    begin
@@ -2162,8 +2398,15 @@ package body Pdflib.Testing.Test_Transparency is
                         "P11-02 functions 0/2/3, axial/radial Extend, tiling and shading patterns, clipping");
       Register_Routine (T, Mesh_Shadings'Access,
                         "P11-02 shading types 1 and 4-7: meshes, patches, flags, Function, Indexed, damage, pieces");
+      Register_Routine (T, Shading_Edges'Access,
+                        "P11-02 malformed shading entries, damaged meshes, degenerate axes, singular spaces, edges");
       Register_Routine (T, Blend_And_Groups'Access,
                         "P11-03 separable blend vectors, isolated/knockout groups, luminosity and alpha masks");
+      Register_Routine (T, Blend_Extremes'Access,
+                        "P11-03 ColorDodge/ColorBurn clamps, Exclusion, a shared soft mask, nested non-isolated "
+                        & "groups");
+      Register_Routine (T, Tiling_Edges'Access,
+                        "P11-02 tiling patterns with negative steps, a singular matrix and cells outside the area");
       Register_Routine (T, Policies_And_Bounds'Access,
                         "P11-04 overprint/transfer/nonseparable policy, cycles, tile and group bounds");
       Register_Routine (T, Combined'Access,

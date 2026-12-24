@@ -965,6 +965,42 @@ package body Pdflib.Testing.Test_Fonts is
       end;
    end Type3_Glyphs;
 
+   --  Type3 procedures at their limits: d0/d1 operands, shading in a d1
+   --  glyph, an unbounded glyph space, nesting inside a form, undecodable data.
+   procedure Type3_Limits (T : in out AUnit.Test_Cases.Test_Case'Class) is
+      pragma Unreferenced (T);
+      Show : constant String := "BT /F1 20 Tf (a) Tj ET";
+      function One (Body_Text : String; Dict : String := "") return Extra_List is
+        (Type3_Objects ("/a 6 0 R", [Str (6, Dict, Body_Text)]));
+      P : Limits.Limit_Profile := Limits.Default_Profile;
+   begin
+      Assert (Build_Status (Show, One ("/x 0 d0"), Expect => Diag.Operator_Operands_Invalid) = Invalid_Document,
+              "d0 operand not a number");
+      Assert (Build_Status (Show, One ("1000 0 0 0 20000000 1000 d1"), Expect => Diag.Limit_Exceeded)
+              = Resource_Limit_Exceeded, "d1 box beyond the coordinate magnitude");
+      Assert (Build_Status (Show, One ("1000 0 0 0 1000 1000 d1 /Sh sh"), Expect => Diag.Font_Invalid)
+              = Invalid_Document, "shading in a d1 glyph");
+      Assert (Build_Status (Show, One ("1000 0 d0", "/Filter /FlateDecode"), Expect => Diag.Filter_Data_Corrupt)
+              = Invalid_Document, "undecodable procedure");
+      Assert (Build_Status ("10000000 0 0 10000000 0 0 cm 10000000 0 0 10000000 0 0 cm 10000000 0 0 10000000 0 0 cm"
+                            & " BT /F1 10000000 Tf 10000000 0 0 10000000 0 0 Tm (a) Tj ET", One ("1000 0 d0"),
+                            Expect => Diag.Limit_Exceeded) = Resource_Limit_Exceeded, "unbounded glyph space");
+      --  A procedure run from text inside a form is one level deeper.
+      P.Nested_Forms := 1;
+      declare
+         List     : DL.Display_List;
+         Messages : Diag.Diagnostic_List;
+         Result   : Status;
+      begin
+         Build (File ("/X Do", "/F1 5 0 R",
+                      One ("1000 0 d0") & Str (8, "/Type /XObject /Subtype /Form /BBox [0 0 1 1]"
+                                               & " /Resources << /Font << /F1 5 0 R >> >>", Show),
+                      Other_Resources => "/XObject << /X 8 0 R >>"), List, Messages, Result, Profile => P);
+         Assert (Result = Resource_Limit_Exceeded and then Messages.Contains (Diag.Limit_Exceeded),
+                 "procedure inside a form: " & Result'Image);
+      end;
+   end Type3_Limits;
+
    ---------------------------------------------------------------------------
    --  P08-03: bitmap-only programs
 
@@ -1782,6 +1818,8 @@ package body Pdflib.Testing.Test_Fonts is
                         "P08-02 simple encodings, Differences, cmap rules, variable CMaps, Identity-V, W/W2");
       Register_Routine (T, Render_Fonts'Access,
                         "P08-03 embedded TrueType and CFF, standard substitutes, missing glyph and unknown map");
+      Register_Routine (T, Type3_Limits'Access,
+                        "P08-03 Type3 procedure operands, d1 box and glyph space limits, form nesting, bad data");
       Register_Routine (T, Type3_Glyphs'Access,
                         "P08-03 Type3 glyph procedures: d0 and d1, matrices, resources, malformed procedures, limits");
       Register_Routine (T, Bitmap_Glyphs'Access,

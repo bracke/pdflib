@@ -1,3 +1,4 @@
+with Ada.Strings.Unbounded;
 with AUnit.Assertions;
 with Jpeglib.Encoding;
 with Jpeglib.Errors;
@@ -1510,6 +1511,68 @@ package body Pdflib.Testing.Test_Images is
       Assert (Hex_Of (JBIG2_Fixture ("text-arith-corner-0.globals")) = Codec_Seeds.JBIG2_Globals, "globals seed");
    end Frozen_Codec_Seeds;
 
+   --  Inline image dictionaries and data extents at the edges: operands
+   --  before BI, keyword and reference values, the key limit, ID without its
+   --  white space, EI before a delimiter, images that need a later feature
+   --  and more EI candidates than are tried.
+   procedure Inline_Image_Edges (T : in out AUnit.Test_Cases.Test_Case'Class) is
+      use Ada.Strings.Unbounded;
+      pragma Unreferenced (T);
+      Gray : constant String := "/W 4 /H 1 /BPC 8 /CS /G";
+      Data : constant String := Bin ([0, 85, 170, 255]);
+      Many : Unbounded_String;
+      Keys : Unbounded_String;
+      S    : R.Surface;
+   begin
+      Expect_Failure (Page_File ("1 BI " & Gray & " ID " & Data & " EI", 4, 2), Invalid_Document,
+                      Diagnostics.Operator_Operands_Invalid, "operand before BI");
+      Expect_Failure (Page_File ("BI /W foo ID " & Data & " EI", 4, 2), Invalid_Document,
+                      Diagnostics.Image_Invalid, "keyword value");
+      Expect_Failure (Page_File ("BI /W", 4, 2), Invalid_Document, Diagnostics.Image_Invalid, "value at the end");
+      Expect_Failure (Page_File ("BI /W 1 0 R /H 1 ID " & Data & " EI", 4, 2), Invalid_Document,
+                      Diagnostics.Image_Invalid, "reference value");
+      Expect_Failure (Page_File ("BI " & Gray & " ID<00> EI", 4, 2), Invalid_Document,
+                      Diagnostics.Image_Invalid, "no white space after ID");
+      for K in 1 .. 65 loop
+         Append (Keys, "/K" & Writer.Img (Long_Long_Integer (K)) & " 1 ");
+      end loop;
+      Expect_Failure (Page_File ("BI " & To_String (Keys) & "ID " & Data & " EI", 4, 2), Resource_Limit_Exceeded,
+                      Diagnostics.Limit_Exceeded, "65 keys");
+      --  EI may be followed directly by a delimiter.
+      Draw (Page_File ("q 4 0 0 1 0 1 cm BI " & Gray & " ID " & Data & " EI/T MP Q", 4, 2), S, "EI before /");
+      Assert (Grey (S, 1, 0) = 85, "image before a delimiter drawn");
+      --  An inline image with /OC needs a later phase: Strict fails, Best_Effort
+      --  omits it and continues after EI, for unfiltered and filtered data.
+      for Filtered in Boolean loop
+         declare
+            Head : constant String := Gray & " /OC /X" & (if Filtered then " /F /AHx" else "");
+            Body_Text : constant String := (if Filtered then "00 55 AA FF>" else Data);
+            File : constant Byte_Array :=
+              Page_File ("q 4 0 0 1 0 1 cm BI " & Head & " ID " & Body_Text & " EI Q 0 0 1 rg 0 0 4 1 re f", 4, 2);
+            List     : DL.Display_List;
+            Messages : Diagnostics.Diagnostic_List;
+            Result   : Status;
+         begin
+            Expect_Failure (File, Unsupported_Feature, Diagnostics.Feature_Unsupported, "inline /OC");
+            Build (File, List, Messages, Result, DL.Best_Effort);
+            if Filtered then
+               --  A filtered extent stays unproven: never read further as operators.
+               Assert (Result = Unsupported_Feature, "filtered inline /OC in Best_Effort: " & Result'Image);
+            else
+               Assert (Result = Incomplete_Rendering and then DL.Length (List) = 1
+                       and then DL.Element (List, 1).Kind = Pdflib.Display_Commands.Fill_Path,
+                       "inline /OC omitted in Best_Effort: " & Result'Image);
+            end if;
+         end;
+      end loop;
+      --  At most 32 EI candidates are tried.
+      for K in 1 .. 33 loop
+         Append (Many, "zz EI ");
+      end loop;
+      Expect_Failure (Page_File ("BI " & Gray & " /F /AHx ID " & To_String (Many) & "00>", 4, 2), Invalid_Document,
+                      Diagnostics.Image_Invalid, "too many candidates");
+   end Inline_Image_Edges;
+
    overriding procedure Register_Tests (T : in out Test) is
       use AUnit.Test_Cases.Registration;
    begin
@@ -1521,6 +1584,8 @@ package body Pdflib.Testing.Test_Images is
                         "P10-03 1/2/4/8/16-bit Flate images, predictors, Decode, Indexed, stencil and key masks");
       Register_Routine (T, Inline_Images'Access,
                         "P10-04 inline images, EI-like payloads, chained filters, ambiguous and truncated data");
+      Register_Routine (T, Inline_Image_Edges'Access,
+                        "P10-04 inline image operands, keyword and reference values, key limit, EI candidates");
       Register_Routine (T, Limits_And_Painting'Access,
                         "P10-05 oversize, sample mismatch, bomb budget, transform and clip, tiles, JPX/JBIG2");
       Register_Routine (T, JPX_Memory'Access,
