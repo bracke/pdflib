@@ -280,6 +280,25 @@ package body Pdflib.Testing.Test_Filters is
       P : Limits.Limit_Profile := Limits.Default_Profile;
       Hex_Of_Zlib : String (1 .. Zlib_Message'Length * 2 + 1);
       Hex_Digit : constant String := "0123456789ABCDEF";
+
+      --  Stage budgets summed across a hex and Flate chain.
+      procedure Cumulative_Budget is
+         Hex : String (1 .. Zlib_Zeros'Length * 2 + 1);
+      begin
+         for I in Zlib_Zeros'Range loop
+            Hex (2 * I - 1) := Hex_Digit (Natural (Zlib_Zeros (I)) / 16 + 1);
+            Hex (2 * I) := Hex_Digit (Natural (Zlib_Zeros (I)) mod 16 + 1);
+         end loop;
+         Hex (Hex'Last) := '>';
+         Assert (Chain (To_Bytes (Hex), "[/AHx /FlateDecode]", "null", R) = "" and then R = Unsupported_Feature,
+                 "abbreviation");
+         Assert (Chain (To_Bytes (Hex), "[/ASCIIHexDecode /FlateDecode]", "null", R, P)'Length = 10_000,
+                 "chain within cumulative budget");
+         P.Total_Decoded_Bytes := 10_033 - 1;
+         P.Decoded_Stream_Bytes := 10_000;
+         Assert (Chain (To_Bytes (Hex), "[/ASCIIHexDecode /FlateDecode]", "null", R, P) = ""
+                 and then R = Resource_Limit_Exceeded, "cumulative intermediate bytes not charged");
+      end Cumulative_Budget;
    begin
       for I in Zlib_Message'Range loop
          Hex_Of_Zlib (2 * I - 1) := Hex_Digit (Natural (Zlib_Message (I)) / 16 + 1);
@@ -315,23 +334,7 @@ package body Pdflib.Testing.Test_Filters is
       P := Limits.Default_Profile;
       P.Total_Decoded_Bytes := 15_000;
       P.Decoded_Stream_Bytes := 15_000;
-      declare
-         Hex : String (1 .. Zlib_Zeros'Length * 2 + 1);
-      begin
-         for I in Zlib_Zeros'Range loop
-            Hex (2 * I - 1) := Hex_Digit (Natural (Zlib_Zeros (I)) / 16 + 1);
-            Hex (2 * I) := Hex_Digit (Natural (Zlib_Zeros (I)) mod 16 + 1);
-         end loop;
-         Hex (Hex'Last) := '>';
-         Assert (Chain (To_Bytes (Hex), "[/AHx /FlateDecode]", "null", R) = "" and then R = Unsupported_Feature,
-                 "abbreviation");
-         Assert (Chain (To_Bytes (Hex), "[/ASCIIHexDecode /FlateDecode]", "null", R, P)'Length = 10_000,
-                 "chain within cumulative budget");
-         P.Total_Decoded_Bytes := 10_033 - 1;
-         P.Decoded_Stream_Bytes := 10_000;
-         Assert (Chain (To_Bytes (Hex), "[/ASCIIHexDecode /FlateDecode]", "null", R, P) = ""
-                 and then R = Resource_Limit_Exceeded, "cumulative intermediate bytes not charged");
-      end;
+      Cumulative_Budget;
       P := Limits.Default_Profile;
       P.Filter_Chain_Length := 1;
       Assert (Chain (To_Bytes (Hex_Of_Zlib), "[/ASCIIHexDecode /FlateDecode]", "null", R, P) = ""
@@ -408,6 +411,42 @@ package body Pdflib.Testing.Test_Filters is
       --  The specification's LZW example without its EOD code: "-----A---B", then the data ends.
       LZW_Cut : constant Byte_Array := [16#80#, 16#0B#, 16#60#, 16#50#, 16#22#, 16#0C#, 16#0C#, 16#85#];
       Long    : String (1 .. 10_001);
+
+      --  LZWDecode called on its own.
+      procedure LZW_Alone is
+         Env     : Environment;
+         Out_Buf : Buffers.Owned;
+      begin
+         Start (Env);
+         Filters.LZW_Decode (Env.Op, LZW_Cut & [16#01#], Obj.Null_Value, Out_Buf, R);
+         Assert (R = Success and then To_String (Out_Buf.Data.all) = "-----A---B", "LZW_Decode");
+      end LZW_Alone;
+
+      --  Predictor 1 copies its input.
+      procedure Predictor_Copies is
+         Env     : Environment;
+         Params  : Obj.Object;
+         Charged : Byte_Count;
+         Out_Buf : Buffers.Owned;
+      begin
+         Setup (Env, "<< /Predictor 1 >>");
+         Internal.Parser.Parse_Object (Env.Lex, Env.Op, Params, Charged, R);
+         Filters.Apply_Predictor (Env.Op, [1, 2, 3], Params, Out_Buf, R);
+         Assert (R = Success and then Out_Buf.Data.all = [1, 2, 3], "predictor 1 copies");
+      end Predictor_Copies;
+
+      --  The output ceiling stops a predicted row.
+      procedure Predictor_Ceiling is
+         Env     : Environment;
+         Params  : Obj.Object;
+         Charged : Byte_Count;
+         Out_Buf : Buffers.Owned;
+      begin
+         Setup (Env, "<< /Predictor 12 /Columns 3 >>", Small);
+         Internal.Parser.Parse_Object (Env.Lex, Env.Op, Params, Charged, R);
+         Filters.Apply_Predictor (Env.Op, [0, 1, 2, 3, 0, 4, 5, 6], Params, Out_Buf, R);
+         Assert (R = Resource_Limit_Exceeded, "predicted rows over the ceiling");
+      end Predictor_Ceiling;
    begin
       --  Inline-image abbreviations.
       Assert (Chain_With (To_Bytes ("z~>"), "/A85", "null", R, Abbreviated => True) = [1 .. 4 => Character'Val (0)],
@@ -453,37 +492,10 @@ package body Pdflib.Testing.Test_Filters is
                           & " /BitsPerComponent 16 >>", R, Keep => True) = ""
               and then R = Invalid_Document, "kept LZW with an oversized predictor row");
       --  LZWDecode on its own.
-      declare
-         Env     : Environment;
-         Out_Buf : Buffers.Owned;
-      begin
-         Start (Env);
-         Filters.LZW_Decode (Env.Op, LZW_Cut & [16#01#], Obj.Null_Value, Out_Buf, R);
-         Assert (R = Success and then To_String (Out_Buf.Data.all) = "-----A---B", "LZW_Decode");
-      end;
+      LZW_Alone;
       --  Predictor 1 copies; the ceiling stops a predicted row.
-      declare
-         Env     : Environment;
-         Params  : Obj.Object;
-         Charged : Byte_Count;
-         Out_Buf : Buffers.Owned;
-      begin
-         Setup (Env, "<< /Predictor 1 >>");
-         Internal.Parser.Parse_Object (Env.Lex, Env.Op, Params, Charged, R);
-         Filters.Apply_Predictor (Env.Op, [1, 2, 3], Params, Out_Buf, R);
-         Assert (R = Success and then Out_Buf.Data.all = [1, 2, 3], "predictor 1 copies");
-      end;
-      declare
-         Env     : Environment;
-         Params  : Obj.Object;
-         Charged : Byte_Count;
-         Out_Buf : Buffers.Owned;
-      begin
-         Setup (Env, "<< /Predictor 12 /Columns 3 >>", Small);
-         Internal.Parser.Parse_Object (Env.Lex, Env.Op, Params, Charged, R);
-         Filters.Apply_Predictor (Env.Op, [0, 1, 2, 3, 0, 4, 5, 6], Params, Out_Buf, R);
-         Assert (R = Resource_Limit_Exceeded, "predicted rows over the ceiling");
-      end;
+      Predictor_Copies;
+      Predictor_Ceiling;
    end Filter_Edges;
 
    overriding procedure Register_Tests (T : in out Test) is

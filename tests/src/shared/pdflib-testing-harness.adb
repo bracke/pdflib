@@ -252,7 +252,9 @@ package body Pdflib.Testing.Harness is
             Violation ("leak:" & Context.Active_Operations'Image & " operations after close");
          end if;
       exception
-         when E : others =>
+         --  Any exception escaping the library is a defect this harness exists to record, whatever its
+         --  identity; the context is still destroyed below.
+         when E : others =>  --  AQ: audited exception boundary
             Violation ("exception: " & Ada.Exceptions.Exception_Information (E));
       end;
       Context.Destroy;

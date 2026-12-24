@@ -405,10 +405,9 @@ package body Pdflib.Testing.Test_Text is
          Assert (Result = Success and then TX.Cluster_Count (Target) >= 1, "cluster: " & Result'Image);
          return TX.Cluster (Target, 1);
       end First_Cluster;
-   begin
-      --  Upright: the glyph box from the font's ascent and descent, the
-      --  outline's ink, the baseline and the advance.
-      declare
+
+      --  Upright: the glyph box, ink, baseline, advance and identity.
+      procedure Upright_Glyph is
          C : constant TX.Text_Cluster := First_Cluster (File ("BT /F1 10 Tf 20 30 Td (A) Tj ET", "/F1 5 0 R", TT));
       begin
          Assert (Near (C.Box (1), (20.0, 28.0)) and then Near (C.Box (2), (27.0, 28.0))
@@ -418,10 +417,10 @@ package body Pdflib.Testing.Test_Text is
          Assert (C.Has_Ink and then Near (C.Ink, ((21.0, 30.0), (26.0, 35.0))), "ink");
          Assert (C.Visible and then not C.Vertical and then C.Code = 65 and then C.Code_Length = 1
                  and then C.Glyph = 1 and then C.Font = 1 and then C.Source_Index = 1, "cluster identity");
-      end;
+      end Upright_Glyph;
 
-      --  Rotated by the CTM.
-      declare
+      --  A glyph rotated by the CTM.
+      procedure Rotated_By_CTM is
          C : constant TX.Text_Cluster :=
            First_Cluster (File ("q 0 1 -1 0 100 0 cm BT /F1 10 Tf 20 30 Td (A) Tj ET Q", "/F1 5 0 R", TT));
       begin
@@ -429,10 +428,10 @@ package body Pdflib.Testing.Test_Text is
                  and then Near (C.Box (3), (62.0, 27.0)) and then Near (C.Box (4), (62.0, 20.0)), "rotated quad");
          Assert (Near (C.Ink, ((65.0, 21.0), (70.0, 26.0))), "rotated ink");
          Assert (Near (C.Advance, (0.0, 7.0)), "rotated advance");
-      end;
+      end Rotated_By_CTM;
 
       --  Page rotation: canonical coordinates through the page transform.
-      declare
+      procedure Rotated_Page is
          Data   : constant Byte_Array := File ("BT /F1 10 Tf 20 30 Td (A) Tj ET", "/F1 5 0 R", TT,
                                                Page_Extra => "/Rotate 90");
          Doc    : Documents.Document;
@@ -455,11 +454,10 @@ package body Pdflib.Testing.Test_Text is
                     and then Near (TX.Line (Target, 1).Direction,
                                    (Page.To_Canonical.A, Page.To_Canonical.B)), "line direction");
          end;
-      end;
+      end Rotated_Page;
 
-      --  Selection: region, modes, ligature and ActualText granularity,
-      --  invisible text.
-      declare
+      --  Region selection: intersecting and center-inside modes.
+      procedure Region_Modes is
          List     : DL.Display_List;
          Target   : TX.Extracted_Text;
          Messages : Diag.Diagnostic_List;
@@ -475,8 +473,10 @@ package body Pdflib.Testing.Test_Text is
          Check_Text (TX.Text (Target), W (""), "center outside does not");
          TX.Extract_Region (List, ((22.0, 28.0), (25.0, 38.0)), TX.Center_Inside, Target, Messages, Result);
          Check_Text (TX.Text (Target), W ("A"), "center inside selects");
-      end;
-      declare
+      end Region_Modes;
+
+      --  An ActualText span is selected whole.
+      procedure ActualText_Selection is
          List     : DL.Display_List;
          Target   : TX.Extracted_Text;
          Messages : Diag.Diagnostic_List;
@@ -487,8 +487,10 @@ package body Pdflib.Testing.Test_Text is
          TX.Extract_Region (List, ((30.0, 28.0), (31.0, 38.0)), TX.Intersecting, Target, Messages, Result);
          Check_Text (TX.Text (Target), W ("xy"), "an ActualText span is selected whole");
          Assert (TX.Cluster_Count (Target) = 2, "with all its glyphs");
-      end;
-      declare
+      end ActualText_Selection;
+
+      --  A ligature is selected whole; invisible text selectable or excluded.
+      procedure Ligature_And_Invisible is
          Map      : constant String := "1 beginbfchar <42> <006600660069> endbfchar";
          List     : DL.Display_List;
          Target   : TX.Extracted_Text;
@@ -504,10 +506,10 @@ package body Pdflib.Testing.Test_Text is
                  "invisible text is selectable, without ink");
          TX.Extract (List, Target, Messages, Result, (Include_Invisible => False, others => <>));
          Check_Text (TX.Text (Target), W (""), "invisible text excluded on request");
-      end;
+      end Ligature_And_Invisible;
 
       --  Hidden optional content is not extracted; MCIDs are linked.
-      declare
+      procedure Hidden_And_MCID is
          Target   : TX.Extracted_Text;
          Messages : Diag.Diagnostic_List;
          Result   : Status;
@@ -520,10 +522,10 @@ package body Pdflib.Testing.Test_Text is
          Assert (Result = Success, "OC: " & Result'Image);
          Check_Text (TX.Text (Target), W ("A"), "hidden text is not extracted");
          Assert (TX.Cluster (Target, 1).Marked_Content_Id = 7, "MCID linkage");
-      end;
+      end Hidden_And_MCID;
 
       --  Lines and words.
-      declare
+      procedure Lines_And_Words is
          Target   : TX.Extracted_Text;
          Messages : Diag.Diagnostic_List;
          Result   : Status;
@@ -536,7 +538,29 @@ package body Pdflib.Testing.Test_Text is
                  "line ranges");
          Assert (TX.Word_Count (Target) = 3 and then TX.Word (Target, 2).Text_First = 4
                  and then Near (TX.Word (Target, 1).Bounds, ((20.0, 58.0), (33.0, 68.0))), "words");
-      end;
+      end Lines_And_Words;
+   begin
+      --  Upright: the glyph box from the font's ascent and descent, the
+      --  outline's ink, the baseline and the advance.
+      Upright_Glyph;
+
+      --  Rotated by the CTM.
+      Rotated_By_CTM;
+
+      --  Page rotation: canonical coordinates through the page transform.
+      Rotated_Page;
+
+      --  Selection: region, modes, ligature and ActualText granularity,
+      --  invisible text.
+      Region_Modes;
+      ActualText_Selection;
+      Ligature_And_Invisible;
+
+      --  Hidden optional content is not extracted; MCIDs are linked.
+      Hidden_And_MCID;
+
+      --  Lines and words.
+      Lines_And_Words;
    end Test_Geometry;
 
    --  P09-03: selection against turned and degenerate boxes, an invalid region, line breaks as spaces.
@@ -783,54 +807,53 @@ package body Pdflib.Testing.Test_Text is
       Messages : Diag.Diagnostic_List;
       Result   : Status;
       function Row (Y : Natural) return Natural is (99 - Y);
-   begin
-      Build (Data, List, Messages, Result);
-      Assert (Result = Success and then DL.Is_Complete (List), "combined text build: " & Result'Image);
-      Assert (not (for some F of Diag.Flags (Messages) => F), "no approximation flags: embedded font, RGB groups");
 
-      --  Whole page against tiles, every antialiasing grid.
-      for Samples in R.Antialiasing loop
-         declare
-            Device : constant Geometry.Matrix := R.Page_Transform (List, 97.0);
-            Opts   : constant R.Render_Options := (Samples => Samples, others => <>);
-            Whole  : R.Surface;
-            Page   : R.Pixel_Rectangle;
-            Y      : Natural := 0;
-         begin
-            R.Page_Region (List, 97.0, Page, Result);
-            R.Render_Tile (List, Device, Page, Whole, Messages, Result, Opts);
-            Assert (Result = Success, "whole: " & Result'Image);
-            while Y < Page.Height loop
-               declare
-                  H : constant Positive := Natural'Min (17, Page.Height - Y);
-                  X : Natural := 0;
-               begin
-                  while X < Page.Width loop
-                     declare
-                        W    : constant Positive := Natural'Min (29, Page.Width - X);
-                        Tile : R.Surface;
-                     begin
-                        R.Render_Tile (List, Device, (X, Y, W, H), Tile, Messages, Result, Opts);
-                        Assert (Result = Success, "tile: " & Result'Image);
-                        for TY in 0 .. H - 1 loop
-                           for TX in 0 .. W - 1 loop
-                              if R.Pixel (Tile, TX, TY) /= R.Pixel (Whole, X + TX, Y + TY) then
-                                 Assert (False, "seam at" & Natural'(X + TX)'Image & Natural'(Y + TY)'Image
-                                         & " samples " & Samples'Image);
-                              end if;
+      --  The whole page against tiles, for every antialiasing grid.
+      procedure Tiles_Equal_Whole is
+      begin
+         for Samples in R.Antialiasing loop
+            declare
+               Device : constant Geometry.Matrix := R.Page_Transform (List, 97.0);
+               Opts   : constant R.Render_Options := (Samples => Samples, others => <>);
+               Whole  : R.Surface;
+               Page   : R.Pixel_Rectangle;
+               Y      : Natural := 0;
+            begin
+               R.Page_Region (List, 97.0, Page, Result);
+               R.Render_Tile (List, Device, Page, Whole, Messages, Result, Opts);
+               Assert (Result = Success, "whole: " & Result'Image);
+               while Y < Page.Height loop
+                  declare
+                     H : constant Positive := Natural'Min (17, Page.Height - Y);
+                     X : Natural := 0;
+                  begin
+                     while X < Page.Width loop
+                        declare
+                           W    : constant Positive := Natural'Min (29, Page.Width - X);
+                           Tile : R.Surface;
+                        begin
+                           R.Render_Tile (List, Device, (X, Y, W, H), Tile, Messages, Result, Opts);
+                           Assert (Result = Success, "tile: " & Result'Image);
+                           for TY in 0 .. H - 1 loop
+                              for TX in 0 .. W - 1 loop
+                                 if R.Pixel (Tile, TX, TY) /= R.Pixel (Whole, X + TX, Y + TY) then
+                                    Assert (False, "seam at" & Natural'(X + TX)'Image & Natural'(Y + TY)'Image
+                                            & " samples " & Samples'Image);
+                                 end if;
+                              end loop;
                            end loop;
-                        end loop;
-                     end;
-                     X := X + 29;
-                  end loop;
-               end;
-               Y := Y + 17;
-            end loop;
-         end;
-      end loop;
+                        end;
+                        X := X + 29;
+                     end loop;
+                  end;
+                  Y := Y + 17;
+               end loop;
+            end;
+         end loop;
+      end Tiles_Equal_Whole;
 
       --  Each glyph role is visible where expected.
-      declare
+      procedure Glyph_Roles is
          S : R.Surface;
       begin
          R.Render (List, 72.0, S, Messages, Result);
@@ -854,11 +877,10 @@ package body Pdflib.Testing.Test_Text is
                  "image mask samples");
          Assert (R.Pixel (S, 100, Row (2)) = (0, 0, 0, 255), "content after the vector clip");
          Assert (R.Pixel (S, 100, Row (95)) = White, "the vector clip");
-      end;
+      end Glyph_Roles;
 
-      --  Extraction: the group, pattern-filled and clipping glyphs; never
-      --  the pattern cell's or the soft mask's text.
-      declare
+      --  Extraction: the group, pattern-filled and clipping glyphs only.
+      procedure Extracted_Glyphs is
          Target : TX.Extracted_Text;
          Letters : Natural := 0;
       begin
@@ -874,7 +896,20 @@ package body Pdflib.Testing.Test_Text is
          Assert (TX.Cluster (Target, 1).Visible and then TX.Cluster (Target, 2).Visible
                  and then not TX.Cluster (Target, 3).Visible, "the clip glyph is invisible");
          Assert (Near (TX.Cluster (Target, 3).Baseline_Start, (150.0, 50.0)), "clip glyph placed");
-      end;
+      end Extracted_Glyphs;
+   begin
+      Build (Data, List, Messages, Result);
+      Assert (Result = Success and then DL.Is_Complete (List), "combined text build: " & Result'Image);
+      Assert (not (for some F of Diag.Flags (Messages) => F), "no approximation flags: embedded font, RGB groups");
+
+      --  Whole page against tiles, every antialiasing grid.
+      Tiles_Equal_Whole;
+      --  Each glyph role is visible where expected.
+      Glyph_Roles;
+
+      --  Extraction: the group, pattern-filled and clipping glyphs; never
+      --  the pattern cell's or the soft mask's text.
+      Extracted_Glyphs;
    end Test_Combined_Text;
 
    --  P15-04: reading-order faults found by the corpus, each reduced to a page.

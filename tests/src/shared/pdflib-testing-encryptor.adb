@@ -170,83 +170,89 @@ package body Pdflib.Testing.Encryptor is
       return (if Revision = 5 then K else Rounds (Password, User_Data, K, 0));
    end Hash;
 
+   --  Revisions 2 to 4: the RC4 file key of N bytes, O and U.
+   function Make_RC4 (Settings : Config; User, Owner : String; ID : String; N : Positive) return Encryption is
+      Owner_Text : constant String := (if Owner = "" then User else Owner);
+      Digest     : String := MD5 (Pad (Owner_Text));
+   begin
+      if Settings.Revision >= 3 then
+         for R in 1 .. 50 loop
+            Digest := MD5 (Digest);
+         end loop;
+      end if;
+      declare
+         Owner_Key : constant String := Digest (1 .. N);
+         O         : String := RC4 (Owner_Key, Pad (User));
+      begin
+         if Settings.Revision >= 3 then
+            for R in 1 .. 19 loop
+               O := RC4 (Xor_All (Owner_Key, R), O);
+            end loop;
+         end if;
+         declare
+            Marker : constant String :=
+              (if Settings.Revision >= 4 and then not Settings.Encrypt_Metadata
+               then [1 .. 4 => Character'Val (255)] else "");
+            Key    : String := MD5 (Pad (User) & O & Little (Settings.P, 4) & ID & Marker);
+            U      : String (1 .. 32);
+         begin
+            if Settings.Revision >= 3 then
+               for R in 1 .. 50 loop
+                  Key := MD5 (Key (1 .. N));
+               end loop;
+            end if;
+            if Settings.Revision = 2 then
+               U := RC4 (Key (1 .. N), Padding);
+            else
+               declare
+                  V : String := RC4 (Key (1 .. N), MD5 (Padding & ID));
+               begin
+                  for R in 1 .. 19 loop
+                     V := RC4 (Xor_All (Key (1 .. N), R), V);
+                  end loop;
+                  U := V & Zero_16;
+               end;
+            end if;
+            return (Key_Length => N, Settings => Settings, Key => Key (1 .. N),
+                    O => O & Zero_16, U => U & Zero_16, O_Length => 32,
+                    OE => [others => ' '], UE => [others => ' '], Perms => [others => ' ']);
+         end;
+      end;
+   end Make_RC4;
+
+   --  Revisions 5 and 6: the AES-256 file key, O, U, OE, UE and Perms.
+   function Make_AES (Settings : Config; User, Owner : String) return Encryption is
+      Key  : String (1 .. 32);
+      UVS  : constant String := "uvsalt01";
+      UKS  : constant String := "ukysalt2";
+      OVS  : constant String := "ovsalt03";
+      OKS  : constant String := "okysalt4";
+   begin
+      for K in Key'Range loop
+         Key (K) := Character'Val ((K * 37 + 11) mod 256);
+      end loop;
+      declare
+         U     : constant String := Hash (Settings.Revision, User, UVS, "") & UVS & UKS;
+         UE    : constant String := AES (Hash (Settings.Revision, User, UKS, ""), Zero_16, Key);
+         O     : constant String := Hash (Settings.Revision, Owner, OVS, U) & OVS & OKS;
+         OE    : constant String := AES (Hash (Settings.Revision, Owner, OKS, U), Zero_16, Key);
+         Plain : constant String :=
+           Little ((if Settings.Corrupt_Perms then Settings.P + 4 else Settings.P), 4)
+           & [1 .. 4 => Character'Val (255)]
+           & (if Settings.Encrypt_Metadata /= Settings.Perms_Metadata then "T" else "F") & "adb" & "rndm";
+      begin
+         return (Key_Length => 32, Settings => Settings, Key => Key, O => O, U => U, O_Length => 48,
+                 OE => OE, UE => UE, Perms => AES (Key, Zero_16, Plain));
+      end;
+   end Make_AES;
+
    function Make (Settings : Config; User, Owner : String; ID : String) return Encryption is
       N : constant Positive := (if Settings.Revision = 2 then 5 else Settings.Key_Bytes);
    begin
       if Settings.Revision <= 4 then
-         declare
-            Owner_Text : constant String := (if Owner = "" then User else Owner);
-            Digest     : String := MD5 (Pad (Owner_Text));
-         begin
-            if Settings.Revision >= 3 then
-               for R in 1 .. 50 loop
-                  Digest := MD5 (Digest);
-               end loop;
-            end if;
-            declare
-               Owner_Key : constant String := Digest (1 .. N);
-               O         : String := RC4 (Owner_Key, Pad (User));
-            begin
-               if Settings.Revision >= 3 then
-                  for R in 1 .. 19 loop
-                     O := RC4 (Xor_All (Owner_Key, R), O);
-                  end loop;
-               end if;
-               declare
-                  Marker : constant String :=
-                    (if Settings.Revision >= 4 and then not Settings.Encrypt_Metadata
-                     then [1 .. 4 => Character'Val (255)] else "");
-                  Key    : String := MD5 (Pad (User) & O & Little (Settings.P, 4) & ID & Marker);
-                  U      : String (1 .. 32);
-               begin
-                  if Settings.Revision >= 3 then
-                     for R in 1 .. 50 loop
-                        Key := MD5 (Key (1 .. N));
-                     end loop;
-                  end if;
-                  if Settings.Revision = 2 then
-                     U := RC4 (Key (1 .. N), Padding);
-                  else
-                     declare
-                        V : String := RC4 (Key (1 .. N), MD5 (Padding & ID));
-                     begin
-                        for R in 1 .. 19 loop
-                           V := RC4 (Xor_All (Key (1 .. N), R), V);
-                        end loop;
-                        U := V & Zero_16;
-                     end;
-                  end if;
-                  return (Key_Length => N, Settings => Settings, Key => Key (1 .. N),
-                          O => O & Zero_16, U => U & Zero_16, O_Length => 32,
-                          OE => [others => ' '], UE => [others => ' '], Perms => [others => ' ']);
-               end;
-            end;
-         end;
+         return Make_RC4 (Settings, User, Owner, ID, N);
       end if;
-      declare
-         Key  : String (1 .. 32);
-         UVS  : constant String := "uvsalt01";
-         UKS  : constant String := "ukysalt2";
-         OVS  : constant String := "ovsalt03";
-         OKS  : constant String := "okysalt4";
-      begin
-         for K in Key'Range loop
-            Key (K) := Character'Val ((K * 37 + 11) mod 256);
-         end loop;
-         declare
-            U     : constant String := Hash (Settings.Revision, User, UVS, "") & UVS & UKS;
-            UE    : constant String := AES (Hash (Settings.Revision, User, UKS, ""), Zero_16, Key);
-            O     : constant String := Hash (Settings.Revision, Owner, OVS, U) & OVS & OKS;
-            OE    : constant String := AES (Hash (Settings.Revision, Owner, OKS, U), Zero_16, Key);
-            Plain : constant String :=
-              Little ((if Settings.Corrupt_Perms then Settings.P + 4 else Settings.P), 4)
-              & [1 .. 4 => Character'Val (255)]
-              & (if Settings.Encrypt_Metadata /= Settings.Perms_Metadata then "T" else "F") & "adb" & "rndm";
-         begin
-            return (Key_Length => 32, Settings => Settings, Key => Key, O => O, U => U, O_Length => 48,
-                    OE => OE, UE => UE, Perms => AES (Key, Zero_16, Plain));
-         end;
-      end;
+      return Make_AES (Settings, User, Owner);
    end Make;
 
    function Hex (Data : String) return String is

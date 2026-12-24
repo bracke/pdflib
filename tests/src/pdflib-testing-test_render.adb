@@ -110,6 +110,50 @@ package body Pdflib.Testing.Test_Render is
    procedure Fills (T : in out AUnit.Test_Cases.Test_Case'Class) is
       pragma Unreferenced (T);
       S, S2 : R.Surface;
+
+      --  Winding rules with holes, a bowtie and a pentagram.
+      procedure Holes_And_Crossings is
+      begin
+         --  Winding rules with holes: same orientation (winding 2) and reversed (winding 0).
+         Draw ("10 10 80 80 re 30 30 40 40 re f", S);
+         Assert (Dark (S, 50, 50), "nonzero fills same-orientation hole");
+         Draw ("10 10 80 80 re 30 30 40 40 re f*", S);
+         Assert (not Dark (S, 50, 50) and then Dark (S, 15, 50), "even-odd hole");
+         Draw ("10 10 80 80 re 30 30 m 30 70 l 70 70 l 70 30 l h f", S);
+         Assert (not Dark (S, 50, 50) and then Dark (S, 15, 50), "nonzero reversed hole");
+         --  Self intersections: a bowtie, and a pentagram whose center has winding 2.
+         Draw ("0 0 m 100 100 l 100 0 l 0 100 l h f", S);
+         Assert (Dark (S, 5, 50) and then Dark (S, 95, 50) and then not Dark (S, 50, 5) and then not Dark (S, 50, 95),
+                 "bowtie");
+         Draw ("50 95 m 76.5 13.5 l 7 64 l 93 64 l 23.5 13.5 l h f", S);
+         Assert (Dark (S, 50, 50) and then Dark (S, 50, 10), "pentagram nonzero");
+         Draw ("50 95 m 76.5 13.5 l 7 64 l 93 64 l 23.5 13.5 l h f*", S);
+         Assert (not Dark (S, 50, 50) and then Dark (S, 50, 10), "pentagram even-odd");
+      end Holes_And_Crossings;
+
+      --  Curve shorthands, flatness, colour and alpha.
+      procedure Curves_And_Colours is
+      begin
+         --  Cubic shorthand equals the explicit control points; fill closes implicitly.
+         Draw ("10 10 m 10 10 90 20 90 90 c f", S, R.Grid_4x4);
+         Draw ("10 10 m 90 20 90 90 v f", S2, R.Grid_4x4);
+         Assert (Same (S, S2), "v uses the current point");
+         Draw ("10 10 m 20 90 90 90 90 90 c h f", S, R.Grid_4x4);
+         Draw ("10 10 m 20 90 90 90 y f", S2, R.Grid_4x4);
+         Assert (Same (S, S2), "y uses the end point; implicit closure");
+         Assert (Count_Dark (S) > 1000, "curve area painted");
+         --  Curve flatness: a circle approximation stays within the device tolerance.
+         Draw ("50 10 m 72.0914 10 90 27.9086 90 50 c 90 72.0914 72.0914 90 50 90 c"
+               & " 27.9086 90 10 72.0914 10 50 c 10 27.9086 27.9086 10 50 10 c f", S, R.Grid_8x8);
+         Assert (Grey (S, 50, 50) = 0 and then Grey (S, 89, 50) < 255 and then Grey (S, 91, 50) = 255, "circle");
+         --  Colour and alpha.
+         Draw ("1 0 0 rg 0 0 50 50 re f /Half gs 0 0 1 rg 0 0 100 100 re f", S);
+         Assert (R.Pixel (S, 10, 90) = (128, 0, 128, 255), "alpha over red" & R.Pixel (S, 10, 90).R'Image);
+         Assert (R.Pixel (S, 90, 10) = (128, 128, 255, 255), "alpha over white");
+         Draw ("0 0 0 1 k 0 0 10 10 re f 0.5 g 20 20 10 10 re f", S);
+         Assert (R.Pixel (S, 5, 95) = (0, 0, 0, 255) and then R.Pixel (S, 25, 75) = (128, 128, 128, 255),
+                 "device colours");
+      end Curves_And_Colours;
    begin
       Draw ("10 10 20 30 re f", S);
       Assert (R.Width (S) = 100 and then R.Height (S) = 100, "surface size");
@@ -134,45 +178,39 @@ package body Pdflib.Testing.Test_Render is
               and then Grey (S, 20, Row (15.0)) = 128, "half coverage" & Grey (S, 10, Row (15.0))'Image);
       Draw ("10.5 10 10 10 re f", S, R.Grid_8x8);
       Assert (Grey (S, 10, Row (15.0)) = 128, "8x8 half coverage");
-      --  Winding rules with holes: same orientation (winding 2) and reversed (winding 0).
-      Draw ("10 10 80 80 re 30 30 40 40 re f", S);
-      Assert (Dark (S, 50, 50), "nonzero fills same-orientation hole");
-      Draw ("10 10 80 80 re 30 30 40 40 re f*", S);
-      Assert (not Dark (S, 50, 50) and then Dark (S, 15, 50), "even-odd hole");
-      Draw ("10 10 80 80 re 30 30 m 30 70 l 70 70 l 70 30 l h f", S);
-      Assert (not Dark (S, 50, 50) and then Dark (S, 15, 50), "nonzero reversed hole");
-      --  Self intersections: a bowtie, and a pentagram whose center has winding 2.
-      Draw ("0 0 m 100 100 l 100 0 l 0 100 l h f", S);
-      Assert (Dark (S, 5, 50) and then Dark (S, 95, 50) and then not Dark (S, 50, 5) and then not Dark (S, 50, 95),
-              "bowtie");
-      Draw ("50 95 m 76.5 13.5 l 7 64 l 93 64 l 23.5 13.5 l h f", S);
-      Assert (Dark (S, 50, 50) and then Dark (S, 50, 10), "pentagram nonzero");
-      Draw ("50 95 m 76.5 13.5 l 7 64 l 93 64 l 23.5 13.5 l h f*", S);
-      Assert (not Dark (S, 50, 50) and then Dark (S, 50, 10), "pentagram even-odd");
-      --  Cubic shorthand equals the explicit control points; fill closes implicitly.
-      Draw ("10 10 m 10 10 90 20 90 90 c f", S, R.Grid_4x4);
-      Draw ("10 10 m 90 20 90 90 v f", S2, R.Grid_4x4);
-      Assert (Same (S, S2), "v uses the current point");
-      Draw ("10 10 m 20 90 90 90 90 90 c h f", S, R.Grid_4x4);
-      Draw ("10 10 m 20 90 90 90 y f", S2, R.Grid_4x4);
-      Assert (Same (S, S2), "y uses the end point; implicit closure");
-      Assert (Count_Dark (S) > 1000, "curve area painted");
-      --  Curve flatness: a circle approximation stays within the device tolerance.
-      Draw ("50 10 m 72.0914 10 90 27.9086 90 50 c 90 72.0914 72.0914 90 50 90 c"
-            & " 27.9086 90 10 72.0914 10 50 c 10 27.9086 27.9086 10 50 10 c f", S, R.Grid_8x8);
-      Assert (Grey (S, 50, 50) = 0 and then Grey (S, 89, 50) < 255 and then Grey (S, 91, 50) = 255, "circle");
-      --  Colour and alpha.
-      Draw ("1 0 0 rg 0 0 50 50 re f /Half gs 0 0 1 rg 0 0 100 100 re f", S);
-      Assert (R.Pixel (S, 10, 90) = (128, 0, 128, 255), "alpha over red" & R.Pixel (S, 10, 90).R'Image);
-      Assert (R.Pixel (S, 90, 10) = (128, 128, 255, 255), "alpha over white");
-      Draw ("0 0 0 1 k 0 0 10 10 re f 0.5 g 20 20 10 10 re f", S);
-      Assert (R.Pixel (S, 5, 95) = (0, 0, 0, 255) and then R.Pixel (S, 25, 75) = (128, 128, 128, 255),
-              "device colours");
+      Holes_And_Crossings;
+      Curves_And_Colours;
    end Fills;
 
    procedure Strokes (T : in out AUnit.Test_Cases.Test_Case'Class) is
       pragma Unreferenced (T);
       S : R.Surface;
+
+      --  Dashes and phase, nonuniform transforms and hairlines.
+      procedure Dashes_And_Scales is
+      begin
+         --  Dash and phase.
+         Draw ("2 w [10 10] 0 d 0 50 m 100 50 l S", S);
+         Assert (Dark (S, 2, Row (50.5)) and then Dark (S, 7, Row (50.5)) and then not Dark (S, 12, Row (50.5))
+                 and then not Dark (S, 17, Row (50.5)) and then Dark (S, 22, Row (50.5)), "dash");
+         Draw ("2 w [10 10] 5 d 0 50 m 100 50 l S", S);
+         Assert (Dark (S, 2, Row (50.5)) and then not Dark (S, 7, Row (50.5)) and then not Dark (S, 12, Row (50.5))
+                 and then Dark (S, 17, Row (50.5)), "dash phase");
+         Assert (Count_Dark (S) = 2 * 50, "dash coverage" & Count_Dark (S)'Image);
+         Draw ("1 J 4 w [0 10] 0 d 5 50 m 95 50 l S", S);
+         Assert (Dark (S, 5, Row (50.5)) and then Dark (S, 15, Row (50.5)) and then not Dark (S, 10, Row (50.5)),
+                 "zero-length dashes with round caps are dots");
+         --  Nonuniform transform: the pen is scaled per axis.
+         Draw ("2 w 1 0 0 4 0 0 cm 10 10 m 90 10 l S", S);
+         Assert (Count_Dark (S) = 80 * 8, "nonuniform stroke width" & Count_Dark (S)'Image);
+         Draw ("2 w 4 0 0 1 0 0 cm 2.5 10 m 22.5 10 l S", S);
+         Assert (Count_Dark (S) = 80 * 2, "x-scaled stroke keeps y width" & Count_Dark (S)'Image);
+         --  Zero width is a one-pixel hairline at any scale.
+         Draw ("0 w 10 50.5 m 90 50.5 l S", S);
+         Assert (Count_Dark (S) = 80, "hairline" & Count_Dark (S)'Image);
+         Draw ("0 w 1 0 0 10 0 0 cm 10 5.05 m 90 5.05 l S", S);
+         Assert (Count_Dark (S) = 80, "hairline under scale" & Count_Dark (S)'Image);
+      end Dashes_And_Scales;
    begin
       Draw ("10 w 10 50 m 90 50 l S", S);
       Assert (Count_Dark (S) = 800, "butt cap" & Count_Dark (S)'Image);
@@ -194,27 +232,7 @@ package body Pdflib.Testing.Test_Render is
       --  Closed path joins at the start point, no caps.
       Draw ("10 w 20 20 m 80 20 l 80 80 l 20 80 l h S", S);
       Assert (Dark (S, 16, Row (16.0)) and then not Dark (S, 50, 50), "closed square stroke with miter corner");
-      --  Dash and phase.
-      Draw ("2 w [10 10] 0 d 0 50 m 100 50 l S", S);
-      Assert (Dark (S, 2, Row (50.5)) and then Dark (S, 7, Row (50.5)) and then not Dark (S, 12, Row (50.5))
-              and then not Dark (S, 17, Row (50.5)) and then Dark (S, 22, Row (50.5)), "dash");
-      Draw ("2 w [10 10] 5 d 0 50 m 100 50 l S", S);
-      Assert (Dark (S, 2, Row (50.5)) and then not Dark (S, 7, Row (50.5)) and then not Dark (S, 12, Row (50.5))
-              and then Dark (S, 17, Row (50.5)), "dash phase");
-      Assert (Count_Dark (S) = 2 * 50, "dash coverage" & Count_Dark (S)'Image);
-      Draw ("1 J 4 w [0 10] 0 d 5 50 m 95 50 l S", S);
-      Assert (Dark (S, 5, Row (50.5)) and then Dark (S, 15, Row (50.5)) and then not Dark (S, 10, Row (50.5)),
-              "zero-length dashes with round caps are dots");
-      --  Nonuniform transform: the pen is scaled per axis.
-      Draw ("2 w 1 0 0 4 0 0 cm 10 10 m 90 10 l S", S);
-      Assert (Count_Dark (S) = 80 * 8, "nonuniform stroke width" & Count_Dark (S)'Image);
-      Draw ("2 w 4 0 0 1 0 0 cm 2.5 10 m 22.5 10 l S", S);
-      Assert (Count_Dark (S) = 80 * 2, "x-scaled stroke keeps y width" & Count_Dark (S)'Image);
-      --  Zero width is a one-pixel hairline at any scale.
-      Draw ("0 w 10 50.5 m 90 50.5 l S", S);
-      Assert (Count_Dark (S) = 80, "hairline" & Count_Dark (S)'Image);
-      Draw ("0 w 1 0 0 10 0 0 cm 10 5.05 m 90 5.05 l S", S);
-      Assert (Count_Dark (S) = 80, "hairline under scale" & Count_Dark (S)'Image);
+      Dashes_And_Scales;
       --  Degenerate subpaths: dots only with round caps.
       Draw ("1 J 10 w 50 50 m 50 50 l S", S);
       Assert (Dark (S, 50, 50) and then Count_Dark (S) in 60 .. 90, "round dot" & Count_Dark (S)'Image);
@@ -234,23 +252,9 @@ package body Pdflib.Testing.Test_Render is
    procedure Clips (T : in out AUnit.Test_Cases.Test_Case'Class) is
       pragma Unreferenced (T);
       S : R.Surface;
-   begin
-      Draw ("0 0 50 100 re W n 0 0 100 50 re W n 0 0 100 100 re f", S);
-      Assert (Count_Dark (S) = 2500 and then Dark (S, 10, 90) and then not Dark (S, 60, 90)
-              and then not Dark (S, 10, 10), "clip intersection");
-      Draw ("q 0 0 50 50 re W n Q 0 0 100 100 re f", S);
-      Assert (Count_Dark (S) = 10_000, "clip restored by Q");
-      Draw ("q 0 0 50 50 re W n q 0 0 10 10 re W n Q 20 20 10 10 re f Q 60 60 10 10 re f", S);
-      Assert (Count_Dark (S) = 200, "nested clip restore" & Count_Dark (S)'Image);
-      Draw ("0 0 50.5 100 re W n 0 0 100 100 re f", S, R.Grid_4x4);
-      Assert (Grey (S, 50, 50) = 128 and then Grey (S, 49, 50) = 0, "antialiased clip edge");
-      --  Two partial clips intersect per sample: 0.25 coverage, not 0.5 * 0.75.
-      Draw ("0 0 50.5 100 re W n 50.25 0 50 100 re W n 0 0 100 100 re f", S, R.Grid_4x4);
-      Assert (Grey (S, 50, 50) = 191, "sample-exact clip intersection" & Grey (S, 50, 50)'Image);
-      Draw ("0 0 50.5 100 re W n 0 0 100 100 re 0 0 50.5 100 re f*", S, R.Grid_4x4);
-      Assert (Grey (S, 50, 50) = 255 and then Grey (S, 60, 50) = 255, "clip and coverage of same edge");
-      --  Form BBox clip.
-      declare
+
+      --  A form's BBox clips its content.
+      procedure Form_BBox_Clip is
          W        : Writer.Writer;
          List     : DL.Display_List;
          Doc      : Documents.Document;
@@ -269,21 +273,44 @@ package body Pdflib.Testing.Test_Render is
          DL.Build (List, Doc, 1, Messages, Result);
          R.Render (List, 72.0, S, Messages, Result, Options);
          Assert (Result = Success and then Count_Dark (S) = 400 + 0, "form BBox clip" & Count_Dark (S)'Image);
-      end;
-      --  Rotation: user (0..10, 0..10) of a 200 x 100 page rotated 90 lands top-left.
-      Draw ("0 0 10 10 re f", S, Media => "[0 0 200 100]", Extra => "/Rotate 90");
-      Assert (R.Width (S) = 100 and then R.Height (S) = 200, "rotated size");
-      Assert (Count_Dark (S) = 100 and then Dark (S, 0, 0) and then Dark (S, 9, 9) and then not Dark (S, 10, 0),
-              "rotated placement");
-      Draw ("0 0 10 10 re f", S, Media => "[0 0 200 100]", Extra => "/Rotate 270");
-      Assert (Dark (S, 99, 199) and then Count_Dark (S) = 100, "rotate 270 placement");
-      --  CropBox: canonical origin at the crop corner; outside content clipped.
-      Draw ("40 0 20 10 re f", S, Media => "[0 0 200 100]", Extra => "/CropBox [50 0 150 100]");
-      Assert (R.Width (S) = 100 and then Count_Dark (S) = 100 and then Dark (S, 0, 99) and then Dark (S, 9, 90),
-              "crop box" & Count_Dark (S)'Image);
-      --  UserUnit scales user space.
-      Draw ("0 0 10 10 re f", S, Media => "[0 0 50 50]", Extra => "/UserUnit 2");
-      Assert (R.Width (S) = 100 and then Count_Dark (S) = 400, "UserUnit" & Count_Dark (S)'Image);
+      end Form_BBox_Clip;
+
+      --  Rotation, CropBox and UserUnit place the content.
+      procedure Page_Geometry is
+      begin
+         --  Rotation: user (0..10, 0..10) of a 200 x 100 page rotated 90 lands top-left.
+         Draw ("0 0 10 10 re f", S, Media => "[0 0 200 100]", Extra => "/Rotate 90");
+         Assert (R.Width (S) = 100 and then R.Height (S) = 200, "rotated size");
+         Assert (Count_Dark (S) = 100 and then Dark (S, 0, 0) and then Dark (S, 9, 9) and then not Dark (S, 10, 0),
+                 "rotated placement");
+         Draw ("0 0 10 10 re f", S, Media => "[0 0 200 100]", Extra => "/Rotate 270");
+         Assert (Dark (S, 99, 199) and then Count_Dark (S) = 100, "rotate 270 placement");
+         --  CropBox: canonical origin at the crop corner; outside content clipped.
+         Draw ("40 0 20 10 re f", S, Media => "[0 0 200 100]", Extra => "/CropBox [50 0 150 100]");
+         Assert (R.Width (S) = 100 and then Count_Dark (S) = 100 and then Dark (S, 0, 99) and then Dark (S, 9, 90),
+                 "crop box" & Count_Dark (S)'Image);
+         --  UserUnit scales user space.
+         Draw ("0 0 10 10 re f", S, Media => "[0 0 50 50]", Extra => "/UserUnit 2");
+         Assert (R.Width (S) = 100 and then Count_Dark (S) = 400, "UserUnit" & Count_Dark (S)'Image);
+      end Page_Geometry;
+   begin
+      Draw ("0 0 50 100 re W n 0 0 100 50 re W n 0 0 100 100 re f", S);
+      Assert (Count_Dark (S) = 2500 and then Dark (S, 10, 90) and then not Dark (S, 60, 90)
+              and then not Dark (S, 10, 10), "clip intersection");
+      Draw ("q 0 0 50 50 re W n Q 0 0 100 100 re f", S);
+      Assert (Count_Dark (S) = 10_000, "clip restored by Q");
+      Draw ("q 0 0 50 50 re W n q 0 0 10 10 re W n Q 20 20 10 10 re f Q 60 60 10 10 re f", S);
+      Assert (Count_Dark (S) = 200, "nested clip restore" & Count_Dark (S)'Image);
+      Draw ("0 0 50.5 100 re W n 0 0 100 100 re f", S, R.Grid_4x4);
+      Assert (Grey (S, 50, 50) = 128 and then Grey (S, 49, 50) = 0, "antialiased clip edge");
+      --  Two partial clips intersect per sample: 0.25 coverage, not 0.5 * 0.75.
+      Draw ("0 0 50.5 100 re W n 50.25 0 50 100 re W n 0 0 100 100 re f", S, R.Grid_4x4);
+      Assert (Grey (S, 50, 50) = 191, "sample-exact clip intersection" & Grey (S, 50, 50)'Image);
+      Draw ("0 0 50.5 100 re W n 0 0 100 100 re 0 0 50.5 100 re f*", S, R.Grid_4x4);
+      Assert (Grey (S, 50, 50) = 255 and then Grey (S, 60, 50) = 255, "clip and coverage of same edge");
+      --  Form BBox clip.
+      Form_BBox_Clip;
+      Page_Geometry;
    end Clips;
 
    procedure Buffers (T : in out AUnit.Test_Cases.Test_Case'Class) is
@@ -294,10 +321,9 @@ package body Pdflib.Testing.Test_Render is
       Region   : constant R.Pixel_Rectangle := (0, 0, 10, 4);
       Device   : Geometry.Matrix;
       Canary   : constant Byte := 16#AA#;
-   begin
-      Compile (List, "0 0 0 rg 0 0 100 100 re f");
-      Device := R.Page_Transform (List, 72.0);
-      declare
+
+      --  Render_Into: argument checks, pixel bytes and untouched padding.
+      procedure Strided_Buffers is
          Buffer : Byte_Array (1 .. 4 * 43) := [others => Canary];
       begin
          --  Stride too small, buffer too short, overflowing sizes.
@@ -320,8 +346,10 @@ package body Pdflib.Testing.Test_Render is
                Assert (Buffer (Row_Index * 43 + K) = Canary, "padding canary");
             end loop;
          end loop;
-      end;
-      declare
+      end Strided_Buffers;
+
+      --  RGB8 output, its opaque background rule and a cancelled render.
+      procedure RGB8_And_Cancel is
          Buffer : Byte_Array (1 .. 30 * 4) := [others => Canary];
          Opts   : R.Render_Options := Options;
          Token  : aliased Cancellation.Token;
@@ -337,9 +365,10 @@ package body Pdflib.Testing.Test_Render is
          Opts.Background := R.Opaque_White;
          R.Render_Into (List, Device, Region, Buffer, 30, Messages, Result, Opts, Token'Unchecked_Access);
          Assert (Result = Cancelled and then Buffer = [Buffer'Range => Canary], "cancelled render leaves buffer");
-      end;
-      --  Transparent background and premultiplied alpha.
-      declare
+      end RGB8_And_Cancel;
+
+      --  Transparent background, premultiplied alpha and a background colour.
+      procedure Backgrounds is
          S    : R.Surface;
          Opts : R.Render_Options := Options;
       begin
@@ -351,9 +380,10 @@ package body Pdflib.Testing.Test_Render is
          Opts.Background_Red := 0.0;
          R.Render (List, 72.0, S, Messages, Result, Opts);
          Assert (R.Pixel (S, 60, 10) = (0, 255, 255, 255), "background colour");
-      end;
-      --  Limits and failure cleanup.
-      declare
+      end Backgrounds;
+
+      --  Output pixel and work limits, and memory released after failure.
+      procedure Limits_And_Cleanup is
          Ctx  : Contexts.Context;
          Doc  : Documents.Document;
          P    : Limits.Limit_Profile := Limits.Default_Profile;
@@ -381,18 +411,20 @@ package body Pdflib.Testing.Test_Render is
          R.Render (L2, 72.0, S, Messages, Result, Options);
          Assert (Result = Resource_Limit_Exceeded and then R.Is_Empty (S), "work limit");
          Assert (Messages.Has_Error, "limit diagnostic");
-      end;
+      end Limits_And_Cleanup;
+
       --  Best-effort lists render as incomplete.
-      declare
+      procedure Best_Effort_List is
          S : R.Surface;
       begin
          Compile (List, "0 0 10 10 re f BT /F1 10 Tf (x) Tj ET", Mode => DL.Best_Effort);
          R.Render (List, 72.0, S, Messages, Result, Options);
          Assert (Result = Incomplete_Rendering and then Count_Dark (S) = 100, "incomplete rendering");
          Assert (Messages.Flags (Diagnostics.Unsupported_Visible_Content), "flag");
-      end;
+      end Best_Effort_List;
+
       --  Thumbnail keeps the aspect ratio and rotation.
-      declare
+      procedure Thumbnails is
          S : R.Surface;
       begin
          Compile (List, "0 0 10 10 re f", Media => "[0 0 200 100]");
@@ -402,7 +434,20 @@ package body Pdflib.Testing.Test_Render is
          Compile (List, "0 0 10 10 re f", Media => "[0 0 200 100]", Extra => "/Rotate 90");
          R.Thumbnail (List, 50, 50, S, Messages, Result, Options);
          Assert (Result = Success and then R.Width (S) = 25 and then R.Height (S) = 50, "rotated thumbnail");
-      end;
+      end Thumbnails;
+   begin
+      Compile (List, "0 0 0 rg 0 0 100 100 re f");
+      Device := R.Page_Transform (List, 72.0);
+      Strided_Buffers;
+      RGB8_And_Cancel;
+      --  Transparent background and premultiplied alpha.
+      Backgrounds;
+      --  Limits and failure cleanup.
+      Limits_And_Cleanup;
+      --  Best-effort lists render as incomplete.
+      Best_Effort_List;
+      --  Thumbnail keeps the aspect ratio and rotation.
+      Thumbnails;
    end Buffers;
 
    procedure Tiles (T : in out AUnit.Test_Cases.Test_Case'Class) is
