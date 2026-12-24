@@ -9,6 +9,7 @@ package body Pdflib.Rendering is
    package Engine renames Pdflib.Internal.Render_Engine;
 
    use type DD.Snapshot_Access;
+   use type Engine.Transfer_Map_Access;
 
    procedure Free_Bytes is new Ada.Unchecked_Deallocation (Byte_Array, Byte_Array_Access);
 
@@ -172,6 +173,38 @@ package body Pdflib.Rendering is
            (Float (Options.Background_Red), Float (Options.Background_Green),
             Float (Options.Background_Blue), 1.0));
 
+   --  Working bytes per cell of a band: four Float values, and the transfer
+   --  map's entry when the page sets transfer functions.
+   function Cell_Bytes (Data : DD.Snapshot) return Byte_Count is (if Data.Transfers.Is_Empty then 16 else 20);
+
+   --  The transfer map of a band of Cells pixels, or null when the page sets no transfer function.
+   function New_Map (Data : DD.Snapshot; Cells : Positive) return Engine.Transfer_Map_Access is
+     (if Data.Transfers.Is_Empty then null else new Engine.Transfer_Map (0 .. Cells - 1));
+
+   --  A rendered band to the output device: conversion to the output profile,
+   --  then transfer functions, which act on the output device's components
+   --  after compositing and conversion (ISO 32000-2 10.5, 11.7.5.2).
+   procedure Finish_Band
+     (Data    : DD.Snapshot;
+      Band    : in out Engine.Float_Array;
+      Map     : Engine.Transfer_Map_Access;
+      Options : Render_Options;
+      Op      : in out Internal.Budgets.Operation;
+      Result  : out Status) is
+   begin
+      Result := Success;
+      if Colour_Profiles.Is_Set (Options.Output) then
+         To_Device (Band, Options.Output);
+         Result := Op.Poll;
+         if Result /= Success then
+            return;
+         end if;
+      end if;
+      if Map /= null then
+         Engine.Apply_Transfers (Data, Map.all, Band);
+      end if;
+   end Finish_Band;
+
    --  Renders Region into Output (Height rows of Width * bpp bytes, packed),
    --  in horizontal bands of whole rows. A band is exactly a Render_Tile
    --  region, and tiles equal the whole render (P07-05, P14-04), so the
@@ -190,6 +223,7 @@ package body Pdflib.Rendering is
       Cells  : constant Long_Long_Integer := Long_Long_Integer (Region.Width) * Long_Long_Integer (Region.Height);
       Bpp    : constant Positive := Bytes_Per_Pixel (Options.Format);
       Floats : Engine.Float_Access;
+      Map    : Engine.Transfer_Map_Access;   --  only when the page sets transfer functions
       Back   : Engine.Colour;
    begin
       Output := null;
@@ -220,7 +254,7 @@ package body Pdflib.Rendering is
       declare
          Band_Rows  : constant Positive :=
            Positive'Max (1, Natural'Min (Region.Height, Band_Cells / Natural'Max (1, Region.Width)));
-         Band_Bytes : constant Byte_Count := Byte_Count (Region.Width) * Byte_Count (Band_Rows) * 16;
+         Band_Bytes : constant Byte_Count := Byte_Count (Region.Width) * Byte_Count (Band_Rows) * Cell_Bytes (Data);
 
          function Quantize (V : Float) return Byte is
            (Byte (Float'Rounding (Float'Max (0.0, Float'Min (1.0, V)) * 255.0)));
@@ -235,6 +269,7 @@ package body Pdflib.Rendering is
          end if;
          Output := new Byte_Array (1 .. Natural (Cells) * Bpp);
          Floats := new Engine.Float_Array (0 .. Region.Width * Band_Rows * 4 - 1);
+         Map := New_Map (Data, Region.Width * Band_Rows);
          while Row < Region.Height loop
             declare
                Rows : constant Positive := Natural'Min (Band_Rows, Region.Height - Row);
@@ -243,13 +278,10 @@ package body Pdflib.Rendering is
                Engine.Execute
                  (Data, Device,
                   (X0 => Region.X, Y0 => Region.Y + Row, Width => Region.Width, Height => Rows),
-                  Grid_Of (Options.Samples), Back, Band, Op, Result);
+                  Grid_Of (Options.Samples), Back, Band, Map, Op, Result);
                exit when Result /= Success;
-               if Colour_Profiles.Is_Set (Options.Output) then
-                  To_Device (Band, Options.Output);
-                  Result := Op.Poll;
-                  exit when Result /= Success;
-               end if;
+               Finish_Band (Data, Band, Map, Options, Op, Result);
+               exit when Result /= Success;
                for K in 0 .. Region.Width * Rows - 1 loop
                   for C in 0 .. Bpp - 1 loop
                      Output (1 + (Row * Region.Width + K) * Bpp + C) := Quantize (Band (4 * K + C));
@@ -267,6 +299,7 @@ package body Pdflib.Rendering is
          end if;
       end;
       Engine.Free (Floats);
+      Engine.Free (Map);
       Messages := Op.Messages.all;
    end Compose;
 

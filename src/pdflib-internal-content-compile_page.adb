@@ -139,6 +139,7 @@ is
        Alpha_Is_Shape => C.GS.Alpha_Shape,
        Fill_Pattern  => C.GS.Fill_Pattern,
        Stroke_Pattern => C.GS.Stroke_Pattern,
+       Transfer      => C.GS.Transfer,
        others        => <>));
 
    ------------------------------------------------------------------
@@ -449,6 +450,10 @@ is
 
    --  BM: a name or an array whose first supported name is used.
    procedure Set_Blend_Mode (Value : Objects.Object) is separate;
+
+   --  TR and TR2: Raw (the entry's value, possibly a reference) becomes the
+   --  current transfer function set.
+   procedure Set_Transfer (Raw : Objects.Object) is separate;
 
    --  SMask dictionary of an ExtGState (body after Run).
    procedure Set_Soft_Mask (Value : Objects.Object);

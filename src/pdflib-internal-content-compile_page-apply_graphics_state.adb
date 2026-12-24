@@ -112,8 +112,8 @@ procedure Apply_Graphics_State is
       end if;
    end Tolerance_Entry;
 
-   --  /OP, /op, /HT, /BG, /BG2, /UCR, /UCR2, /TR and /TR2: only their
-   --  neutral values are supported.
+   --  /OP, /op, /HT, /BG, /BG2, /UCR, /UCR2: only their neutral values are
+   --  supported; /TR and /TR2 set the transfer function.
    procedure Output_Entry (Key : String; Value : Objects.Object) is
    begin
       if Key in "OP" | "op" then
@@ -130,12 +130,9 @@ procedure Apply_Graphics_State is
          if not Objects.Is_Name (Value, "Default") then
             Later_Phase;
          end if;
-      else
-         --  Transfer functions other than the identity change
-         --  visible output and are not applied (Type 4 never).
-         if not (Objects.Is_Name (Value, "Identity") or else Objects.Is_Name (Value, "Default")) then
-            Later_Phase (Diag.Function_Invalid);
-         end if;
+      elsif Key = "TR2" or else not Objects.Has_Key (Dict, "TR2") then
+         --  Transfer functions (SPECIFICATION D32); TR2 takes precedence over TR.
+         Set_Transfer (Objects.Get (Dict, Key));
       end if;
    end Output_Entry;
 
