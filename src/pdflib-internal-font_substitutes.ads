@@ -32,17 +32,29 @@ package Pdflib.Internal.Font_Substitutes is
 
    type Role_Table is array (Collection, Style) of Role;
 
+   --  A language, as far as the choice of a CJK substitute needs it.
+   --  @field Found Whether it names a CJK collection.
+   --  @field Item That collection, when Found (else Japan1).
+   --  @field Hong_Kong Whether it is Traditional Chinese of Hong Kong or
+   --  Macao (region HK or MO with the collection CNS1; else False).
+   type Language_Choice is record
+      Found     : Boolean := False;
+      Item      : Collection := Japan1;
+      Hong_Kong : Boolean := False;
+   end record;
+
+   --  No language, or one that names no CJK collection.
+   No_Language : constant Language_Choice := (others => <>);
+
    --  Everything a page build may substitute from.
    --  @field Directory The standard font directory, or "".
    --  @field CJK The CJK substitutes by collection and style.
-   --  @field Has_Language Whether the document's language (the catalog's
-   --  /Lang) names a CJK collection.
-   --  @field Language That collection, when Has_Language.
+   --  @field Language The language in effect where a font is loaded
+   --  (the catalog's /Lang, or a marked-content /Lang; SPECIFICATION D31).
    type Settings is record
-      Directory    : Ada.Strings.Unbounded.Unbounded_String;
-      CJK          : Role_Table;
-      Has_Language : Boolean := False;
-      Language     : Collection := Japan1;
+      Directory : Ada.Strings.Unbounded.Unbounded_String;
+      CJK       : Role_Table;
+      Language  : Language_Choice;
    end record;
 
    --  No substitutes at all.
@@ -52,20 +64,56 @@ package Pdflib.Internal.Font_Substitutes is
    --  @return The standard font directory, or "".
    function Directory (Item : Settings) return String is (Ada.Strings.Unbounded.To_String (Item.Directory));
 
+   --  @param Item Settings.
+   --  @return Whether a CJK substitute of some collection and style is set.
+   function Has_CJK (Item : Settings) return Boolean;
+
    --  The collection a BCP 47 language tag names (SPECIFICATION D31),
    --  ignoring case, subtags separated by '-' (or '_'): ja and jpn Japan1;
    --  ko and kor Korea1; zh, zho and chi by their script subtag (Hans GB1,
    --  Hant CNS1), else their region (CN and SG GB1; TW, HK and MO CNS1),
-   --  else GB1. Any other tag names none.
+   --  else GB1. Any other tag names none. Hong_Kong is set for CNS1 with the
+   --  region HK or MO (zh-HK, zh-Hant-MO).
+   --  @param Tag The tag.
+   --  @return The language.
+   function Language_Of (Tag : String) return Language_Choice;
+
+   --  Language_Of, in parts.
    --  @param Tag The tag.
    --  @param Found Whether it names a collection.
    --  @param Item The collection, when Found.
    procedure Language_Collection (Tag : String; Found : out Boolean; Item : out Collection);
 
+   --  The language of a PDF text string holding a language tag (a /Lang
+   --  value): PDFDocEncoding, UTF-16BE with its byte order mark (every code
+   --  unit must be ASCII) or UTF-8 with its byte order mark; its first 64
+   --  characters are read.
+   --  @param Raw The string's bytes.
+   --  @param Valid Whether it is a tag in one of those encodings (a UTF-16
+   --  string with a code unit past ASCII, or of odd length, is not).
+   --  @param Language The language, when Valid; else No_Language.
+   procedure Decode_Language (Raw : Byte_Array; Valid : out Boolean; Language : out Language_Choice);
+
+   --  An OpenType language system tag, for the substitute's vertical forms.
+   --  @param Item A collection.
+   --  @param Hong_Kong Whether the language is that of Hong Kong or Macao.
+   --  @return "JAN " for Japan1, "ZHS " for GB1, "ZHT " for CNS1 ("ZHH " when Hong_Kong), "KOR " for Korea1.
+   function OpenType_Language (Item : Collection; Hong_Kong : Boolean) return String
+   with Post => OpenType_Language'Result'Length = 4;
+
    --  The collection a font's name suggests by a well-known family name
-   --  (SPECIFICATION D31): the first entry of a fixed table that matches,
-   --  most matched in lowercase with spaces, hyphens and underscores
-   --  removed, short ones as case-sensitive prefixes or words.
+   --  (SPECIFICATION D31). The name is split into tokens: runs of ASCII
+   --  letters and digits, any other character separating them, and a token
+   --  also ending between a lowercase and an uppercase letter, between a
+   --  letter and a digit, and before the last capital of a run of capitals
+   --  that a lowercase letter follows (MS|Mincho, Koz|Min|Pr|6|N). A Words
+   --  entry matches when a run of consecutive tokens, lowercased and joined,
+   --  spells it exactly (so "MS Mincho", "MS-Mincho" and "MSMincho" all spell
+   --  msmincho, while "Osakana" spells no osaka); a Head entry matches,
+   --  case-sensitively, a token that begins with it and continues with an
+   --  uppercase letter or ends (IPA in IPAPGothic; HY in HYSMyeongJo). The
+   --  first entry of a fixed table that matches decides; the first 255
+   --  characters and 64 tokens are read.
    --  @param Name A font name, without a subset prefix.
    --  @param Found Whether a family name matched.
    --  @param Item The collection, when Found.

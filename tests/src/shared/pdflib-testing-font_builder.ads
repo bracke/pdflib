@@ -35,9 +35,12 @@ package Pdflib.Testing.Font_Builder is
    --  @param Vertical_Forms Whether a GSUB table substitutes glyph 2 for
    --  glyph 1 under the 'vert' feature of the DFLT script (a vertical form);
    --  only with a cmap.
+   --  @param Language_Forms Whether a GSUB table (taking the place of Vertical_Forms' one) substitutes, under
+   --  'vert' of the DFLT script, glyph 1 for glyph 2 in the default language system, glyph 4 in
+   --  the JAN language system and glyph 3 in the ZHH one; only with a cmap.
    --  @return The font file.
    function TrueType (Maps : Cmap_Kind := Unicode_And_Mac; Corrupt_Glyph : Natural := 0;
-                      Vertical_Forms : Boolean := False) return String;
+                      Vertical_Forms : Boolean := False; Language_Forms : Boolean := False) return String;
 
    --  A TrueType collection (.ttc) of two faces, First being face 0.
    --  @param First A font file from this package.

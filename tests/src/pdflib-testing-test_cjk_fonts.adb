@@ -42,11 +42,16 @@ package body Pdflib.Testing.Test_CJK_Fonts is
    function CJK_Font return String is (Support.Artifact_Dir & "/d31-cjk.ttf");
    function Pair_Font return String is (Support.Artifact_Dir & "/d31-pair.ttc");
    function Vertical_Font return String is (Support.Artifact_Dir & "/d31-vertical.ttf");
+   function Language_Font return String is (Support.Artifact_Dir & "/d31-language.ttf");
+
+   type Name_List is array (Positive range <>) of Unbounded_String;
+   function "+" (S : String) return Unbounded_String renames To_Unbounded_String;
 
    procedure Write_Fonts is
    begin
       Support.Write_File (CJK_Font, FB.TrueType (FB.CJK_Unicode));
       Support.Write_File (Vertical_Font, FB.TrueType (FB.CJK_Unicode, Vertical_Forms => True));
+      Support.Write_File (Language_Font, FB.TrueType (FB.CJK_Unicode, Language_Forms => True));
       Support.Write_File (Pair_Font, FB.Collection (FB.TrueType (FB.Unicode_And_Mac), FB.TrueType (FB.CJK_Unicode)));
    end Write_Fonts;
 
@@ -494,6 +499,36 @@ package body Pdflib.Testing.Test_CJK_Fonts is
       Expect_Name ("Samsung-Sans", False);
       Expect_Name ("Bookshelf", False);
       Expect_Name ("", False);
+      --  Token-aware: every entry, and names that only contain one.
+      for Name of Name_List'[+"MS Mincho", +"MSMincho", +"MS-PMincho", +"MSGothic", +"MS PGothic", +"MS UI Gothic",
+                             +"Meiryo UI", +"YuGothic-Bold", +"Yu Mincho", +"HiraginoSans-W3",
+                             +"KozukaMinchoPro-L", +"HeiseiMin-W3", +"HeiseiKakuGo-W5", +"Osaka-Mono",
+                             +"Ryumin-Light", +"GothicBBB-Medium", +"TT-Japan", +"KozMinPr6N-Regular",
+                             +"IPAexGothic", +"IPAPGothic", +"IPA Mincho"]
+      loop
+         Expect_Name (To_String (Name), True, FS.Japan1);
+      end loop;
+      for Name of Name_List'[+"SimSun-ExtB", +"NSimSun", +"KaiTi", +"STKaiti", +"FangSong", +"STFangsong",
+                             +"MicrosoftYaHei", +"STSong-Light", +"STHeiti", +"STXihei", +"DengXian",
+                             +"GB18030Bitmap", +"AdobeSongStd-Light", +"AdobeHeitiStd-Regular", +"Hei", +"Kai,Bold"]
+      loop
+         Expect_Name (To_String (Name), True, FS.GB1);
+      end loop;
+      for Name of Name_List'[+"MingLiU_HKSCS", +"DFKai-SB", +"Microsoft JhengHei", +"Big5Font", +"MSung-Light",
+                             +"MHei-Medium", +"AdobeMingStd-Light"]
+      loop
+         Expect_Name (To_String (Name), True, FS.CNS1);
+      end loop;
+      for Name of Name_List'[+"Batang", +"GulimChe", +"Dotum", +"Gungsuh", +"MalgunGothic", +"NanumMyeongjo",
+                             +"AdobeMyungjoStd", +"HYSMyeongJo-Medium", +"HY Gothic", +"KSFont"]
+      loop
+         Expect_Name (To_String (Name), True, FS.Korea1);
+      end loop;
+      for Name of Name_List'[+"Osakana", +"MicrojapanXYZ", +"Samsung", +"Booksong", +"Kaiser", +"Heidelberg",
+                             +"Mingus", +"Kozmetik", +"IPAddress", +"Hyundai", +"Gulimar", +"Japanese+Sans", +"KSC"]
+      loop
+         Expect_Name (To_String (Name), False);
+      end loop;
 
       --  1. The name, when its collection has a font; else the next rule.
       Expect_Fill (Show, Identity ("SimSun"), Only (Docs.GB1), Triangle, "name SimSun: GB1");
@@ -526,6 +561,169 @@ package body Pdflib.Testing.Test_CJK_Fonts is
                    Triangle, "Adobe-Japan1 named SimSun stays Japan1", Catalog => "/Lang (zh)");
    end Other_Orderings;
 
+   ---------------------------------------------------------------------------
+   --  D31-07
+
+   type Box_List is array (Positive range <>) of Box;
+
+   --  Builds Content (strict) and checks the bounds of every fill, in order.
+   procedure Expect_Fills
+     (Content   : String;
+      Objects   : Extra_List;
+      Roles     : Role_List;
+      Expect    : Box_List;
+      Label     : String;
+      Catalog   : String := "";
+      Resources : String := "")
+   is
+      List     : DL.Display_List;
+      Messages : Diag.Diagnostic_List;
+      Result   : Status;
+      Next     : Positive := Expect'First;
+   begin
+      Build (File (Content, "/F1 5 0 R", Objects, Other_Resources => Resources, Catalog_Extra => Catalog), Roles,
+             List, Messages, Result);
+      Assert (Result = Success, Label & ": build " & Result'Image);
+      for K in 1 .. DL.Length (List) loop
+         if DL.Element (List, K).Kind = DC.Fill_Path then
+            declare
+               Bounds : Box := (Long_Float'Last, Long_Float'Last, Long_Float'First, Long_Float'First);
+               procedure Add (P : Geometry.Point) is
+               begin
+                  Bounds := (Long_Float'Min (Bounds.X0, P.X), Long_Float'Min (Bounds.Y0, P.Y),
+                             Long_Float'Max (Bounds.X1, P.X), Long_Float'Max (Bounds.Y1, P.Y));
+               end Add;
+            begin
+               for S of DL.Segments (List, DL.Element (List, K).Path) loop
+                  case S.Kind is
+                     when DC.Move_To | DC.Line_To => Add (S.P1);
+                     when DC.Curve_To =>
+                        Add (S.P1);
+                        Add (S.P2);
+                        Add (S.P3);
+                     when DC.Close_Path => null;
+                  end case;
+               end loop;
+               Assert (Next <= Expect'Last, Label & ": more fills than expected");
+               Assert (Near (Bounds, Expect (Next)), Label & ": fill" & Next'Image & " bounds" & Image (Bounds));
+               Next := Next + 1;
+            end;
+         end if;
+      end loop;
+      Assert (Next = Expect'Last + 1, Label & ":" & Natural'Image (Next - Expect'First) & " fills");
+   end Expect_Fills;
+
+   --  An Identity font named TestFont whose code 1 is Unicode Value, of width 600 (1400 when vertical).
+   function Identity_Font (Value : String := "65E5"; Vertical : Boolean := False) return Extra_List is
+     (CID_Font ("Identity", "TestFont", Metrics => (if Vertical then "/W [1 [1400]]" else "/W [1 [600]]"),
+                Map => "<0001> <" & Value & ">", Encoding => (if Vertical then "/Identity-V" else "/Identity-H")));
+
+   --  The collection that draws: every other one set maps no CJK (face 0).
+   function Only (Drawn : Docs.CJK_Collection) return Role_List is
+      use type Docs.CJK_Collection;
+      function Pick (C : Docs.CJK_Collection) return Role_Setting is
+        (if C = Drawn then Role (C, Docs.Sans, CJK_Font) else Role (C, Docs.Sans, Pair_Font, 0));
+   begin
+      return [Pick (Docs.Japan1), Pick (Docs.GB1), Pick (Docs.CNS1), Pick (Docs.Korea1)];
+   end Only;
+
+   Show_One : constant String := "BT /F1 10 Tf 20 30 Td <0001> Tj ET";
+
+   function Span (Lang : String; Inner : String) return String is
+     ("/Span << /Lang " & Lang & " >> BDC " & Inner & " EMC");
+
+   Vertical_Triangle : constant Box := (13.0, 21.2, 20.0 + (500.0 * 1400.0 / 600.0 - 700.0) / 100.0, 26.2);
+   Vertical_Arch     : constant Box := (13.0, 21.2, 27.0, 21.2 + 10.0 / 3.0);   --  glyph 4 at 1400 / 500
+   Vertical_Square   : constant Box := (15.0, 21.2, 25.0, 26.2);
+
+   procedure Marked_Language (T : in out AUnit.Test_Cases.Test_Case'Class) is
+      pragma Unreferenced (T);
+   begin
+      Write_Fonts;
+      --  The span's /Lang takes the place of the catalog's.
+      Expect_Status (Show_One, Identity_Font, Only (Docs.CNS1), Unsupported_Feature, Diag.Glyph_Missing,
+                     "catalog ja: Japan1", Catalog => "/Lang (ja)");
+      Expect_Fill (Span ("(zh-Hant)", Show_One), Identity_Font, Only (Docs.CNS1), Triangle, "span zh-Hant over ja",
+                   Catalog => "/Lang (ja)");
+      --  Nesting: an inner span ends with its EMC, the outer one's language returns.
+      Expect_Fill (Span ("(ko)", Span ("(zh-Hant)", "") & " " & Show_One), Identity_Font, Only (Docs.Korea1),
+                   Triangle, "the outer span after the inner EMC", Catalog => "/Lang (ja)");
+      Expect_Fill (Span ("(ko)", Span ("(zh-Hant)", Show_One)), Identity_Font, Only (Docs.CNS1), Triangle,
+                   "the inner span", Catalog => "/Lang (ja)");
+      Expect_Fill (Span ("(ko)", "") & " " & Show_One, Identity_Font, Only (Docs.Japan1), Triangle,
+                   "the catalog's after the last EMC", Catalog => "/Lang (ja)");
+      --  Any tag, BMC inherits, and the language of a /Properties resource (UTF-16, UTF-8).
+      Expect_Fill ("/P << /Lang (ko) >> BDC /Q BMC " & Show_One & " EMC EMC", Identity_Font, Only (Docs.Korea1),
+                   Triangle, "a P tag, BMC inside");
+      Expect_Fills ("/Span /L1 BDC " & Show_One & " EMC", Identity_Font, Only (Docs.CNS1), [1 => Triangle],
+                   "UTF-16 through /Properties", Catalog => "/Lang (ko)",
+                   Resources => "/Properties << /L1 << /Lang <FEFF007A0068002D00540057> >> >>");
+      Expect_Fills ("/Span /L1 BDC " & Show_One & " EMC", Identity_Font, Only (Docs.Korea1), [1 => Triangle],
+                   "UTF-8 through /Properties", Resources => "/Properties << /L1 << /Lang <EFBBBF6B6F> >> >>");
+      --  Malformed values are ignored (the enclosing language stays); a tag of no CJK language is none.
+      for Bad of Name_List'[+"5", +"/ko", +"<FEFF006B00>", +"<FEFF4E2D>", +"null"] loop
+         Expect_Fill (Span (To_String (Bad), Show_One), Identity_Font, Only (Docs.Korea1), Triangle,
+                      "malformed /Lang " & To_String (Bad), Catalog => "/Lang (ko)");
+      end loop;
+      Expect_Status (Span ("(en)", Show_One), Identity_Font, Only (Docs.Korea1), Unsupported_Feature,
+                     Diag.Glyph_Missing, "/Lang en: no language, the order", Catalog => "/Lang (ko)");
+      Expect_Fill (Span ("(en)", Show_One), Identity_Font, Only (Docs.Japan1), Triangle, "/Lang en: Japan1 first",
+                   Catalog => "/Lang (ko)");
+      --  Per run: one font resource drawn in a Japanese and a Chinese span, each with its own collection's font.
+      Expect_Fills (Span ("(ja)", Show_One) & " " & Span ("(zh-Hant)", Show_One) & " " & Span ("(ja)", Show_One),
+                    Identity_Font ("65E5", Vertical => True),
+                    [Role (Docs.Japan1, Docs.Sans, Language_Font), Role (Docs.CNS1, Docs.Sans, Vertical_Font)],
+                    [Vertical_Arch, Vertical_Triangle, Vertical_Arch], "ja, zh-Hant, ja");
+      --  A font of an Adobe ordering does not depend on the language.
+      Expect_Fills (Span ("(zh-Hant)", "BT /F1 10 Tf 20 30 Td <020E> Tj ET")
+                    & " " & Span ("(ko)", "BT /F1 10 Tf 20 30 Td <020E> Tj ET"), CID_Font, Japan1_Sans,
+                    [Square, Square], "Adobe-Japan1 under zh-Hant and ko");
+   end Marked_Language;
+
+   ---------------------------------------------------------------------------
+   --  D31-08
+
+   procedure Language_Systems (T : in out AUnit.Test_Cases.Test_Case'Class) is
+      pragma Unreferenced (T);
+      package FS renames Pdflib.Internal.Font_Substitutes;
+      use type FS.Language_Choice;
+      All_Roles : constant Role_List :=
+        [Role (Docs.Japan1, Docs.Sans, Language_Font), Role (Docs.GB1, Docs.Sans, Language_Font),
+         Role (Docs.CNS1, Docs.Sans, Language_Font), Role (Docs.Korea1, Docs.Sans, Language_Font)];
+      --  Glyph 4 (the arch, advance 500) and glyph 3 (the composite, 100 .. 1200 of advance 1300), stretched to 1400.
+      Vertical_Composite : constant Box :=
+        (13.0 + 100.0 * 1400.0 / 1300.0 / 100.0, 21.2, 13.0 + 1200.0 * 1400.0 / 1300.0 / 100.0, 26.2);
+      Vertical : constant Extra_List := Identity_Font ("65E5", Vertical => True);
+   begin
+      Write_Fonts;
+      --  The tags and their OpenType language systems.
+      Assert (FS.Language_Of ("zh-HK") = (True, FS.CNS1, True)
+              and then FS.Language_Of ("zh-Hant-MO") = (True, FS.CNS1, True)
+              and then FS.Language_Of ("zh-TW") = (True, FS.CNS1, False)
+              and then FS.Language_Of ("zh-Hans-HK") = (True, FS.GB1, False)
+              and then FS.Language_Of ("ja-HK") = (True, FS.Japan1, False), "Hong Kong");
+      Assert (FS.OpenType_Language (FS.Japan1, False) = "JAN " and then FS.OpenType_Language (FS.GB1, True) = "ZHS "
+              and then FS.OpenType_Language (FS.CNS1, False) = "ZHT "
+              and then FS.OpenType_Language (FS.CNS1, True) = "ZHH "
+              and then FS.OpenType_Language (FS.Korea1, False) = "KOR ", "OpenType language systems");
+      --  Japan1 reads the JAN language system; GB1, CNS1 of Taiwan and Korea1 the default; ZHH its own.
+      Expect_Fill (Show_One, Vertical, All_Roles, Vertical_Arch, "Japan1: JAN", Curved => True,
+                   Catalog => "/Lang (ja)");
+      Expect_Fill (Show_One, Vertical, All_Roles, Vertical_Square, "GB1: ZHS, the default", Catalog => "/Lang (zh)");
+      Expect_Fill (Show_One, Vertical, All_Roles, Vertical_Square, "CNS1: ZHT, the default",
+                   Catalog => "/Lang (zh-TW)");
+      Expect_Fill (Show_One, Vertical, All_Roles, Vertical_Composite, "CNS1 of Hong Kong: ZHH",
+                   Catalog => "/Lang (zh-HK)");
+      Expect_Fill (Show_One, Vertical, All_Roles, Vertical_Square, "Korea1: KOR, the default",
+                   Catalog => "/Lang (ko)");
+      --  An Adobe-CNS1 font (a CID past the collection map, by ToUnicode) takes ZHT or ZHH by the span.
+      Expect_Fills (Span ("(zh-TW)", "BT /F1 10 Tf 20 30 Td <4E20> Tj ET") & " "
+                    & Span ("(zh-HK)", "BT /F1 10 Tf 20 30 Td <4E20> Tj ET"),
+                    CID_Font ("CNS1", "TestMing", Encoding => "/Identity-V", Metrics => "/W [20000 [1400]]",
+                              Map => "<4E20> <65E5>"),
+                    All_Roles, [Vertical_Square, Vertical_Composite], "Adobe-CNS1: zh-TW, then zh-HK");
+   end Language_Systems;
+
    overriding procedure Register_Tests (T : in out Test) is
       use AUnit.Test_Cases.Registration;
    begin
@@ -543,6 +741,11 @@ package body Pdflib.Testing.Test_CJK_Fonts is
                         "D31-05 vertical writing draws the substitute's GSUB vertical forms");
       Register_Routine (T, Other_Orderings'Access,
                         "D31-06 collection of other orderings: family names, ToUnicode script, /Lang, then order");
+      Register_Routine (T, Marked_Language'Access,
+                        "D31-07 marked-content /Lang: spans over the catalog, nesting, /Properties, malformed values, "
+                        & "per run");
+      Register_Routine (T, Language_Systems'Access,
+                        "D31-08 vertical forms of the collection's OpenType language system: JAN, ZHS, ZHT, ZHH, KOR");
    end Register_Tests;
 
 end Pdflib.Testing.Test_CJK_Fonts;

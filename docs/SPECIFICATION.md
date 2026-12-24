@@ -660,27 +660,50 @@ during implementation that refine it.
     not decide, and the next one is asked):
     1. Its names: the CIDFont's /BaseFont, the descriptor's /FontName, the Type0 font's /BaseFont, each
        without a subset prefix, against a fixed table of well-known family names
-       (`Font_Substitutes.Name_Collection`). Most entries match as substrings of the name lowercased
-       with spaces, hyphens and underscores removed: Japan1 msmincho, mspmincho, msgothic, mspgothic,
-       msuigothic, meiryo, yugothic, yumincho, hiragino, kozuka, heiseimin, heiseikakugo, osaka, ryumin,
-       gothicbbb, japan; GB1 simsun (also NSimSun), simhei, kaiti (also STKaiti), fangsong, yahei,
-       stsong, stheiti, stxihei, dengxian; CNS1 mingliu (also PMingLiU), dfkai, jhenghei, big5; Korea1
-       batang, gulim, dotum, gungsuh, malgun, myungjo, myeongjo, nanum. Short ones are case-sensitive
-       prefixes (Koz and IPA Japan1, MSung and MHei CNS1, HY Korea1) or words, not preceded by a capital
-       letter nor followed by a lowercase one (GB GB1, KS Korea1), so RGB, Samsung or Books match
-       nothing. The table is in that order and the first match decides (SimHei is GB1 before MHei).
+       (`Font_Substitutes.Name_Collection`), token by token. The name (its first 255 characters) is split
+       into at most 64 tokens: runs of ASCII letters and digits, every other character (space, hyphen,
+       underscore, comma, plus, non-ASCII...) separating them, and a token also ending between a
+       lowercase and an uppercase letter, between a letter and a digit, and before the last capital of a
+       run of capitals that a lowercase letter follows (MS|Mincho, Koz|Min|Pr|6|N, IP|Aex|Gothic). Most
+       entries ("words") match when a run of consecutive tokens, lowercased and joined, spells the entry
+       exactly, so multi-word families match written apart or run together ("MS Mincho", "MS-Mincho",
+       "MSMincho"; "Microsoft YaHei", "MicrosoftYaHei") while a family inside a longer word matches
+       nothing (Osakana, MicrojapanXYZ, Samsung, Booksong, Kaiser, Heidelberg, Mingus, RGBGothic). Words:
+       Japan1 msmincho, mspmincho, msgothic, mspgothic, msuigothic, meiryo, yugothic, yumincho, hiragino,
+       kozuka, heiseimin, heiseikakugo, osaka, ryumin, gothicbbb, japan, koz, ipaex; GB1 simsun, nsimsun,
+       simhei, kaiti, stkaiti, fangsong, stfangsong, yahei, stsong, stheiti, stxihei, dengxian, gb; CNS1
+       mingliu, pmingliu, dfkai, jhenghei, big5, msung, mhei; Korea1 batang, gulim, dotum, gungsuh,
+       malgun, myungjo, myeongjo, nanum, ks; then the generic design names song, heiti, hei, kai (GB1)
+       and ming (CNS1). Two "head" entries match, case-sensitively, a token that begins with them and
+       continues with an uppercase letter or ends: IPA (Japan1: IPAPGothic, IPA Mincho) and HY (Korea1:
+       HYSMyeongJo, HYGoThic). The table is in that order and the first match decides (SimHei is GB1
+       before the generic hei; MHei and JhengHei CNS1 likewise).
     2. The script of its text: the /ToUnicode values (one code unit each; every code of a bfrange
        counted; the first 4,096 entries and listed destinations read): more Hangul (Jamo, compatibility
        Jamo, syllables, halfwidth) than kana is Korea1; else any kana (Hiragana, Katakana without the
        middle dot and prolonged sound mark, the phonetic extensions, halfwidth Katakana) is Japan1. Han
        alone decides nothing.
-    3. The document's language: the catalog's /Lang (a text string; PDFDocEncoding, UTF-16BE or UTF-8),
-       read once per page build when a CJK font is set, as a BCP 47 tag ignoring case, subtags separated
-       by '-' or '_' (`Font_Substitutes.Language_Collection`): ja/jpn Japan1; ko/kor Korea1; zh/zho/chi
-       by a script subtag (Hans GB1, Hant CNS1), else a region (CN, SG GB1; TW, HK, MO CNS1), else GB1;
-       subtags after x, u or t are not read. pdflib does not track marked-content /Lang, so the nearest
-       /Lang of the text itself is not used. A /Lang that is no string or names another language does
-       not decide.
+    3. The language in effect where the string is shown. A /Lang is a text string (PDFDocEncoding,
+       UTF-16BE with its byte order mark, every code unit ASCII, or UTF-8 with its byte order mark; its
+       first 64 characters read) taken as a BCP 47 tag ignoring case, subtags separated by '-' or '_'
+       (`Font_Substitutes.Language_Of`): ja/jpn Japan1; ko/kor Korea1; zh/zho/chi by a script subtag
+       (Hans GB1, Hant CNS1), else a region (CN, SG GB1; TW, HK, MO CNS1), else GB1; subtags after x, u or
+       t are not read. The language in effect is that of the innermost open marked-content sequence, else
+       the catalog's /Lang (read once per page build when a CJK font is set). A BDC whose properties (an
+       inline dictionary or a /Properties resource; any tag, Span or not) have a /Lang text string sets
+       the language until its EMC, the enclosing one returning after it; a /Lang that is no string, or a
+       UTF-16 string of odd length or with a code unit past ASCII, is ignored (the enclosing language
+       stays); a valid tag of another language (en) is in effect and decides nothing. BMC, and BDC
+       without /Lang, keep the enclosing language. Marked content is bounded by the profile's
+       `Marked_Content_Depth` as before; a form XObject continues its caller's sequences; a pattern cell
+       or Type 3 glyph procedure, compiled where it is defined, has the catalog's language. Structure
+       elements' /Lang (through the MCID and the structure tree) is not used.
+       The choice is made per text-showing operation, not per font resource: a font whose collection
+       rules 1 and 2 did not decide is loaded, the first time it is shown under each language of a
+       different collection (or, in vertical writing, CNS1 of Hong Kong or not), as a separate font of
+       the page build (`Fonts.Language_Key`), so one resource shown in a Japanese and a Chinese span draws
+       each with its own collection's font. Each such load counts against `Font_Count`
+       (`Resource_Limit_Exceeded` past it) and reads the substitute file again (bounded by `Font_Bytes`).
     4. The first collection with a font in the order Japan1, GB1, CNS1, Korea1.
   - Style: Serif when the FontDescriptor's /Flags has the Serif bit (2), or the CIDFont's /BaseFont
     (without a subset prefix) contains, ignoring case, Mincho, Ming, Song, Sung, Batang, Myungjo, Myeongjo,
@@ -699,8 +722,11 @@ during implementation that refine it.
     stretched horizontally by the PDF width over the substitute's advance (when both are positive), so a
     substitute with other proportions keeps the PDF's layout (MuPDF does the same). Vertical writing
     (a CMap of WMode 1) draws the substitute's vertical form of each glyph, as MuPDF and Poppler do:
-    textrender's `Vertical_Glyph`, the GSUB single substitutions of the `vrt2` feature, else `vert` (the
-    DFLT script's default language system, else every script's default language system; lookup type 1
+    textrender's `Vertical_Glyph`, the GSUB single substitutions of the `vrt2` feature, else `vert` (the OpenType
+    language system of the substitute's collection: JAN for Japan1, ZHS for GB1, ZHT for CNS1 or ZHH when the
+    language in effect is CNS1 of Hong Kong or Macao (zh-HK, zh-MO, zh-Hant-HK), KOR for Korea1, its records
+    in the DFLT script, else in every script, a required feature counting; when no record of that tag
+    names either feature, the DFLT script's default language system, else every script's; lookup type 1
     also behind Extension lookups; nothing else of GSUB), so brackets, 、 and 。, small kana and ー take
     their vertical shapes; the glyph is placed upright at the W2/DW2 position vector as before and
     stretched by the PDF width over the vertical form's advance. A substitute without such
@@ -709,8 +735,9 @@ during implementation that refine it.
     standard-14 path chooses bold files instead, and a CJK role has one file per style).
   - Each substitution is reported with `font_substituted_note` and the `Font_Substituted` quality flag.
     An embedded program is never replaced. pdflib ships no CJK font; tests build a small TrueType font
-    and a two-face collection in memory and write them as test artifacts (D31-01 to D31-06; D31-05
-    vertical forms through a GSUB `vert` substitution, D31-06 the collection rules of other orderings).
+    and a two-face collection in memory and write them as test artifacts (D31-01 to D31-08; D31-05
+    vertical forms through a GSUB `vert` substitution, D31-06 the collection rules of other orderings and
+    token-aware names, D31-07 marked-content /Lang, D31-08 the OpenType language systems).
     Verified
     locally (not a committed test) with the Noto Sans/Serif CJK collections against MuPDF 1.23.10 and
     Poppler 24.02 on a page of non-embedded Japan1, GB1, CNS1 and Korea1 fonts (UniJIS/UniGB/UniCNS/UniKS
