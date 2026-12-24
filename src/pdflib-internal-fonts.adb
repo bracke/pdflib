@@ -83,20 +83,30 @@ package body Pdflib.Internal.Fonts is
    ---------------------------------------------------------------------------
    --  Standard 14 fonts
 
-   function Standard_Name (Index : Positive) return String is
+   --  Standard_Name of the Courier and Helvetica fonts (1 .. 8).
+   function Courier_Or_Helvetica_Name (Index : Positive) return String is
      (case Index is
          when 1 => "Courier", when 2 => "Courier-Bold", when 3 => "Courier-Oblique",
          when 4 => "Courier-BoldOblique", when 5 => "Helvetica", when 6 => "Helvetica-Bold",
-         when 7 => "Helvetica-Oblique", when 8 => "Helvetica-BoldOblique", when 9 => "Times-Roman",
+         when 7 => "Helvetica-Oblique", when others => "Helvetica-BoldOblique");
+
+   function Standard_Name (Index : Positive) return String is
+     (case Index is
+         when 1 .. 8 => Courier_Or_Helvetica_Name (Index), when 9 => "Times-Roman",
          when 10 => "Times-Bold", when 11 => "Times-Italic", when 12 => "Times-BoldItalic",
          when 13 => "Symbol", when others => "ZapfDingbats");
 
-   function Substitute_File (Index : Positive) return String is
+   --  Substitute_File of the Courier and Helvetica fonts (1 .. 8).
+   function Courier_Or_Helvetica_File (Index : Positive) return String is
      (case Index is
          when 1 => "NimbusMonoPS-Regular.otf", when 2 => "NimbusMonoPS-Bold.otf",
          when 3 => "NimbusMonoPS-Italic.otf", when 4 => "NimbusMonoPS-BoldItalic.otf",
          when 5 => "NimbusSans-Regular.otf", when 6 => "NimbusSans-Bold.otf",
-         when 7 => "NimbusSans-Italic.otf", when 8 => "NimbusSans-BoldItalic.otf",
+         when 7 => "NimbusSans-Italic.otf", when others => "NimbusSans-BoldItalic.otf");
+
+   function Substitute_File (Index : Positive) return String is
+     (case Index is
+         when 1 .. 8 => Courier_Or_Helvetica_File (Index),
          when 9 => "NimbusRoman-Regular.otf", when 10 => "NimbusRoman-Bold.otf",
          when 11 => "NimbusRoman-Italic.otf", when 12 => "NimbusRoman-BoldItalic.otf",
          when 13 => "StandardSymbolsPS.otf", when others => "D050000L.otf");
@@ -133,6 +143,33 @@ package body Pdflib.Internal.Fonts is
       return Name;
    end Without_Subset;
 
+   --  Whether Name begins with Prefix.
+   function Starts_With (Name, Prefix : String) return Boolean is
+     (Name'Length >= Prefix'Length and then Name (Name'First .. Name'First + Prefix'Length - 1) = Prefix);
+
+   --  The family (0 Courier, 1 Helvetica, 2 Times) of an alias of ISO 32000-1 Annex H or a common
+   --  Windows name; 3 for a Symbol alias, 4 for none.
+   function Alias_Family (Name : String) return Natural is
+   begin
+      if Name = "Times" or else Starts_With (Name, "TimesNewRoma") then
+         return 2;
+      elsif Name in "Arial" | "ArialMT" | "Helvetica,Bold" | "Helvetica,Italic" | "Helvetica,BoldItalic"
+        or else Starts_With (Name, "Arial,") or else Starts_With (Name, "Arial-")
+      then
+         return 1;
+      elsif Starts_With (Name, "CourierNe") or else Name in "Courier,Bold" | "Courier,Italic" | "Courier,BoldItalic"
+      then
+         return 0;
+      elsif Name in "Times,Bold" | "Times,Italic" | "Times,BoldItalic" | "Times-Roman,Bold"
+        | "Times-Roman,Italic" | "Times-Roman,BoldItalic"
+      then
+         return 2;
+      elsif Name in "Symbol,Bold" | "Symbol,Italic" | "Symbol,BoldItalic" | "SymbolMT" then
+         return 3;
+      end if;
+      return 4;
+   end Alias_Family;
+
    function Standard_Index (Base_Font : String) return Natural is
       Name : constant String := Without_Subset (Base_Font);
 
@@ -146,27 +183,11 @@ package body Pdflib.Internal.Fonts is
          end if;
       end loop;
       --  The aliases of ISO 32000-1 Annex H and common Windows names.
-      if Name = "Times"
-        or else (Name'Length >= 12 and then Name (Name'First .. Name'First + 11) = "TimesNewRoma")
-      then
-         return Standard_Of (2, Style);
-      elsif Name in "Arial" | "ArialMT" | "Helvetica,Bold" | "Helvetica,Italic" | "Helvetica,BoldItalic"
-        or else (Name'Length >= 6 and then Name (Name'First .. Name'First + 5) = "Arial,")
-        or else (Name'Length >= 6 and then Name (Name'First .. Name'First + 5) = "Arial-")
-      then
-         return Standard_Of (1, Style);
-      elsif (Name'Length >= 9 and then Name (Name'First .. Name'First + 8) = "CourierNe")
-        or else Name in "Courier,Bold" | "Courier,Italic" | "Courier,BoldItalic"
-      then
-         return Standard_Of (0, Style);
-      elsif Name in "Times,Bold" | "Times,Italic" | "Times,BoldItalic" | "Times-Roman,Bold"
-        | "Times-Roman,Italic" | "Times-Roman,BoldItalic"
-      then
-         return Standard_Of (2, Style);
-      elsif Name in "Symbol,Bold" | "Symbol,Italic" | "Symbol,BoldItalic" | "SymbolMT" then
-         return 13;
-      end if;
-      return 0;
+      declare
+         Family : constant Natural := Alias_Family (Name);
+      begin
+         return (case Family is when 0 .. 2 => Standard_Of (Family, Style), when 3 => 13, when others => 0);
+      end;
    end Standard_Index;
 
    --  The AFM width of a glyph name in standard font Index, or -1.
@@ -218,6 +239,94 @@ package body Pdflib.Internal.Fonts is
       return 0;
    end Find_Subtable;
 
+   --  The glyph a format 4 subtable gives Code, or 0.
+   function Format_4_Lookup (F : TF.Font; Sub : Natural; Code : Natural) return Natural is
+   begin
+      if Code > 16#FFFF# or else not TF.Has_Bytes (F, Sub, 14) then
+         return 0;
+      end if;
+      declare
+         Seg_X2 : constant Natural := TF.U16 (F, Sub + 6);
+         Ends   : constant Natural := Sub + 14;
+         Starts : constant Natural := Ends + Seg_X2 + 2;
+         Deltas : constant Natural := Starts + Seg_X2;
+         Ranges : constant Natural := Deltas + Seg_X2;
+      begin
+         if Seg_X2 mod 2 /= 0 or else not TF.Has_Bytes (F, Ends, 4 * Seg_X2 + 2) then
+            return 0;
+         end if;
+         for S in 0 .. Seg_X2 / 2 - 1 loop
+            if Code <= TF.U16 (F, Ends + 2 * S) then
+               declare
+                  First  : constant Natural := TF.U16 (F, Starts + 2 * S);
+                  Delta_Value : constant Natural := TF.U16 (F, Deltas + 2 * S);
+                  Offset : constant Natural := TF.U16 (F, Ranges + 2 * S);
+                  G      : Natural;
+               begin
+                  if Code < First then
+                     return 0;
+                  elsif Offset = 0 then
+                     return (Code + Delta_Value) mod 65_536;
+                  end if;
+                  declare
+                     Address : constant Natural := Ranges + 2 * S + Offset + 2 * (Code - First);
+                  begin
+                     if not TF.Has_Bytes (F, Address, 2) then
+                        return 0;
+                     end if;
+                     G := TF.U16 (F, Address);
+                     return (if G = 0 then 0 else (G + Delta_Value) mod 65_536);
+                  end;
+               end;
+            end if;
+         end loop;
+      end;
+      return 0;
+   end Format_4_Lookup;
+
+   --  The glyph a format 6 subtable gives Code, or 0.
+   function Format_6_Lookup (F : TF.Font; Sub : Natural; Code : Natural) return Natural is
+   begin
+      if not TF.Has_Bytes (F, Sub, 10) then
+         return 0;
+      end if;
+      declare
+         First : constant Natural := TF.U16 (F, Sub + 6);
+         Count : constant Natural := TF.U16 (F, Sub + 8);
+      begin
+         if Code >= First and then Code - First < Count
+           and then TF.Has_Bytes (F, Sub + 10 + 2 * (Code - First), 2)
+         then
+            return TF.U16 (F, Sub + 10 + 2 * (Code - First));
+         end if;
+      end;
+      return 0;
+   end Format_6_Lookup;
+
+   --  The glyph a format 12 subtable gives Code, or 0.
+   function Format_12_Lookup (F : TF.Font; Sub : Natural; Code : Natural) return Natural is
+   begin
+      if not TF.Has_Bytes (F, Sub, 16) or else TF.U16 (F, Sub + 12) /= 0 then
+         return 0;
+      end if;
+      declare
+         Groups : constant Natural := TF.U16 (F, Sub + 14);
+      begin
+         for G in 0 .. Groups - 1 loop
+            declare
+               Rec : constant Natural := Sub + 16 + 12 * G;
+            begin
+               exit when not TF.Has_Bytes (F, Rec, 12) or else TF.U16 (F, Rec) >= 32_768
+                 or else TF.U16 (F, Rec + 4) >= 32_768 or else TF.U16 (F, Rec + 8) >= 32_768;
+               if Code >= U32 (F, Rec) and then Code <= U32 (F, Rec + 4) then
+                  return U32 (F, Rec + 8) + (Code - U32 (F, Rec));
+               end if;
+            end;
+         end loop;
+      end;
+      return 0;
+   end Format_12_Lookup;
+
    --  The glyph a cmap subtable gives Code, or 0.
    function Cmap_Lookup (F : TF.Font; Sub : Natural; Code : Natural) return Natural is
       Format : constant Natural := TF.U16 (F, Sub);
@@ -227,79 +336,9 @@ package body Pdflib.Internal.Fonts is
             if Code <= 255 and then TF.Has_Bytes (F, Sub + 6 + Code, 1) then
                return TF.Byte_At (F, Sub + 6 + Code);
             end if;
-         when 4 =>
-            if Code > 16#FFFF# or else not TF.Has_Bytes (F, Sub, 14) then
-               return 0;
-            end if;
-            declare
-               Seg_X2 : constant Natural := TF.U16 (F, Sub + 6);
-               Ends   : constant Natural := Sub + 14;
-               Starts : constant Natural := Ends + Seg_X2 + 2;
-               Deltas : constant Natural := Starts + Seg_X2;
-               Ranges : constant Natural := Deltas + Seg_X2;
-            begin
-               if Seg_X2 mod 2 /= 0 or else not TF.Has_Bytes (F, Ends, 4 * Seg_X2 + 2) then
-                  return 0;
-               end if;
-               for S in 0 .. Seg_X2 / 2 - 1 loop
-                  if Code <= TF.U16 (F, Ends + 2 * S) then
-                     declare
-                        First  : constant Natural := TF.U16 (F, Starts + 2 * S);
-                        Delta_Value : constant Natural := TF.U16 (F, Deltas + 2 * S);
-                        Offset : constant Natural := TF.U16 (F, Ranges + 2 * S);
-                        G      : Natural;
-                     begin
-                        if Code < First then
-                           return 0;
-                        elsif Offset = 0 then
-                           return (Code + Delta_Value) mod 65_536;
-                        end if;
-                        declare
-                           Address : constant Natural := Ranges + 2 * S + Offset + 2 * (Code - First);
-                        begin
-                           if not TF.Has_Bytes (F, Address, 2) then
-                              return 0;
-                           end if;
-                           G := TF.U16 (F, Address);
-                           return (if G = 0 then 0 else (G + Delta_Value) mod 65_536);
-                        end;
-                     end;
-                  end if;
-               end loop;
-            end;
-         when 6 =>
-            if not TF.Has_Bytes (F, Sub, 10) then
-               return 0;
-            end if;
-            declare
-               First : constant Natural := TF.U16 (F, Sub + 6);
-               Count : constant Natural := TF.U16 (F, Sub + 8);
-            begin
-               if Code >= First and then Code - First < Count
-                 and then TF.Has_Bytes (F, Sub + 10 + 2 * (Code - First), 2)
-               then
-                  return TF.U16 (F, Sub + 10 + 2 * (Code - First));
-               end if;
-            end;
-         when 12 =>
-            if not TF.Has_Bytes (F, Sub, 16) or else TF.U16 (F, Sub + 12) /= 0 then
-               return 0;
-            end if;
-            declare
-               Groups : constant Natural := TF.U16 (F, Sub + 14);
-            begin
-               for G in 0 .. Groups - 1 loop
-                  declare
-                     Rec : constant Natural := Sub + 16 + 12 * G;
-                  begin
-                     exit when not TF.Has_Bytes (F, Rec, 12) or else TF.U16 (F, Rec) >= 32_768
-                       or else TF.U16 (F, Rec + 4) >= 32_768 or else TF.U16 (F, Rec + 8) >= 32_768;
-                     if Code >= U32 (F, Rec) and then Code <= U32 (F, Rec + 4) then
-                        return U32 (F, Rec + 8) + (Code - U32 (F, Rec));
-                     end if;
-                  end;
-               end loop;
-            end;
+         when 4 => return Format_4_Lookup (F, Sub, Code);
+         when 6 => return Format_6_Lookup (F, Sub, Code);
+         when 12 => return Format_12_Lookup (F, Sub, Code);
          when others =>
             null;
       end case;
@@ -332,82 +371,90 @@ package body Pdflib.Internal.Fonts is
          end if;
          return True;
       end Note;
-   begin
-      Inverse := Integer_Vectors.To_Vector (-1, Ada.Containers.Count_Type (Glyph_Count));
-      case Format is
-         when 4 =>
-            if not TF.Has_Bytes (F, Sub, 14) then
-               Inverse.Clear;
+      --  Notes the codes of a format 4 subtable; False when it is malformed or too large.
+      function Invert_Format_4 return Boolean is
+      begin
+         if not TF.Has_Bytes (F, Sub, 14) then
+            return False;
+         end if;
+         declare
+            Seg_X2 : constant Natural := TF.U16 (F, Sub + 6);
+            Ends   : constant Natural := Sub + 14;
+            Starts : constant Natural := Ends + Seg_X2 + 2;
+            Deltas : constant Natural := Starts + Seg_X2;
+            Ranges : constant Natural := Deltas + Seg_X2;
+         begin
+            if Seg_X2 mod 2 /= 0 or else not TF.Has_Bytes (F, Ends, 4 * Seg_X2 + 2) then
                return False;
             end if;
-            declare
-               Seg_X2 : constant Natural := TF.U16 (F, Sub + 6);
-               Ends   : constant Natural := Sub + 14;
-               Starts : constant Natural := Ends + Seg_X2 + 2;
-               Deltas : constant Natural := Starts + Seg_X2;
-               Ranges : constant Natural := Deltas + Seg_X2;
-            begin
-               if Seg_X2 mod 2 /= 0 or else not TF.Has_Bytes (F, Ends, 4 * Seg_X2 + 2) then
-                  Inverse.Clear;
-                  return False;
-               end if;
-               for S in 0 .. Seg_X2 / 2 - 1 loop
-                  declare
-                     First       : constant Natural := TF.U16 (F, Starts + 2 * S);
-                     Last        : constant Natural := TF.U16 (F, Ends + 2 * S);
-                     Delta_Value : constant Natural := TF.U16 (F, Deltas + 2 * S);
-                     Offset      : constant Natural := TF.U16 (F, Ranges + 2 * S);
-                     G           : Natural;
-                  begin
-                     for Code in First .. Natural'Min (Last, 16#FFFE#) loop
-                        if Offset = 0 then
-                           G := (Code + Delta_Value) mod 65_536;
-                        else
-                           declare
-                              Address : constant Natural := Ranges + 2 * S + Offset + 2 * (Code - First);
-                           begin
-                              G := (if TF.Has_Bytes (F, Address, 2) then TF.U16 (F, Address) else 0);
-                              G := (if G = 0 then 0 else (G + Delta_Value) mod 65_536);
-                           end;
-                        end if;
-                        if not Note (Code, G) then
-                           Inverse.Clear;
-                           return False;
-                        end if;
-                     end loop;
-                  end;
-               end loop;
-            end;
-         when 12 =>
-            if not TF.Has_Bytes (F, Sub, 16) or else TF.U16 (F, Sub + 12) /= 0 then
-               Inverse.Clear;
-               return False;
-            end if;
-            for Group in 0 .. TF.U16 (F, Sub + 14) - 1 loop
+            for S in 0 .. Seg_X2 / 2 - 1 loop
                declare
-                  Rec : constant Natural := Sub + 16 + 12 * Group;
+                  First       : constant Natural := TF.U16 (F, Starts + 2 * S);
+                  Last        : constant Natural := TF.U16 (F, Ends + 2 * S);
+                  Delta_Value : constant Natural := TF.U16 (F, Deltas + 2 * S);
+                  Offset      : constant Natural := TF.U16 (F, Ranges + 2 * S);
+                  G           : Natural;
                begin
-                  if not TF.Has_Bytes (F, Rec, 12) or else TF.U16 (F, Rec) >= 32_768
-                    or else TF.U16 (F, Rec + 4) >= 32_768 or else TF.U16 (F, Rec + 8) >= 32_768
-                    or else U32 (F, Rec + 4) < U32 (F, Rec)
-                    or else U32 (F, Rec + 4) - U32 (F, Rec) >= Limit
-                  then
-                     Inverse.Clear;
-                     return False;
-                  end if;
-                  for Code in U32 (F, Rec) .. U32 (F, Rec + 4) loop
-                     if not Note (Code, U32 (F, Rec + 8) + (Code - U32 (F, Rec))) then
-                        Inverse.Clear;
+                  for Code in First .. Natural'Min (Last, 16#FFFE#) loop
+                     if Offset = 0 then
+                        G := (Code + Delta_Value) mod 65_536;
+                     else
+                        declare
+                           Address : constant Natural := Ranges + 2 * S + Offset + 2 * (Code - First);
+                        begin
+                           G := (if TF.Has_Bytes (F, Address, 2) then TF.U16 (F, Address) else 0);
+                           G := (if G = 0 then 0 else (G + Delta_Value) mod 65_536);
+                        end;
+                     end if;
+                     if not Note (Code, G) then
                         return False;
                      end if;
                   end loop;
                end;
             end loop;
-         when others =>
-            Inverse.Clear;
+         end;
+         return True;
+      end Invert_Format_4;
+
+      --  Notes the codes of a format 12 subtable; False when it is malformed or too large.
+      function Invert_Format_12 return Boolean is
+      begin
+         if not TF.Has_Bytes (F, Sub, 16) or else TF.U16 (F, Sub + 12) /= 0 then
             return False;
+         end if;
+         for Group in 0 .. TF.U16 (F, Sub + 14) - 1 loop
+            declare
+               Rec : constant Natural := Sub + 16 + 12 * Group;
+            begin
+               if not TF.Has_Bytes (F, Rec, 12) or else TF.U16 (F, Rec) >= 32_768
+                 or else TF.U16 (F, Rec + 4) >= 32_768 or else TF.U16 (F, Rec + 8) >= 32_768
+                 or else U32 (F, Rec + 4) < U32 (F, Rec)
+                 or else U32 (F, Rec + 4) - U32 (F, Rec) >= Limit
+               then
+                  return False;
+               end if;
+               for Code in U32 (F, Rec) .. U32 (F, Rec + 4) loop
+                  if not Note (Code, U32 (F, Rec + 8) + (Code - U32 (F, Rec))) then
+                     return False;
+                  end if;
+               end loop;
+            end;
+         end loop;
+         return True;
+      end Invert_Format_12;
+
+      Complete : Boolean;
+   begin
+      Inverse := Integer_Vectors.To_Vector (-1, Ada.Containers.Count_Type (Glyph_Count));
+      case Format is
+         when 4 => Complete := Invert_Format_4;
+         when 12 => Complete := Invert_Format_12;
+         when others => Complete := False;
       end case;
-      return True;
+      if not Complete then
+         Inverse.Clear;
+      end if;
+      return Complete;
    end Invert;
 
    ---------------------------------------------------------------------------
@@ -573,6 +620,47 @@ package body Pdflib.Internal.Fonts is
       return G;
    end CJK_Glyph;
 
+   --  The glyph of a composite font's code (CID, Matched as the encoding found it).
+   function Composite_Glyph (Item : Font; Glyph : Glyph_Code; CID : Natural; Matched : Boolean) return Natural is
+      G : Natural := 0;
+   begin
+      if Item.Kind = No_Program then
+         G := 0;
+      elsif Item.CJK_Substitute then
+         G := (if Matched then CJK_Glyph (Item, Glyph.Code, Glyph.Length, CID) else 0);
+         --  Vertical writing: the substitute's vertical form (GSUB vrt2 or vert).
+         if G /= 0 and then Vertical (Item) then
+            G := TF.Vertical_Glyph (Item.Program.Face, G, Item.Vertical_Language);
+         end if;
+      elsif Item.CID_Keyed then
+         if not TF.Glyph_Of_CID (Item.Program.Face, CID, G) then
+            G := 0;
+         end if;
+      elsif Item.Kind in TrueType_Program | Bitmap_Program and then not Item.Identity_GID then
+         G := (if CID < Natural (Item.CID_To_GID.Length) then Item.CID_To_GID (CID) else 0);
+      else
+         G := CID;
+      end if;
+      return G;
+   end Composite_Glyph;
+
+   --  The width, vertical advance and origin of CID, from /W, /W2 or the defaults.
+   procedure Set_CID_Metrics (Item : Font; CID : Natural; Glyph : in out Glyph_Code) is
+      K : constant Natural := Find_Width (Item.W, CID);
+      V : constant Natural := Find_Vertical (Item.W2, CID);
+   begin
+      Glyph.Width := (if K /= 0 then Item.W (K).Width else Item.Default_Width);
+      if V /= 0 then
+         Glyph.Vertical_Advance := Item.W2 (V).W1;
+         Glyph.Origin_X := Item.W2 (V).Vx;
+         Glyph.Origin_Y := Item.W2 (V).Vy;
+      else
+         Glyph.Vertical_Advance := Item.DW2_W1;
+         Glyph.Origin_X := Glyph.Width / 2.0;
+         Glyph.Origin_Y := Item.DW2_Vy;
+      end if;
+   end Set_CID_Metrics;
+
    procedure Next
      (Item     : Font;
       Bytes    : Byte_Array;
@@ -605,42 +693,12 @@ package body Pdflib.Internal.Fonts is
          if not Matched then
             CID := 0;
          end if;
-         if Item.Kind = No_Program then
-            G := 0;
-         elsif Item.CJK_Substitute then
-            G := (if Matched then CJK_Glyph (Item, Glyph.Code, Glyph.Length, CID) else 0);
-            --  Vertical writing: the substitute's vertical form (GSUB vrt2 or vert).
-            if G /= 0 and then Vertical (Item) then
-               G := TF.Vertical_Glyph (Item.Program.Face, G, Item.Vertical_Language);
-            end if;
-         elsif Item.CID_Keyed then
-            if not TF.Glyph_Of_CID (Item.Program.Face, CID, G) then
-               G := 0;
-            end if;
-         elsif Item.Kind in TrueType_Program | Bitmap_Program and then not Item.Identity_GID then
-            G := (if CID < Natural (Item.CID_To_GID.Length) then Item.CID_To_GID (CID) else 0);
-         else
-            G := CID;
-         end if;
+         G := Composite_Glyph (Item, Glyph, CID, Matched);
          Glyph.Glyph := G;
          Glyph.CID := CID;
          Glyph.Found := Found and then Item.Kind /= No_Program and then G /= 0
            and then G < TF.Num_Glyphs (Item.Program.Face);
-         declare
-            K : constant Natural := Find_Width (Item.W, CID);
-            V : constant Natural := Find_Vertical (Item.W2, CID);
-         begin
-            Glyph.Width := (if K /= 0 then Item.W (K).Width else Item.Default_Width);
-            if V /= 0 then
-               Glyph.Vertical_Advance := Item.W2 (V).W1;
-               Glyph.Origin_X := Item.W2 (V).Vx;
-               Glyph.Origin_Y := Item.W2 (V).Vy;
-            else
-               Glyph.Vertical_Advance := Item.DW2_W1;
-               Glyph.Origin_X := Glyph.Width / 2.0;
-               Glyph.Origin_Y := Item.DW2_Vy;
-            end if;
-         end;
+         Set_CID_Metrics (Item, CID, Glyph);
          if Item.CJK_Substitute and then Glyph.Found and then Glyph.Width > 0.0 then
             --  The substitute's advance in thousandths of text space.
             declare
@@ -687,16 +745,12 @@ package body Pdflib.Internal.Fonts is
 
       Units : CMaps.Unit_Array;
       Count : Natural;
-   begin
-      Mapping := (others => <>);
-      if Item.Has_To_Unicode then
-         CMaps.Lookup_Unicode (Item.To_Unicode, Glyph.Code, Glyph.Length, Units, Count);
-         if Count > 0 then
-            From_Units (Units, Count, From_To_Unicode);
-            return;
-         end if;
-      end if;
-      if Item.Composite then
+
+      --  The text of a composite font's code from a Unicode encoding or the collection; Done when found
+      --  (or, for a Unicode encoding, found invalid).
+      procedure Composite_Text (Done : out Boolean) is
+      begin
+         Done := True;
          if CMaps.Unicode_Codes (Item.Encoding) and then Glyph.Length in 2 | 4 then
             Units := [others => 0];
             if Glyph.Length = 2 then
@@ -717,6 +771,24 @@ package body Pdflib.Internal.Fonts is
                From_Units (Units, Count, From_Collection);
                return;
             end if;
+         end if;
+         Done := False;
+      end Composite_Text;
+
+      Done : Boolean;
+   begin
+      Mapping := (others => <>);
+      if Item.Has_To_Unicode then
+         CMaps.Lookup_Unicode (Item.To_Unicode, Glyph.Code, Glyph.Length, Units, Count);
+         if Count > 0 then
+            From_Units (Units, Count, From_To_Unicode);
+            return;
+         end if;
+      end if;
+      if Item.Composite then
+         Composite_Text (Done);
+         if Done then
+            return;
          end if;
       elsif Item.Names (Byte (Glyph.Code)).Count > 0 then
          declare
@@ -799,136 +871,6 @@ package body Pdflib.Internal.Fonts is
       Glyph       : Natural;
       Glyph_Image : out Bitmap_Glyph;
       Outcome     : out Outline_Result;
-      Result      : out Status)
-   is
-      Face    : TF.Font renames Item.Program.Face;
-      Op      : constant not null access Budgets.Operation := Item.Program.Op;
-      Largest : constant Positive := 65_535;   --  asks for the largest strike holding the glyph
-      Found   : Bitmap_Entry;
-      None    : Diagnostics.Diagnostic_List;
-
-      use type TF.Colour_Image_Format;
-      use type TF.Colour_Bitmap_Source;
-
-      --  Keeps Found for Glyph, and answers with it.
-      procedure Keep is
-      begin
-         Item.Bitmaps.Include (Glyph, Found);
-         Glyph_Image := Found.Glyph;
-         Outcome := Found.Outcome;
-         Result := Success;
-      end Keep;
-   begin
-      Glyph_Image := (others => <>);
-      Outcome := Missing;
-      Result := Success;
-      if Item.Bitmaps.Contains (Glyph) then
-         Found := Item.Bitmaps.Element (Glyph);
-         Glyph_Image := Found.Glyph;
-         Outcome := Found.Outcome;
-         return;
-      end if;
-      declare
-         Colour : constant TF.Colour_Bitmap :=
-           (if TF.Has_Colour_Bitmaps (Face) then TF.Colour_Bitmap_For (Face, Glyph, Largest, Any_Format => True)
-            else (others => <>));
-      begin
-         if Colour.Format /= TF.No_Colour_Image then
-            --  A colour glyph: a PNG (CBDT, sbix), JPEG or TIFF (sbix) within the font, decoded here.
-            declare
-               Data     : Byte_Array (1 .. Colour.Data_Length);
-               Image    : Images.Image_Access;
-               Reserved : Byte_Count;
-               Before   : constant Diagnostics.Diagnostic_List := Op.Messages.all;
-               Ppem     : constant Long_Float := Long_Float (Colour.Ppem);
-            begin
-               for I in Data'Range loop
-                  Data (I) := Byte (TF.Byte_At (Face, Colour.Data_Offset + I - 1));
-               end loop;
-               case Colour.Format is
-                  when TF.Jpeg_Colour_Image =>
-                     Glyph_Pictures.Decode (Op.all, Glyph_Pictures.Jpeg_Picture, Data, Image, Reserved, Result);
-                  when TF.Tiff_Colour_Image =>
-                     Glyph_Pictures.Decode (Op.all, Glyph_Pictures.Tiff_Picture, Data, Image, Reserved, Result);
-                  when others =>
-                     PNG.Decode (Op.all, Data, Image, Reserved, Result);
-               end case;
-               if Result = Invalid_Document then
-                  Op.Messages.all := Before;   --  reported by the caller as the font's
-                  Found.Outcome := Malformed;
-                  Keep;
-                  return;
-               elsif Result = Unsupported_Feature then
-                  Op.Messages.all := Before;   --  a picture feature its decoder does not read
-                  Result := Success;
-                  Found.Outcome := Missing;
-                  Keep;
-                  return;
-               elsif Result /= Success then
-                  return;
-               end if;
-               Item.Program.Reserved := Item.Program.Reserved + Reserved;
-               --  The decoded picture's size: a TIFF turned a quarter by its Orientation
-               --  tag has its stored width and height (which the font reader reports) swapped.
-               Found.Glyph.Width := Long_Float (Image.Width) / Ppem;
-               Found.Glyph.Height := Long_Float (Image.Height) / Ppem;
-               Found.Glyph.Left := Long_Float (Colour.Bearing_X) / Ppem;
-               --  CBDT gives the top edge, sbix the bottom.
-               Found.Glyph.Bottom :=
-                 (if Colour.Source = TF.Sbix_Source then Long_Float (Colour.Bearing_Y) / Ppem
-                  else Long_Float (Colour.Bearing_Y) / Ppem - Found.Glyph.Height);
-               Found.Glyph.Image := Image_Cache.Create (Image, None);
-               Found.Outcome := Complete;
-               Keep;
-               return;
-            end;
-         end if;
-      end;
-      declare
-         Bitmap : constant TF.Coverage_Bitmap :=
-           (if TF.Has_Coverage_Bitmaps (Face) then TF.Coverage_Bitmap_For (Face, Glyph, Largest)
-            else (others => <>));
-      begin
-         if not Bitmap.Found then
-            Found.Outcome := Missing;
-            Keep;
-            return;
-         end if;
-         declare
-            Pixels : TF.Coverage_Buffer (0 .. Bitmap.Width * Bitmap.Height - 1);
-            Size   : constant Byte_Count := Byte_Count (Pixels'Length);
-            Image  : Images.Image_Access;
-         begin
-            Op.Reserve_Work (Size, Result);
-            if Result /= Success then
-               Op.Fail (Diagnostics.Limit_Exceeded, Resource_Limit_Exceeded, Result);
-               return;
-            end if;
-            Item.Program.Reserved := Item.Program.Reserved + Size;
-            Op.Charge (Size, Result);
-            if Result /= Success then
-               return;
-            end if;
-            if not TF.Read_Coverage (Face, Glyph, Bitmap, Pixels) then
-               Found.Outcome := Malformed;
-               Keep;
-               return;
-            end if;
-            Image := new Images.Image'(Width => Bitmap.Width, Height => Bitmap.Height, Stencil => True,
-                                       Interpolate => True, others => <>);
-            Image.Alpha := new Byte_Array (1 .. Pixels'Length);
-            for I in Pixels'Range loop
-               Image.Alpha (I + 1) := Byte (Pixels (I));
-            end loop;
-            Found.Glyph.Width := Long_Float (Bitmap.Width) / Long_Float (Bitmap.Ppem_X);
-            Found.Glyph.Height := Long_Float (Bitmap.Height) / Long_Float (Bitmap.Ppem);
-            Found.Glyph.Left := Long_Float (Bitmap.Bearing_X) / Long_Float (Bitmap.Ppem_X);
-            Found.Glyph.Bottom := Long_Float (Bitmap.Bearing_Y) / Long_Float (Bitmap.Ppem) - Found.Glyph.Height;
-            Found.Glyph.Image := Image_Cache.Create (Image, None);
-            Found.Outcome := Complete;
-            Keep;
-         end;
-      end;
-   end Bitmap;
+      Result      : out Status) is separate;
 
 end Pdflib.Internal.Fonts;
