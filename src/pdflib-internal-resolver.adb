@@ -173,6 +173,29 @@ package body Pdflib.Internal.Resolver is
       Found   : Boolean;
       Cached  : Boolean;
       Saved   : Budgets.Location;
+
+      --  Whether the entry's generation does not match Ref.
+      function Stale return Boolean is
+        ((Value.Kind = Cross_References.Offset_Entry and then Value.Generation /= Ref.Generation)
+         or else (Value.Kind = Cross_References.Compressed_Entry and then Ref.Generation /= 0));
+
+      --  Parses the object at its offset in the file, decrypts and publishes it.
+      procedure Load_Direct is
+         Lex     : Lexer.Lexer;
+         Charged : Byte_Count;
+      begin
+         Lex.Initialize (Walk.Owner.Doc_Source'Access, Walk.Op, Value.Offset, Walk.Owner.Doc_Source.Length);
+         Parser.Parse_Indirect (Lex, Walk.Op.all, Ref, Walk, Item, Charged, Result, Repair => Walk.Owner.Repairing);
+         --  Strings of objects in the file are encrypted with the object's key
+         --  (§7.6.2); members of object streams come decrypted with their container.
+         if Result = Success and then Sources.Security (Walk.Owner.Doc_Source'Access).Active then
+            Sources.Security (Walk.Owner.Doc_Source'Access).Decrypt_Strings
+              (Walk.Op.all, Item, Ref.Number, Ref.Generation, Result);
+         end if;
+         if Result = Success then
+            Publish (Walk, Ref.Number, Item, Charged);
+         end if;
+      end Load_Direct;
    begin
       Item := Objects.Null_Value;
       if Ref.Number = 0 then
@@ -185,9 +208,7 @@ package body Pdflib.Internal.Resolver is
          Missing (Walk, Ref, Item, Result);
          return;
       end if;
-      if (Value.Kind = Cross_References.Offset_Entry and then Value.Generation /= Ref.Generation)
-        or else (Value.Kind = Cross_References.Compressed_Entry and then Ref.Generation /= 0)
-      then
+      if Stale then
          Missing (Walk, Ref, Item, Result);
          return;
       end if;
@@ -214,22 +235,7 @@ package body Pdflib.Internal.Resolver is
       Saved := Walk.Op.Here;
       Walk.Op.Set_Object (Long_Long_Integer (Ref.Number), Long_Long_Integer (Ref.Generation));
       if Value.Kind = Cross_References.Offset_Entry then
-         declare
-            Lex     : Lexer.Lexer;
-            Charged : Byte_Count;
-         begin
-            Lex.Initialize (Walk.Owner.Doc_Source'Access, Walk.Op, Value.Offset, Walk.Owner.Doc_Source.Length);
-            Parser.Parse_Indirect (Lex, Walk.Op.all, Ref, Walk, Item, Charged, Result, Repair => Walk.Owner.Repairing);
-            --  Strings of objects in the file are encrypted with the object's key
-            --  (§7.6.2); members of object streams come decrypted with their container.
-            if Result = Success and then Sources.Security (Walk.Owner.Doc_Source'Access).Active then
-               Sources.Security (Walk.Owner.Doc_Source'Access).Decrypt_Strings
-                 (Walk.Op.all, Item, Ref.Number, Ref.Generation, Result);
-            end if;
-            if Result = Success then
-               Publish (Walk, Ref.Number, Item, Charged);
-            end if;
-         end;
+         Load_Direct;
       else
          Load_Compressed (Walk, Ref, Value, Item, Result);
       end if;
@@ -257,6 +263,101 @@ package body Pdflib.Internal.Resolver is
       begin
          Walk.Op.Fail (Diag.Object_Stream_Malformed, Invalid_Document, Result, Offset);
       end Bad;
+
+      --  Whether /N or /First is out of range.
+      function Bad_Header (N_Obj, First_Obj : Objects.Object) return Boolean is
+        (Objects.Kind (N_Obj) /= Objects.Integer_Object or else Objects.Kind (First_Obj) /= Objects.Integer_Object
+         or else Objects.Integer_Value (N_Obj) < 1
+         or else Objects.Integer_Value (N_Obj) > Long_Long_Integer (Walk.Op.Profile.Object_Count)
+         or else Objects.Integer_Value (First_Obj) < 0);
+
+      --  Whether header pair K (0-based) of Built, with First and Length of
+      --  the decoded data and the object numbers Seen so far, is invalid.
+      function Bad_Pair
+        (K                          : Natural;
+         Number_Token, Offset_Token : Lexer.Token;
+         First, Length              : Long_Long_Integer;
+         Built                      : Stream_Index_Access;
+         Seen                       : Number_Sets.Set) return Boolean
+      is
+        (Number_Token.Kind /= Lexer.Integer_Token or else Offset_Token.Kind /= Lexer.Integer_Token
+         or else Number_Token.Integer < 1
+         or else Number_Token.Integer > Long_Long_Integer (Walk.Op.Profile.Max_Object_Number)
+         or else Offset_Token.Integer < 0
+         or else Offset_Token.Integer >= Length - First
+         or else (K > 0 and then First + Offset_Token.Integer <= Long_Long_Integer (Built.Offsets (K)))
+         or else Seen.Contains (Objects.Object_Number (Number_Token.Integer)));
+
+      --  Reads the N header pairs into Built; frees Built when one is invalid.
+      procedure Read_Pairs
+        (Lex           : in out Lexer.Lexer;
+         Built         : in out Stream_Index_Access;
+         N             : Natural;
+         First, Length : Long_Long_Integer)
+      is
+         Seen : Number_Sets.Set;
+      begin
+         for K in 0 .. N - 1 loop
+            declare
+               Number_Token, Offset_Token : Lexer.Token;
+            begin
+               Lex.Next (Number_Token, Result);
+               if Result = Success then
+                  Lex.Next (Offset_Token, Result);
+               end if;
+               if Result /= Success then
+                  Free (Built);
+                  return;
+               end if;
+               if Bad_Pair (K, Number_Token, Offset_Token, First, Length, Built, Seen) then
+                  Free (Built);
+                  Bad (Long_Long_Integer (Number_Token.Start));
+                  return;
+               end if;
+               Seen.Insert (Objects.Object_Number (Number_Token.Integer));
+               Built.Numbers (K + 1) := Objects.Object_Number (Number_Token.Integer);
+               Built.Offsets (K + 1) := Byte_Count (First + Offset_Token.Integer);
+            end;
+         end loop;
+      end Read_Pairs;
+
+      --  Builds the index of the decoded Data from /N and /First.
+      procedure Index_Stream (N_Obj, First_Obj : Objects.Object) is
+         N      : constant Natural := Natural (Objects.Integer_Value (N_Obj));
+         First  : constant Long_Long_Integer := Objects.Integer_Value (First_Obj);
+         Length : constant Long_Long_Integer := Long_Long_Integer (Data.Length);
+         Local  : aliased Sources.Source;
+         Lex    : Lexer.Lexer;
+         Token  : Lexer.Token;
+         Built  : Stream_Index_Access;
+      begin
+         --  Each header pair takes at least four bytes ("1 0 "), so N is
+         --  bounded by the decoded header before any table is allocated.
+         if First > Length or else Long_Long_Integer (N) > (First + 1) / 4 then
+            Bad (First);
+            return;
+         end if;
+         Built := new Stream_Index'(Count => N, Data => new Byte_Array'(Data.Data.all), First => Byte_Count (First),
+                                     Numbers => [others => 0], Offsets => [others => 0]);
+         Data.Free;
+         Local.Borrow_Memory (Built.Data);
+         Lex.Initialize (Local'Unchecked_Access, Walk.Op, 0, Byte_Count (First));
+         Read_Pairs (Lex, Built, N, First, Length);
+         if Result /= Success then
+            return;
+         end if;
+         Lex.Next (Token, Result);
+         if Result /= Success then
+            Free (Built);
+            return;
+         end if;
+         if Token.Kind /= Lexer.End_Of_Input then
+            Free (Built);
+            Bad (Long_Long_Integer (Token.Start));
+            return;
+         end if;
+         Index := Built;
+      end Index_Stream;
    begin
       Index := null;
       --  The container must be an ordinary (offset) entry: object streams are
@@ -283,11 +384,7 @@ package body Pdflib.Internal.Resolver is
          N_Obj     : constant Objects.Object := Objects.Get (Dict, "N");
          First_Obj : constant Objects.Object := Objects.Get (Dict, "First");
       begin
-         if Objects.Kind (N_Obj) /= Objects.Integer_Object or else Objects.Kind (First_Obj) /= Objects.Integer_Object
-           or else Objects.Integer_Value (N_Obj) < 1
-           or else Objects.Integer_Value (N_Obj) > Long_Long_Integer (Walk.Op.Profile.Object_Count)
-           or else Objects.Integer_Value (First_Obj) < 0
-         then
+         if Bad_Header (N_Obj, First_Obj) then
             Bad;
             return;
          end if;
@@ -295,68 +392,10 @@ package body Pdflib.Internal.Resolver is
          if Result /= Success then
             return;
          end if;
-         declare
-            N      : constant Natural := Natural (Objects.Integer_Value (N_Obj));
-            First  : constant Long_Long_Integer := Objects.Integer_Value (First_Obj);
-            Length : constant Long_Long_Integer := Long_Long_Integer (Data.Length);
-            Seen   : Number_Sets.Set;
-            Local  : aliased Sources.Source;
-            Lex    : Lexer.Lexer;
-            Token  : Lexer.Token;
-            Built  : Stream_Index_Access;
-         begin
-            --  Each header pair takes at least four bytes ("1 0 "), so N is
-            --  bounded by the decoded header before any table is allocated.
-            if First > Length or else Long_Long_Integer (N) > (First + 1) / 4 then
-               Bad (First);
-               return;
-            end if;
-            Built := new Stream_Index'(Count => N, Data => new Byte_Array'(Data.Data.all), First => Byte_Count (First),
-                                        Numbers => [others => 0], Offsets => [others => 0]);
-            Data.Free;
-            Local.Borrow_Memory (Built.Data);
-            Lex.Initialize (Local'Unchecked_Access, Walk.Op, 0, Byte_Count (First));
-            for K in 0 .. N - 1 loop
-               declare
-                  Number_Token, Offset_Token : Lexer.Token;
-               begin
-                  Lex.Next (Number_Token, Result);
-                  if Result = Success then
-                     Lex.Next (Offset_Token, Result);
-                  end if;
-                  if Result /= Success then
-                     Free (Built);
-                     return;
-                  end if;
-                  if Number_Token.Kind /= Lexer.Integer_Token or else Offset_Token.Kind /= Lexer.Integer_Token
-                    or else Number_Token.Integer < 1
-                    or else Number_Token.Integer > Long_Long_Integer (Walk.Op.Profile.Max_Object_Number)
-                    or else Offset_Token.Integer < 0
-                    or else Offset_Token.Integer >= Length - First
-                    or else (K > 0 and then First + Offset_Token.Integer <= Long_Long_Integer (Built.Offsets (K)))
-                    or else Seen.Contains (Objects.Object_Number (Number_Token.Integer))
-                  then
-                     Free (Built);
-                     Bad (Long_Long_Integer (Number_Token.Start));
-                     return;
-                  end if;
-                  Seen.Insert (Objects.Object_Number (Number_Token.Integer));
-                  Built.Numbers (K + 1) := Objects.Object_Number (Number_Token.Integer);
-                  Built.Offsets (K + 1) := Byte_Count (First + Offset_Token.Integer);
-               end;
-            end loop;
-            Lex.Next (Token, Result);
-            if Result /= Success then
-               Free (Built);
-               return;
-            end if;
-            if Token.Kind /= Lexer.End_Of_Input then
-               Free (Built);
-               Bad (Long_Long_Integer (Token.Start));
-               return;
-            end if;
-            Index := Built;
-         end;
+         Index_Stream (N_Obj, First_Obj);
+         if Result /= Success then
+            return;
+         end if;
       end;
       Result := Success;
    end Build_Index_At;

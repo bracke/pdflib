@@ -80,6 +80,97 @@ package body Pdflib.Internal.Optional_Content is
          end if;
       end Read_Intent;
 
+      --  The usage of category Category of the group Number, from its /Usage dictionary.
+      procedure Usage_Category (Category : Objects.Object; Number : Objects.Object_Number; Usage : Objects.Object) is
+         Entry_Value : Objects.Object;
+         State       : Objects.Object;
+      begin
+         if Objects.Kind (Category) /= Objects.Name_Object then
+            Malformed;
+            return;
+         end if;
+         if Objects.Kind (Usage) = Objects.Dictionary_Object then
+            Walk.Direct (Objects.Get (Usage, Objects.Name_Text (Category)), Entry_Value, Result);
+            if Result /= Success then
+               return;
+            end if;
+            if Objects.Kind (Entry_Value) = Objects.Dictionary_Object then
+               if Objects.Name_Text (Category) in "View" | "Print" | "Export" then
+                  Walk.Direct
+                    (Objects.Get (Entry_Value, Objects.Name_Text (Category) & "State"), State,
+                     Result);
+                  if Result /= Success then
+                     return;
+                  end if;
+                  if Objects.Is_Name (State, "ON") then
+                     Config.Usage.Include (Number, True);
+                  elsif Objects.Is_Name (State, "OFF") then
+                     Config.Usage.Include (Number, False);
+                  end if;
+               else
+                  --  Zoom, User, Language and others depend on viewer settings.
+                  Config.Unsupported.Include (Number);
+               end if;
+            end if;
+         end if;
+      end Usage_Category;
+
+      --  The usage of the group Ref for the categories Categories.
+      procedure Usage_Group (Ref : Objects.Object; Categories : Objects.Object) is
+         Group : Objects.Object;
+         Usage : Objects.Object;
+      begin
+         Walk.Op.Charge (1, Result);
+         if Result = Success then
+            Walk.Direct (Ref, Group, Result);
+         end if;
+         if Result /= Success then
+            return;
+         end if;
+         if Objects.Kind (Ref) /= Objects.Reference_Object
+           or else Objects.Kind (Group) /= Objects.Dictionary_Object
+         then
+            Malformed;
+            return;
+         end if;
+         Walk.Direct (Objects.Get (Group, "Usage"), Usage, Result);
+         if Result /= Success then
+            return;
+         end if;
+         for C in 1 .. Objects.Length (Categories) loop
+            Usage_Category (Objects.Element (Categories, C), Objects.Reference_Value (Ref).Number, Usage);
+            if Result /= Success then
+               return;
+            end if;
+         end loop;
+      end Usage_Group;
+
+      --  One usage application dictionary Item of the intent's event.
+      procedure Usage_Application (Item : Objects.Object) is
+         Categories : Objects.Object;
+         Groups     : Objects.Object;
+      begin
+         Walk.Direct (Objects.Get (Item, "Category"), Categories, Result);
+         if Result = Success then
+            Walk.Direct (Objects.Get (Item, "OCGs"), Groups, Result);
+         end if;
+         if Result /= Success then
+            return;
+         end if;
+         if Objects.Kind (Categories) /= Objects.Array_Object
+           or else Objects.Kind (Groups) not in Objects.Array_Object | Objects.Null_Object
+         then
+            Malformed;
+            return;
+         end if;
+         for G in 1 .. (if Objects.Is_Null (Groups) then 0 else Objects.Length (Groups)) loop
+            Usage_Group (Objects.Element (Groups, G), Categories);
+            if Result /= Success then
+               return;
+            end if;
+         end loop;
+      end Usage_Application;
+
       --  /AS entries of the intent's event.
       procedure Read_Usage is
          List  : Objects.Object;
@@ -95,9 +186,7 @@ package body Pdflib.Internal.Optional_Content is
          end if;
          for K in 1 .. Objects.Length (List) loop
             declare
-               Item       : Objects.Object;
-               Categories : Objects.Object;
-               Groups     : Objects.Object;
+               Item : Objects.Object;
             begin
                Walk.Direct (Objects.Element (List, K), Item, Result);
                if Result /= Success then
@@ -108,81 +197,10 @@ package body Pdflib.Internal.Optional_Content is
                   return;
                end if;
                if Objects.Is_Name (Objects.Get (Item, "Event"), Event) then
-                  Walk.Direct (Objects.Get (Item, "Category"), Categories, Result);
-                  if Result = Success then
-                     Walk.Direct (Objects.Get (Item, "OCGs"), Groups, Result);
-                  end if;
+                  Usage_Application (Item);
                   if Result /= Success then
                      return;
                   end if;
-                  if Objects.Kind (Categories) /= Objects.Array_Object
-                    or else Objects.Kind (Groups) not in Objects.Array_Object | Objects.Null_Object
-                  then
-                     Malformed;
-                     return;
-                  end if;
-                  for G in 1 .. (if Objects.Is_Null (Groups) then 0 else Objects.Length (Groups)) loop
-                     declare
-                        Ref   : constant Objects.Object := Objects.Element (Groups, G);
-                        Group : Objects.Object;
-                        Usage : Objects.Object;
-                     begin
-                        Walk.Op.Charge (1, Result);
-                        if Result = Success then
-                           Walk.Direct (Ref, Group, Result);
-                        end if;
-                        if Result /= Success then
-                           return;
-                        end if;
-                        if Objects.Kind (Ref) /= Objects.Reference_Object
-                          or else Objects.Kind (Group) /= Objects.Dictionary_Object
-                        then
-                           Malformed;
-                           return;
-                        end if;
-                        Walk.Direct (Objects.Get (Group, "Usage"), Usage, Result);
-                        if Result /= Success then
-                           return;
-                        end if;
-                        for C in 1 .. Objects.Length (Categories) loop
-                           declare
-                              Category : constant Objects.Object := Objects.Element (Categories, C);
-                              Number   : constant Objects.Object_Number := Objects.Reference_Value (Ref).Number;
-                              Entry_Value : Objects.Object;
-                              State       : Objects.Object;
-                           begin
-                              if Objects.Kind (Category) /= Objects.Name_Object then
-                                 Malformed;
-                                 return;
-                              end if;
-                              if Objects.Kind (Usage) = Objects.Dictionary_Object then
-                                 Walk.Direct (Objects.Get (Usage, Objects.Name_Text (Category)), Entry_Value, Result);
-                                 if Result /= Success then
-                                    return;
-                                 end if;
-                                 if Objects.Kind (Entry_Value) = Objects.Dictionary_Object then
-                                    if Objects.Name_Text (Category) in "View" | "Print" | "Export" then
-                                       Walk.Direct
-                                         (Objects.Get (Entry_Value, Objects.Name_Text (Category) & "State"), State,
-                                          Result);
-                                       if Result /= Success then
-                                          return;
-                                       end if;
-                                       if Objects.Is_Name (State, "ON") then
-                                          Config.Usage.Include (Number, True);
-                                       elsif Objects.Is_Name (State, "OFF") then
-                                          Config.Usage.Include (Number, False);
-                                       end if;
-                                    else
-                                       --  Zoom, User, Language and others depend on viewer settings.
-                                       Config.Unsupported.Include (Number);
-                                    end if;
-                                 end if;
-                              end if;
-                           end;
-                        end loop;
-                     end;
-                  end loop;
                end if;
             end;
          end loop;
@@ -293,57 +311,38 @@ package body Pdflib.Internal.Optional_Content is
       end Group_State;
 
       Dict : Objects.Object;
-   begin
-      Visible := True;
-      Walk.Direct (Item, Dict, Result);
-      if Result /= Success then
-         return;
-      end if;
-      if Objects.Kind (Dict) /= Objects.Dictionary_Object then
-         Walk.Op.Fail (Diag.Optional_Content_Unsupported, Invalid_Document, Result);
-         return;
-      end if;
-      if not Config.Present then
-         --  Optional content without /OCProperties has no configuration: shown.
-         Walk.Op.Note (Diag.Optional_Content_Unsupported, Diag.Information);
-         return;
-      end if;
-      if Objects.Is_Name (Objects.Get (Dict, "Type"), "OCMD") then
-         declare
-            Groups  : Objects.Object;
-            Policy  : Objects.Object;
-            Any_On  : Boolean := False;
-            Any_Off : Boolean := False;
-            Seen    : Boolean := False;
 
-            procedure Member (Ref : Objects.Object) is
-               Group : Objects.Object;
-               On    : Boolean;
-            begin
-               Walk.Direct (Ref, Group, Result);
-               if Result /= Success or else Objects.Is_Null (Group) then
-                  return;   --  null members are ignored
-               end if;
-               if Objects.Kind (Group) /= Objects.Dictionary_Object then
-                  Walk.Op.Fail (Diag.Optional_Content_Unsupported, Invalid_Document, Result);
-                  return;
-               end if;
-               Group_State (Ref, Group, On);
-               if Result = Success then
-                  Seen := True;
-                  Any_On := Any_On or else On;
-                  Any_Off := Any_Off or else not On;
-               end if;
-            end Member;
+      --  Visibility of the optional content membership dictionary Dict.
+      procedure Membership is
+         Groups  : Objects.Object;
+         Policy  : Objects.Object;
+         Any_On  : Boolean := False;
+         Any_Off : Boolean := False;
+         Seen    : Boolean := False;
+
+         procedure Member (Ref : Objects.Object) is
+            Group : Objects.Object;
+            On    : Boolean;
          begin
-            if Objects.Has_Key (Dict, "VE") then
-               Walk.Op.Fail (Diag.Optional_Content_Unsupported, Unsupported_Feature, Result);
+            Walk.Direct (Ref, Group, Result);
+            if Result /= Success or else Objects.Is_Null (Group) then
+               return;   --  null members are ignored
+            end if;
+            if Objects.Kind (Group) /= Objects.Dictionary_Object then
+               Walk.Op.Fail (Diag.Optional_Content_Unsupported, Invalid_Document, Result);
                return;
             end if;
-            Walk.Direct (Objects.Get (Dict, "P"), Policy, Result);
-            if Result /= Success then
-               return;
+            Group_State (Ref, Group, On);
+            if Result = Success then
+               Seen := True;
+               Any_On := Any_On or else On;
+               Any_Off := Any_Off or else not On;
             end if;
+         end Member;
+
+         --  The members: /OCGs, a group or an array of groups (direct or by reference).
+         procedure Collect_Members is
+         begin
             if Objects.Kind (Objects.Get (Dict, "OCGs")) = Objects.Reference_Object then
                Walk.Direct (Objects.Get (Dict, "OCGs"), Groups, Result);
                if Result /= Success then
@@ -370,9 +369,11 @@ package body Pdflib.Internal.Optional_Content is
                   Walk.Op.Fail (Diag.Optional_Content_Unsupported, Invalid_Document, Result);
                end if;
             end if;
-            if Result /= Success then
-               return;
-            end if;
+         end Collect_Members;
+
+         --  Visibility by the policy /P from the members' states.
+         procedure Apply_Policy is
+         begin
             if not Seen then
                Visible := True;   --  no groups: the membership has no effect
             elsif Objects.Is_Null (Policy) or else Objects.Is_Name (Policy, "AnyOn") then
@@ -386,7 +387,40 @@ package body Pdflib.Internal.Optional_Content is
             else
                Walk.Op.Fail (Diag.Optional_Content_Unsupported, Invalid_Document, Result);
             end if;
-         end;
+         end Apply_Policy;
+      begin
+         if Objects.Has_Key (Dict, "VE") then
+            Walk.Op.Fail (Diag.Optional_Content_Unsupported, Unsupported_Feature, Result);
+            return;
+         end if;
+         Walk.Direct (Objects.Get (Dict, "P"), Policy, Result);
+         if Result /= Success then
+            return;
+         end if;
+         Collect_Members;
+         if Result /= Success then
+            return;
+         end if;
+         Apply_Policy;
+      end Membership;
+
+   begin
+      Visible := True;
+      Walk.Direct (Item, Dict, Result);
+      if Result /= Success then
+         return;
+      end if;
+      if Objects.Kind (Dict) /= Objects.Dictionary_Object then
+         Walk.Op.Fail (Diag.Optional_Content_Unsupported, Invalid_Document, Result);
+         return;
+      end if;
+      if not Config.Present then
+         --  Optional content without /OCProperties has no configuration: shown.
+         Walk.Op.Note (Diag.Optional_Content_Unsupported, Diag.Information);
+         return;
+      end if;
+      if Objects.Is_Name (Objects.Get (Dict, "Type"), "OCMD") then
+         Membership;
       elsif Objects.Is_Name (Objects.Get (Dict, "Type"), "OCG") then
          Group_State (Item, Dict, Visible);
       else
