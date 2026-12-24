@@ -1,4 +1,6 @@
+with Ada.Unchecked_Conversion;
 with AUnit.Assertions;
+with Interfaces;
 with Pdflib.Cancellation;
 with Pdflib.Contexts;
 with Pdflib.Diagnostics;
@@ -6,7 +8,9 @@ with Pdflib.Display_Lists;
 with Pdflib.Documents;
 with Pdflib.Geometry;
 with Pdflib.Limits;
+with Pdflib.Pages;
 with Pdflib.Rendering;
+with Pdflib.Testing.Unchecked_Calls;
 with Pdflib.Testing.Writer;
 
 package body Pdflib.Testing.Test_Render is
@@ -569,6 +573,65 @@ package body Pdflib.Testing.Test_Render is
    --  P07-02 stroke edges: a dash phase beyond the first dash, zero-length
    --  dashes with projecting caps, a line after closepath, and the segment
    --  budget exhausted while stroking (segments, joins, dashes).
+   --  Non-finite caller values (an infinity or a NaN) are Invalid_Argument
+   --  at every entry point taking a resolution or a device matrix, never a
+   --  failed validity check inside. The values are made from IEEE bits: no
+   --  scalar of the test holds them.
+   procedure Non_Finite_Arguments (T : in out AUnit.Test_Cases.Test_Case'Class) is
+      pragma Unreferenced (T);
+      type Words is array (1 .. 6) of Interfaces.Unsigned_64;
+      function To_Matrix is new Ada.Unchecked_Conversion (Words, Geometry.Matrix);
+      Bits : constant array (1 .. 3) of Interfaces.Unsigned_64 :=
+        [16#7FF0_0000_0000_0000#, 16#FFF0_0000_0000_0000#, 16#7FF8_0000_0000_0000#];   --  +Inf, -Inf, NaN
+      One  : constant Interfaces.Unsigned_64 := 16#3FF0_0000_0000_0000#;
+      List     : DL.Display_List;
+      Messages : Diagnostics.Diagnostic_List;
+      Result   : Status;
+      S        : R.Surface;
+      Region   : R.Pixel_Rectangle;
+      Buffer   : Byte_Array (1 .. 400) := [others => 0];
+      Doc      : Documents.Document;
+      Page     : Pages.Page_Descriptor;
+      Width, Height : Natural;
+   begin
+      Compile (List, "0 0 0 rg 0 0 100 100 re f");
+      Documents.Open_Memory (Doc, Page_File ("0 0 0 rg 0 0 100 100 re f", "[0 0 100 100]", ""),
+                             Limits.Default_Profile, Result);
+      Assert (Result = Success, "open: " & Result'Image);
+      Pages.Get (Doc, 1, Page, Result);
+      Assert (Result = Success, "page: " & Result'Image);
+      for Value of Bits loop
+         declare
+            Label : constant String := " of bits" & Value'Image;
+            Other : DL.Display_List;
+         begin
+            Unchecked_Calls.Render (List, Value, S, Messages, Result);
+            Assert (Result = Invalid_Argument and then R.Is_Empty (S), "Render at a DPI" & Label);
+            Unchecked_Calls.Page_Region (List, Value, Region, Result);
+            Assert (Result = Invalid_Argument, "Page_Region at a DPI" & Label);
+            Unchecked_Calls.Pixel_Size (Page, Value, Width, Height, Result);
+            Assert (Result = Invalid_Argument and then Width = 0 and then Height = 0, "Pixel_Size at a DPI" & Label);
+            Unchecked_Calls.Build (Other, Doc, Value, Messages, Result);
+            Assert (Result = Invalid_Argument and then not Other.Is_Built, "Build at an image resolution" & Label);
+            for Slot in 1 .. 6 loop
+               declare
+                  M      : Words := [One, 0, 0, One, 0, 0];
+                  Device : Geometry.Matrix;
+               begin
+                  M (Slot) := Value;
+                  Device := To_Matrix (M);
+                  R.Render_Tile (List, Device, (0, 0, 10, 10), S, Messages, Result);
+                  Assert (Result = Invalid_Argument and then R.Is_Empty (S)
+                          and then Diagnostics.Contains (Messages, Diagnostics.Invalid_Argument_Value),
+                          "Render_Tile, matrix entry" & Slot'Image & Label);
+                  R.Render_Into (List, Device, (0, 0, 10, 10), Buffer, 40, Messages, Result);
+                  Assert (Result = Invalid_Argument, "Render_Into, matrix entry" & Slot'Image & Label);
+               end;
+            end loop;
+         end;
+      end loop;
+   end Non_Finite_Arguments;
+
    procedure Stroke_Edges (T : in out AUnit.Test_Cases.Test_Case'Class) is
       pragma Unreferenced (T);
       S        : R.Surface;
@@ -634,6 +697,8 @@ package body Pdflib.Testing.Test_Render is
                         "P07-02 dash phase, zero-length dashes, line after h, CMYK, singular image, stroke budget");
       Register_Routine (T, Clips'Access, "P07-03 clip intersection and restore, antialiased edges, crop, rotation");
       Register_Routine (T, Buffers'Access, "P07-04 caller buffers, canaries, formats, backgrounds, cleanup");
+      Register_Routine (T, Non_Finite_Arguments'Access,
+                        "P07-04 infinite and NaN resolutions and device matrices are Invalid_Argument");
       Register_Routine (T, Surface_Edges'Access,
                         "P07-04 surface format and area, refused resolutions and regions, surfaces past live bytes");
       Register_Routine (T, Tiles'Access, "P07-05 tiles equal whole render; subdivision and edge limits");

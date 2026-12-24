@@ -143,3 +143,13 @@
   enclosing span's, as ISO 32000-2 14.9.2.3 orders it. The Serif style is matched on whole name tokens
   (Booksong and Mingus are no longer serif), and the HY and IPA name prefixes no longer match all-capital
   words such as HYUNDAI or IPANEMA (SPECIFICATION D31, D31-06, D31-07).
+- Coverage round: 42 new test routines raise line coverage of src/ (no exclusions). They found four
+  defects, now fixed:
+  - A damaged object behind a font's /BaseFont, /Widths, /W, /W2 or a descriptor's /Ascent left an
+    error diagnostic while the font loaded with Success in Strict mode; the failure now propagates.
+  - An image XObject with /OC failed as Unsupported_Feature even when visible; only an inline image
+    with /OC is refused now, as documented.
+  - An infinite or NaN argument raised Constraint_Error (a validity check) instead of returning
+    Invalid_Argument: the region of `Text.Extract_Region`, the DPI of `Rendering.Render`,
+    `Rendering.Page_Region` and `Pages.Pixel_Size`, the device matrix of `Rendering.Render_Tile` and
+    `Render_Into`, and the `Image_Resolution` of `Display_Lists.Build`. They are tested with 'Valid.

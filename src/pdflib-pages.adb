@@ -89,7 +89,7 @@ package body Pdflib.Pages is
    begin
       Width := 0;
       Height := 0;
-      if not Geometry.Is_Finite (DPI) or else DPI <= 0.0 then
+      if not DPI'Valid or else DPI <= 0.0 then
          Result := Invalid_Argument;
          return;
       end if;

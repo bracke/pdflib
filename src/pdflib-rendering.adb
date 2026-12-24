@@ -87,7 +87,11 @@ package body Pdflib.Rendering is
       W, H : Natural;
    begin
       Region := (others => <>);
-      if not Outward (List.Page_Width, DPI / 72.0, W) or else not Outward (List.Page_Height, DPI / 72.0, H) then
+      --  'Valid is False for an infinity or a NaN (Is_Finite would fail its
+      --  own parameter's validity check instead).
+      if not DPI'Valid or else DPI <= 0.0
+        or else not Outward (List.Page_Width, DPI / 72.0, W) or else not Outward (List.Page_Height, DPI / 72.0, H)
+      then
          Result := Invalid_Argument;
          return;
       end if;
@@ -176,6 +180,15 @@ package body Pdflib.Rendering is
    begin
       Output := null;
       Messages.Clear;
+      --  'Valid is False for an infinity or a NaN; a non-finite caller value
+      --  is an argument error, never a failed validity check further in.
+      if not (Device.A'Valid and then Device.B'Valid and then Device.C'Valid and then Device.D'Valid
+              and then Device.E'Valid and then Device.F'Valid)
+      then
+         Messages.Add (Diagnostics.Invalid_Argument_Value, Diagnostics.Error);
+         Result := Invalid_Argument;
+         return;
+      end if;
       Result := Check (Data, Region, Options);
       if Result /= Success then
          return;
@@ -299,7 +312,7 @@ package body Pdflib.Rendering is
    begin
       Clear (Target);
       Messages.Clear;
-      if not Geometry.Is_Finite (DPI) or else DPI <= 0.0 then
+      if not DPI'Valid or else DPI <= 0.0 then
          Result := Invalid_Argument;
          return;
       end if;

@@ -39,8 +39,7 @@ package body Pdflib.Display_Lists is
    begin
       Clear (List);
       Messages.Clear;
-      if Page > Pages.Count (Doc) or else not (Image_Resolution >= 0.0 and then Image_Resolution <= Long_Float'Last)
-      then
+      if Page > Pages.Count (Doc) or else not Image_Resolution'Valid or else Image_Resolution < 0.0 then
          Result := Invalid_Argument;
          return;
       end if;
