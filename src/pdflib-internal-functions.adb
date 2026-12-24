@@ -669,4 +669,12 @@ package body Pdflib.Internal.Functions is
    function Profile_Cost (Source : Store; Id : Profile_Id) return Positive is
      (ICC.Cost (Source.Profiles (Positive (Id))));
 
+   procedure Set_Device_CMYK (Target : in out Store; Id : Profile_Id) is
+   begin
+      pragma Assert (Id = No_Profile or else ICC.Channels (Target.Profiles (Positive (Id))) = 4);
+      Target.CMYK := Id;
+   end Set_Device_CMYK;
+
+   function Device_CMYK (Source : Store) return Profile_Id is (Source.CMYK);
+
 end Pdflib.Internal.Functions;

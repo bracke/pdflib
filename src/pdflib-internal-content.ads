@@ -3,6 +3,7 @@ with Pdflib.Internal.Display_Data;
 with Pdflib.Internal.Image_Cache;
 with Pdflib.Internal.Objects;
 with Pdflib.Internal.Optional_Content;
+with Pdflib.Internal.Output_Intents;
 with Pdflib.Internal.Resolver;
 
 --  @summary
@@ -53,6 +54,8 @@ package Pdflib.Internal.Content is
    --  Resource_Limit_Exceeded or Cancelled.
    --  @param Image_Resolution Device pixels per canonical unit JPXDecode
    --  images are decoded for (0: in full; Display_Lists.Build).
+   --  @param Output_Intent The document's OutputIntent cache, or null:
+   --  DeviceCMYK is then converted naively (SPECIFICATION D30).
    procedure Compile_Page
      (Walk            : in out Resolver.Traversal;
       Page_Dictionary : Objects.Object;
@@ -68,7 +71,8 @@ package Pdflib.Internal.Content is
       Target          : in out Display_Data.Snapshot;
       Complete        : out Boolean;
       Result          : out Status;
-      Image_Resolution : Long_Float := 0.0);
+      Image_Resolution : Long_Float := 0.0;
+      Output_Intent   : access Output_Intents.Cache := null);
 
    --  The operator table, in a fixed order; exposed for the operator
    --  inventory tests.

@@ -453,3 +453,66 @@ during implementation that refine it.
     (`tests/fixtures/MANIFEST.md` records what MuPDF 1.23.10 and Poppler 24.02 make of each). The phase 4
     and 5 tests and P15-02's directed cases open their damaged files with `Repair => False`, so they keep
     their meaning; P04-02, P04-05 and P05-02 also assert the outcome with repair.
+- D30 (after phase 16, 2026-12-24, at the user's decision, on by default): DeviceCMYK is converted through
+  the document's CMYK output intent profile. ISO 32000-2 §14.11.5 lets a document describe its intended
+  output device by /OutputIntents; PDF/X and PDF/A use it to give DeviceCMYK its meaning (PDF/A-1 allows
+  device CMYK only with such an intent), so treating DeviceCMYK as characterised by that profile is the
+  colorimetric reading rather than the naive formula.
+  - Selection (`Pdflib.Internal.Output_Intents`): the catalog's /OutputIntents entries in array order (at
+    most the first 16), whatever their /S (GTS_PDFX, GTS_PDFA1, ISO_PDFE1 or another); the first whose
+    /DestOutputProfile stream reads as a four-channel CMYK profile through the ICCBased reader (D17: lut8,
+    lut16 or lutAtoB A2B tags, the Function_Samples ceiling) is used. No subtype is preferred: PDF/A-1
+    requires every DestOutputProfile of a file to be the same, and PDF/X plus PDF/A files carry the same
+    profile under both subtypes, so order is the simple, predictable rule (MuPDF also takes the first
+    intent with a profile, as far as we know; the local MuPDF 1.23.10 build has no ICC support, so this
+    was not observed). An entry whose stream declares /N other than 4 is an RGB or gray intent and is
+    skipped without a diagnostic, as is one without /N whose profile is not CMYK; entries with only a
+    registry name, and /DestOutputProfileRef (an external profile), are never followed. A four-channel
+    profile that cannot be used is a warning and the next entry is tried: `Resource_Invalid` (malformed,
+    empty, /N 4 over another data space, or a stream that does not decode), `Colour_Space_Unsupported`
+    (outside what D17 reads, such as a device link) or `Limit_Exceeded` at warning severity (its tables
+    exceed Function_Samples); each names the profile stream's object. A non-array /OutputIntents or a
+    non-dictionary entry is an `Object_Malformed` warning. Only cancellation, I/O errors and the
+    operation's own limits stop the build; nothing about the intent fails it.
+  - Once per document: the first build that uses it reads and parses the profile, charged to that build's
+    operation; the selection and its warnings are kept in the document state (a protected object; the
+    first reading kept wins when builds race) and later builds reuse it and report the same warnings. A
+    build stopped while reading keeps nothing, so the next one reads again. Each display list copies the
+    profile into its own function store, charged to its pool as ICCBased profiles are.
+  - Scope: DeviceCMYK wherever the fields of a colour space describe it — `k`/`K`, /DeviceCMYK and inline
+    /CMYK, the base of Indexed and of an uncoloured-pattern space, the alternate of Separation and
+    DeviceN, the device fallback of an ICCBased space whose profile cannot be used (its
+    `ICC_Profile_Not_Applied` stays), images (XObject and inline; samples are converted after decoding,
+    so the filter does not matter; a JPXDecode image without /ColorSpace whose data is CMYK takes the
+    same path, which no test covers separately), shadings and the initial colour. A DefaultCMYK resource takes precedence (ISO 32000-2
+    §8.6.5.6); when it falls back to DeviceCMYK, the intent applies to that. The current rendering intent
+    (`ri`, /RI, an image's /Intent) selects the profile's A2B0/A2B1/A2B2 as for ICCBased (D22), and the
+    result goes to sRGB like every other profile colour (D17). An ICCBased space whose stream is the
+    intent's profile shares the parsed profile.
+  - DeviceRGB and DeviceGray are not changed by an RGB or gray intent: pdflib already treats DeviceRGB as
+    sRGB and DeviceGray as its neutral, and the usual PDF/A intent is sRGB itself. Poppler 24.02 and
+    Ghostscript 10.02 ignore output intents by default (checked locally: both draw the D30 test page with
+    their own default CMYK profile), so honouring a CMYK intent is already beyond common practice there;
+    reinterpreting device RGB or gray as well would change ordinary sRGB documents for no gain.
+  - Quality flags: a colour converted through the intent is colorimetric, so it is not flagged
+    `Approximate_Colour`; DeviceCMYK converted naively (no usable intent, or the option off) still is,
+    and so are spot colours (D16) and transparency groups whose /CS is DeviceCMYK, which still blend in
+    RGB.
+  - The option is `Display_Lists.Build`'s `Use_Output_Intent : Boolean := True`, not a field of
+    `Rendering.Render_Options`: images are decoded to RGB and profile colours converted when the list is
+    built (and decoded images are shared through the document's image cache, whose key now includes
+    whether the intent applied), so the choice has to be made there for every kind of colour to follow
+    it. With the intent applied, the list's colours are DeviceRGB (like ICCBased colour); with
+    `Use_Output_Intent => False` DeviceCMYK stays DeviceCMYK and the renderer converts it naively, as
+    before. `Search` builds without it (colour does not affect text). Page-level /OutputIntents (PDF 2.0)
+    are not read.
+  - Reference: for `ICC_Builder.CMYK_Press` (a press-like lut16 profile built by the tests) pdflib's
+    sRGB values equal LittleCMS 2.14 (`transicc -i profile -o *sRGB`, and Poppler 24.02's `pdftoppm
+    -defaultcmykprofile`) within one level at grid corners, along edges and on face diagonals, for
+    relative colorimetric and perceptual. Inside a cell they differ by up to about 6 levels where the
+    grid is not linear, because pdflib interpolates the 4-D table multilinearly and LittleCMS
+    tetrahedrally (ICC.1 does not fix the method); the tests check only points where both agree.
+  - Tests D30-01 to D30-05 (`Pdflib.Testing.Test_Output_Intents`): selection, the option, RGB and gray
+    intents, fallbacks with each warning, DefaultCMYK precedence, rendering intents, images, inline
+    images, Indexed, Separation, shadings and patterns, and reading once per document. They fail when the
+    intent is not passed to the build.

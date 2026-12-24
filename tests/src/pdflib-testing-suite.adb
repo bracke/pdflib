@@ -20,6 +20,7 @@ with Pdflib.Testing.Test_Annotation_Text;
 with Pdflib.Testing.Test_Tasking;
 with Pdflib.Testing.Test_Transparency;
 with Pdflib.Testing.Test_Repair;
+with Pdflib.Testing.Test_Output_Intents;
 
 package body Pdflib.Testing.Suite is
 
@@ -48,6 +49,7 @@ package body Pdflib.Testing.Suite is
       Add (Result, new Pdflib.Testing.Test_Corpus.Test);
       Add (Result, new Pdflib.Testing.Test_Images.Test);
       Add (Result, new Pdflib.Testing.Test_Transparency.Test);
+      Add (Result, new Pdflib.Testing.Test_Output_Intents.Test);
       Add (Result, new Pdflib.Testing.Test_Navigation.Test);
       Add (Result, new Pdflib.Testing.Test_Annotation_Text.Test);
       Add (Result, new Pdflib.Testing.Test_Tasking.Test);

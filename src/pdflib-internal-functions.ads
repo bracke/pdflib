@@ -115,6 +115,16 @@ package Pdflib.Internal.Functions is
    function Profile_Cost (Source : Store; Id : Profile_Id) return Positive
    with Pre => Id /= No_Profile;
 
+   --  Makes a kept profile the one DeviceCMYK means in this store (the
+   --  document's OutputIntent, SPECIFICATION D30).
+   --  @param Target The store.
+   --  @param Id A four-channel profile of Target, or No_Profile (naive DeviceCMYK).
+   procedure Set_Device_CMYK (Target : in out Store; Id : Profile_Id);
+
+   --  @param Source The store.
+   --  @return The profile DeviceCMYK is converted with, or No_Profile.
+   function Device_CMYK (Source : Store) return Profile_Id;
+
 private
 
    type Function_Kind is (Sampled, Exponential, Stitching);
@@ -187,6 +197,7 @@ private
       Profiles : Profile_Vectors.Vector;   --  ICC profiles
       Read     : Profile_Maps.Map;         --  indirect profile streams already read
       Profile_Floats : Natural := 0;       --  entries the profiles hold
+      CMYK     : Profile_Id := No_Profile; --  the profile DeviceCMYK means (OutputIntent)
    end record;
 
 end Pdflib.Internal.Functions;

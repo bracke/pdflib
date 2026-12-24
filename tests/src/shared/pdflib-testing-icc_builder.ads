@@ -24,6 +24,12 @@
 --    B2A tags with a 2-point grid: B2A0 a constant 0.25 on R, G and B; B2A1
 --    R = G = B = the encoded L* (version 2: L* 100 is 0xFF00); media white
 --    White times D50.
+--  - CMYK_Press: an output profile, Lab connection space, version 2 lut16
+--    A2B tags with a 2-point grid whose corners are a press-like Lab: paper
+--    (95, 0, -2) plus, for each ink at 100 %, cyan (-40, -37, -48), magenta
+--    (-47, 74, -1), yellow (-6, -5, 92) and black (-79, 0, 2), L* clamped to
+--    [0, 100]; between corners the grid is multilinear in Lab. A2B1 is that;
+--    A2B0 has L* 20 lower and A2B2 L* 40 lower (clamped).
 --  - RGB_BtoA: version 4, XYZ connection space, B2A1 lutBtoA: identity B
 --    curves, a 2-point 16-bit grid giving the encoded Y on R, G and B, and
 --    identity A curves: device gray Y * 32768 / 65535.
@@ -65,6 +71,9 @@ package Pdflib.Testing.ICC_Builder is
    --  @param Tags The tags present, as digits of B2A0, B2A1 ("01": both).
    --  @param White The media white point as a multiple of D50.
    function RGB_Output_Lut (Tags : String := "01"; White : Long_Float := 0.8) return String;
+
+   --  @param Tags The tags present, as digits of A2B0, A2B1, A2B2 ("1": A2B1 only).
+   function CMYK_Press (Tags : String := "1") return String;
 
    function RGB_BtoA return String;
 

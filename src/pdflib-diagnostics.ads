@@ -306,7 +306,7 @@ is
    --  @enum Active_Content_Ignored Actions, scripts or PostScript XObjects were found and not run.
    --  @enum Font_Substituted A non-embedded font was drawn with a substitute font program.
    --  @enum Unmapped_Text Extracted text is incomplete, unmapped or not valid Unicode.
-   --  @enum Approximate_Colour A colour was converted approximately, for example DeviceCMYK,
+   --  @enum Approximate_Colour A colour was converted approximately, for example DeviceCMYK without an output intent,
    --  a spot colour, or ICC-based colour whose profile was not applied, to RGB.
    --  @enum Unsupported_Visible_Content Best_Effort mode omitted visible content that is
    --  outside the subset.

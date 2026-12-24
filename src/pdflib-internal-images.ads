@@ -59,6 +59,9 @@ package Pdflib.Internal.Images is
    --  @param Keep_Partial Best_Effort (SPECIFICATION D28): FlateDecode or LZWDecode
    --  sample data that is truncated or corrupt is kept as far as it decodes
    --  and the missing samples are zero, with a Stream_Truncated_Kept warning.
+   --  @param Output_Intent The document's CMYK OutputIntent profile, or null:
+   --  DeviceCMYK colour (also as a base, alternate or the data's own space)
+   --  is converted through it (SPECIFICATION D30), else naively.
    procedure Load
      (Walk      : in out Resolver.Traversal;
       Dict      : Objects.Object;
@@ -70,13 +73,14 @@ package Pdflib.Internal.Images is
       Intent    : ICC.Intent := ICC.Relative_Colorimetric;
       Want_Width  : Natural := 0;
       Want_Height : Natural := 0;
-      Keep_Partial : Boolean := False);
+      Keep_Partial : Boolean := False;
+      Output_Intent : access constant ICC.Profile := null);
 
    --  Decodes an Image XObject stream. Want_Width and Want_Height, when
    --  positive, are the samples the image is drawn with: a JPXDecode image
    --  without /SMask or /Mask is then decoded at the lowest resolution level
    --  that still has as many, and the image reports that reduced size.
-   --  Keep_Partial is as for Load.
+   --  Keep_Partial and Output_Intent are as for Load.
    procedure Load_Stream
      (Walk      : in out Resolver.Traversal;
       Stream    : Objects.Object;
@@ -86,7 +90,8 @@ package Pdflib.Internal.Images is
       Intent    : ICC.Intent := ICC.Relative_Colorimetric;
       Want_Width  : Natural := 0;
       Want_Height : Natural := 0;
-      Keep_Partial : Boolean := False);
+      Keep_Partial : Boolean := False;
+      Output_Intent : access constant ICC.Profile := null);
 
    --  Bytes of the unfiltered sample data of an inline image dictionary
    --  (to delimit unfiltered inline data); False when it cannot be known.

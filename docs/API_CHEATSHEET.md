@@ -26,6 +26,7 @@ Pdflib.Metadata.Get_Info (Doc, Info, Messages, Result);          --  Info.Texts 
 
 --  Display lists (compile a page once; immutable, valid after Close)
 Pdflib.Display_Lists.Build (List, Doc, 1, Messages, Result, Pdflib.Display_Lists.Best_Effort);
+Pdflib.Display_Lists.Build (List, Doc, 1, Messages, Result, Use_Output_Intent => False);   --  naive CMYK (D30)
 List.Is_Built;  List.Is_Complete;  Pdflib.Display_Lists.Length (List);
 
 --  Rendering

@@ -28,7 +28,8 @@ package body Pdflib.Display_Lists is
       Cancel   : Cancellation.Token_Access := null;
       Intent   : Render_Intent := View;
       Annotations : Boolean := True;
-      Image_Resolution : Long_Float := 0.0)
+      Image_Resolution : Long_Float := 0.0;
+      Use_Output_Intent : Boolean := True)
    is
       State      : constant Internal.Document_State.State_Access := Internal.Document_State.Get (Doc);
       Descriptor : Pages.Page_Descriptor;
@@ -70,7 +71,8 @@ package body Pdflib.Display_Lists is
             State.Catalog,
             (if Intent = View then Internal.Optional_Content.View else Internal.Optional_Content.Print),
             Annotations, Descriptor.Rotation /= 0, State.Images'Access, State.Fonts.Get,
-            Snapshot.all, Complete, Result, Image_Resolution);
+            Snapshot.all, Complete, Result, Image_Resolution,
+            (if Use_Output_Intent then State.Output_Intent'Access else null));
       end;
       Messages := Op.Messages.all;
       if Result /= Success then

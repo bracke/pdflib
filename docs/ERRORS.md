@@ -59,6 +59,16 @@ Quality flags: Active_Content_Ignored,
 Font_Substituted, Unmapped_Text, Approximate_Colour, Unsupported_Visible_Content,
 Unavailable_Static_Appearance, Heuristic_Reading_Order, ICC_Profile_Not_Applied.
 
+## Output intents
+
+When DeviceCMYK would be converted through the document's CMYK output intent (SPECIFICATION D30) and an
+intent's four-channel profile cannot be used, the build goes on with the next intent or the naive
+formula and records a warning naming the profile stream's object: `Resource_Invalid` (malformed, empty,
+/N 4 over another data space, or undecodable stream data), `Colour_Space_Unsupported` (a profile kind the
+ICC reader does not read) or `Limit_Exceeded` (its tables exceed Function_Samples; here a warning, not
+Resource_Limit_Exceeded). A malformed /OutputIntents array or entry is an `Object_Malformed` warning.
+Every build that uses the intent reports the same warnings.
+
 ## Classification
 
 One rule decides between the failure statuses; "P15-02 directed" asserts the exact status and

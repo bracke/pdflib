@@ -7,8 +7,6 @@ with Pdflib.Internal.Filters;
 package body Pdflib.Internal.Colour_Spaces is
 
    use type Objects.Object_Kind;
-   use type DC.Colour_Space_Kind;
-   use type Functions.Profile_Id;
 
    package Math renames Ada.Numerics.Long_Elementary_Functions;
 
@@ -583,6 +581,13 @@ package body Pdflib.Internal.Colour_Spaces is
       Base (Value, 0, True, Allow_Pattern);
    end Resolve_Internal;
 
+   procedure Use_Output_Intent (Tints : Functions.Store; Item : in out Space) is
+   begin
+      if Takes_Output_Intent (Item) then
+         Item.Profile := Functions.Device_CMYK (Tints);
+      end if;
+   end Use_Output_Intent;
+
    procedure Resolve
      (Walk          : in out Resolver.Traversal;
       Value         : Objects.Object;
@@ -595,6 +600,9 @@ package body Pdflib.Internal.Colour_Spaces is
    is
    begin
       Resolve_Internal (Walk, Value, Resources, Inline, Tints, Item, Result, Allow_Pattern, Use_Defaults => True);
+      if Result = Success then
+         Use_Output_Intent (Tints, Item);
+      end if;
    end Resolve;
 
    procedure Device_Space
@@ -608,6 +616,9 @@ package body Pdflib.Internal.Colour_Spaces is
    begin
       Item := (Family => Device, Device => Kind, others => <>);
       Apply_Default (Walk, Kind, Resources, Tints, Item, Result);
+      if Result = Success then
+         Use_Output_Intent (Tints, Item);
+      end if;
    end Device_Space;
 
    function Clip (Value, Low, High : Long_Float) return Long_Float is

@@ -36,6 +36,7 @@ is
    --  @enum Device_Gray One component, gray level (0 black, 1 white).
    --  @enum Device_RGB Three components: red, green, blue.
    --  @enum Device_CMYK Four components: cyan, magenta, yellow, black; the renderer approximates them in RGB.
+   --  A list built with a usable output intent holds none: that profile converts DeviceCMYK to DeviceRGB.
    type Colour_Space_Kind is (Device_Gray, Device_RGB, Device_CMYK);
 
    --  Colour components; Colour.Count says how many are used.

@@ -3,6 +3,7 @@ with Pdflib.Cancellation;
 with Pdflib.Internal.Budgets;
 with Pdflib.Internal.Image_Cache;
 with Pdflib.Internal.Objects;
+with Pdflib.Internal.Output_Intents;
 with Pdflib.Internal.Page_Tree;
 with Pdflib.Internal.Resolver;
 with Pdflib.Limits;
@@ -33,6 +34,7 @@ package Pdflib.Internal.Document_State is
       Session  : Session_Handle;
       Settings : Limits.Limit_Profile := Limits.Default_Profile;
       Images   : aliased Image_Cache.Cache;   --  decoded images shared by builds
+      Output_Intent : aliased Output_Intents.Cache;   --  the CMYK OutputIntent profile, read once (D30)
       Fonts    : Font_Setting;                --  standard font directory ("" none)
       Repaired : Boolean := False;            --  repair was applied at open (SPECIFICATION D28)
    end record;
