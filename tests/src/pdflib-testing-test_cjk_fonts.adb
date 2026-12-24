@@ -163,7 +163,8 @@ package body Pdflib.Testing.Test_CJK_Fonts is
       Expect  : Box;
       Label   : String;
       Curved  : Boolean := False;
-      Catalog : String := "")
+      Catalog : String := "";
+      Page    : String := "")
    is
       List     : DL.Display_List;
       Messages : Diag.Diagnostic_List;
@@ -171,7 +172,8 @@ package body Pdflib.Testing.Test_CJK_Fonts is
       Bounds   : Box;
       Curves   : Boolean;
    begin
-      Build (File (Content, "/F1 5 0 R", Objects, Catalog_Extra => Catalog), Roles, List, Messages, Result);
+      Build (File (Content, "/F1 5 0 R", Objects, Page_Extra => Page, Catalog_Extra => Catalog), Roles, List,
+             Messages, Result);
       Assert (Result = Success, Label & ": build " & Result'Image);
       Assert (Diag.Flags (Messages) (Diag.Font_Substituted), Label & ": Font_Substituted");
       Fill (List, Bounds, Curves);
@@ -525,9 +527,22 @@ package body Pdflib.Testing.Test_CJK_Fonts is
          Expect_Name (To_String (Name), True, FS.Korea1);
       end loop;
       for Name of Name_List'[+"Osakana", +"MicrojapanXYZ", +"Samsung", +"Booksong", +"Kaiser", +"Heidelberg",
-                             +"Mingus", +"Kozmetik", +"IPAddress", +"Hyundai", +"Gulimar", +"Japanese+Sans", +"KSC"]
+                             +"Mingus", +"Kozmetik", +"IPAddress", +"Hyundai", +"Gulimar", +"Japanese+Sans", +"KSC",
+                             +"HYUNDAI", +"HYUNDAI-Sans", +"HYUNDAIMotor", +"IPANEMA", +"IPANEMA Bold"]
       loop
          Expect_Name (To_String (Name), False);
+      end loop;
+      --  The serif style, on whole tokens.
+      for Name of Name_List'[+"MS-Mincho", +"KozMinPr6N-Regular", +"HeiseiMin-W3", +"Ryumin-Light", +"STSong",
+                             +"STSongti-SC", +"SimSun", +"NSimSun", +"PMingLiU", +"MSung-Light", +"Batang",
+                             +"HYSMyeongJo-Medium", +"AdobeMyungjoStd", +"NotoSerifCJKjp"]
+      loop
+         Assert (FS.Name_Serif (To_String (Name)), "serif " & To_String (Name));
+      end loop;
+      for Name of Name_List'[+"Booksong", +"Mingus", +"Minion", +"Ministry", +"Batangas", +"Sunglow", +"Seriffic",
+                             +"MS-Gothic", +"SimHei", +"KozGoPr6N", +"Dotum"]
+      loop
+         Assert (not FS.Name_Serif (To_String (Name)), "not serif " & To_String (Name));
       end loop;
 
       --  1. The name, when its collection has a font; else the next rule.
@@ -574,15 +589,16 @@ package body Pdflib.Testing.Test_CJK_Fonts is
       Expect    : Box_List;
       Label     : String;
       Catalog   : String := "";
-      Resources : String := "")
+      Resources : String := "";
+      Page      : String := "")
    is
       List     : DL.Display_List;
       Messages : Diag.Diagnostic_List;
       Result   : Status;
       Next     : Positive := Expect'First;
    begin
-      Build (File (Content, "/F1 5 0 R", Objects, Other_Resources => Resources, Catalog_Extra => Catalog), Roles,
-             List, Messages, Result);
+      Build (File (Content, "/F1 5 0 R", Objects, Other_Resources => Resources, Page_Extra => Page,
+                   Catalog_Extra => Catalog), Roles, List, Messages, Result);
       Assert (Result = Success, Label & ": build " & Result'Image);
       for K in 1 .. DL.Length (List) loop
          if DL.Element (List, K).Kind = DC.Fill_Path then
@@ -636,6 +652,53 @@ package body Pdflib.Testing.Test_CJK_Fonts is
    Vertical_Arch     : constant Box := (13.0, 21.2, 27.0, 21.2 + 10.0 / 3.0);   --  glyph 4 at 1400 / 500
    Vertical_Square   : constant Box := (15.0, 21.2, 25.0, 26.2);
 
+   --  Marked content in the structure hierarchy (ISO 32000-2 14.9.2.3): the
+   --  structure element's language, inherited along /P, over an enclosing
+   --  span's; the sequence's own /Lang over both.
+   procedure Structure_Language is
+      Mark : constant String := "/F1 10 Tf 20 30 Td <0001> Tj";
+      function Marked (Id : Natural; Lang : String := "") return String is
+        ("/P << /MCID" & Id'Image & (if Lang = "" then "" else " /Lang " & Lang) & " >> BDC BT " & Mark & " ET EMC");
+      --  Tree 0: the page's MCIDs 0 .. 3; tree 1: a form's MCID 0.
+      Tree : constant Extra_List :=
+        [Obj (20, "<< /Type /StructTreeRoot /ParentTree 21 0 R /K 23 0 R >>"),
+         Obj (21, "<< /Nums [0 [22 0 R 24 0 R 25 0 R 26 0 R] 1 [24 0 R]] >>"),
+         Obj (22, "<< /Type /StructElem /S /P /P 23 0 R >>"),
+         Obj (23, "<< /Type /StructElem /S /Sect /P 20 0 R /Lang (zh-Hant) >>"),
+         Obj (24, "<< /Type /StructElem /S /P /P 23 0 R /Lang (ko) >>"),
+         Obj (25, "<< /Type /StructElem /S /P /P 20 0 R /Lang 5 >>"),
+         Obj (26, "<< /Type /StructElem /S /P /P 27 0 R >>"),
+         Obj (27, "<< /Type /StructElem /S /Div /P 26 0 R >>"),
+         Str (30, "/Type /XObject /Subtype /Form /BBox [0 0 200 100] /Resources << /Font << /F1 5 0 R >> >>"
+              & " /StructParents 1", Marked (0))];
+      Objects : constant Extra_List := Identity_Font & Tree;
+      Catalog : constant String := "/Lang (ja) /StructTreeRoot 20 0 R";
+      Page    : constant String := "/StructParents 0";
+   begin
+      Expect_Fill (Marked (0), Objects, Only (Docs.CNS1), Triangle, "structure: inherited from the parent",
+                   Catalog => Catalog, Page => Page);
+      Expect_Fill (Marked (1), Objects, Only (Docs.Korea1), Triangle, "structure: the element's own",
+                   Catalog => Catalog, Page => Page);
+      Expect_Fill (Span ("(ko)", Marked (0)), Objects, Only (Docs.CNS1), Triangle,
+                   "structure over an enclosing span", Catalog => Catalog, Page => Page);
+      Expect_Fill (Marked (0, "(ko)"), Objects, Only (Docs.Korea1), Triangle, "the sequence's own /Lang",
+                   Catalog => Catalog, Page => Page);
+      Expect_Fill (Span ("(ko)", Marked (2)), Objects, Only (Docs.Korea1), Triangle,
+                   "no valid structure /Lang: the enclosing one", Catalog => Catalog, Page => Page);
+      Expect_Fill (Marked (3), Objects, Only (Docs.Japan1), Triangle, "a /P cycle ends: the catalog's",
+                   Catalog => Catalog, Page => Page);
+      Expect_Fill (Marked (9), Objects, Only (Docs.Japan1), Triangle, "an MCID past the array",
+                   Catalog => Catalog, Page => Page);
+      Expect_Fill (Marked (0), Objects, Only (Docs.Japan1), Triangle, "a page without /StructParents",
+                   Catalog => Catalog);
+      Expect_Fills ("/X1 Do", Objects, Only (Docs.Korea1), [1 => Triangle], "a form's own /StructParents",
+                    Catalog => Catalog, Resources => "/XObject << /X1 30 0 R >>", Page => Page);
+      --  A malformed parent tree is ignored, with a warning.
+      Expect_Fill (Marked (0), Identity_Font & Extra_List'[Obj (20, "<< /Type /StructTreeRoot /ParentTree 21 0 R >>"),
+                                                Obj (21, "<< /Nums [0] >>")],
+                   Only (Docs.Japan1), Triangle, "a malformed parent tree", Catalog => Catalog, Page => Page);
+   end Structure_Language;
+
    procedure Marked_Language (T : in out AUnit.Test_Cases.Test_Case'Class) is
       pragma Unreferenced (T);
    begin
@@ -678,6 +741,7 @@ package body Pdflib.Testing.Test_CJK_Fonts is
       Expect_Fills (Span ("(zh-Hant)", "BT /F1 10 Tf 20 30 Td <020E> Tj ET")
                     & " " & Span ("(ko)", "BT /F1 10 Tf 20 30 Td <020E> Tj ET"), CID_Font, Japan1_Sans,
                     [Square, Square], "Adobe-Japan1 under zh-Hant and ko");
+      Structure_Language;
    end Marked_Language;
 
    ---------------------------------------------------------------------------

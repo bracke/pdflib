@@ -1,4 +1,3 @@
-with Ada.Characters.Handling;
 with Ada.Strings.Unbounded;
 with Ada.Streams;
 with Pdflib.Internal.Byte_Buffers;
@@ -1509,13 +1508,9 @@ package body Pdflib.Internal.Fonts is
          Name      : constant String :=
            (if Objects.Kind (Base_Font) = Objects.Name_Object then Without_Subset (Objects.Name_Text (Base_Font))
             else "");
-         Lower     : constant String := Ada.Characters.Handling.To_Lower (Name);
          Serif     : constant Boolean :=
            (Objects.Kind (Flags) = Objects.Integer_Object and then (Objects.Integer_Value (Flags) / 2) mod 2 = 1)
-           or else Contains (Lower, "mincho") or else Contains (Lower, "ming") or else Contains (Lower, "song")
-           or else Contains (Lower, "sung") or else Contains (Lower, "batang") or else Contains (Lower, "myungjo")
-           or else Contains (Lower, "myeongjo") or else Contains (Lower, "serif") or else Contains (Lower, "simsun")
-           or else Contains (Lower, "ryumin") or else Contains (Name, "Min");
+           or else FS.Name_Serif (Name);
          Chosen    : FS.Collection := FS.Japan1;
          Found     : Boolean := True;
          Language_Decides : Boolean := False;

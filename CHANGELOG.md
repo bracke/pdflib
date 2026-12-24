@@ -138,3 +138,8 @@
   (JAN, ZHS, ZHT, or ZHH for zh-HK/zh-MO, KOR) through textrender 11375a1. Family-name hints match whole
   tokens of the name (MS|Mincho, Koz|Min|Pr|6|N), so Osakana, Samsung, Booksong or Heidelberg hint nothing
   (SPECIFICATION D31, D31-06 to D31-08).
+- CJK substitutes also take the language of the structure element that marked content belongs to (its
+  /MCID through the page's or form's /StructParents and the /ParentTree; /Lang inherited along /P), over an
+  enclosing span's, as ISO 32000-2 14.9.2.3 orders it. The Serif style is matched on whole name tokens
+  (Booksong and Mingus are no longer serif), and the HY and IPA name prefixes no longer match all-capital
+  words such as HYUNDAI or IPANEMA (SPECIFICATION D31, D31-06, D31-07).

@@ -159,13 +159,23 @@ package body Pdflib.Internal.Font_Substitutes is
    Max_Name   : constant := 255;
    Max_Tokens : constant := 64;
 
-   procedure Name_Collection (Name : String; Found : out Boolean; Item : out Collection) is
-      Text   : constant String := Name (Name'First .. Name'First - 1 + Natural'Min (Name'Length, Max_Name));
-      type Token is record
-         First, Last : Positive := 1;
-      end record;
-      Tokens : array (1 .. Max_Tokens) of Token;
+   --  One token of a name: Text (First .. Last).
+   type Token is record
+      First, Last : Positive := 1;
+   end record;
+
+   type Token_Array is array (1 .. Max_Tokens) of Token;
+
+   --  A name's first Max_Name characters split into at most Max_Tokens
+   --  tokens (Name_Collection's description gives the rule).
+   type Token_List (Length : Natural) is record
+      Text   : String (1 .. Length);
+      Tokens : Token_Array;
       Count  : Natural := 0;
+   end record;
+
+   function Split (Name : String) return Token_List is
+      L : Token_List (Natural'Min (Name'Length, Max_Name));
 
       function Alphanumeric (C : Character) return Boolean is (C in 'A' .. 'Z' | 'a' .. 'z' | '0' .. '9');
 
@@ -174,65 +184,81 @@ package body Pdflib.Internal.Font_Substitutes is
       --  between a letter and a digit, and before the last capital of a run
       --  of capitals that a lowercase letter follows (MS|Mincho).
       function Boundary (K : Positive) return Boolean is
-        ((Text (K - 1) in 'a' .. 'z' and then Text (K) in 'A' .. 'Z')
-         or else (Is_Digit (Text (K - 1)) /= Is_Digit (Text (K)))
-         or else (Text (K - 1) in 'A' .. 'Z' and then Text (K) in 'A' .. 'Z' and then K < Text'Last
-                  and then Text (K + 1) in 'a' .. 'z'));
+        ((L.Text (K - 1) in 'a' .. 'z' and then L.Text (K) in 'A' .. 'Z')
+         or else (Is_Digit (L.Text (K - 1)) /= Is_Digit (L.Text (K)))
+         or else (L.Text (K - 1) in 'A' .. 'Z' and then L.Text (K) in 'A' .. 'Z' and then K < L.Text'Last
+                  and then L.Text (K + 1) in 'a' .. 'z'));
 
-      function Matches (Entry_Value : Hint) return Boolean is
-         Wanted : String renames Entry_Value.Text (1 .. Entry_Value.Length);
-      begin
-         for I in 1 .. Count loop
-            case Entry_Value.Kind is
-               when Head =>
-                  declare
-                     T : constant Token := Tokens (I);
-                  begin
-                     if T.Last - T.First + 1 >= Wanted'Length
-                       and then Text (T.First .. T.First + Wanted'Length - 1) = Wanted
-                       and then (T.Last - T.First + 1 = Wanted'Length
-                                 or else Text (T.First + Wanted'Length) in 'A' .. 'Z')
-                     then
-                        return True;
-                     end if;
-                  end;
-               when Words =>
-                  declare
-                     Spelled : Natural := 0;   --  characters of Wanted the run has spelled
-                     Same    : Boolean := True;
-                  begin
-                     for J in I .. Count loop
-                        for K in Tokens (J).First .. Tokens (J).Last loop
-                           Spelled := Spelled + 1;
-                           Same := Spelled <= Wanted'Length and then To_Lower (Text (K)) = Wanted (Spelled);
-                           exit when not Same;
-                        end loop;
-                        exit when not Same;
-                        if Spelled = Wanted'Length then
-                           return True;
-                        end if;
-                     end loop;
-                  end;
-            end case;
-         end loop;
-         return False;
-      end Matches;
-
-      K : Natural := Text'First;
+      K : Natural := 1;
    begin
-      while K <= Text'Last and then Count < Max_Tokens loop
-         if Alphanumeric (Text (K)) then
-            Count := Count + 1;
-            Tokens (Count).First := K;
-            while K + 1 <= Text'Last and then Alphanumeric (Text (K + 1)) and then not Boundary (K + 1) loop
+      L.Text := Name (Name'First .. Name'First - 1 + L.Length);
+      while K <= L.Text'Last and then L.Count < Max_Tokens loop
+         if Alphanumeric (L.Text (K)) then
+            L.Count := L.Count + 1;
+            L.Tokens (L.Count).First := K;
+            while K + 1 <= L.Text'Last and then Alphanumeric (L.Text (K + 1)) and then not Boundary (K + 1) loop
                K := K + 1;
             end loop;
-            Tokens (Count).Last := K;
+            L.Tokens (L.Count).Last := K;
          end if;
          K := K + 1;
       end loop;
+      return L;
+   end Split;
+
+   --  Whether Entry_Value matches the tokens of L.
+   function Matches (L : Token_List; Entry_Value : Hint) return Boolean is
+      Wanted : String renames Entry_Value.Text (1 .. Entry_Value.Length);
+      Text   : String renames L.Text;
+   begin
+      for I in 1 .. L.Count loop
+         case Entry_Value.Kind is
+            when Head =>
+               --  Capitals only, beginning with Wanted: Wanted itself, or at
+               --  most two more capitals when a camel-case token follows
+               --  directly (HYSMyeongJo, IPAPGothic; not HYUNDAI, IPANEMA).
+               declare
+                  T      : constant Token := L.Tokens (I);
+                  Length : constant Positive := T.Last - T.First + 1;
+               begin
+                  if Length >= Wanted'Length
+                    and then Text (T.First .. T.First + Wanted'Length - 1) = Wanted
+                    and then (for all K in T.First .. T.Last => Text (K) in 'A' .. 'Z')
+                    and then (Length = Wanted'Length
+                              or else (Length <= Wanted'Length + 2 and then I < L.Count
+                                       and then L.Tokens (I + 1).First = T.Last + 1
+                                       and then Text (T.Last + 1) in 'A' .. 'Z'))
+                  then
+                     return True;
+                  end if;
+               end;
+            when Words =>
+               declare
+                  Spelled : Natural := 0;   --  characters of Wanted the run has spelled
+                  Same    : Boolean := True;
+               begin
+                  for J in I .. L.Count loop
+                     for K in L.Tokens (J).First .. L.Tokens (J).Last loop
+                        Spelled := Spelled + 1;
+                        Same := Spelled <= Wanted'Length and then To_Lower (Text (K)) = Wanted (Spelled);
+                        exit when not Same;
+                     end loop;
+                     exit when not Same;
+                     if Spelled = Wanted'Length then
+                        return True;
+                     end if;
+                  end loop;
+               end;
+         end case;
+      end loop;
+      return False;
+   end Matches;
+
+   procedure Name_Collection (Name : String; Found : out Boolean; Item : out Collection) is
+      L : constant Token_List := Split (Name);
+   begin
       for Entry_Value of Hints loop
-         if Matches (Entry_Value) then
+         if Matches (L, Entry_Value) then
             Found := True;
             Item := Entry_Value.Collection;
             return;
@@ -241,5 +267,18 @@ package body Pdflib.Internal.Font_Substitutes is
       Found := False;
       Item := Japan1;
    end Name_Collection;
+
+   --  Serif design names (Ming, Song and Mincho styles and their families).
+   Serif_Hints : constant array (Positive range <>) of Hint :=
+     [H (Words, "mincho", Japan1), H (Words, "min", Japan1), H (Words, "ryumin", Japan1),
+      H (Words, "ming", CNS1), H (Words, "song", GB1), H (Words, "songti", GB1), H (Words, "sung", CNS1),
+      H (Words, "simsun", GB1), H (Words, "batang", Korea1), H (Words, "myungjo", Korea1),
+      H (Words, "myeongjo", Korea1), H (Words, "serif", Japan1)];
+
+   function Name_Serif (Name : String) return Boolean is
+      L : constant Token_List := Split (Name);
+   begin
+      return (for some Entry_Value of Serif_Hints => Matches (L, Entry_Value));
+   end Name_Serif;
 
 end Pdflib.Internal.Font_Substitutes;

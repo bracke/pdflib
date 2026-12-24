@@ -20,6 +20,7 @@ with Pdflib.Internal.ICC;
 with Pdflib.Internal.Images;
 with Pdflib.Internal.Shadings;
 with Pdflib.Internal.Lexer;
+with Pdflib.Internal.Name_Trees;
 with Pdflib.Internal.Parser;
 with Pdflib.Internal.Sources;
 with Pdflib.Metadata;
@@ -272,6 +273,11 @@ package body Pdflib.Internal.Content is
       C  : Compiler;
       OI : aliased Output_Intents.Selection;   --  DeviceCMYK's profile, when Found (SPECIFICATION D30)
       Catalog_Language : Font_Substitutes.Language_Choice;   --  the catalog's /Lang, when a CJK font is set (D31)
+      --  The structure tree's /ParentTree, by key, when a CJK font is set
+      --  (D31), and the array of structure elements by MCID of the content
+      --  being compiled (its /StructParents entry; null: none).
+      Parent_Tree    : Name_Trees.Number_Vectors.Vector;
+      Struct_Parents : Objects.Object;
 
       ------------------------------------------------------------------
       --  Failures and accounting
@@ -1369,6 +1375,85 @@ package body Pdflib.Internal.Content is
          end if;
       end Store_Segments;
 
+      --  The array of structure elements by MCID that /StructParents Key
+      --  names in the parent tree; null when there is none.
+      function Structure_Array (Key : Objects.Object) return Objects.Object is
+         Value : Objects.Object;
+         Low   : Positive := 1;
+         High  : Natural := Natural (Parent_Tree.Length);
+      begin
+         if Objects.Kind (Key) /= Objects.Integer_Object then
+            return Objects.Null_Value;
+         end if;
+         while Low <= High loop
+            declare
+               Middle : constant Positive := Low + (High - Low) / 2;
+               Found  : constant Long_Long_Integer := Parent_Tree (Middle).Key;
+            begin
+               if Found = Objects.Integer_Value (Key) then
+                  Walk.Direct (Parent_Tree (Middle).Value, Value, Result);
+                  if Result /= Success or else Objects.Kind (Value) /= Objects.Array_Object then
+                     return Objects.Null_Value;
+                  end if;
+                  return Value;
+               elsif Found < Objects.Integer_Value (Key) then
+                  Low := Middle + 1;
+               else
+                  High := Middle - 1;
+               end if;
+            end;
+         end loop;
+         return Objects.Null_Value;
+      end Structure_Array;
+
+      --  The language of the structure element that MCID Marked_Id of the
+      --  content being compiled belongs to: its /Lang, else the nearest
+      --  ancestor's (a /Lang that is no valid text string is skipped). The
+      --  walk up /P stops at the structure tree root, at a node that is no
+      --  dictionary and after Max_Ancestors elements, so a cycle ends.
+      procedure Structure_Language
+        (Marked_Id : Natural;
+         Found     : out Boolean;
+         Language  : out Font_Substitutes.Language_Choice)
+      is
+         Max_Ancestors : constant := 256;
+         Element       : Objects.Object;
+         Lang          : Objects.Object;
+         Valid         : Boolean;
+      begin
+         Found := False;
+         Language := Font_Substitutes.No_Language;
+         Result := Success;
+         if Marked_Id >= Objects.Length (Struct_Parents) then
+            return;
+         end if;
+         Walk.Direct (Objects.Element (Struct_Parents, Marked_Id + 1), Element, Result);
+         for Step in 1 .. Max_Ancestors loop
+            exit when Result /= Success or else Objects.Kind (Element) /= Objects.Dictionary_Object;
+            declare
+               Kind : Objects.Object;
+            begin
+               Walk.Direct (Objects.Get (Element, "Type"), Kind, Result);
+               exit when Result /= Success
+                 or else (Objects.Kind (Kind) = Objects.Name_Object
+                          and then Objects.Name_Text (Kind) = "StructTreeRoot");
+            end;
+            if Objects.Has_Key (Element, "Lang") then
+               Walk.Direct (Objects.Get (Element, "Lang"), Lang, Result);
+               exit when Result /= Success;
+               if Objects.Kind (Lang) = Objects.String_Object then
+                  Font_Substitutes.Decode_Language (Objects.Bytes (Lang), Valid, Language);
+                  if Valid then
+                     Found := True;
+                     return;
+                  end if;
+               end if;
+            end if;
+            Walk.Direct (Objects.Get (Element, "P"), Element, Result);
+         end loop;
+         Language := Font_Substitutes.No_Language;
+      end Structure_Language;
+
       --  Opens the marked-content sequence of a BDC with Properties: its
       --  /MCID, its /Lang (a text string: the language inside it; another
       --  value is ignored) and, outside any other, its /ActualText span.
@@ -1385,6 +1470,23 @@ package body Pdflib.Internal.Content is
             if Objects.Kind (Value) = Objects.Integer_Object and then Objects.Integer_Value (Value) in 0 .. 2 ** 31 - 1
             then
                M.Marked_Id := Integer (Objects.Integer_Value (Value));
+            end if;
+            --  A sequence in the structure hierarchy takes its structure
+            --  element's language, over the enclosing one (ISO 32000-2
+            --  14.9.2.3); its own /Lang, below, is more specific still.
+            if M.Marked_Id >= 0 and then Objects.Kind (Struct_Parents) = Objects.Array_Object then
+               declare
+                  Found    : Boolean;
+                  Language : Font_Substitutes.Language_Choice;
+               begin
+                  Structure_Language (M.Marked_Id, Found, Language);
+                  if Result /= Success then
+                     return;
+                  end if;
+                  if Found then
+                     M.Language := Language;
+                  end if;
+               end;
             end if;
             --  /Lang matters only to the choice of a CJK substitute.
             if Font_Substitutes.Has_CJK (Substitutes) and then Objects.Has_Key (Properties, "Lang") then
@@ -2108,6 +2210,7 @@ package body Pdflib.Internal.Content is
          Saved_Hidden : constant Natural := C.Hidden_At;
          Saved_Marked : constant Natural := C.Marked;
          Saved_Marks  : constant Mark_Vectors.Vector := C.Marks;
+         Saved_Struct : constant Objects.Object := Struct_Parents;
       begin
          Program := (First => 1, Count => 0);
          if C.Programs.Contains (Number) then
@@ -2147,6 +2250,22 @@ package body Pdflib.Internal.Content is
          C.Hidden_At := 0;   --  a program is drawn wherever it is used
          C.Marked := 0;
          C.Marks.Clear;
+         --  A form's MCIDs belong to its own /StructParents entry.
+         Struct_Parents := Objects.Null_Value;
+         if not Parent_Tree.Is_Empty then
+            declare
+               Key : Objects.Object;
+            begin
+               Walk.Direct (Objects.Get (Dict, "StructParents"), Key, Result);
+               if Result /= Success then
+                  return;
+               end if;
+               Struct_Parents := Structure_Array (Key);
+               if Result /= Success then
+                  return;
+               end if;
+            end;
+         end if;
          Begin_Program;
          if BBox_Clip then
             declare
@@ -2190,6 +2309,7 @@ package body Pdflib.Internal.Content is
          C.Hidden_At := Saved_Hidden;
          C.Marked := Saved_Marked;
          C.Marks := Saved_Marks;
+         Struct_Parents := Saved_Struct;
          Result := Success;
       end Compile_Program;
 
@@ -2814,7 +2934,23 @@ package body Pdflib.Internal.Content is
             C.Operands.Clear;   --  the Do operand is consumed; the form starts with an empty stack
             Byte_Buffers.Give_To_Source (Data, Local);
             C.Default_Space := C.GS.CTM;
-            Run (Local, Inner, Natural (Number), Stream);
+            declare
+               Saved_Struct : constant Objects.Object := Struct_Parents;
+               Key          : Objects.Object;
+            begin
+               --  The form's MCIDs belong to its own /StructParents entry.
+               Struct_Parents := Objects.Null_Value;
+               if not Parent_Tree.Is_Empty then
+                  Walk.Direct (Objects.Get (Dict, "StructParents"), Key, Result);
+                  if Result = Success then
+                     Struct_Parents := Structure_Array (Key);
+                  end if;
+               end if;
+               if Result = Success then
+                  Run (Local, Inner, Natural (Number), Stream);
+               end if;
+               Struct_Parents := Saved_Struct;
+            end;
             C.Default_Space := Saved_Space;
             C.Active_Forms.Delete (Number);
             if Result /= Success then
@@ -4292,6 +4428,45 @@ package body Pdflib.Internal.Content is
          Font_Substitutes.Decode_Language (Objects.Bytes (Lang), Valid, Catalog_Language);
       end Read_Language;
 
+      --  The structure tree's /ParentTree and the page's /StructParents
+      --  array, when a CJK substitute is set (D31). A tree that cannot be
+      --  read is ignored with a warning: it only refines the language.
+      procedure Read_Structure is
+         Root   : Objects.Object;
+         Tree   : Objects.Object;
+         Budget : Name_Trees.Entry_Budget;
+         Key    : Objects.Object;
+         Before : constant Diag.Diagnostic_List := Op.Messages.all;
+      begin
+         Parent_Tree.Clear;
+         Struct_Parents := Objects.Null_Value;
+         Result := Success;
+         if not Font_Substitutes.Has_CJK (Substitutes) or else Objects.Kind (Catalog) /= Objects.Dictionary_Object
+         then
+            return;
+         end if;
+         Walk.Direct (Objects.Get (Catalog, "StructTreeRoot"), Root, Result);
+         if Result = Success and then Objects.Kind (Root) = Objects.Dictionary_Object then
+            Walk.Direct (Objects.Get (Root, "ParentTree"), Tree, Result);
+            if Result = Success and then not Objects.Is_Null (Tree) then
+               Name_Trees.Read_Numbers (Walk, Tree, Budget, Parent_Tree, Result);
+            end if;
+         end if;
+         if Result = Success then
+            Walk.Direct (Objects.Get (Page_Dictionary, "StructParents"), Key, Result);
+         end if;
+         if Result = Success then
+            Struct_Parents := Structure_Array (Key);
+         end if;
+         if Result = Invalid_Document then
+            Op.Messages.all := Before;
+            Op.Note (Diag.Object_Malformed, Diag.Warning);
+            Parent_Tree.Clear;
+            Struct_Parents := Objects.Null_Value;
+            Result := Success;
+         end if;
+      end Read_Structure;
+
       Data   : Byte_Buffers.Owned;
       Source : Sources.Source;
       Page_Resources : Objects.Object;
@@ -4303,6 +4478,9 @@ package body Pdflib.Internal.Content is
          return;
       end if;
       Read_Language;
+      if Result = Success then
+         Read_Structure;
+      end if;
       if Result /= Success then
          return;
       end if;

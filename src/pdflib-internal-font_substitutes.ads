@@ -110,13 +110,23 @@ package Pdflib.Internal.Font_Substitutes is
    --  entry matches when a run of consecutive tokens, lowercased and joined,
    --  spells it exactly (so "MS Mincho", "MS-Mincho" and "MSMincho" all spell
    --  msmincho, while "Osakana" spells no osaka); a Head entry matches,
-   --  case-sensitively, a token that begins with it and continues with an
-   --  uppercase letter or ends (IPA in IPAPGothic; HY in HYSMyeongJo). The
+   --  case-sensitively, a token of capitals only that is the entry itself or
+   --  begins with it, has at most two more capitals and is directly followed
+   --  by another token beginning with a capital (IPA in IPAPGothic; HY in
+   --  HYSMyeongJo and HY Gothic; not HYUNDAI or IPANEMA). The
    --  first entry of a fixed table that matches decides; the first 255
    --  characters and 64 tokens are read.
    --  @param Name A font name, without a subset prefix.
    --  @param Found Whether a family name matched.
    --  @param Item The collection, when Found.
    procedure Name_Collection (Name : String; Found : out Boolean; Item : out Collection);
+
+   --  Whether a font's name names a serif design (Mincho, Min, Ryumin, Ming,
+   --  Song, Songti, Sung, SimSun, Batang, Myungjo, Myeongjo, Serif), matched
+   --  on whole tokens as Name_Collection's Words entries are: "STSong" and
+   --  "KozMinPr6N" are serif, "Booksong" and "Mingus" are not.
+   --  @param Name A font name, without a subset prefix.
+   --  @return Whether a serif design name matched.
+   function Name_Serif (Name : String) return Boolean;
 
 end Pdflib.Internal.Font_Substitutes;

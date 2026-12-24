@@ -710,9 +710,11 @@ during implementation that refine it.
        simhei, kaiti, stkaiti, fangsong, stfangsong, yahei, stsong, stheiti, stxihei, dengxian, gb; CNS1
        mingliu, pmingliu, dfkai, jhenghei, big5, msung, mhei; Korea1 batang, gulim, dotum, gungsuh,
        malgun, myungjo, myeongjo, nanum, ks; then the generic design names song, heiti, hei, kai (GB1)
-       and ming (CNS1). Two "head" entries match, case-sensitively, a token that begins with them and
-       continues with an uppercase letter or ends: IPA (Japan1: IPAPGothic, IPA Mincho) and HY (Korea1:
-       HYSMyeongJo, HYGoThic). The table is in that order and the first match decides (SimHei is GB1
+       and ming (CNS1). Two "head" entries match, case-sensitively, a token of capitals only that is the
+       entry itself, or begins with it, has at most two more capitals and is followed directly by another
+       token beginning with a capital: IPA (Japan1: IPAPGothic, IPA Mincho) and HY (Korea1: HYSMyeongJo,
+       HYGoThic, HY Gothic), while HYUNDAI, HYUNDAI-Sans, HYUNDAIMotor and IPANEMA match nothing. The table is in that
+       order and the first match decides (SimHei is GB1
        before the generic hei; MHei and JhengHei CNS1 likewise).
     2. The script of its text: the /ToUnicode values (one code unit each; every code of a bfrange
        counted; the first 4,096 entries and listed destinations read): more Hangul (Jamo, compatibility
@@ -732,8 +734,19 @@ during implementation that refine it.
        stays); a valid tag of another language (en) is in effect and decides nothing. BMC, and BDC
        without /Lang, keep the enclosing language. Marked content is bounded by the profile's
        `Marked_Content_Depth` as before; a form XObject continues its caller's sequences; a pattern cell
-       or Type 3 glyph procedure, compiled where it is defined, has the catalog's language. Structure
-       elements' /Lang (through the MCID and the structure tree) is not used.
+       or Type 3 glyph procedure, compiled where it is defined, has the catalog's language. A sequence in
+       the structure hierarchy takes its structure element's language, as ISO 32000-2 14.9.2.3 orders it
+       ("If a structure element does not have a Lang entry, the element shall inherit its language from
+       any parent element that has one"; the structure element's language "shall take precedence" over
+       enclosing non-structured content): a BDC whose /MCID has an element in the /StructParents entry
+       of the page (or, inside a form XObject, of the form) in the catalog's /StructTreeRoot /ParentTree
+       takes the /Lang of that element, else of the nearest ancestor along /P that has a valid one,
+       over the enclosing span's; the sequence's own /Lang, more specific, applies over both. The walk
+       stops at the structure tree root, at a node that is no dictionary and after 256 elements (so a /P
+       cycle ends), and an element without a language leaves the enclosing one. The parent tree is read
+       once per page build, only when a CJK font is set, against `Navigation_Entries`; a malformed one is
+       ignored with an `object_malformed` warning. /StructParent (a form XObject that is itself one
+       content item) and /ActualText or /Alt languages are not used.
        The choice is made per text-showing operation, not per font resource: a font whose collection
        rules 1 and 2 did not decide is loaded, the first time it is shown under each language of a
        different collection (or, in vertical writing, CNS1 of Hong Kong or not), as a separate font of
@@ -742,8 +755,11 @@ during implementation that refine it.
        (`Resource_Limit_Exceeded` past it) and reads the substitute file again (bounded by `Font_Bytes`).
     4. The first collection with a font in the order Japan1, GB1, CNS1, Korea1.
   - Style: Serif when the FontDescriptor's /Flags has the Serif bit (2), or the CIDFont's /BaseFont
-    (without a subset prefix) contains, ignoring case, Mincho, Ming, Song, Sung, Batang, Myungjo, Myeongjo,
-    Serif, SimSun or Ryumin, or contains "Min" (HeiseiMin, KozMin); else Sans. A missing Serif font falls
+    (without a subset prefix), split into tokens as for rule 1, spells one of mincho, min, ryumin, ming,
+    song, songti, sung, simsun, batang, myungjo, myeongjo or serif with a run of whole tokens
+    (`Font_Substitutes.Name_Serif`: MS-Mincho, KozMinPr6N, HeiseiMin, STSong, STSongti-SC, NSimSun,
+    PMingLiU, HYSMyeongJo, NotoSerifCJKjp; not Booksong, Mingus, Minion, Batangas or Seriffic); else Sans. A missing
+    Serif font falls
     back to the collection's Sans font; a missing Sans font does not fall back to Serif. Without a font the
     behaviour is as before: `font_unsupported`, Unsupported_Feature (Strict) or omitted with
     Incomplete_Rendering (Best_Effort); text is placed and extracted either way.
@@ -782,4 +798,14 @@ during implementation that refine it.
     Vertical forms verified the same way (Noto Sans CJK JP, UniJIS-UCS2-V, 「日本語、テスト。（あ）ー」 at
     24 pt, 144 dpi): brackets, 、, 。 and ー take the same vertical shapes and places as in MuPDF 1.23.10
     and Poppler 24.02 (920 pixels differ from Poppler's render at 25 % fuzz, antialiasing at glyph
-    edges; 2,454 before vertical forms).
+    edges; 2,454 before vertical forms). The language systems were checked locally against HarfBuzz
+    8.3.0 (its shaper called directly, top-to-bottom, `locl` off): for 30 punctuation and kana characters
+    in all five faces of Noto Sans CJK and Noto Serif CJK, under JAN, KOR, ZHS, ZHT, ZHH and the default,
+    textrender's `Vertical_Glyph` gives HarfBuzz's glyph in 834 of 900 cases per family. All 66
+    differences are the same under every language: glyphs that a face's `vrt2` leaves alone and its
+    `vert` substitutes (the fullwidth colon in the JP face; colon, semicolon, ! and ? in the KR face;
+    the single and double opening quotes in the HK face). textrender uses `vrt2` when present, as the
+    OpenType registry says and as Poppler does; HarfBuzz applies `vert`. A vertical Japan1 page
+    (UniJIS-UTF16-V, 日本：語、。！？「」； at 24 pt, 144 dpi) drawn with Noto Sans CJK JP matches
+    Poppler 24.02 (mean difference 0.5 of 255, 265 pixels over 64 at glyph edges), and MuPDF 1.23.10,
+    with its own font, draws the same vertical forms, its colon upright as in pdflib and Poppler.
