@@ -34,26 +34,24 @@ package body Pdflib.Testing.Test_Boundaries is
    ---------------------------------------------------------------------------
    --  PDFDocEncoding (ISO 32000-1 Annex D, Table D.2)
 
+   --  PDFDocEncoding codes 16#18# .. 16#1F# (Table D.2).
+   Doc_Low : constant array (Natural range 16#18# .. 16#1F#) of Natural :=
+     [16#02D8#, 16#02C7#, 16#02C6#, 16#02D9#, 16#02DD#, 16#02DB#, 16#02DA#, 16#02DC#];
+
+   --  PDFDocEncoding codes 16#80# .. 16#A0# (Table D.2); 16#9F# is undefined.
+   Doc_High : constant array (Natural range 16#80# .. 16#A0#) of Natural :=
+     [16#2022#, 16#2020#, 16#2021#, 16#2026#, 16#2014#, 16#2013#, 16#0192#, 16#2044#,
+      16#2039#, 16#203A#, 16#2212#, 16#2030#, 16#201E#, 16#201C#, 16#201D#, 16#2018#,
+      16#2019#, 16#201A#, 16#2122#, 16#FB01#, 16#FB02#, 16#0141#, 16#0152#, 16#0160#,
+      16#0178#, 16#017D#, 16#0131#, 16#0142#, 16#0153#, 16#0161#, 16#017E#, 16#FFFD#,
+      16#20AC#];
+
+   --  The scalar value Table D.2 gives Code, U+FFFD for undefined codes.
    function Expected_Doc (Code : Natural) return Natural is
-     (case Code is
-         when 16#09# | 16#0A# | 16#0D# => Code,
-         when 16#00# .. 16#08# | 16#0B# | 16#0C# | 16#0E# .. 16#17# => 16#FFFD#,
-         when 16#18# => 16#02D8#, when 16#19# => 16#02C7#, when 16#1A# => 16#02C6#, when 16#1B# => 16#02D9#,
-         when 16#1C# => 16#02DD#, when 16#1D# => 16#02DB#, when 16#1E# => 16#02DA#, when 16#1F# => 16#02DC#,
-         when 16#20# .. 16#7E# => Code,
-         when 16#7F# => 16#FFFD#,
-         when 16#80# => 16#2022#, when 16#81# => 16#2020#, when 16#82# => 16#2021#, when 16#83# => 16#2026#,
-         when 16#84# => 16#2014#, when 16#85# => 16#2013#, when 16#86# => 16#0192#, when 16#87# => 16#2044#,
-         when 16#88# => 16#2039#, when 16#89# => 16#203A#, when 16#8A# => 16#2212#, when 16#8B# => 16#2030#,
-         when 16#8C# => 16#201E#, when 16#8D# => 16#201C#, when 16#8E# => 16#201D#, when 16#8F# => 16#2018#,
-         when 16#90# => 16#2019#, when 16#91# => 16#201A#, when 16#92# => 16#2122#, when 16#93# => 16#FB01#,
-         when 16#94# => 16#FB02#, when 16#95# => 16#0141#, when 16#96# => 16#0152#, when 16#97# => 16#0160#,
-         when 16#98# => 16#0178#, when 16#99# => 16#017D#, when 16#9A# => 16#0131#, when 16#9B# => 16#0142#,
-         when 16#9C# => 16#0153#, when 16#9D# => 16#0161#, when 16#9E# => 16#017E#,
-         when 16#9F# => 16#FFFD#,
-         when 16#A0# => 16#20AC#,
-         when 16#AD# => 16#FFFD#,
-         when others => Code);
+     (if Code in 16#00# .. 16#08# | 16#0B# | 16#0C# | 16#0E# .. 16#17# | 16#7F# | 16#AD# then 16#FFFD#
+      elsif Code in Doc_Low'Range then Doc_Low (Code)
+      elsif Code in Doc_High'Range then Doc_High (Code)
+      else Code);
 
    procedure Test_PDF_Doc (T : in out AUnit.Test_Cases.Test_Case'Class) is
       pragma Unreferenced (T);
@@ -725,46 +723,58 @@ package body Pdflib.Testing.Test_Boundaries is
       Page   : Natural;
       Result : Status;
       Warned : Boolean;
+
+      --  Name trees: Kids, Limits, malformed nodes and the entry budget.
+      procedure Name_Trees is
+      begin
+         --  Name trees.
+         Find (Four_Pages (Dests, "<< /Kids [21 0 R 22 0 R] >>" & Leaves), "z", Page, Result, Warned);
+         Assert (Result = Success and then Page = 4 and then not Warned, "through Kids and Limits");
+         Find (Four_Pages (Dests, "<< /Kids [21 0 R 22 0 R] >>" & Leaves), "c", Page, Result, Warned);
+         Assert (Result = Success and then Page = 2, "first leaf");
+         Find (Four_Pages (Dests, "<< /Kids [21 0 R 22 0 R] >>" & Leaves), "b", Page, Result, Warned);
+         Assert (Result = Success and then Page = 0, "absent name: Success, not found");
+         Find (Four_Pages (Dests, "<< /Kids [21 0 R] >>|<< /Limits [(x) (y)] /Names [(a) [5 0 R /Fit]] >>"), "a", Page,
+               Result, Warned);
+         Assert (Result = Success and then Page = 3 and then Warned, "wrong Limits never hide an entry (warning)");
+         Find (Four_Pages (Dests, "<< /Names [1 [3 0 R /Fit] (a) [4 0 R /Fit]] >>"), "a", Page, Result, Warned);
+         Assert (Result = Success and then Page = 2 and then Warned, "a non-string key is skipped with a warning");
+         Find (Four_Pages (Dests, "<< /Names [(a) [3 0 R /Fit] (b)] >>"), "b", Page, Result, Warned);
+         Assert (Result = Invalid_Document, "odd Names array");
+         Find (Four_Pages (Dests, "<< /Names (a) >>"), "a", Page, Result, Warned);
+         Assert (Result = Invalid_Document, "Names not an array");
+         Find (Four_Pages (Dests, "<< /Kids (a) >>"), "a", Page, Result, Warned);
+         Assert (Result = Invalid_Document, "Kids not an array");
+         Find (Four_Pages (Dests, "<< /Kids [20 0 R] >>"), "a", Page, Result, Warned);
+         Assert (Result = Invalid_Document, "a node that is its own kid");
+         Find (Four_Pages (Dests, "<< /Kids [21 0 R 22 0 R] >>" & Leaves), "z", Page, Result, Warned,
+               (Limits.Default_Profile with delta Navigation_Entries => 3));
+         Assert (Result = Resource_Limit_Exceeded, "entry budget");
+      end Name_Trees;
+
+      --  Number trees: page labels through Kids, ordering and malformed nodes.
+      procedure Number_Trees is
+      begin
+         --  Number trees: page labels.
+         Assert (Labels (Four_Pages ("/PageLabels 20 0 R", "<< /Kids [21 0 R 22 0 R] >>|<< /Nums [0 << /S /r >>] >>"
+                                     & "|<< /Nums [2 << /S /D /P (A-) /St 5 >>] >>"), Warned, Result)
+                 = "i ii A-5 A-6 " and then Result = Success and then not Warned, "number tree with Kids");
+         Assert (Labels (Four_Pages ("/PageLabels << /Nums [2 << /S /D >> 0 << /S /r >> 2 << /S /A >>] >>", ""), Warned,
+                         Result) = "i ii 1 2 " and then Warned, "out of order: sorted, first duplicate kept, warning");
+         Assert (Labels (Four_Pages ("/PageLabels << /Nums [(a) << /S /D >>] >>", ""), Warned, Result) = ""
+                 and then Result = Invalid_Document, "a non-integer key");
+         Assert (Labels (Four_Pages ("/PageLabels << /Nums [0] >>", ""), Warned, Result) = ""
+                 and then Result = Invalid_Document, "odd Nums");
+         Assert (Labels (Four_Pages ("/PageLabels << /Nums (a) >>", ""), Warned, Result) = ""
+                 and then Result = Invalid_Document, "Nums not an array");
+         Assert (Labels (Four_Pages ("/PageLabels << /Kids 5 >>", ""), Warned, Result) = ""
+                 and then Result = Invalid_Document, "Kids not an array");
+         Assert (Labels (Four_Pages ("/PageLabels 20 0 R", "<< /Kids [21 0 R 21 0 R] >>|<< /Nums [0 << /S /r >>] >>"),
+                         Warned, Result) = "" and then Result = Invalid_Document, "a shared node is rejected");
+      end Number_Trees;
    begin
-      --  Name trees.
-      Find (Four_Pages (Dests, "<< /Kids [21 0 R 22 0 R] >>" & Leaves), "z", Page, Result, Warned);
-      Assert (Result = Success and then Page = 4 and then not Warned, "through Kids and Limits");
-      Find (Four_Pages (Dests, "<< /Kids [21 0 R 22 0 R] >>" & Leaves), "c", Page, Result, Warned);
-      Assert (Result = Success and then Page = 2, "first leaf");
-      Find (Four_Pages (Dests, "<< /Kids [21 0 R 22 0 R] >>" & Leaves), "b", Page, Result, Warned);
-      Assert (Result = Success and then Page = 0, "absent name: Success, not found");
-      Find (Four_Pages (Dests, "<< /Kids [21 0 R] >>|<< /Limits [(x) (y)] /Names [(a) [5 0 R /Fit]] >>"), "a", Page,
-            Result, Warned);
-      Assert (Result = Success and then Page = 3 and then Warned, "wrong Limits never hide an entry (warning)");
-      Find (Four_Pages (Dests, "<< /Names [1 [3 0 R /Fit] (a) [4 0 R /Fit]] >>"), "a", Page, Result, Warned);
-      Assert (Result = Success and then Page = 2 and then Warned, "a non-string key is skipped with a warning");
-      Find (Four_Pages (Dests, "<< /Names [(a) [3 0 R /Fit] (b)] >>"), "b", Page, Result, Warned);
-      Assert (Result = Invalid_Document, "odd Names array");
-      Find (Four_Pages (Dests, "<< /Names (a) >>"), "a", Page, Result, Warned);
-      Assert (Result = Invalid_Document, "Names not an array");
-      Find (Four_Pages (Dests, "<< /Kids (a) >>"), "a", Page, Result, Warned);
-      Assert (Result = Invalid_Document, "Kids not an array");
-      Find (Four_Pages (Dests, "<< /Kids [20 0 R] >>"), "a", Page, Result, Warned);
-      Assert (Result = Invalid_Document, "a node that is its own kid");
-      Find (Four_Pages (Dests, "<< /Kids [21 0 R 22 0 R] >>" & Leaves), "z", Page, Result, Warned,
-            (Limits.Default_Profile with delta Navigation_Entries => 3));
-      Assert (Result = Resource_Limit_Exceeded, "entry budget");
-      --  Number trees: page labels.
-      Assert (Labels (Four_Pages ("/PageLabels 20 0 R", "<< /Kids [21 0 R 22 0 R] >>|<< /Nums [0 << /S /r >>] >>"
-                                  & "|<< /Nums [2 << /S /D /P (A-) /St 5 >>] >>"), Warned, Result)
-              = "i ii A-5 A-6 " and then Result = Success and then not Warned, "number tree with Kids");
-      Assert (Labels (Four_Pages ("/PageLabels << /Nums [2 << /S /D >> 0 << /S /r >> 2 << /S /A >>] >>", ""), Warned,
-                      Result) = "i ii 1 2 " and then Warned, "out of order: sorted, first duplicate kept, warning");
-      Assert (Labels (Four_Pages ("/PageLabels << /Nums [(a) << /S /D >>] >>", ""), Warned, Result) = ""
-              and then Result = Invalid_Document, "a non-integer key");
-      Assert (Labels (Four_Pages ("/PageLabels << /Nums [0] >>", ""), Warned, Result) = ""
-              and then Result = Invalid_Document, "odd Nums");
-      Assert (Labels (Four_Pages ("/PageLabels << /Nums (a) >>", ""), Warned, Result) = ""
-              and then Result = Invalid_Document, "Nums not an array");
-      Assert (Labels (Four_Pages ("/PageLabels << /Kids 5 >>", ""), Warned, Result) = ""
-              and then Result = Invalid_Document, "Kids not an array");
-      Assert (Labels (Four_Pages ("/PageLabels 20 0 R", "<< /Kids [21 0 R 21 0 R] >>|<< /Nums [0 << /S /r >>] >>"),
-                      Warned, Result) = "" and then Result = Invalid_Document, "a shared node is rejected");
+      Name_Trees;
+      Number_Trees;
    end Test_Trees;
 
    ---------------------------------------------------------------------------

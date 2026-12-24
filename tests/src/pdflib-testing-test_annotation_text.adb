@@ -329,85 +329,98 @@ package body Pdflib.Testing.Test_Annotation_Text is
       pragma Unreferenced (T);
       Field : constant String := "/Subtype /Widget /FT /Tx /T (f) /Rect [10 40 190 60] /DA (/Helv 12 Tf 0 0 1 rg)";
       Box   : constant String := "/Subtype /Widget /T (b) /Rect [10 10 50 50]";
-   begin
-      --  Text fields: one line, centred vertically, aligned by Q.
-      Draw (One (Field & " /V (Hello)"), "text field");
-      Assert (Count (12, 44, 60, 58, Blue) > 0 and then Count (70, 40, 190, 60, Blue) = 0, "left aligned value");
-      Assert (Count (12, 40, 60, 42, Blue) = 0 and then Count (12, 57, 60, 60, Blue) = 0, "centred vertically");
-      Assert (Has ("Hello"), "the value is extracted");
-      Draw (One (Field & " /V (Hello) /Q 2"), "right");
-      Assert (Count (140, 40, 188, 60, Blue) > 0 and then Count (12, 40, 130, 60, Blue) = 0, "Q 2");
-      Draw (One (Field & " /V (Hello)", Form => "<< /Q 1 >>"), "form Q");
-      Assert (Count (85, 40, 115, 60, Blue) > 0 and then Count (12, 40, 75, 60, Blue) = 0, "the form's Q");
-      --  Multiline fields wrap; comb fields put one character in each cell.
-      Draw (One ("/Subtype /Widget /FT /Tx /Ff 4096 /T (m) /Rect [10 10 110 90] /DA (/Helv 20 Tf 0 0 1 rg)"
-                 & " /V (Hello world again)"), "multiline");
-      Assert (Count (65, 70, 108, 88, Blue) = 0 and then Count (12, 22, 108, 40, Blue) > 0, "wrapped");
-      Draw (One ("/Subtype /Widget /FT /Tx /Ff 16777216 /MaxLen 5 /T (c) /Rect [10 40 110 60]"
-                 & " /DA (/Helv 12 Tf 0 0 1 rg) /V (12345)"), "comb");
-      for K in 0 .. 4 loop
-         Assert (Count (13 + 20 * K, 42, 27 + 20 * K, 58, Blue) > 0, "comb cell" & K'Image);
-      end loop;
-      --  A password field shows its background, never its value.
-      Draw (One ("/Subtype /Widget /FT /Tx /Ff 8192 /T (p) /Rect [10 40 190 60] /DA (/Helv 12 Tf 0 0 1 rg)"
-                 & " /V (secret) /MK << /BG [0 1 0] >>"), "password");
-      Check (100, 50, Green, "password background");
-      Assert (Count (0, 0, 199, 99, Blue) = 0 and then not Has ("secret"), "the password is not drawn");
-      --  Size 0 fills the height; background and border; inherited values and the form's DA.
-      Draw (One ("/Subtype /Widget /FT /Tx /T (a) /Rect [10 40 190 60] /DA (/Helv 0 Tf 0 0 1 rg) /V (Hi)"
-                 & " /MK << /BG [0 1 0] /BC [1 0 0] >>"), "auto size");
-      Assert (Count (12, 42, 60, 58, Blue) > 0 and then Count (0, 61, 199, 99, Blue) = 0, "automatic size");
-      Check (150, 50, Green, "background");
-      Check (10, 50, Red, "border");
-      Draw (Page ([1 => +"/Subtype /Widget /Parent 20 0 R /Rect [10 40 190 60]"],
-                  Form => "<< /DA (/Helv 12 Tf 0 0 1 rg) >>",
-                  Extra => [1 => FF.Obj (20, "<< /FT /Tx /T (parent) /V (Kid) /Kids [10 0 R] >>")]), "inherited");
-      Assert (Has ("Kid") and then Count (12, 40, 60, 60, Blue) > 0, "inherited value, the form's DA");
-      --  Choice fields: a combo box shows its value's option; a list box its options from TI, selected ones
-      --  highlighted.
-      Draw (One ("/Subtype /Widget /FT /Ch /Ff 131072 /T (c) /Rect [10 40 190 60] /DA (/Helv 12 Tf 0 0 1 rg)"
-                 & " /V (b) /Opt [[(a) (Apple)] [(b) (Banana)]]"), "combo");
-      Assert (Has ("Banana") and then not Has ("Apple"), "the selected option's text");
-      Draw (One ("/Subtype /Widget /FT /Ch /T (l) /Rect [10 10 110 90] /DA (/Helv 12 Tf 0 0 1 rg)"
-                 & " /V (Two) /Opt [(One) (Two) (Three)]"), "list");
-      Assert (Has ("One") and then Has ("Two") and then Has ("Three"), "every option");
-      Check (100, 67, (153, 193, 218), "the selected option is highlighted");
-      Check (100, 80, White, "the others are not");
-      Draw (One ("/Subtype /Widget /FT /Ch /T (l) /Rect [10 10 110 90] /DA (/Helv 12 Tf 0 0 1 rg)"
-                 & " /V (Two) /I [0] /TI 1 /Opt [(One) (Two) (Three)]"), "top index");
-      Assert (not Has ("One") and then Has ("Three"), "TI is the first option shown");
-      Draw (Page ([1 => +"/Subtype /Widget /Parent 20 0 R /Rect [10 10 110 90]"],
-                  Extra => [1 => FF.Obj (20, "<< /FT /Ch /T (l) /Opt [(Uno) (Dos)] /DA (/Helv 12 Tf 0 0 1 rg)"
-                                         & " /Kids [10 0 R] >>")]), "inherited options");
-      Assert (Has ("Uno") and then Has ("Dos"), "options inherited from the field");
-      Check (100, 80, White, "I selects option 0, which is above TI");
-      --  Check boxes and radio buttons: the ZapfDingbats mark when on.
-      Draw (One (Box & " /FT /Btn /AS /Yes /DA (/ZaDb 0 Tf 0 0 1 rg)"), "check box");
-      Assert (Count (12, 12, 48, 48, Blue) > 20, "check mark");
-      Note_Mark : declare
-         Mark_Bytes : constant Byte_Array := R.Bytes (Surface);
+
+      --  Text fields: alignment, multiline, comb, password, automatic size and inherited values.
+      procedure Text_Fields is
       begin
-         Draw (One (Box & " /FT /Btn /AS /Yes /DA (/ZaDb 0 Tf 0 0 1 rg) /MK << /CA (8) >>"), "cross");
-         Assert (R.Bytes (Surface) /= Mark_Bytes and then Count (12, 12, 48, 48, Blue) > 20, "MK CA chooses the mark");
-      end Note_Mark;
-      Draw (One (Box & " /FT /Btn /AS /Off /DA (/ZaDb 0 Tf 0 0 1 rg)"), "check box off");
-      Assert (Count (0, 0, 199, 99, Blue) = 0, "no mark when off");
-      Draw (One (Box & " /FT /Btn /V /Yes /DA (/ZaDb 0 Tf 0 0 1 rg)"), "check box by value");
-      Assert (Count (12, 12, 48, 48, Blue) > 20, "V when there is no AS");
-      Draw (One (Box & " /FT /Btn /Ff 32768 /AS /1 /DA (/ZaDb 0 Tf 0 0 1 rg) /MK << /BG [0 1 0] /BC [1 0 0] >>"),
-            "radio");
-      Check (30, 30, Blue, "the radio dot");
-      Check (11, 11, White, "a round radio button");
-      Check (30, 45, Green, "round background");
-      --  Push buttons: the caption; an icon is not drawn.
-      Draw (One (Box & " /FT /Btn /Ff 65536 /DA (/Helv 12 Tf 0 0 1 rg) /MK << /CA (OK) >>"), "push button");
-      Assert (Has ("OK") and then Count (12, 12, 48, 48, Blue) > 0, "caption");
-      Expect (One (Box & " /FT /Btn /Ff 65536 /MK << /CA (OK) /I 20 0 R >>",
-                   Extra => [1 => FF.Str (20, "/Type /XObject /Subtype /Form /BBox [0 0 1 1]", "")]),
-              Unsupported_Feature, Diagnostics.Annotation_Appearance_Missing, "an icon");
-      --  Without a standard font directory.
-      Expect (One (Field & " /V (Hello)"), Unsupported_Feature, Diagnostics.Font_Unsupported, "no font directory",
-              Fonts => False);
+         --  Text fields: one line, centred vertically, aligned by Q.
+         Draw (One (Field & " /V (Hello)"), "text field");
+         Assert (Count (12, 44, 60, 58, Blue) > 0 and then Count (70, 40, 190, 60, Blue) = 0, "left aligned value");
+         Assert (Count (12, 40, 60, 42, Blue) = 0 and then Count (12, 57, 60, 60, Blue) = 0, "centred vertically");
+         Assert (Has ("Hello"), "the value is extracted");
+         Draw (One (Field & " /V (Hello) /Q 2"), "right");
+         Assert (Count (140, 40, 188, 60, Blue) > 0 and then Count (12, 40, 130, 60, Blue) = 0, "Q 2");
+         Draw (One (Field & " /V (Hello)", Form => "<< /Q 1 >>"), "form Q");
+         Assert (Count (85, 40, 115, 60, Blue) > 0 and then Count (12, 40, 75, 60, Blue) = 0, "the form's Q");
+         --  Multiline fields wrap; comb fields put one character in each cell.
+         Draw (One ("/Subtype /Widget /FT /Tx /Ff 4096 /T (m) /Rect [10 10 110 90] /DA (/Helv 20 Tf 0 0 1 rg)"
+                    & " /V (Hello world again)"), "multiline");
+         Assert (Count (65, 70, 108, 88, Blue) = 0 and then Count (12, 22, 108, 40, Blue) > 0, "wrapped");
+         Draw (One ("/Subtype /Widget /FT /Tx /Ff 16777216 /MaxLen 5 /T (c) /Rect [10 40 110 60]"
+                    & " /DA (/Helv 12 Tf 0 0 1 rg) /V (12345)"), "comb");
+         for K in 0 .. 4 loop
+            Assert (Count (13 + 20 * K, 42, 27 + 20 * K, 58, Blue) > 0, "comb cell" & K'Image);
+         end loop;
+         --  A password field shows its background, never its value.
+         Draw (One ("/Subtype /Widget /FT /Tx /Ff 8192 /T (p) /Rect [10 40 190 60] /DA (/Helv 12 Tf 0 0 1 rg)"
+                    & " /V (secret) /MK << /BG [0 1 0] >>"), "password");
+         Check (100, 50, Green, "password background");
+         Assert (Count (0, 0, 199, 99, Blue) = 0 and then not Has ("secret"), "the password is not drawn");
+         --  Size 0 fills the height; background and border; inherited values and the form's DA.
+         Draw (One ("/Subtype /Widget /FT /Tx /T (a) /Rect [10 40 190 60] /DA (/Helv 0 Tf 0 0 1 rg) /V (Hi)"
+                    & " /MK << /BG [0 1 0] /BC [1 0 0] >>"), "auto size");
+         Assert (Count (12, 42, 60, 58, Blue) > 0 and then Count (0, 61, 199, 99, Blue) = 0, "automatic size");
+         Check (150, 50, Green, "background");
+         Check (10, 50, Red, "border");
+         Draw (Page ([1 => +"/Subtype /Widget /Parent 20 0 R /Rect [10 40 190 60]"],
+                     Form => "<< /DA (/Helv 12 Tf 0 0 1 rg) >>",
+                     Extra => [1 => FF.Obj (20, "<< /FT /Tx /T (parent) /V (Kid) /Kids [10 0 R] >>")]), "inherited");
+         Assert (Has ("Kid") and then Count (12, 40, 60, 60, Blue) > 0, "inherited value, the form's DA");
+      end Text_Fields;
+
+      --  Choice fields, check boxes, radio buttons, push buttons and the missing font directory.
+      procedure Choice_And_Button_Fields is
+      begin
+         --  Choice fields: a combo box shows its value's option; a list box its options from TI, selected ones
+         --  highlighted.
+         Draw (One ("/Subtype /Widget /FT /Ch /Ff 131072 /T (c) /Rect [10 40 190 60] /DA (/Helv 12 Tf 0 0 1 rg)"
+                    & " /V (b) /Opt [[(a) (Apple)] [(b) (Banana)]]"), "combo");
+         Assert (Has ("Banana") and then not Has ("Apple"), "the selected option's text");
+         Draw (One ("/Subtype /Widget /FT /Ch /T (l) /Rect [10 10 110 90] /DA (/Helv 12 Tf 0 0 1 rg)"
+                    & " /V (Two) /Opt [(One) (Two) (Three)]"), "list");
+         Assert (Has ("One") and then Has ("Two") and then Has ("Three"), "every option");
+         Check (100, 67, (153, 193, 218), "the selected option is highlighted");
+         Check (100, 80, White, "the others are not");
+         Draw (One ("/Subtype /Widget /FT /Ch /T (l) /Rect [10 10 110 90] /DA (/Helv 12 Tf 0 0 1 rg)"
+                    & " /V (Two) /I [0] /TI 1 /Opt [(One) (Two) (Three)]"), "top index");
+         Assert (not Has ("One") and then Has ("Three"), "TI is the first option shown");
+         Draw (Page ([1 => +"/Subtype /Widget /Parent 20 0 R /Rect [10 10 110 90]"],
+                     Extra => [1 => FF.Obj (20, "<< /FT /Ch /T (l) /Opt [(Uno) (Dos)] /DA (/Helv 12 Tf 0 0 1 rg)"
+                                            & " /Kids [10 0 R] >>")]), "inherited options");
+         Assert (Has ("Uno") and then Has ("Dos"), "options inherited from the field");
+         Check (100, 80, White, "I selects option 0, which is above TI");
+         --  Check boxes and radio buttons: the ZapfDingbats mark when on.
+         Draw (One (Box & " /FT /Btn /AS /Yes /DA (/ZaDb 0 Tf 0 0 1 rg)"), "check box");
+         Assert (Count (12, 12, 48, 48, Blue) > 20, "check mark");
+         Note_Mark : declare
+            Mark_Bytes : constant Byte_Array := R.Bytes (Surface);
+         begin
+            Draw (One (Box & " /FT /Btn /AS /Yes /DA (/ZaDb 0 Tf 0 0 1 rg) /MK << /CA (8) >>"), "cross");
+            Assert (R.Bytes (Surface) /= Mark_Bytes and then Count (12, 12, 48, 48, Blue) > 20,
+                    "MK CA chooses the mark");
+         end Note_Mark;
+         Draw (One (Box & " /FT /Btn /AS /Off /DA (/ZaDb 0 Tf 0 0 1 rg)"), "check box off");
+         Assert (Count (0, 0, 199, 99, Blue) = 0, "no mark when off");
+         Draw (One (Box & " /FT /Btn /V /Yes /DA (/ZaDb 0 Tf 0 0 1 rg)"), "check box by value");
+         Assert (Count (12, 12, 48, 48, Blue) > 20, "V when there is no AS");
+         Draw (One (Box & " /FT /Btn /Ff 32768 /AS /1 /DA (/ZaDb 0 Tf 0 0 1 rg) /MK << /BG [0 1 0] /BC [1 0 0] >>"),
+               "radio");
+         Check (30, 30, Blue, "the radio dot");
+         Check (11, 11, White, "a round radio button");
+         Check (30, 45, Green, "round background");
+         --  Push buttons: the caption; an icon is not drawn.
+         Draw (One (Box & " /FT /Btn /Ff 65536 /DA (/Helv 12 Tf 0 0 1 rg) /MK << /CA (OK) >>"), "push button");
+         Assert (Has ("OK") and then Count (12, 12, 48, 48, Blue) > 0, "caption");
+         Expect (One (Box & " /FT /Btn /Ff 65536 /MK << /CA (OK) /I 20 0 R >>",
+                      Extra => [1 => FF.Str (20, "/Type /XObject /Subtype /Form /BBox [0 0 1 1]", "")]),
+                 Unsupported_Feature, Diagnostics.Annotation_Appearance_Missing, "an icon");
+         --  Without a standard font directory.
+         Expect (One (Field & " /V (Hello)"), Unsupported_Feature, Diagnostics.Font_Unsupported, "no font directory",
+                 Fonts => False);
+      end Choice_And_Button_Fields;
+   begin
+      Text_Fields;
+      Choice_And_Button_Fields;
    end Fields;
 
    ------------------------------------------------------------------
