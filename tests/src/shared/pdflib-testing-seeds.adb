@@ -700,6 +700,61 @@ package body Pdflib.Testing.Seeds is
       return Natural'Max (From, K - 1);
    end Token_End;
 
+   --  Head, Tok repeated 1 to 60 times with a space after each, then Tail.
+   function Repeat_Token (G : in out Generator; Head, Tok, Tail : String) return String is
+      Times  : constant Positive := 1 + Below (G, 60);
+      Result : Unbounded_String := U (Head);
+   begin
+      for K in 1 .. Times loop
+         Append (Result, Tok & " ");
+      end loop;
+      return To_String (Result) & Tail;
+   end Repeat_Token;
+
+   --  Head, up to 6 numbers and an operator, then Rest.
+   function Insert_Operands (G : in out Generator; Head, Rest : String) return String is
+      Operands : Unbounded_String;
+   begin
+      for K in 1 .. Below (G, 7) loop
+         Append (Operands, Pick (G, Numbers) & " ");
+      end loop;
+      return Head & To_String (Operands) & Pick (G, Operators) & " " & Rest;
+   end Insert_Operands;
+
+   --  Head, 1 to 400 openings of one kind, then Rest.
+   function Nest (G : in out Generator; Head, Rest : String) return String is
+      Depth : constant Positive := 1 + Below (G, 400);
+      Open  : constant String := (case Below (G, 4) is when 0 => "[", when 1 => "<<", when 2 => "q ",
+                                     when others => "BT ");
+      Result : Unbounded_String := U (Head);
+   begin
+      for K in 1 .. Depth loop
+         Append (Result, Open);
+      end loop;
+      return To_String (Result) & Rest;
+   end Nest;
+
+   --  Text with its token S .. E swapped with a random later token, or Text unchanged.
+   function Swap_Tokens (G : in out Generator; Text : String; S : Positive; E : Natural) return String is
+      S2 : constant Positive := Token_Start (G, Text);
+      E2 : constant Natural := Token_End (Text, S2);
+   begin
+      if S2 > E then
+         return Text (Text'First .. S - 1) & Text (S2 .. E2) & Text (E + 1 .. S2 - 1) & Text (S .. E)
+           & Text (E2 + 1 .. Text'Last);
+      else
+         return Text;
+      end if;
+   end Swap_Tokens;
+
+   --  A random unbalanced delimiter.
+   function Stray_Delimiter (G : in out Generator) return String is
+   begin
+      return (case Below (G, 5) is
+                 when 0 => "(", when 1 => ")", when 2 => "<", when 3 => ">>",
+                 when others => "]");
+   end Stray_Delimiter;
+
    function Mutate_Text (G : in out Generator; Text : String) return String is
    begin
       if Text'Length = 0 then
@@ -716,58 +771,54 @@ package body Pdflib.Testing.Seeds is
             when 0 | 1 => return Head & Pick (G, Numbers) & Tail;
             when 2 => return Head & Pick (G, Names) & Tail;
             when 3 => return Head & Tail;
-            when 4 =>
-               declare
-                  Times  : constant Positive := 1 + Below (G, 60);
-                  Result : Unbounded_String := U (Head);
-               begin
-                  for K in 1 .. Times loop
-                     Append (Result, Tok & " ");
-                  end loop;
-                  return To_String (Result) & Tail;
-               end;
-            when 5 =>
-               declare
-                  Operands : Unbounded_String;
-               begin
-                  for K in 1 .. Below (G, 7) loop
-                     Append (Operands, Pick (G, Numbers) & " ");
-                  end loop;
-                  return Head & To_String (Operands) & Pick (G, Operators) & " " & Text (S .. Text'Last);
-               end;
-            when 6 =>
-               declare
-                  Depth : constant Positive := 1 + Below (G, 400);
-                  Open  : constant String := (case Below (G, 4) is when 0 => "[", when 1 => "<<", when 2 => "q ",
-                                                 when others => "BT ");
-                  Result : Unbounded_String := U (Head);
-               begin
-                  for K in 1 .. Depth loop
-                     Append (Result, Open);
-                  end loop;
-                  return To_String (Result) & Text (S .. Text'Last);
-               end;
+            when 4 => return Repeat_Token (G, Head, Tok, Tail);
+            when 5 => return Insert_Operands (G, Head, Text (S .. Text'Last));
+            when 6 => return Nest (G, Head, Text (S .. Text'Last));
             when 7 =>
                --  Swap with another token.
-               declare
-                  S2 : constant Positive := Token_Start (G, Text);
-                  E2 : constant Natural := Token_End (Text, S2);
-               begin
-                  if S2 > E then
-                     return Head & Text (S2 .. E2) & Text (E + 1 .. S2 - 1) & Tok & Text (E2 + 1 .. Text'Last);
-                  else
-                     return Text;
-                  end if;
-               end;
+               return Swap_Tokens (G, Text, S, E);
             when 8 => return Head & Img (1 + Below (G, 60)) & " 0 R " & Tail;
-            when 9 => return Head & (case Below (G, 5) is
-                                        when 0 => "(", when 1 => ")", when 2 => "<", when 3 => ">>",
-                                        when others => "]") & Tail;
+            when 9 => return Head & Stray_Delimiter (G) & Tail;
             when 10 => return Head & Pick (G, Operators) & Tail;
             when others => return Text (Text'First .. S - 1);   --  truncate
          end case;
       end;
    end Mutate_Text;
+
+   --  Text with its byte K set to 0, 255, 128 or a random value.
+   function Special_Byte (G : in out Generator; Text : String; K : Positive) return String is
+      Copy : String := Text;
+   begin
+      Copy (K) := Character'Val (case Below (G, 4) is when 0 => 0, when 1 => 255, when 2 => 128,
+                                    when others => Below (G, 256));
+      return Copy;
+   end Special_Byte;
+
+   --  Text with the run from K of up to 64 bytes repeated 1 to 16 more times.
+   function Repeat_Run (G : in out Generator; Text : String; K : Positive) return String is
+      Last : constant Natural := Natural'Min (Text'Last, K + Below (G, 64));
+      Times : constant Positive := 1 + Below (G, 16);
+      Result : Unbounded_String := U (Text (Text'First .. Last));
+   begin
+      for J in 1 .. Times loop
+         Append (Result, Text (K .. Last));
+      end loop;
+      return To_String (Result) & Text (Last + 1 .. Text'Last);
+   end Repeat_Run;
+
+   --  Text with 1 to 8 random bytes overwritten by random values.
+   function Scatter (G : in out Generator; Text : String) return String is
+      Copy : String := Text;
+   begin
+      for J in 0 .. Below (G, 8) loop
+         declare
+            P : constant Positive := Copy'First + Below (G, Copy'Length);
+         begin
+            Copy (P) := Character'Val (Below (G, 256));
+         end;
+      end loop;
+      return Copy;
+   end Scatter;
 
    function Mutate_Bytes (G : in out Generator; Text : String) return String is
    begin
@@ -785,43 +836,14 @@ package body Pdflib.Testing.Seeds is
                   Copy (K) := Character'Val ((Character'Pos (Copy (K)) + 2 ** Below (G, 8)) mod 256);
                   return Copy;
                end;
-            when 2 =>
-               declare
-                  Copy : String := Text;
-               begin
-                  Copy (K) := Character'Val (case Below (G, 4) is when 0 => 0, when 1 => 255, when 2 => 128,
-                                                when others => Below (G, 256));
-                  return Copy;
-               end;
+            when 2 => return Special_Byte (G, Text, K);
             when 3 => return Text (Text'First .. K - 1) & Bytes (1 + Below (G, 32), Below (G, 1000))
                  & Text (K .. Text'Last);
             when 4 => return Text (Text'First .. K - 1)
                  & Text (Natural'Min (Text'Last + 1, K + 1 + Below (G, 64)) .. Text'Last);
             when 5 => return Text (Text'First .. K - 1);
-            when 6 =>
-               declare
-                  Last : constant Natural := Natural'Min (Text'Last, K + Below (G, 64));
-                  Times : constant Positive := 1 + Below (G, 16);
-                  Result : Unbounded_String := U (Text (Text'First .. Last));
-               begin
-                  for J in 1 .. Times loop
-                     Append (Result, Text (K .. Last));
-                  end loop;
-                  return To_String (Result) & Text (Last + 1 .. Text'Last);
-               end;
-            when others =>
-               declare
-                  Copy : String := Text;
-               begin
-                  for J in 0 .. Below (G, 8) loop
-                     declare
-                        P : constant Positive := Copy'First + Below (G, Copy'Length);
-                     begin
-                        Copy (P) := Character'Val (Below (G, 256));
-                     end;
-                  end loop;
-                  return Copy;
-               end;
+            when 6 => return Repeat_Run (G, Text, K);
+            when others => return Scatter (G, Text);
          end case;
       end;
    end Mutate_Bytes;

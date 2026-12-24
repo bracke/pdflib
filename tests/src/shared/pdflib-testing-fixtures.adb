@@ -17,31 +17,33 @@ package body Pdflib.Testing.Fixtures is
    Answer  : aliased constant String := "42";
    Text    : aliased constant String := "(member four)";
 
-   function File_Name (Id : Fixture_Id) return String is
-     (case Id is
-         when Minimal_Classic           => "minimal_classic.pdf",
-         when Object_And_Xref_Streams   => "object_xref_streams.pdf",
-         when Hybrid                    => "hybrid.pdf",
-         when Incremental               => "incremental.pdf",
-         when Linearized                => "linearized.pdf",
-         when Damaged_Startxref_Garbage => "damaged_startxref_garbage.pdf",
-         when Damaged_Startxref_Missing => "damaged_startxref_missing.pdf",
-         when Damaged_Garbage_Tail      => "damaged_garbage_tail.pdf",
-         when Damaged_No_Eof            => "damaged_no_eof.pdf",
-         when Damaged_Offsets_Shifted   => "damaged_offsets_shifted.pdf",
-         when Damaged_Xref_Corrupt      => "damaged_xref_corrupt.pdf",
-         when Damaged_Junk_Relative     => "damaged_junk_relative.pdf",
-         when Damaged_Junk_Absolute     => "damaged_junk_absolute.pdf",
-         when Damaged_Truncated         => "damaged_truncated.pdf",
-         when Damaged_Object_Stream     => "damaged_object_stream.pdf",
-         when Damaged_Duplicate         => "damaged_duplicate.pdf",
-         when Damaged_Length_Short      => "damaged_length_short.pdf",
-         when Damaged_Length_Long       => "damaged_length_long.pdf",
-         when Damaged_Pages_Missing     => "damaged_pages_missing.pdf",
-         when Damaged_Broken_Node       => "damaged_broken_node.pdf",
-         when Damaged_Flate_Content     => "damaged_flate_content.pdf",
-         when Damaged_Flate_Image       => "damaged_flate_image.pdf",
-         when Damaged_Encrypted         => "damaged_encrypted.pdf");
+   --  The file name of each fixture.
+   File_Names : constant array (Fixture_Id) of Unbounded_String :=
+     [Minimal_Classic           => To_Unbounded_String ("minimal_classic.pdf"),
+      Object_And_Xref_Streams   => To_Unbounded_String ("object_xref_streams.pdf"),
+      Hybrid                    => To_Unbounded_String ("hybrid.pdf"),
+      Incremental               => To_Unbounded_String ("incremental.pdf"),
+      Linearized                => To_Unbounded_String ("linearized.pdf"),
+      Damaged_Startxref_Garbage => To_Unbounded_String ("damaged_startxref_garbage.pdf"),
+      Damaged_Startxref_Missing => To_Unbounded_String ("damaged_startxref_missing.pdf"),
+      Damaged_Garbage_Tail      => To_Unbounded_String ("damaged_garbage_tail.pdf"),
+      Damaged_No_Eof            => To_Unbounded_String ("damaged_no_eof.pdf"),
+      Damaged_Offsets_Shifted   => To_Unbounded_String ("damaged_offsets_shifted.pdf"),
+      Damaged_Xref_Corrupt      => To_Unbounded_String ("damaged_xref_corrupt.pdf"),
+      Damaged_Junk_Relative     => To_Unbounded_String ("damaged_junk_relative.pdf"),
+      Damaged_Junk_Absolute     => To_Unbounded_String ("damaged_junk_absolute.pdf"),
+      Damaged_Truncated         => To_Unbounded_String ("damaged_truncated.pdf"),
+      Damaged_Object_Stream     => To_Unbounded_String ("damaged_object_stream.pdf"),
+      Damaged_Duplicate         => To_Unbounded_String ("damaged_duplicate.pdf"),
+      Damaged_Length_Short      => To_Unbounded_String ("damaged_length_short.pdf"),
+      Damaged_Length_Long       => To_Unbounded_String ("damaged_length_long.pdf"),
+      Damaged_Pages_Missing     => To_Unbounded_String ("damaged_pages_missing.pdf"),
+      Damaged_Broken_Node       => To_Unbounded_String ("damaged_broken_node.pdf"),
+      Damaged_Flate_Content     => To_Unbounded_String ("damaged_flate_content.pdf"),
+      Damaged_Flate_Image       => To_Unbounded_String ("damaged_flate_image.pdf"),
+      Damaged_Encrypted         => To_Unbounded_String ("damaged_encrypted.pdf")];
+
+   function File_Name (Id : Fixture_Id) return String is (To_String (File_Names (Id)));
 
    ---------------------------------------------------------------------------
    --  Damaged fixtures (SPECIFICATION D28)
@@ -138,7 +140,8 @@ package body Pdflib.Testing.Fixtures is
      "<< /Type /Page /Parent 2 0 R /Resources << /Font << /F1 5 0 R >> >> /Contents 7 0 R >>";
    Font_Text  : aliased constant String := Font;
 
-   function Build (Id : Fixture_Id) return String is
+   --  The fixtures that open without repair.
+   function Build_Healthy (Id : Healthy) return String is
       W : Writer.Writer;
    begin
       case Id is
@@ -200,6 +203,18 @@ package body Pdflib.Testing.Fixtures is
                W.Patch ("/Prev 0000000000", "/Prev " & Pad (W.Last_Xref));
                W.Trailer_Tail (First_Page);
             end;
+      end case;
+      return W.Text;
+   end Build_Healthy;
+
+   --  Fixtures Damaged_Startxref_Garbage .. Damaged_Truncated.
+   subtype Damaged_Table_Id is Fixture_Id range Damaged_Startxref_Garbage .. Damaged_Truncated;
+
+   --  The damaged fixtures whose table, trailer, header or end is broken.
+   function Build_Damaged_Table (Id : Damaged_Table_Id) return String is
+      W : Writer.Writer;
+   begin
+      case Id is
          when Damaged_Startxref_Garbage =>
             Two_Pages (W);
             W.Classic_Xref (Trailer_Two, With_Eof => False);
@@ -245,6 +260,18 @@ package body Pdflib.Testing.Fixtures is
             begin
                return Whole (Whole'First .. Data + Size / 2 - 1);
             end;
+      end case;
+      return W.Text;
+   end Build_Damaged_Table;
+
+   --  Fixtures Damaged_Object_Stream .. Damaged_Encrypted.
+   subtype Damaged_Object_Id is Fixture_Id range Damaged_Object_Stream .. Damaged_Encrypted;
+
+   --  The damaged fixtures whose objects or streams are broken.
+   function Build_Damaged_Objects (Id : Damaged_Object_Id) return String is
+      W : Writer.Writer;
+   begin
+      case Id is
          when Damaged_Object_Stream =>
             begin
                W.Header ("1.5");
@@ -328,6 +355,18 @@ package body Pdflib.Testing.Fixtures is
             end;
       end case;
       return W.Text;
+   end Build_Damaged_Objects;
+
+   function Build (Id : Fixture_Id) return String is
+   begin
+      case Id is
+         when Healthy =>
+            return Build_Healthy (Id);
+         when Damaged_Table_Id =>
+            return Build_Damaged_Table (Id);
+         when Damaged_Object_Id =>
+            return Build_Damaged_Objects (Id);
+      end case;
    end Build;
 
 end Pdflib.Testing.Fixtures;
