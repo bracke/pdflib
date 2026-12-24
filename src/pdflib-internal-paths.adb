@@ -338,6 +338,61 @@ package body Pdflib.Internal.Paths is
          end case;
       end Cap;
 
+      --  A degenerate subpath at P: painted as a dot only with round caps; a
+      --  zero-length dash with square caps is a square along the path.
+      procedure Dot (P : Point; Hint : Point) is
+      begin
+         if Style.Cap = DC.Round_Cap then
+            Circle (P);
+         elsif Style.Cap = DC.Projecting_Square_Cap and then Hint /= (0.0, 0.0) then
+            declare
+               N : constant Point := Normal (Hint);
+               D : constant Point := Hint * Half;
+            begin
+               Emit (P + N - D, P - N - D, P - N + D, P + N + D);
+            end;
+         end if;
+      end Dot;
+
+      --  Strokes the polyline Pts of at least two distinct points: its
+      --  segments, then its joins and caps.
+      procedure Polyline (Pts : Point_Vectors.Vector; Closed : Boolean) is
+         N        : constant Natural := Natural (Pts.Length);
+         Segments : constant Natural := (if Closed then N else N - 1);
+         function Pt (K : Positive) return Point is (Pts (if K > N then K - N else K));
+         function Dir (K : Positive) return Point is (Unit (Pt (K + 1) - Pt (K)));
+      begin
+         for K in 1 .. Segments loop
+            declare
+               A  : constant Point := Pt (K);
+               B  : constant Point := Pt (K + 1);
+               Nn : constant Point := Normal (Dir (K));
+            begin
+               Emit (A + Nn, B + Nn, B - Nn, A - Nn);
+               if Result /= Success then
+                  return;
+               end if;
+            end;
+         end loop;
+         if Closed then
+            for K in 1 .. N loop
+               Join (Pt (K), Dir (if K = 1 then N else K - 1), Dir (K));
+               if Result /= Success then
+                  return;
+               end if;
+            end loop;
+         else
+            for K in 2 .. N - 1 loop
+               Join (Pt (K), Dir (K - 1), Dir (K));
+               if Result /= Success then
+                  return;
+               end if;
+            end loop;
+            Cap (Pt (1), Dir (1), True);
+            Cap (Pt (N), Dir (N - 1), False);
+         end if;
+      end Polyline;
+
       --  Strokes one polyline in construction space. Hint is the path
       --  direction for zero-length dash pieces ((0, 0) when unknown).
       procedure Piece (Raw : Point_Vectors.Vector; Closed : Boolean; Hint : Point) is
@@ -355,63 +410,119 @@ package body Pdflib.Internal.Paths is
             return;
          end if;
          if Natural (Pts.Length) = 1 then
-            --  Degenerate subpath: painted as a dot only with round caps; a
-            --  zero-length dash with square caps is a square along the path.
-            if Style.Cap = DC.Round_Cap then
-               Circle (Pts (1));
-            elsif Style.Cap = DC.Projecting_Square_Cap and then Hint /= (0.0, 0.0) then
-               declare
-                  N : constant Point := Normal (Hint);
-                  D : constant Point := Hint * Half;
-                  P : constant Point := Pts (1);
-               begin
-                  Emit (P + N - D, P - N - D, P - N + D, P + N + D);
-               end;
-            end if;
+            Dot (Pts (1), Hint);
             return;
          end if;
-         declare
-            N        : constant Natural := Natural (Pts.Length);
-            Segments : constant Natural := (if Closed then N else N - 1);
-            function Pt (K : Positive) return Point is (Pts (if K > N then K - N else K));
-            function Dir (K : Positive) return Point is (Unit (Pt (K + 1) - Pt (K)));
-         begin
-            for K in 1 .. Segments loop
-               declare
-                  A  : constant Point := Pt (K);
-                  B  : constant Point := Pt (K + 1);
-                  Nn : constant Point := Normal (Dir (K));
-               begin
-                  Emit (A + Nn, B + Nn, B - Nn, A - Nn);
-                  if Result /= Success then
-                     return;
-                  end if;
-               end;
-            end loop;
-            if Closed then
-               for K in 1 .. N loop
-                  Join (Pt (K), Dir (if K = 1 then N else K - 1), Dir (K));
-                  if Result /= Success then
-                     return;
-                  end if;
-               end loop;
-            else
-               for K in 2 .. N - 1 loop
-                  Join (Pt (K), Dir (K - 1), Dir (K));
-                  if Result /= Success then
-                     return;
-                  end if;
-               end loop;
-               Cap (Pt (1), Dir (1), True);
-               Cap (Pt (N), Dir (N - 1), False);
-            end if;
-         end;
+         Polyline (Pts, Closed);
       end Piece;
 
       --  Construction-space copy of a user-space point.
       function Local (P : Point) return Point is (if Hairline then Geometry.Apply (Measure, P) else P);
 
       Total : Long_Float := 0.0;
+
+      --  Strokes contour C (its points Pts) without dashes.
+      procedure Solid (C : Contour; Pts : Point_Vectors.Vector) is
+         Local_Pts : Point_Vectors.Vector;
+      begin
+         if C.Count > 1 or else C.Closed then
+            for P of Pts loop
+               Local_Pts.Append (Local (P));
+            end loop;
+            Piece (Local_Pts, C.Closed, (0.0, 0.0));
+         end if;
+      end Solid;
+
+      --  Dashes contour C (its points Pts) in user space along the polyline
+      --  (with closing segment).
+      procedure Dashed (C : Contour; Pts : Point_Vectors.Vector) is
+         Index   : Positive := Dashes'First;
+         Left    : Long_Float;
+         On      : Boolean := True;
+         Phase   : Long_Float := Style.Dash_Phase - Long_Float'Floor (Style.Dash_Phase / Total) * Total;
+         Current : Point_Vectors.Vector;
+         Last_Dir : Point := (0.0, 0.0);
+         Count   : constant Natural := (if C.Closed then C.Count + 1 else C.Count);
+         function Pt (K : Positive) return Point is (Pts (if K > C.Count then 1 else K));
+
+         --  The direction of the segment A .. B, of length > 0, in construction space.
+         function Direction (A, B : Point) return Point is
+         begin
+            if Hairline then
+               declare
+                  V : constant Point := Linear (Measure, B - A);
+               begin
+                  return (if Norm (V) > 0.0 then Unit (V) else (0.0, 0.0));
+               end;
+            else
+               return Unit (B - A);
+            end if;
+         end Direction;
+
+         --  Dashes the segment A .. B of length Seg_Len > 0.
+         procedure Dash_Segment (A, B : Point; Seg_Len : Long_Float) is
+            Pos : Long_Float := 0.0;
+         begin
+            Last_Dir := Direction (A, B);
+            while Seg_Len - Pos > Left loop
+               Pos := Pos + Left;
+               declare
+                  P : constant Point := A + (B - A) * (Pos / Seg_Len);
+               begin
+                  if On then
+                     Current.Append (Local (P));
+                     Piece (Current, False, Last_Dir);
+                     Current.Clear;
+                  else
+                     Current.Append (Local (P));
+                  end if;
+               end;
+               if Result /= Success then
+                  return;
+               end if;
+               On := not On;
+               Index := (if Index = Dashes'Last then Dashes'First else Index + 1);
+               Left := Dashes (Index);
+               if Budget = 0 then
+                  Result := Resource_Limit_Exceeded;
+                  return;
+               end if;
+               Budget := Budget - 1;
+            end loop;
+            Left := Left - (Seg_Len - Pos);
+            if On then
+               Current.Append (Local (B));
+            end if;
+         end Dash_Segment;
+      begin
+         --  Position the pattern at the phase.
+         while Phase > 0.0 and then Phase >= Dashes (Index) loop
+            Phase := Phase - Dashes (Index);
+            On := not On;
+            Index := (if Index = Dashes'Last then Dashes'First else Index + 1);
+         end loop;
+         Left := Dashes (Index) - Phase;
+         if On then
+            Current.Append (Local (Pt (1)));
+         end if;
+         for K in 1 .. Count - 1 loop
+            declare
+               A       : constant Point := Pt (K);
+               B       : constant Point := Pt (K + 1);
+               Seg_Len : constant Long_Float := Norm (B - A);
+            begin
+               if Seg_Len > 0.0 then
+                  Dash_Segment (A, B, Seg_Len);
+                  if Result /= Success then
+                     return;
+                  end if;
+               end if;
+            end;
+         end loop;
+         if On and then not Current.Is_Empty then
+            Piece (Current, False, Last_Dir);
+         end if;
+      end Dashed;
    begin
       Result := Success;
       for L of Dashes loop
@@ -425,91 +536,9 @@ package body Pdflib.Internal.Paths is
                Pts.Append (Lines.Points (K));
             end loop;
             if Dashes'Length = 0 or else Total <= 0.0 then
-               if C.Count > 1 or else C.Closed then
-                  declare
-                     Local_Pts : Point_Vectors.Vector;
-                  begin
-                     for P of Pts loop
-                        Local_Pts.Append (Local (P));
-                     end loop;
-                     Piece (Local_Pts, C.Closed, (0.0, 0.0));
-                  end;
-               end if;
+               Solid (C, Pts);
             elsif C.Count > 1 or else C.Closed then
-               --  Dash in user space along the polyline (with closing segment).
-               declare
-                  Index   : Positive := Dashes'First;
-                  Left    : Long_Float;
-                  On      : Boolean := True;
-                  Phase   : Long_Float := Style.Dash_Phase - Long_Float'Floor (Style.Dash_Phase / Total) * Total;
-                  Current : Point_Vectors.Vector;
-                  Last_Dir : Point := (0.0, 0.0);
-                  Count   : constant Natural := (if C.Closed then C.Count + 1 else C.Count);
-                  function Pt (K : Positive) return Point is (Pts (if K > C.Count then 1 else K));
-               begin
-                  --  Position the pattern at the phase.
-                  while Phase > 0.0 and then Phase >= Dashes (Index) loop
-                     Phase := Phase - Dashes (Index);
-                     On := not On;
-                     Index := (if Index = Dashes'Last then Dashes'First else Index + 1);
-                  end loop;
-                  Left := Dashes (Index) - Phase;
-                  if On then
-                     Current.Append (Local (Pt (1)));
-                  end if;
-                  for K in 1 .. Count - 1 loop
-                     declare
-                        A       : constant Point := Pt (K);
-                        B       : constant Point := Pt (K + 1);
-                        Seg_Len : constant Long_Float := Norm (B - A);
-                        Pos     : Long_Float := 0.0;
-                     begin
-                        if Seg_Len > 0.0 then
-                           if Hairline then
-                              declare
-                                 V : constant Point := Linear (Measure, B - A);
-                              begin
-                                 Last_Dir := (if Norm (V) > 0.0 then Unit (V) else (0.0, 0.0));
-                              end;
-                           else
-                              Last_Dir := Unit (B - A);
-                           end if;
-                           while Seg_Len - Pos > Left loop
-                              Pos := Pos + Left;
-                              declare
-                                 P : constant Point := A + (B - A) * (Pos / Seg_Len);
-                              begin
-                                 if On then
-                                    Current.Append (Local (P));
-                                    Piece (Current, False, Last_Dir);
-                                    Current.Clear;
-                                 else
-                                    Current.Append (Local (P));
-                                 end if;
-                              end;
-                              if Result /= Success then
-                                 return;
-                              end if;
-                              On := not On;
-                              Index := (if Index = Dashes'Last then Dashes'First else Index + 1);
-                              Left := Dashes (Index);
-                              if Budget = 0 then
-                                 Result := Resource_Limit_Exceeded;
-                                 return;
-                              end if;
-                              Budget := Budget - 1;
-                           end loop;
-                           Left := Left - (Seg_Len - Pos);
-                           if On then
-                              Current.Append (Local (B));
-                           end if;
-                        end if;
-                     end;
-                  end loop;
-                  if On and then not Current.Is_Empty then
-                     Piece (Current, False, Last_Dir);
-                  end if;
-               end;
+               Dashed (C, Pts);
             end if;
             if Result /= Success then
                return;

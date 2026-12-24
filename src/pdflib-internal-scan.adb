@@ -128,44 +128,117 @@ package body Pdflib.Internal.Scan is
          Edges (Count) := E;
       end Add_Edge;
 
-      Total_Edges : Natural := 0;
-   begin
-      Result := Success;
-      --  Clear the previous coverage.
-      if not Touched.Empty then
-         for Y in Touched.Y0 .. Touched.Y1 loop
-            for X in Touched.X0 .. Touched.X1 loop
-               Target (Y * Area.Width + X) := 0;
+
+      --  Clears the coverage of the previous fill.
+      procedure Clear_Touched is
+      begin
+         if not Touched.Empty then
+            for Y in Touched.Y0 .. Touched.Y1 loop
+               for X in Touched.X0 .. Touched.X1 loop
+                  Target (Y * Area.Width + X) := 0;
+               end loop;
             end loop;
+         end if;
+         Touched := (Empty => True, others => 0);
+      end Clear_Touched;
+
+      --  The number of edges of the contours with at least two points.
+      function Count_Edges return Natural is
+         Total : Natural := 0;
+      begin
+         for C of Polygons.Contours loop
+            if C.Count >= 2 then
+               Total := Total + C.Count;
+            end if;
          end loop;
-      end if;
-      Touched := (Empty => True, others => 0);
-      for C of Polygons.Contours loop
-         if C.Count >= 2 then
-            Total_Edges := Total_Edges + C.Count;
-         end if;
-      end loop;
-      if Total_Edges = 0 then
-         return;
-      end if;
-      Op.Reserve_Work (Byte_Count (Total_Edges) * (Edge'Size / 8 + Crossing'Size / 8 + 4), Result);
-      if Result /= Success then
-         return;
-      end if;
-      Reserved := Byte_Count (Total_Edges) * (Edge'Size / 8 + Crossing'Size / 8 + 4);
-      Edges := new Edge_Array (1 .. Total_Edges);
-      Crossings := new Crossing_Array (1 .. Total_Edges);
-      Active := new Index_Array (1 .. Total_Edges);
-      for C of Polygons.Contours loop
-         if C.Count >= 2 then
-            for K in C.First .. C.First + C.Count - 1 loop
-               Add_Edge (Polygons.Points (K),
-                         Polygons.Points (if K = C.First + C.Count - 1 then C.First else K + 1));
-            end loop;
-         end if;
-      end loop;
-      Sort_Edges (Edges (1 .. Count));
-      declare
+         return Total;
+      end Count_Edges;
+
+      --  Adds the edges of every contour with at least two points.
+      procedure Build_Edges is
+      begin
+         for C of Polygons.Contours loop
+            if C.Count >= 2 then
+               for K in C.First .. C.First + C.Count - 1 loop
+                  Add_Edge (Polygons.Points (K),
+                            Polygons.Points (if K = C.First + C.Count - 1 then C.First else K + 1));
+               end loop;
+            end if;
+         end loop;
+      end Build_Edges;
+
+      --  Covers the sample columns First .. Stop - 1 of sample row Bit_Row in pixel row Pixel_Row.
+      procedure Cover_Span (First, Stop : Long_Long_Integer; Pixel_Row, Bit_Row : Natural) is
+         Col : Long_Long_Integer := First;
+      begin
+         while Col < Stop loop
+            declare
+               Pixel     : constant Long_Long_Integer := Floor_Div (Col, LG);
+               Pixel_End : constant Long_Long_Integer := Long_Long_Integer'Min (Stop, (Pixel + 1) * LG);
+               Low       : constant Natural := Natural (Col - Pixel * LG);
+               High      : constant Natural := Natural (Pixel_End - Pixel * LG);
+               Bits      : constant Unsigned_64 :=
+                 Shift_Left (Shift_Left (Unsigned_64'(1), High - Low) - 1, Bit_Row + Low);
+               Local_X   : constant Natural := Natural (Pixel - Long_Long_Integer (Area.X0));
+               Index     : constant Natural := Pixel_Row * Area.Width + Local_X;
+            begin
+               Target (Index) := Target (Index) or Bits;
+               if New_Box.Empty then
+                  New_Box := (False, Local_X, Pixel_Row, Local_X, Pixel_Row);
+               else
+                  New_Box.X0 := Natural'Min (New_Box.X0, Local_X);
+                  New_Box.X1 := Natural'Max (New_Box.X1, Local_X);
+                  New_Box.Y0 := Natural'Min (New_Box.Y0, Pixel_Row);
+                  New_Box.Y1 := Natural'Max (New_Box.Y1, Pixel_Row);
+               end if;
+               Col := Pixel_End;
+            end;
+         end loop;
+      end Cover_Span;
+
+      --  Fills sample row Row from the Live active edges.
+      procedure Fill_Row (Row : Long_Long_Integer; Live : Natural) is
+         Y_Sample  : constant Long_Float := (Long_Float (Row) + 0.5) / G;
+         N         : Natural := 0;
+         Winding   : Integer := 0;
+         Pixel_Row : constant Natural := Natural (Floor_Div (Row, LG) - Long_Long_Integer (Area.Y0));
+         Bit_Row   : constant Natural := Natural (Row mod LG) * Grid;
+      begin
+         for K in 1 .. Live loop
+            declare
+               E : Edge renames Edges (Active (K));
+            begin
+               N := N + 1;
+               Crossings (N) :=
+                 (X => E.X0 + (Y_Sample - E.Y0) * (E.X1 - E.X0) / (E.Y1 - E.Y0), Direction => E.Direction);
+            end;
+         end loop;
+         --  Insertion sort: crossing lists are short and nearly sorted.
+         for I in 2 .. N loop
+            declare
+               Item : constant Crossing := Crossings (I);
+               J    : Natural := I - 1;
+            begin
+               while J >= 1 and then Before (Item, Crossings (J)) loop
+                  Crossings (J + 1) := Crossings (J);
+                  J := J - 1;
+               end loop;
+               Crossings (J + 1) := Item;
+            end;
+         end loop;
+         for I in 1 .. N - 1 loop
+            Winding := Winding + Crossings (I).Direction;
+            if (if Rule = Pdflib.Display_Commands.Nonzero then Winding /= 0 else Winding mod 2 /= 0) then
+               --  Columns C with Xa <= (C + 0.5) / G < Xb.
+               Cover_Span (Ceiling_Clamped (Crossings (I).X * G - 0.5, Col_Low, Col_High),
+                           Ceiling_Clamped (Crossings (I + 1).X * G - 0.5, Col_Low, Col_High),
+                           Pixel_Row, Bit_Row);
+            end if;
+         end loop;
+      end Fill_Row;
+
+      --  Scans the sorted edges row by row. On failure the work is released.
+      procedure Scan_Rows is
          Next   : Positive := 1;
          Live   : Natural := 0;
          Row    : Long_Long_Integer := (if Count > 0 then Edges (1).First_Row else Row_High + 1);
@@ -197,76 +270,34 @@ package body Pdflib.Internal.Scan is
                Clean;
                return;
             end if;
-            declare
-               Y_Sample  : constant Long_Float := (Long_Float (Row) + 0.5) / G;
-               N         : Natural := 0;
-               Winding   : Integer := 0;
-               Pixel_Row : constant Natural := Natural (Floor_Div (Row, LG) - Long_Long_Integer (Area.Y0));
-               Bit_Row   : constant Natural := Natural (Row mod LG) * Grid;
-            begin
-               for K in 1 .. Live loop
-                  declare
-                     E : Edge renames Edges (Active (K));
-                  begin
-                     N := N + 1;
-                     Crossings (N) :=
-                       (X => E.X0 + (Y_Sample - E.Y0) * (E.X1 - E.X0) / (E.Y1 - E.Y0), Direction => E.Direction);
-                  end;
-               end loop;
-               --  Insertion sort: crossing lists are short and nearly sorted.
-               for I in 2 .. N loop
-                  declare
-                     Item : constant Crossing := Crossings (I);
-                     J    : Natural := I - 1;
-                  begin
-                     while J >= 1 and then Before (Item, Crossings (J)) loop
-                        Crossings (J + 1) := Crossings (J);
-                        J := J - 1;
-                     end loop;
-                     Crossings (J + 1) := Item;
-                  end;
-               end loop;
-               for I in 1 .. N - 1 loop
-                  Winding := Winding + Crossings (I).Direction;
-                  if (if Rule = Pdflib.Display_Commands.Nonzero then Winding /= 0 else Winding mod 2 /= 0) then
-                     declare
-                        --  Columns C with Xa <= (C + 0.5) / G < Xb.
-                        First : constant Long_Long_Integer :=
-                          Ceiling_Clamped (Crossings (I).X * G - 0.5, Col_Low, Col_High);
-                        Stop  : constant Long_Long_Integer :=
-                          Ceiling_Clamped (Crossings (I + 1).X * G - 0.5, Col_Low, Col_High);
-                        Col   : Long_Long_Integer := First;
-                     begin
-                        while Col < Stop loop
-                           declare
-                              Pixel     : constant Long_Long_Integer := Floor_Div (Col, LG);
-                              Pixel_End : constant Long_Long_Integer := Long_Long_Integer'Min (Stop, (Pixel + 1) * LG);
-                              Low       : constant Natural := Natural (Col - Pixel * LG);
-                              High      : constant Natural := Natural (Pixel_End - Pixel * LG);
-                              Bits      : constant Unsigned_64 :=
-                                Shift_Left (Shift_Left (Unsigned_64'(1), High - Low) - 1, Bit_Row + Low);
-                              Local_X   : constant Natural := Natural (Pixel - Long_Long_Integer (Area.X0));
-                              Index     : constant Natural := Pixel_Row * Area.Width + Local_X;
-                           begin
-                              Target (Index) := Target (Index) or Bits;
-                              if New_Box.Empty then
-                                 New_Box := (False, Local_X, Pixel_Row, Local_X, Pixel_Row);
-                              else
-                                 New_Box.X0 := Natural'Min (New_Box.X0, Local_X);
-                                 New_Box.X1 := Natural'Max (New_Box.X1, Local_X);
-                                 New_Box.Y0 := Natural'Min (New_Box.Y0, Pixel_Row);
-                                 New_Box.Y1 := Natural'Max (New_Box.Y1, Pixel_Row);
-                              end if;
-                              Col := Pixel_End;
-                           end;
-                        end loop;
-                     end;
-                  end if;
-               end loop;
-            end;
+            Fill_Row (Row, Live);
             Row := Row + 1;
          end loop;
-      end;
+      end Scan_Rows;
+
+      Total_Edges : Natural := 0;
+   begin
+      Result := Success;
+      --  Clear the previous coverage.
+      Clear_Touched;
+      Total_Edges := Count_Edges;
+      if Total_Edges = 0 then
+         return;
+      end if;
+      Op.Reserve_Work (Byte_Count (Total_Edges) * (Edge'Size / 8 + Crossing'Size / 8 + 4), Result);
+      if Result /= Success then
+         return;
+      end if;
+      Reserved := Byte_Count (Total_Edges) * (Edge'Size / 8 + Crossing'Size / 8 + 4);
+      Edges := new Edge_Array (1 .. Total_Edges);
+      Crossings := new Crossing_Array (1 .. Total_Edges);
+      Active := new Index_Array (1 .. Total_Edges);
+      Build_Edges;
+      Sort_Edges (Edges (1 .. Count));
+      Scan_Rows;
+      if Result /= Success then
+         return;
+      end if;
       Touched := New_Box;
       Clean;
    end Fill;
