@@ -27,6 +27,7 @@ package body Pdflib.Limits is
        Graphics_State_Depth      => 128,
        Marked_Content_Depth      => 64,
        Pattern_Tiles             => 100_000,
+       Shading_Pieces            => 4_000_000,   --  SPECIFICATION D29
        Path_Segments             => 1_000_000,
        Curve_Subdivision_Depth   => 24,
        Font_Bytes                => 32 * MiB,
@@ -87,6 +88,7 @@ package body Pdflib.Limits is
        Graphics_State_Depth      => 4_096,
        Marked_Content_Depth      => 1_024,
        Pattern_Tiles             => 100_000_000,
+       Shading_Pieces            => 1_000_000_000,
        Path_Segments             => 1_000_000_000,
        Curve_Subdivision_Depth   => 32,
        Font_Bytes                => 1 * GiB,
@@ -149,6 +151,7 @@ package body Pdflib.Limits is
               and then Within (Profile.Graphics_State_Depth, Max.Graphics_State_Depth)
               and then Within (Profile.Marked_Content_Depth, Max.Marked_Content_Depth)
               and then Within (Profile.Pattern_Tiles, Max.Pattern_Tiles)
+              and then Within (Profile.Shading_Pieces, Max.Shading_Pieces)
               and then Within (Profile.Path_Segments, Max.Path_Segments)
               and then Within (Profile.Curve_Subdivision_Depth, Max.Curve_Subdivision_Depth)
               and then Within (Profile.Font_Bytes, Max.Font_Bytes)

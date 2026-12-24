@@ -453,6 +453,67 @@ during implementation that refine it.
     (`tests/fixtures/MANIFEST.md` records what MuPDF 1.23.10 and Poppler 24.02 make of each). The phase 4
     and 5 tests and P15-02's directed cases open their damaged files with `Repair => False`, so they keep
     their meaning; P04-02, P04-05 and P05-02 also assert the outcome with repair.
+- D29 (after phase 16, 2026-12-24, extends the plan's shading row and adds a limit to §8.1): shading types 1
+  (function-based) and 4–7 (meshes) are implemented, for `sh` and for shading patterns in fill and stroke.
+  - Type 1: Domain (default [0 1 0 1], ordered), Matrix (default identity; singular is `Pattern_Invalid`) and
+    a Function of two inputs, one with as many outputs as the colour space has components or that many
+    one-output functions; only Type 0 sampled functions take two inputs (Type 4 stays prohibited). The
+    colour is evaluated at pixel centres through the inverse of Matrix; nothing is painted outside Domain.
+  - Types 4–7 are streams; BitsPerCoordinate (1, 2, 4, 8, 12, 16, 24, 32), BitsPerComponent (1, 2, 4, 8,
+    12, 16), BitsPerFlag (2, 4, 8; the low two bits are the flag), VerticesPerRow (type 5, at least 2) and
+    Decode (4 + 2 per value, exactly) are required and checked (`Pattern_Invalid`). Bit packing: values are
+    read high-order bits first, and each vertex (types 4, 5) and each patch (types 6, 7) starts at a byte
+    boundary. The references disagree here: Poppler 24.02 aligns each vertex and patch, pdf.js aligns type
+    4 vertices only, MuPDF 1.23.10 aligns nothing (checked with scratch files whose records are not whole
+    bytes); pdflib follows Poppler, which matches the reading that the data of each vertex or patch is
+    padded to a whole byte. Producers writing whole-byte records (all observed) read the same everywhere.
+  - With a Function (one input; Indexed is then `Pattern_Invalid`) each vertex carries t, which is
+    interpolated and the Function applied per pixel; otherwise one value per component. Indexed without a
+    Function: each vertex's index (rounded, clamped to hival) is looked up when read and the base colour is
+    interpolated, as pdf.js does; Poppler interpolates the index and looks it up per pixel (bands).
+  - Type 4 edge flags: 0 starts a triangle (the next two vertices' flags are not used), 1 continues with
+    (vb, vc, new), 2 with (va, vc, new); 3, or 1/2 before any triangle, is damage. Type 5: each pair of
+    adjacent rows forms two triangles per cell. Types 6/7: flag 0 reads 12 (16) points and 4 colours,
+    flags 1, 2, 3 take the previous patch's edge D2, D3 or D4 and its two colours as the new edge D1 and
+    read 8 (12) points and 2 colours; a Coons patch becomes the tensor-product patch of ISO 32000-2
+    8.7.4.5.8 (its interior points from the formula there).
+  - Rendering: the decoded mesh is stored with the shading in the display list (8 bytes per value,
+    reserved in the list's pool; while reading, reserved as operation work). Each paint draws the mesh into
+    an RGB buffer of the painted block (bounded by the mesh's device bounds unless Background applies,
+    reserved as work) at pixel centres, triangles in stream order, later over earlier, values interpolated
+    barycentrically (centres on an edge belong to both triangles; the later wins); then each pixel is
+    composited once through the existing clip, coverage, soft mask, alpha and blend path, Background
+    filling the rest in patterns as for the other types, never for `sh`. BBox is tested at pixel centres;
+    AntiAlias is ignored, so mesh edges are aliased while clips stay antialiased (MuPDF behaves the same).
+    Patches are transformed to device space and subdivided adaptively, depth first, lower parameters
+    first: a piece is split along u (v) when a row (column) of its control points departs more than 0.5
+    device pixel from evenly spaced points on its chord, or, when both are within that, along its longer
+    direction when the corners' bilinear twist exceeds 0.5 pixel or the colour twist of any value exceeds
+    1/255 of its Decode range (the error of drawing it as two Gouraud triangles); a piece whose control
+    points span at most a pixel each way is drawn as it is, and no parameter is halved more than
+    Curve_Subdivision_Depth times. Pieces whose control points lie outside the block are skipped.
+  - Limit `Shading_Pieces` (default 4,000,000, maximum 1,000,000,000): mesh triangles drawn and patch
+    pieces drawn or skipped, per render pass (a tile, or a band of a whole-page render); passing it is
+    `Resource_Limit_Exceeded` (`Limit_Exceeded`). The default lets a 2,000 x 1,000 lattice (4 million
+    triangles) or thousands of adaptively subdivided patches render, while bounding the per-piece overhead
+    (setup and culling) independently of the pixel work, which Work_Units already bounds: a 1,400 x 1,400
+    lattice (3.9 million triangles, Flate) builds and renders at 72 dpi in 7.8 s within the defaults
+    (scratch measurement, 2026-12-24). The criteria above keep typical patches to tens or hundreds of
+    pieces (the three-patch test file needs fewer than 50,000 at 72 dpi and renders at 1,200 dpi in 3 s).
+  - Damaged data (too short for the next vertex or patch, an incomplete triangle or lattice row, a bad flag,
+    a first flag other than 0) is `Pattern_Invalid` (Invalid_Document) in Strict. In Best_Effort the
+    complete pieces before the damage are kept, `Pattern_Invalid` is a warning and the build is
+    Incomplete_Rendering; truncated Flate or LZW data is kept as D28 describes (`Stream_Truncated_Kept`).
+  - Checked against MuPDF 1.23.10 and Poppler 24.02 with scratch files (free-form RGB with flags 0/1/2,
+    free-form with Function, lattice in gray and with Function, three Coons patches with flags 0/2/1, a
+    tensor patch with colours and one with Function, a function-based shading with a sampled function and
+    Matrix, a Coons shading pattern with Background), 200 x 200 at 72 and 150 dpi: the mean largest channel
+    difference per pixel is 0.7–3.4 against either reference, the same as between the references
+    (1.5–4.3), differences above 16 only along edges (0.2–1.3 % of pixels). At one point of the second
+    Coons patch both references are 9 off the exact Coons surface (solved numerically) and pdflib is
+    within 1. Tests (P11-02): those cases rebuilt in Ada with expected values from MuPDF where Poppler agrees
+    within 4, the Indexed rule, Background, BBox and clip, stream order, tiles equal to the whole render,
+    malformed and damaged data in both modes, and Shading_Pieces.
 - D30 (after phase 16, 2026-12-24, at the user's decision, on by default): DeviceCMYK is converted through
   the document's CMYK output intent profile. ISO 32000-2 §14.11.5 lets a document describe its intended
   output device by /OutputIntents; PDF/X and PDF/A use it to give DeviceCMYK its meaning (PDF/A-1 allows
@@ -562,4 +623,3 @@ during implementation that refine it.
     -UCS2-H and UniJIS-UCS2-V): glyph positions agree; pdflib chooses Serif for HeiseiMin, STSong and
     MSung where Poppler draws every line in its fontconfig default (Sans) and MuPDF in its built-in Serif;
     in vertical text the two use vertical alternates for punctuation, pdflib does not.
-||||||| 8dd1448

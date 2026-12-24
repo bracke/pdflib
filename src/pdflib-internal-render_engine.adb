@@ -155,6 +155,7 @@ package body Pdflib.Internal.Render_Engine is
       Layers      : Layer_Vectors.Vector;
       Mask_Cache  : Mask_Caches.Vector;
       Tiles_Used  : Long_Long_Integer := 0;
+      Pieces_Used : Long_Long_Integer := 0;      --  mesh triangles and patch pieces, against Shading_Pieces
       Current     : Geometry.Matrix := Device;   --  space of the running program to device
       Unzoomed    : Geometry.Matrix := Device;   --  Current outside a NoZoom appearance
       In_Fixed    : Boolean := False;            --  inside a NoZoom appearance
@@ -640,6 +641,99 @@ package body Pdflib.Internal.Render_Engine is
          end loop;
       end Paint_Solid;
 
+      --  Paints Scratch (or, with Whole_Clip, everything) AND clip with mesh
+      --  shading S under M in the block X0 .. X1, Y0 .. Y1: the mesh is drawn
+      --  into a colour buffer first (later pieces over earlier ones), which is
+      --  then composited once per pixel.
+      procedure Paint_Mesh
+        (S : Shadings.Shading; M : Geometry.Matrix; Alpha : Float; Mask : Float_Access; Mode : DC.Blend_Mode;
+         AIS : Boolean; Use_Background : Boolean; Whole_Clip : Boolean; X0, Y0, X1, Y1 : Integer)
+      is
+         Clip       : constant Scan.Mask_Access := Clips.Last_Element;
+         Background : constant Boolean := Use_Background and then S.Has_Background;
+         BX0        : Integer := X0;
+         BY0        : Integer := Y0;
+         BX1        : Integer := X1;
+         BY1        : Integer := Y1;
+         Buffer     : Float_Access;   --  RGB per block pixel; R < 0 where the mesh paints nothing
+
+         function Within (V : Long_Float; Low, High : Integer) return Integer is
+           (Integer (Long_Float'Max (Long_Float (Low), Long_Float'Min (Long_Float (High), V))));
+      begin
+         if not Background then
+            --  Only the mesh's own device bounds can be painted.
+            declare
+               LX, LY, HX, HY : Long_Float;
+            begin
+               Shadings.Bounds (S, M, LX, LY, HX, HY);
+               if LX > HX or else not (Geometry.Is_Finite (LX) and then Geometry.Is_Finite (LY)
+                                       and then Geometry.Is_Finite (HX) and then Geometry.Is_Finite (HY))
+               then
+                  return;
+               end if;
+               BX0 := Within (Long_Float'Floor (LX) - Long_Float (Area.X0), X0, X1 + 1);
+               BY0 := Within (Long_Float'Floor (LY) - Long_Float (Area.Y0), Y0, Y1 + 1);
+               BX1 := Within (Long_Float'Ceiling (HX) - Long_Float (Area.X0), X0 - 1, X1);
+               BY1 := Within (Long_Float'Ceiling (HY) - Long_Float (Area.Y0), Y0 - 1, Y1);
+               if BX0 > BX1 or else BY0 > BY1 then
+                  return;
+               end if;
+            end;
+         end if;
+         declare
+            Columns : constant Positive := BX1 - BX0 + 1;
+            Rows    : constant Positive := BY1 - BY0 + 1;
+
+            procedure Put (Column, Row : Natural; C : DC.Colour) is
+               Base : constant Natural := 3 * (Row * Columns + Column);
+               V    : constant RGB := To_Rgb (C);
+            begin
+               Buffer (Base) := Clip_Unit (V.R);
+               Buffer (Base + 1) := Clip_Unit (V.G);
+               Buffer (Base + 2) := Clip_Unit (V.B);
+            end Put;
+
+            procedure Draw is new Shadings.Rasterize (Put);
+         begin
+            New_Floats (3 * Columns * Rows, Buffer);
+            if Result /= Success then
+               return;
+            end if;
+            for K in 0 .. Columns * Rows - 1 loop
+               Buffer (3 * K) := -1.0;
+            end loop;
+            Draw (S, Data.Functions, M, Area.X0 + BX0, Area.Y0 + BY0, Columns, Rows, 0.5, Depth, Pieces_Used, Op,
+                  Result);
+            if Result /= Success then
+               Dispose (Buffer);
+               return;
+            end if;
+            for Y in BY0 .. BY1 loop
+               Op.Charge (Byte_Count (Columns) * 4, Result);
+               exit when Result /= Success;
+               for X in BX0 .. BX1 loop
+                  declare
+                     Index : constant Natural := Y * Area.Width + X;
+                     Bits  : constant Unsigned_64 :=
+                       (if Whole_Clip then Clip (Index) else Scratch (Index) and Clip (Index));
+                     Base  : constant Natural := 3 * ((Y - BY0) * Columns + (X - BX0));
+                     Shape, Opacity : Float;
+                     Source : RGB;
+                  begin
+                     if Bits /= 0 and then (Buffer (Base) >= 0.0 or else Background) then
+                        Source := (if Buffer (Base) >= 0.0 then (Buffer (Base), Buffer (Base + 1), Buffer (Base + 2))
+                                   else To_Rgb (S.Background));
+                        Split (Float (Scan.Population (Bits)) / Samples, Alpha, Mask_Value (Mask, Index), AIS,
+                               Shape, Opacity);
+                        Composite (Index, Shape, Opacity, Source, Mode);
+                     end if;
+                  end;
+               end loop;
+            end loop;
+            Dispose (Buffer);
+         end;
+      end Paint_Mesh;
+
       --  Paints Scratch AND clip with shading S under M (shading space to device).
       procedure Paint_Shaded
         (S : Shadings.Shading; M : Geometry.Matrix; Alpha : Float; Mask : Float_Access; Mode : DC.Blend_Mode;
@@ -666,6 +760,10 @@ package body Pdflib.Internal.Render_Engine is
             Y1 := Touched.Y1;
             X0 := Touched.X0;
             X1 := Touched.X1;
+         end if;
+         if Shadings.Is_Mesh (S) then
+            Paint_Mesh (S, M, Alpha, Mask, Mode, AIS, Use_Background, Whole_Clip, X0, Y0, X1, Y1);
+            return;
          end if;
          for Y in Y0 .. Y1 loop
             Op.Charge (Byte_Count (X1 - X0 + 1) * 4, Result);

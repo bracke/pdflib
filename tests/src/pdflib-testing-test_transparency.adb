@@ -944,8 +944,6 @@ package body Pdflib.Testing.Test_Transparency is
       Expect_Failure (Ramp ("5 0 R", Objects => [Str ("/FunctionType 0 /Domain [0 1] /Range [0 1] /Size [4]"
                                                    & " /BitsPerSample 8", "ab")]),
                       Invalid_Document, Diagnostics.Function_Invalid, "short sample table");
-      Expect_Failure (File ("/Sh sh", 1, 1, "/Shading << /Sh << /ShadingType 4 /ColorSpace /DeviceGray >> >>"),
-                      Unsupported_Feature, Diagnostics.Feature_Unsupported, "mesh shading");
 
       --  Tiling patterns on a 40 x 40 page: 10-unit cells with a red 5 x 5 square.
       declare
@@ -1012,6 +1010,395 @@ package body Pdflib.Testing.Test_Transparency is
          Check_Pixel (S, 30, 20, 0, 0, 255, 0, "shading pattern Background");
       end;
    end Functions_Shadings_Patterns;
+
+   ------------------------------------------------------------------
+   --  P11-02 function-based and mesh shadings (SPECIFICATION D29)
+
+   --  Mesh data, packed high-order bits first.
+   type Bit_Writer is record
+      Text  : Unbounded_String;
+      Acc   : Natural := 0;
+      Count : Natural := 0;
+   end record;
+
+   procedure Put (W : in out Bit_Writer; Value : Natural; Bits : Positive) is
+   begin
+      for B in reverse 0 .. Bits - 1 loop
+         W.Acc := W.Acc * 2 + (Value / 2 ** B) mod 2;
+         W.Count := W.Count + 1;
+         if W.Count = 8 then
+            Append (W.Text, Character'Val (W.Acc));
+            W.Acc := 0;
+            W.Count := 0;
+         end if;
+      end loop;
+   end Put;
+
+   procedure Align (W : in out Bit_Writer) is
+   begin
+      while W.Count /= 0 loop
+         Put (W, 0, 1);
+      end loop;
+   end Align;
+
+   function Data (W : Bit_Writer) return String is
+      Copy : Bit_Writer := W;
+   begin
+      while Copy.Count /= 0 loop
+         Put (Copy, 0, 1);
+      end loop;
+      return To_String (Copy.Text);
+   end Data;
+
+   type Real_List is array (Positive range <>) of Long_Float;
+
+   No_Flag : constant Integer := -1;
+
+   --  A vertex of 8-bit flag (unless No_Flag), 16-bit coordinates decoded
+   --  over [0 200] and 8-bit values over [0 1].
+   procedure Vertex (W : in out Bit_Writer; Flag : Integer; X, Y : Long_Float; Values : Real_List) is
+   begin
+      if Flag /= No_Flag then
+         Put (W, Flag, 8);
+      end if;
+      Put (W, Natural (Long_Float'Rounding (X / 200.0 * 65_535.0)), 16);
+      Put (W, Natural (Long_Float'Rounding (Y / 200.0 * 65_535.0)), 16);
+      for V of Values loop
+         Put (W, Natural (Long_Float'Rounding (V * 255.0)), 8);
+      end loop;
+   end Vertex;
+
+   function Mesh_Page (Dict, Mesh : String; Content : String := "/Sh sh"; Resources : String := "") return Byte_Array
+   is (File (Content, 200, 200, (if Resources = "" then "/Shading << /Sh 5 0 R >>" else Resources),
+             [Str (Dict, Mesh)]));
+
+   RGB_Mesh  : constant String :=
+     " /ColorSpace /DeviceRGB /BitsPerCoordinate 16 /BitsPerComponent 8 /Decode [0 200 0 200 0 1 0 1 0 1]";
+   T_Mesh    : constant String := " /BitsPerCoordinate 16 /BitsPerComponent 8 /Decode [0 200 0 200 0 1]";
+   Red_Blue  : constant String := " /Function << /FunctionType 2 /Domain [0 1] /C0 [1 0 0] /C1 [0 0 1] /N 1 >>";
+
+   --  Type 4 with edge flags 0, 1 and 2.
+   function Gouraud return String is
+      W : Bit_Writer;
+   begin
+      Vertex (W, 0, 10.0, 10.0, [1.0, 0.0, 0.0]);
+      Vertex (W, 0, 190.0, 10.0, [0.0, 1.0, 0.0]);
+      Vertex (W, 0, 100.0, 100.0, [0.0, 0.0, 1.0]);
+      Vertex (W, 1, 190.0, 190.0, [1.0, 1.0, 0.0]);   --  (vb, vc, new)
+      Vertex (W, 2, 100.0, 190.0, [0.0, 1.0, 1.0]);   --  (va, vc, new)
+      return Data (W);
+   end Gouraud;
+
+   --  Type 6: a curved patch, then patches sharing edges (flags 2 and 1).
+   function Coons return String is
+      W : Bit_Writer;
+      type Pair is array (1 .. 2) of Long_Float;
+      type Pairs is array (Positive range <>) of Pair;
+
+      procedure Patch (Flag : Natural; Points : Pairs; Colours : Real_List) is
+      begin
+         Put (W, Flag, 8);
+         for P of Points loop
+            Vertex (W, No_Flag, P (1), P (2), []);
+         end loop;
+         for C of Colours loop
+            Put (W, Natural (C * 255.0), 8);
+         end loop;
+      end Patch;
+   begin
+      Patch (0, [[20.0, 20.0], [10.0, 50.0], [30.0, 80.0], [20.0, 100.0], [50.0, 110.0], [70.0, 90.0],
+                 [100.0, 100.0], [110.0, 70.0], [90.0, 40.0], [100.0, 20.0], [70.0, 30.0], [50.0, 10.0]],
+             [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 0.0]);
+      Patch (2, [[130.0, 90.0], [150.0, 100.0], [180.0, 100.0], [190.0, 70.0], [170.0, 40.0], [190.0, 20.0],
+                 [160.0, 10.0], [130.0, 25.0]], [1.0, 0.0, 1.0, 0.0, 1.0, 1.0]);
+      Patch (1, [[170.0, 140.0], [190.0, 170.0], [160.0, 190.0], [130.0, 180.0], [110.0, 190.0], [80.0, 170.0],
+                 [90.0, 140.0], [100.0, 120.0]], [1.0, 1.0, 1.0, 0.0, 0.0, 0.0]);
+      return Data (W);
+   end Coons;
+
+   Coons_Dict : constant String := "/ShadingType 6 /BitsPerFlag 8" & RGB_Mesh;
+
+   procedure Mesh_Shadings (T : in out AUnit.Test_Cases.Test_Case'Class) is
+      pragma Unreferenced (T);
+      S : R.Surface;
+   begin
+      --  Expected values are MuPDF 1.23.10's at interior pixels where Poppler 24.02
+      --  agrees within 4 (pdflib within 2 of both).
+      Draw (Mesh_Page ("/ShadingType 4 /BitsPerFlag 8" & RGB_Mesh, Gouraud), S, "free-form");
+      Check_Pixel (S, 130, 179, 69, 154, 31, 3, "type 4 first triangle");
+      Check_Pixel (S, 120, 99, 30, 57, 197, 3, "type 4 flag 1 triangle");
+      Check_Pixel (S, 170, 29, 173, 255, 54, 3, "type 4 flag 2 triangle");
+      Check_Pixel (S, 60, 9, 255, 255, 255, 0, "type 4 outside the mesh");
+      declare
+         W : Bit_Writer;
+      begin
+         Vertex (W, 0, 20.0, 20.0, [0.0]);
+         Vertex (W, 0, 180.0, 40.0, [1.0]);
+         Vertex (W, 0, 60.0, 180.0, [0.5]);
+         Draw (Mesh_Page ("/ShadingType 4 /ColorSpace /DeviceRGB /BitsPerFlag 8" & T_Mesh & Red_Blue, Data (W)), S,
+               "free-form with Function");
+         Check_Pixel (S, 152, 143, 35, 0, 219, 3, "type 4 t through the Function");
+         Check_Pixel (S, 65, 143, 169, 0, 85, 3, "type 4 t through the Function, second point");
+      end;
+      --  Records that are not whole bytes: each vertex starts at a byte boundary (26 bits
+      --  used of 32), as Poppler reads it; expected values are Poppler's (SPECIFICATION D29).
+      declare
+         W : Bit_Writer;
+         type Row is array (1 .. 4) of Natural;
+         Vertices : constant array (1 .. 4) of Row := [[0, 10, 10, 0], [0, 90, 10, 128], [0, 50, 90, 255],
+                                                       [1, 90, 90, 60]];
+      begin
+         for V of Vertices loop
+            Put (W, V (1), 2);
+            Put (W, V (2), 8);
+            Put (W, V (3), 8);
+            Put (W, V (4), 8);
+            Align (W);
+         end loop;
+         Draw (File ("/Sh sh", 100, 100, "/Shading << /Sh 5 0 R >>",
+                     [Str ("/ShadingType 4 /ColorSpace /DeviceGray /BitsPerCoordinate 8 /BitsPerComponent 8"
+                           & " /BitsPerFlag 2 /Decode [0 255 0 255 0 1]", Data (W))]), S, "byte boundaries");
+         Check_Grey (S, 50, 50, 159, 2, "aligned vertices, first triangle");
+         Check_Grey (S, 30, 80, 56, 2, "aligned vertices, first triangle low");
+         Check_Grey (S, 80, 20, 114, 2, "aligned vertices, flag 1 triangle");
+      end;
+      --  Indexed vertex colours are looked up, then interpolated (as pdf.js does; Poppler
+      --  interpolates the index, SPECIFICATION D29).
+      declare
+         W : Bit_Writer;
+      begin
+         Put (W, 0, 8);
+         Vertex (W, No_Flag, 10.0, 10.0, []);
+         Put (W, 0, 8);
+         Put (W, 0, 8);
+         Vertex (W, No_Flag, 190.0, 30.0, []);
+         Put (W, 1, 8);
+         Put (W, 0, 8);
+         Vertex (W, No_Flag, 80.0, 190.0, []);
+         Put (W, 2, 8);
+         Draw (Mesh_Page ("/ShadingType 4 /ColorSpace [/Indexed /DeviceRGB 2 <FF0000 00FF00 0000FF>]"
+                          & " /BitsPerCoordinate 16 /BitsPerComponent 8 /BitsPerFlag 8 /Decode [0 200 0 200 0 255]",
+                          Data (W)), S, "indexed");
+         Check_Pixel (S, 30, 180, 219, 25, 11, 3, "Indexed colours interpolated after lookup");
+         Check_Pixel (S, 100, 120, 73, 94, 88, 3, "Indexed interior");
+      end;
+      --  Type 5 lattices: three rows of four vertices, the middle row shifted.
+      declare
+         W : Bit_Writer;
+      begin
+         for Row in 0 .. 2 loop
+            for Column in 0 .. 3 loop
+               Vertex (W, No_Flag, 10.0 + Long_Float (Column) * 60.0 + (if Row = 1 then 10.0 else 0.0),
+                       10.0 + Long_Float (Row) * 90.0, [Long_Float ((Row * 4 + Column) mod 5) / 4.0]);
+            end loop;
+         end loop;
+         Draw (Mesh_Page ("/ShadingType 5 /ColorSpace /DeviceGray /VerticesPerRow 4" & T_Mesh, Data (W)), S,
+               "lattice");
+         Check_Grey (S, 65, 143, 72, 3, "type 5 lower row");
+         Check_Grey (S, 65, 28, 197, 3, "type 5 upper row");
+         Check_Grey (S, 36, 120, 190, 3, "type 5 shifted vertex");
+      end;
+      declare
+         W : Bit_Writer;
+      begin
+         for Row in 0 .. 1 loop
+            for Column in 0 .. 2 loop
+               Vertex (W, No_Flag, 10.0 + Long_Float (Column) * 90.0, 10.0 + Long_Float (Row) * 180.0,
+                       [Long_Float (Column + Row) / 3.0]);
+            end loop;
+         end loop;
+         Draw (Mesh_Page ("/ShadingType 5 /ColorSpace /DeviceRGB /VerticesPerRow 3" & T_Mesh
+                          & " /Function << /FunctionType 2 /Domain [0 1] /C0 [0 1 0] /C1 [1 0 1] /N 2 >>",
+                          Data (W)), S, "lattice with Function");
+         Check_Pixel (S, 94, 166, 31, 223, 31, 3, "type 5 t through the Function");
+         Check_Pixel (S, 181, 74, 184, 70, 184, 3, "type 5 t through the Function, second point");
+      end;
+      --  Type 6 with shared edges; (123, 143) is where both references are 9 off the
+      --  exact Coons surface, which pdflib follows (colour of the surface point solved
+      --  numerically: 157 140 144).
+      Draw (Mesh_Page (Coons_Dict, Coons), S, "coons");
+      Check_Pixel (S, 36, 120, 74, 164, 29, 4, "type 6 first patch");
+      Check_Pixel (S, 152, 74, 237, 98, 178, 3, "type 6 flag 2 patch");
+      Check_Pixel (S, 152, 166, 54, 145, 234, 3, "type 6 flag 1 patch");
+      Check_Pixel (S, 123, 143, 157, 140, 144, 2, "type 6 exact surface");
+      --  Type 7: a tensor-product patch with its own interior points.
+      declare
+         W : Bit_Writer;
+         type Pair is array (1 .. 2) of Long_Float;
+         Points : constant array (1 .. 16) of Pair :=
+           [[20.0, 20.0], [60.0, 80.0], [20.0, 130.0], [20.0, 180.0], [80.0, 150.0], [130.0, 190.0],
+            [180.0, 180.0], [170.0, 130.0], [150.0, 80.0], [180.0, 20.0], [130.0, 40.0], [80.0, 30.0],
+            [100.0, 60.0], [20.0, 100.0], [180.0, 100.0], [100.0, 140.0]];
+      begin
+         Put (W, 0, 8);
+         for P of Points loop
+            Vertex (W, No_Flag, P (1), P (2), []);
+         end loop;
+         for C of Real_List'[1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0] loop
+            Put (W, Natural (C * 255.0), 8);
+         end loop;
+         Draw (Mesh_Page ("/ShadingType 7 /BitsPerFlag 8" & RGB_Mesh, Data (W)), S, "tensor");
+         Check_Pixel (S, 123, 28, 6, 97, 159, 3, "type 7 upper part");
+         Check_Pixel (S, 94, 143, 213, 118, 112, 3, "type 7 lower part");
+         Check_Pixel (S, 36, 97, 127, 127, 4, 3, "type 7 left part");
+      end;
+      --  Type 1: a 2 x 2 sampled RGB function over the Domain mapped by Matrix.
+      declare
+         Function_Based : constant Byte_Array :=
+           File ("/Sh sh", 200, 200, "/Shading << /Sh << /ShadingType 1 /ColorSpace /DeviceRGB /Domain [0 1 0 1]"
+                 & " /Matrix [150 0 30 150 10 20] /Function 5 0 R >> >>",
+                 [Str ("/FunctionType 0 /Domain [0 1 0 1] /Range [0 1 0 1 0 1] /Size [2 2] /BitsPerSample 8",
+                       Character'Val (0) & Character'Val (0) & Character'Val (0) & Character'Val (255)
+                       & Character'Val (0) & Character'Val (0) & Character'Val (0) & Character'Val (255)
+                       & Character'Val (0) & Character'Val (255) & Character'Val (255) & Character'Val (255))]);
+      begin
+         Draw (Function_Based, S, "function-based");
+         Check_Pixel (S, 65, 120, 73, 102, 29, 3, "type 1 interior");
+         Check_Pixel (S, 123, 143, 180, 62, 44, 3, "type 1 second point");
+         Check_Pixel (S, 5, 194, 255, 255, 255, 0, "type 1 paints nothing outside its Domain");
+      end;
+      --  A mesh shading pattern fills the path, with Background where the mesh is not.
+      Draw (Mesh_Page (Coons_Dict & " /Background [0.5 0.5 0.5]", Coons, "/Pattern cs /P scn 5 5 190 190 re f",
+                       "/Pattern << /P << /PatternType 2 /Shading 5 0 R >> >>"), S, "mesh pattern");
+      Check_Pixel (S, 36, 5, 128, 128, 128, 1, "mesh pattern Background");
+      Check_Pixel (S, 152, 51, 221, 121, 180, 3, "mesh pattern interior");
+      Check_Pixel (S, 2, 2, 255, 255, 255, 0, "outside the filled path");
+      --  sh ignores Background and respects the clip and BBox.
+      Draw (Mesh_Page (Coons_Dict & " /Background [0.5 0.5 0.5] /BBox [0 0 100 200]", Coons,
+                       "0 0 140 200 re W n /Sh sh"), S, "mesh sh clip");
+      Check_Pixel (S, 36, 5, 255, 255, 255, 0, "sh ignores Background");
+      Check_Pixel (S, 36, 120, 74, 164, 29, 4, "inside clip and BBox");
+      Check_Pixel (S, 123, 143, 255, 255, 255, 0, "outside the BBox");
+      Check_Pixel (S, 152, 74, 255, 255, 255, 0, "outside the clip");
+      --  Later triangles paint over earlier ones.
+      declare
+         W : Bit_Writer;
+      begin
+         Vertex (W, 0, 0.0, 0.0, [1.0, 0.0, 0.0]);
+         Vertex (W, 0, 200.0, 0.0, [1.0, 0.0, 0.0]);
+         Vertex (W, 0, 0.0, 200.0, [1.0, 0.0, 0.0]);
+         Vertex (W, 0, 0.0, 0.0, [0.0, 0.0, 1.0]);
+         Vertex (W, 0, 100.0, 0.0, [0.0, 0.0, 1.0]);
+         Vertex (W, 0, 0.0, 100.0, [0.0, 0.0, 1.0]);
+         Draw (Mesh_Page ("/ShadingType 4 /BitsPerFlag 8" & RGB_Mesh, Data (W)), S, "order");
+         Check_Pixel (S, 20, 180, 0, 0, 255, 0, "the later triangle on top");
+         Check_Pixel (S, 60, 120, 255, 0, 0, 0, "the earlier triangle elsewhere");
+      end;
+      --  Malformed and damaged data.
+      declare
+         Good   : constant String := Gouraud;
+         Cut    : constant String := Good (Good'First .. Good'Last - 3);   --  the last vertex incomplete
+         Bad_First : Bit_Writer;
+         List     : DL.Display_List;
+         Messages : Diagnostics.Diagnostic_List;
+         Result   : Status;
+      begin
+         Expect_Failure (Mesh_Page ("/ShadingType 4 /BitsPerFlag 8" & RGB_Mesh, Cut), Invalid_Document,
+                         Diagnostics.Pattern_Invalid, "truncated mesh, Strict");
+         Build (Mesh_Page ("/ShadingType 4 /BitsPerFlag 8" & RGB_Mesh, Cut), List, Messages, Result,
+                Mode => DL.Best_Effort);
+         Assert (Result = Incomplete_Rendering, "truncated mesh, Best_Effort: " & Result'Image);
+         Assert (Messages.Contains (Diagnostics.Pattern_Invalid), "truncated mesh warning");
+         R.Render (List, 72.0, S, Messages, Result);
+         Check_Pixel (S, 120, 99, 30, 57, 197, 3, "complete triangles drawn");
+         Check_Pixel (S, 120, 19, 255, 255, 255, 0, "the incomplete triangle is not drawn");
+         Expect_Failure (Mesh_Page (Coons_Dict, Coons (1 .. 60)), Invalid_Document, Diagnostics.Pattern_Invalid,
+                         "truncated patch");
+         Vertex (Bad_First, 1, 0.0, 0.0, [0.0, 0.0, 0.0]);
+         Expect_Failure (Mesh_Page ("/ShadingType 4 /BitsPerFlag 8" & RGB_Mesh, Data (Bad_First)), Invalid_Document,
+                         Diagnostics.Pattern_Invalid, "first edge flag not 0");
+         Expect_Failure (Mesh_Page ("/ShadingType 6 /BitsPerFlag 8" & RGB_Mesh, Data (Bad_First)), Invalid_Document,
+                         Diagnostics.Pattern_Invalid, "first patch flag not 0");
+         Expect_Failure (Mesh_Page ("/ShadingType 4 /BitsPerFlag 3" & RGB_Mesh, Good), Invalid_Document,
+                         Diagnostics.Pattern_Invalid, "BitsPerFlag 3");
+         Expect_Failure (Mesh_Page ("/ShadingType 4 /BitsPerFlag 8 /ColorSpace /DeviceRGB /BitsPerCoordinate 7"
+                                    & " /BitsPerComponent 8 /Decode [0 200 0 200 0 1 0 1 0 1]", Good),
+                         Invalid_Document, Diagnostics.Pattern_Invalid, "BitsPerCoordinate 7");
+         Expect_Failure (Mesh_Page ("/ShadingType 4 /BitsPerFlag 8 /ColorSpace /DeviceRGB /BitsPerCoordinate 16"
+                                    & " /BitsPerComponent 8 /Decode [0 200 0 200 0 1]", Good),
+                         Invalid_Document, Diagnostics.Pattern_Invalid, "short Decode");
+         Expect_Failure (Mesh_Page ("/ShadingType 5 /VerticesPerRow 1" & RGB_Mesh, Good), Invalid_Document,
+                         Diagnostics.Pattern_Invalid, "VerticesPerRow 1");
+         Expect_Failure (Mesh_Page ("/ShadingType 4 /ColorSpace [/Indexed /DeviceRGB 0 <000000>] /BitsPerFlag 8"
+                                    & T_Mesh & Red_Blue, Good), Invalid_Document, Diagnostics.Pattern_Invalid,
+                         "Indexed with a Function");
+         Expect_Failure (File ("/Sh sh", 1, 1, "/Shading << /Sh << /ShadingType 4 /ColorSpace /DeviceGray >> >>"),
+                         Invalid_Document, Diagnostics.Pattern_Invalid, "mesh shading without stream");
+         Expect_Failure (File ("/Sh sh", 1, 1, "/Shading << /Sh << /ShadingType 1 /ColorSpace /DeviceGray /Function "
+                               & Linear & " >> >>"), Invalid_Document, Diagnostics.Function_Invalid,
+                         "type 1 with a one-input function");
+         Expect_Failure (File ("/Sh sh", 1, 1, "/Shading << /Sh << /ShadingType 1 /ColorSpace /DeviceGray"
+                               & " /Matrix [0 0 0 0 0 0] /Function " & Linear & " >> >>"), Invalid_Document,
+                         Diagnostics.Pattern_Invalid, "type 1 singular Matrix");
+      end;
+      --  Tiles equal the whole render (adaptive subdivision does not depend on the tile).
+      declare
+         List     : DL.Display_List;
+         Messages : Diagnostics.Diagnostic_List;
+         Result   : Status;
+      begin
+         Build (Mesh_Page (Coons_Dict & " /Background [0.5 0.5 0.5]", Coons, "/Pattern cs /P scn 5 5 190 190 re f",
+                           "/Pattern << /P << /PatternType 2 /Shading 5 0 R >> >>"), List, Messages, Result);
+         declare
+            Device : constant Geometry.Matrix := R.Page_Transform (List, 97.0);
+            Whole  : R.Surface;
+            Page   : R.Pixel_Rectangle;
+            Y      : Natural := 0;
+         begin
+            R.Page_Region (List, 97.0, Page, Result);
+            R.Render_Tile (List, Device, Page, Whole, Messages, Result);
+            Assert (Result = Success, "whole mesh render " & Result'Image);
+            while Y < Page.Height loop
+               declare
+                  X : Natural := 0;
+                  H : constant Positive := Natural'Min (37, Page.Height - Y);
+               begin
+                  while X < Page.Width loop
+                     declare
+                        W    : constant Positive := Natural'Min (41, Page.Width - X);
+                        Tile : R.Surface;
+                     begin
+                        R.Render_Tile (List, Device, (X, Y, W, H), Tile, Messages, Result);
+                        Assert (Result = Success, "mesh tile");
+                        for TY in 0 .. H - 1 loop
+                           for TX in 0 .. W - 1 loop
+                              Assert (R.Pixel (Tile, TX, TY) = R.Pixel (Whole, X + TX, Y + TY),
+                                      "mesh tile pixel" & Natural'(X + TX)'Image & Natural'(Y + TY)'Image);
+                           end loop;
+                        end loop;
+                     end;
+                     X := X + 41;
+                  end loop;
+               end;
+               Y := Y + 37;
+            end loop;
+         end;
+      end;
+      --  Shading_Pieces bounds the triangles and patch pieces of a render.
+      declare
+         List     : DL.Display_List;
+         Messages : Diagnostics.Diagnostic_List;
+         Result   : Status;
+         Tight    : constant Limits.Limit_Profile := (Limits.Default_Profile with delta Shading_Pieces => 2);
+      begin
+         Build (Mesh_Page ("/ShadingType 4 /BitsPerFlag 8" & RGB_Mesh, Gouraud), List, Messages, Result,
+                Profile => Tight);
+         Assert (Result = Success, "pieces build");
+         R.Render (List, 72.0, S, Messages, Result);
+         Assert (Result = Resource_Limit_Exceeded and then Messages.Contains (Diagnostics.Limit_Exceeded),
+                 "three triangles over Shading_Pieces 2: " & Result'Image);
+         Build (Mesh_Page (Coons_Dict, Coons), List, Messages, Result,
+                Profile => (Limits.Default_Profile with delta Shading_Pieces => 50));
+         R.Render (List, 72.0, S, Messages, Result);
+         Assert (Result = Resource_Limit_Exceeded, "patch pieces over Shading_Pieces 50: " & Result'Image);
+         Build (Mesh_Page (Coons_Dict, Coons), List, Messages, Result,
+                Profile => (Limits.Default_Profile with delta Shading_Pieces => 50_000));
+         R.Render (List, 72.0, S, Messages, Result);
+         Assert (Result = Success, "patch pieces within Shading_Pieces 50 000: " & Result'Image);
+         Assert (Limits.Validate ((Limits.Default_Profile with delta Shading_Pieces => 1_000_000_001))
+                 = Invalid_Argument, "Shading_Pieces above its maximum");
+      end;
+   end Mesh_Shadings;
 
    ------------------------------------------------------------------
    --  P11-03 blend modes, groups and soft masks
@@ -1320,6 +1707,8 @@ package body Pdflib.Testing.Test_Transparency is
                         "P11-01 Separation and DeviceN through tint transforms, /None, images, shadings, limits");
       Register_Routine (T, Functions_Shadings_Patterns'Access,
                         "P11-02 functions 0/2/3, axial/radial Extend, tiling and shading patterns, clipping");
+      Register_Routine (T, Mesh_Shadings'Access,
+                        "P11-02 shading types 1 and 4-7: meshes, patches, flags, Function, Indexed, damage, pieces");
       Register_Routine (T, Blend_And_Groups'Access,
                         "P11-03 separable blend vectors, isolated/knockout groups, luminosity and alpha masks");
       Register_Routine (T, Policies_And_Bounds'Access,

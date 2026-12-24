@@ -26,6 +26,10 @@
   whole-page rendering; TikZ's page-level `n` accepted with a warning (SPECIFICATION D11).
 - Phase 16: public documentation complete (GNATdoc warning-free in public specs), quickstart example,
   third-party notices, release-manifest staging, release report.
+- Shading types 1 (function-based) and 4–7 (free-form and lattice triangle meshes, Coons and tensor-product
+  patches, with or without Function, Indexed vertex colours) for `sh` and shading patterns, patches subdivided
+  adaptively; new limit `Shading_Pieces` (default 4,000,000 triangles and patch pieces per render pass);
+  damaged mesh data drawn up to the damage in Best_Effort (SPECIFICATION D29).
 - Diagnostics now fill their location fields: page, object number and generation of the object being
   parsed, decoded or run, the content operator, offsets local to that object, and per-code arguments
   (`docs/ERRORS.md`).
