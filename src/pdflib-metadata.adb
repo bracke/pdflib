@@ -54,6 +54,95 @@ package body Pdflib.Metadata is
 
       function At_End return Boolean is (Pos > Text'Last);
 
+      --  The date components after the year.
+      subtype Date_Part is Date_Precision range Months .. Seconds;
+
+      --  Stores Value as Part of Result; False when it is out of range.
+      function Store (Part : Date_Part; Value : Natural) return Boolean is
+      begin
+         case Part is
+            when Months =>
+               if Value not in 1 .. 12 then
+                  return False;
+               end if;
+               Result.Month := Value;
+            when Days =>
+               if Value < 1 or else Value > Days_In (Result.Year, Result.Month) then
+                  return False;
+               end if;
+               Result.Day := Value;
+            when Hours =>
+               if Value > 23 then
+                  return False;
+               end if;
+               Result.Hour := Value;
+            when Minutes =>
+               if Value > 59 then
+                  return False;
+               end if;
+               Result.Minute := Value;
+            when Seconds =>
+               if Value > 59 then
+                  return False;
+               end if;
+               Result.Second := Value;
+         end case;
+         return True;
+      end Store;
+
+      --  Reads HH, optionally 'mm, optionally ' of a zone offset; False when malformed.
+      function Read_Offset (Hours, Mins : in out Natural) return Boolean is
+      begin
+         if not Read (2, Hours) or else Hours > 23 then
+            return False;
+         end if;
+         if not At_End and then Text (Pos) = ''' then
+            Pos := Pos + 1;
+         end if;
+         if not At_End then
+            if not Read (2, Mins) or else Mins > 59 then
+               return False;
+            end if;
+            if not At_End and then Text (Pos) = ''' then
+               Pos := Pos + 1;
+            end if;
+         end if;
+         return True;
+      end Read_Offset;
+
+      --  Reads the time zone into Result: Z, or + / - followed by HH, optionally 'mm, optionally '.
+      --  False when it is malformed or followed by anything.
+      function Read_Zone return Boolean is
+         Sign  : constant Wide_Wide_Character := Text (Pos);
+         Hours : Natural := 0;
+         Mins  : Natural := 0;
+      begin
+         if Sign not in 'Z' | '+' | '-' then
+            return False;
+         end if;
+         Pos := Pos + 1;
+         if not At_End then
+            if not Read_Offset (Hours, Mins) then
+               return False;
+            end if;
+         elsif Sign /= 'Z' then
+            return False;   --  "+" or "-" without hours
+         end if;
+         if not At_End then
+            return False;
+         end if;
+         if Sign = 'Z' then
+            if Hours /= 0 or else Mins /= 0 then
+               return False;
+            end if;
+            Result.Zone := Universal;
+         else
+            Result.Zone := Offset;
+            Result.Offset_Minutes := (if Sign = '-' then -1 else 1) * (Hours * 60 + Mins);
+         end if;
+         return True;
+      end Read_Zone;
+
       Value : Natural;
    begin
       Result.Present := True;
@@ -68,83 +157,18 @@ package body Pdflib.Metadata is
       --  Month, day, hour, minute, second: each present only if the previous is.
       for Part in Months .. Seconds loop
          exit when not Digit_At (Pos);
-         if not Read (2, Value) then
+         if not Read (2, Value) or else not Store (Part, Value) then
             return Result;
          end if;
-         case Part is
-            when Months =>
-               if Value not in 1 .. 12 then
-                  return Result;
-               end if;
-               Result.Month := Value;
-            when Days =>
-               if Value < 1 or else Value > Days_In (Result.Year, Result.Month) then
-                  return Result;
-               end if;
-               Result.Day := Value;
-            when Hours =>
-               if Value > 23 then
-                  return Result;
-               end if;
-               Result.Hour := Value;
-            when Minutes =>
-               if Value > 59 then
-                  return Result;
-               end if;
-               Result.Minute := Value;
-            when Seconds =>
-               if Value > 59 then
-                  return Result;
-               end if;
-               Result.Second := Value;
-         end case;
          Result.Precision := Part;
       end loop;
       if At_End then
          Result.Valid := True;
          return Result;
       end if;
-      --  Time zone: Z, or + / - followed by HH, optionally 'mm, optionally '.
-      declare
-         Sign  : constant Wide_Wide_Character := Text (Pos);
-         Hours : Natural := 0;
-         Mins  : Natural := 0;
-      begin
-         if Sign not in 'Z' | '+' | '-' then
-            return Result;
-         end if;
-         Pos := Pos + 1;
-         if not At_End then
-            if not Read (2, Hours) or else Hours > 23 then
-               return Result;
-            end if;
-            if not At_End and then Text (Pos) = ''' then
-               Pos := Pos + 1;
-            end if;
-            if not At_End then
-               if not Read (2, Mins) or else Mins > 59 then
-                  return Result;
-               end if;
-               if not At_End and then Text (Pos) = ''' then
-                  Pos := Pos + 1;
-               end if;
-            end if;
-         elsif Sign /= 'Z' then
-            return Result;   --  "+" or "-" without hours
-         end if;
-         if not At_End then
-            return Result;
-         end if;
-         if Sign = 'Z' then
-            if Hours /= 0 or else Mins /= 0 then
-               return Result;
-            end if;
-            Result.Zone := Universal;
-         else
-            Result.Zone := Offset;
-            Result.Offset_Minutes := (if Sign = '-' then -1 else 1) * (Hours * 60 + Mins);
-         end if;
-      end;
+      if not Read_Zone then
+         return Result;
+      end if;
       Result.Valid := True;
       return Result;
    end Parse_Date;
@@ -204,6 +228,27 @@ package body Pdflib.Metadata is
                end if;
             end if;
          end Read_Date;
+         --  Reads /Trapped into Info.Trapped.
+         procedure Read_Trapped is
+            Item : Objects.Object;
+         begin
+            Walk.Direct (Objects.Get (Dict, "Trapped"), Item, Result);
+            if Result = Success then
+               Info.Trapped :=
+                 (if Objects.Is_Name (Item, "True") then Trapped
+                  elsif Objects.Is_Name (Item, "False") then Not_Trapped
+                  elsif Objects.Is_Name (Item, "Unknown") then Unknown
+                  elsif Objects.Kind (Item) = Objects.Boolean_Object then
+                    (if Objects.Boolean_Value (Item) then Trapped else Not_Trapped)
+                  else Invalid);
+            end if;
+         end Read_Trapped;
+
+         --  The Info dictionary key of a text entry.
+         function Key_Name (Key : Info_Key) return String is
+           (case Key is
+               when Title => "Title", when Author => "Author", when Subject => "Subject",
+               when Keywords => "Keywords", when Creator => "Creator", when Producer => "Producer");
       begin
          Walk.Direct (Objects.Get (State.Store.Index.Trailer, "Info"), Dict, Result);
          if Result /= Success then
@@ -219,10 +264,7 @@ package body Pdflib.Metadata is
          end if;
          for Key in Info_Key loop
             declare
-               Name : constant String :=
-                 (case Key is
-                     when Title => "Title", when Author => "Author", when Subject => "Subject",
-                     when Keywords => "Keywords", when Creator => "Creator", when Producer => "Producer");
+               Name : constant String := Key_Name (Key);
             begin
                Read_Text (Name, Info.Texts (Key));
             end;
@@ -230,20 +272,7 @@ package body Pdflib.Metadata is
          Read_Date ("CreationDate", Info.Creation_Date);
          Read_Date ("ModDate", Info.Modification_Date);
          if Result = Success and then Objects.Has_Key (Dict, "Trapped") then
-            declare
-               Item : Objects.Object;
-            begin
-               Walk.Direct (Objects.Get (Dict, "Trapped"), Item, Result);
-               if Result = Success then
-                  Info.Trapped :=
-                    (if Objects.Is_Name (Item, "True") then Trapped
-                     elsif Objects.Is_Name (Item, "False") then Not_Trapped
-                     elsif Objects.Is_Name (Item, "Unknown") then Unknown
-                     elsif Objects.Kind (Item) = Objects.Boolean_Object then
-                       (if Objects.Boolean_Value (Item) then Trapped else Not_Trapped)
-                     else Invalid);
-               end if;
-            end;
+            Read_Trapped;
          end if;
          Messages := Op.Messages.all;
       end;

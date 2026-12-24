@@ -311,48 +311,33 @@ package body Pdflib.Documents is
             end if;
             Repaired := True;
          end Repair_Catalog;
-      begin
-         --  Encryption is authenticated before any ordinary object is parsed (§7.6.1).
-         if Objects.Has_Key (State.Index.Trailer, "Encrypt") then
-            declare
-               Link   : constant Objects.Object := Objects.Get (State.Index.Trailer, "Encrypt");
-               IDs    : constant Objects.Object := Objects.Get (State.Index.Trailer, "ID");
-               First  : constant Objects.Object :=
-                 (if Objects.Kind (IDs) = Objects.Array_Object and then Objects.Length (IDs) >= 1
-                  then Objects.Element (IDs, 1) else Objects.Null_Value);
-               Encrypt : Objects.Object;
-            begin
-               Walk.Direct (Link, Encrypt, Result);
-               if Result = Success then
-                  Internal.Sources.Security (State.Source).Setup
-                    (Op, Encrypt,
-                     (if Objects.Kind (Link) = Objects.Reference_Object then Objects.Reference_Value (Link).Number
-                      else 0),
-                     (if Objects.Kind (First) = Objects.String_Object then Objects.Bytes (First) else []),
-                     Password, Result);
-               end if;
-               if Result /= Success then
-                  return;
-               end if;
-            end;
-         end if;
-         Add_Members;
-         if Result /= Success then
-            return;
-         end if;
-         declare
-            Before : constant Diagnostics.Diagnostic_List := Op.Messages.all;
+         --  Authenticates encryption before any ordinary object is parsed (§7.6.1).
+         procedure Authenticate is
          begin
-            Resolve_Catalog;
-            if Repair and then Result = Invalid_Document then
-               Repair_Catalog (Before);
+            if Objects.Has_Key (State.Index.Trailer, "Encrypt") then
+               declare
+                  Link   : constant Objects.Object := Objects.Get (State.Index.Trailer, "Encrypt");
+                  IDs    : constant Objects.Object := Objects.Get (State.Index.Trailer, "ID");
+                  First  : constant Objects.Object :=
+                    (if Objects.Kind (IDs) = Objects.Array_Object and then Objects.Length (IDs) >= 1
+                     then Objects.Element (IDs, 1) else Objects.Null_Value);
+                  Encrypt : Objects.Object;
+               begin
+                  Walk.Direct (Link, Encrypt, Result);
+                  if Result = Success then
+                     Internal.Sources.Security (State.Source).Setup
+                       (Op, Encrypt,
+                        (if Objects.Kind (Link) = Objects.Reference_Object then Objects.Reference_Value (Link).Number
+                         else 0),
+                        (if Objects.Kind (First) = Objects.String_Object then Objects.Bytes (First) else []),
+                        Password, Result);
+                  end if;
+               end;
             end if;
-         end;
-         if Result /= Success then
-            return;
-         end if;
-         --  Actions and scripts are recognized and never run (§5).
-         declare
+         end Authenticate;
+
+         --  Notes actions and scripts of the catalog: recognized and never run (§5).
+         procedure Note_Active_Content is
             Names : Objects.Object;
          begin
             Walk.Direct (Objects.Get (Doc.Catalog, "Names"), Names, Result);
@@ -365,8 +350,10 @@ package body Pdflib.Documents is
                Op.Note (Diagnostics.Active_Content_Present, Diagnostics.Warning);
                Op.Messages.Flag (Diagnostics.Active_Content_Ignored);
             end if;
-         end;
-         declare
+         end Note_Active_Content;
+
+         --  Builds the page list, rebuilding it from the page objects when repair is allowed (E).
+         procedure Build_Pages is
             Before : constant Diagnostics.Diagnostic_List := Op.Messages.all;
          begin
             Internal.Page_Tree.Build (Walk, Doc.Catalog, Doc.Pages, Page_Bytes, Result);
@@ -391,7 +378,32 @@ package body Pdflib.Documents is
                State.Reset_Cache;
                Repaired := True;
             end if;
+         end Build_Pages;
+      begin
+         Authenticate;
+         if Result /= Success then
+            return;
+         end if;
+         Add_Members;
+         if Result /= Success then
+            return;
+         end if;
+         declare
+            Before : constant Diagnostics.Diagnostic_List := Op.Messages.all;
+         begin
+            Resolve_Catalog;
+            if Repair and then Result = Invalid_Document then
+               Repair_Catalog (Before);
+            end if;
          end;
+         if Result /= Success then
+            return;
+         end if;
+         Note_Active_Content;
+         if Result /= Success then
+            return;
+         end if;
+         Build_Pages;
          if Result /= Success then
             return;
          end if;

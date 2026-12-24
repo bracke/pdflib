@@ -78,23 +78,137 @@ package body Pdflib.Internal.Destinations is
          end if;
          return True;
       end Fit_Of;
+      --  Sets Page from the first element: a page object reference (local destinations), or a
+      --  0-based page number accepted with a warning.
+      procedure Read_Page is
+      begin
+         if Objects.Kind (Page_Ref) = Objects.Reference_Object then
+            Page := Page_Tree.Find (View.State.Pages, Objects.Reference_Value (Page_Ref));
+         elsif Objects.Kind (Page_Ref) = Objects.Integer_Object
+           and then Objects.Integer_Value (Page_Ref) in 0 .. Long_Long_Integer (Page_Tree.Count (View.State.Pages)) - 1
+         then
+            --  A page number is only defined for remote destinations; accepted
+            --  as a 0-based index with a warning.
+            Walk.Op.Note (Diag.Destination_Invalid, Diag.Warning);
+            Page := Natural (Objects.Integer_Value (Page_Ref)) + 1;
+         end if;
+      end Read_Page;
+
+      --  Reads the Count present operands into Values. Continue is False when Read_Explicit must return.
+      procedure Read_Operands (Continue : out Boolean) is
+      begin
+         Continue := False;
+         for K in 1 .. Expected loop
+            if K <= Count then
+               declare
+                  Item : Objects.Object;
+               begin
+                  Walk.Direct (Objects.Element (List, K + 2), Item, Result);
+                  if Result /= Success then
+                     return;
+                  end if;
+                  if Objects.Is_Number (Item) then
+                     if not Geometry.Is_Finite (Objects.Number_Value (Item))
+                       or else abs Objects.Number_Value (Item) > Long_Float (Walk.Op.Profile.Page_Coordinate_Magnitude)
+                     then
+                        Invalid (Walk, Target);
+                        return;
+                     end if;
+                     Values (K) := (True, Objects.Number_Value (Item));
+                  elsif not Objects.Is_Null (Item) then
+                     Invalid (Walk, Target);
+                     return;
+                  end if;
+               end;
+            end if;
+         end loop;
+         Continue := True;
+      end Read_Operands;
+
+      --  Assigns Values to the target fields of its fit mode. Continue is False when they are invalid.
+      procedure Assign_Mode (Continue : out Boolean) is
+      begin
+         Continue := False;
+         case Target.Mode is
+            when Nav.XYZ =>
+               Target.Left := Values (1);
+               Target.Top := Values (2);
+               Target.Zoom := Values (3);
+               if Target.Zoom.Present and then Target.Zoom.Value < 0.0 then
+                  Invalid (Walk, Target);
+                  return;
+               end if;
+            when Nav.Fit_H | Nav.Fit_BH =>
+               Target.Top := Values (1);
+            when Nav.Fit_V | Nav.Fit_BV =>
+               Target.Left := Values (1);
+            when Nav.Fit_R =>
+               Target.Left := Values (1);
+               Target.Bottom := Values (2);
+               Target.Right := Values (3);
+               Target.Top := Values (4);
+               if not (Values (1).Present and then Values (2).Present and then Values (3).Present
+                       and then Values (4).Present)
+               then
+                  Invalid (Walk, Target);
+                  return;
+               end if;
+            when Nav.Fit | Nav.Fit_B =>
+               null;
+         end case;
+         Continue := True;
+      end Assign_Mode;
+
+      --  Takes the target page's geometry. Continue is False when Read_Explicit must return.
+      procedure Read_Geometry (Continue : out Boolean) is
+         Descriptor : Pages.Page_Descriptor;
+         Before     : constant Diag.Diagnostic_List := Walk.Op.Messages.all;
+      begin
+         Continue := False;
+         Page_Geometry.Describe (Walk, Page_Tree.Element (View.State.Pages, Page), Page, Descriptor, Result);
+         if Result = Invalid_Document then
+            --  The page itself is broken: the destination is not usable, and
+            --  the query goes on. Its errors become one warning, so a
+            --  successful query never carries an error.
+            Walk.Op.Messages.all := Before;
+            Walk.Op.Note (Diag.Page_Box_Invalid, Diag.Warning);
+            Result := Success;
+            Invalid (Walk, Target);
+            return;
+         elsif Result /= Success then
+            return;
+         end if;
+         Target.To_Canonical := Descriptor.To_Canonical;
+         Continue := True;
+      end Read_Geometry;
+
+      --  Sets the canonical point (XYZ) or box (FitR) of the destination.
+      procedure Set_Canonical is
+      begin
+         if Target.Mode = Nav.XYZ and then Target.Left.Present and then Target.Top.Present then
+            Target.Has_Point := True;
+            Target.Point := Geometry.Apply (Target.To_Canonical, (Target.Left.Value, Target.Top.Value));
+         elsif Target.Mode = Nav.Fit_R then
+            declare
+               P : constant Geometry.Point :=
+                 Geometry.Apply (Target.To_Canonical, (Target.Left.Value, Target.Bottom.Value));
+               Q : constant Geometry.Point :=
+                 Geometry.Apply (Target.To_Canonical, (Target.Right.Value, Target.Top.Value));
+            begin
+               Target.Has_Box := True;
+               Target.Box := Geometry.Normalize (P.X, P.Y, Q.X, Q.Y);
+            end;
+         end if;
+      end Set_Canonical;
+
+      Ok : Boolean;
    begin
       Result := Success;
       if Objects.Length (List) < 2 then
          Invalid (Walk, Target);
          return;
       end if;
-      --  The page: a page object reference (local destinations).
-      if Objects.Kind (Page_Ref) = Objects.Reference_Object then
-         Page := Page_Tree.Find (View.State.Pages, Objects.Reference_Value (Page_Ref));
-      elsif Objects.Kind (Page_Ref) = Objects.Integer_Object
-        and then Objects.Integer_Value (Page_Ref) in 0 .. Long_Long_Integer (Page_Tree.Count (View.State.Pages)) - 1
-      then
-         --  A page number is only defined for remote destinations; accepted
-         --  as a 0-based index with a warning.
-         Walk.Op.Note (Diag.Destination_Invalid, Diag.Warning);
-         Page := Natural (Objects.Integer_Value (Page_Ref)) + 1;
-      end if;
+      Read_Page;
       Walk.Direct (Objects.Element (List, 2), Mode, Result);
       if Result /= Success then
          return;
@@ -111,92 +225,21 @@ package body Pdflib.Internal.Destinations is
          Invalid (Walk, Target);
          return;
       end if;
-      for K in 1 .. Expected loop
-         if K <= Count then
-            declare
-               Item : Objects.Object;
-            begin
-               Walk.Direct (Objects.Element (List, K + 2), Item, Result);
-               if Result /= Success then
-                  return;
-               end if;
-               if Objects.Is_Number (Item) then
-                  if not Geometry.Is_Finite (Objects.Number_Value (Item))
-                    or else abs Objects.Number_Value (Item) > Long_Float (Walk.Op.Profile.Page_Coordinate_Magnitude)
-                  then
-                     Invalid (Walk, Target);
-                     return;
-                  end if;
-                  Values (K) := (True, Objects.Number_Value (Item));
-               elsif not Objects.Is_Null (Item) then
-                  Invalid (Walk, Target);
-                  return;
-               end if;
-            end;
-         end if;
-      end loop;
-      case Target.Mode is
-         when Nav.XYZ =>
-            Target.Left := Values (1);
-            Target.Top := Values (2);
-            Target.Zoom := Values (3);
-            if Target.Zoom.Present and then Target.Zoom.Value < 0.0 then
-               Invalid (Walk, Target);
-               return;
-            end if;
-         when Nav.Fit_H | Nav.Fit_BH =>
-            Target.Top := Values (1);
-         when Nav.Fit_V | Nav.Fit_BV =>
-            Target.Left := Values (1);
-         when Nav.Fit_R =>
-            Target.Left := Values (1);
-            Target.Bottom := Values (2);
-            Target.Right := Values (3);
-            Target.Top := Values (4);
-            if not (Values (1).Present and then Values (2).Present and then Values (3).Present
-                    and then Values (4).Present)
-            then
-               Invalid (Walk, Target);
-               return;
-            end if;
-         when Nav.Fit | Nav.Fit_B =>
-            null;
-      end case;
-      --  The target page's geometry.
-      declare
-         Descriptor : Pages.Page_Descriptor;
-         Before     : constant Diag.Diagnostic_List := Walk.Op.Messages.all;
-      begin
-         Page_Geometry.Describe (Walk, Page_Tree.Element (View.State.Pages, Page), Page, Descriptor, Result);
-         if Result = Invalid_Document then
-            --  The page itself is broken: the destination is not usable, and
-            --  the query goes on. Its errors become one warning, so a
-            --  successful query never carries an error.
-            Walk.Op.Messages.all := Before;
-            Walk.Op.Note (Diag.Page_Box_Invalid, Diag.Warning);
-            Result := Success;
-            Invalid (Walk, Target);
-            return;
-         elsif Result /= Success then
-            return;
-         end if;
-         Target.To_Canonical := Descriptor.To_Canonical;
-      end;
+      Read_Operands (Ok);
+      if not Ok then
+         return;
+      end if;
+      Assign_Mode (Ok);
+      if not Ok then
+         return;
+      end if;
+      Read_Geometry (Ok);
+      if not Ok then
+         return;
+      end if;
       Target.Page := Page;
       Target.Valid := True;
-      if Target.Mode = Nav.XYZ and then Target.Left.Present and then Target.Top.Present then
-         Target.Has_Point := True;
-         Target.Point := Geometry.Apply (Target.To_Canonical, (Target.Left.Value, Target.Top.Value));
-      elsif Target.Mode = Nav.Fit_R then
-         declare
-            P : constant Geometry.Point :=
-              Geometry.Apply (Target.To_Canonical, (Target.Left.Value, Target.Bottom.Value));
-            Q : constant Geometry.Point := Geometry.Apply (Target.To_Canonical, (Target.Right.Value, Target.Top.Value));
-         begin
-            Target.Has_Box := True;
-            Target.Box := Geometry.Normalize (P.X, P.Y, Q.X, Q.Y);
-         end;
-      end if;
+      Set_Canonical;
    end Read_Explicit;
 
    procedure Read_Destination
@@ -209,6 +252,81 @@ package body Pdflib.Internal.Destinations is
    is
       Current  : Objects.Object;
       Found : Boolean := False;
+
+      --  Looks Name up in the PDF 1.1 /Dests dictionary of the catalog.
+      procedure Lookup_Dests (Name : String; Found_Value : in out Objects.Object) is
+         Dests : Objects.Object;
+      begin
+         Walk.Direct (Objects.Get (View.State.Catalog, "Dests"), Dests, Result);
+         if Result /= Success then
+            return;
+         end if;
+         if Objects.Kind (Dests) = Objects.Dictionary_Object
+           and then Objects.Has_Key (Dests, Name)
+         then
+            Found_Value := Objects.Get (Dests, Name);
+            Found := True;
+         end if;
+      end Lookup_Dests;
+
+      --  Looks Key up in the catalog's /Names /Dests name tree.
+      procedure Lookup_Name_Tree (Key : Byte_Array; Found_Value : in out Objects.Object) is
+         Names : Objects.Object;
+      begin
+         Walk.Direct (Objects.Get (View.State.Catalog, "Names"), Names, Result);
+         if Result /= Success then
+            return;
+         end if;
+         if Objects.Kind (Names) = Objects.Dictionary_Object and then Objects.Has_Key (Names, "Dests") then
+            Name_Trees.Find_Name (Walk, Objects.Get (Names, "Dests"), Key, Budget, Found_Value, Found, Result);
+         end if;
+      end Lookup_Name_Tree;
+
+      --  Replaces the name or string Current by the destination array it names. Continue is False
+      --  when Read_Destination must return.
+      procedure Resolve_Named (Continue : out Boolean) is
+         Key    : constant Byte_Array :=
+           (if Objects.Kind (Current) = Objects.String_Object then Objects.Bytes (Current)
+            else [for C of Objects.Name_Text (Current) => Byte (Character'Pos (C))]);
+         Found_Value : Objects.Object;
+      begin
+         Continue := False;
+         Target.Name := To_Unbounded_String (To_Text (Key));
+         if Objects.Kind (Current) = Objects.Name_Object then
+            Lookup_Dests (Objects.Name_Text (Current), Found_Value);
+            if Result /= Success then
+               return;
+            end if;
+         end if;
+         if not Found then
+            Lookup_Name_Tree (Key, Found_Value);
+            if Result /= Success then
+               return;
+            end if;
+         end if;
+         if not Found then
+            Invalid (Walk, Target);
+            return;
+         end if;
+         Walk.Direct (Found_Value, Current, Result);
+         if Result /= Success then
+            return;
+         end if;
+         --  A named value is an array or a dictionary whose /D is one.
+         if Objects.Kind (Current) = Objects.Dictionary_Object then
+            Walk.Direct (Objects.Get (Current, "D"), Current, Result);
+            if Result /= Success then
+               return;
+            end if;
+         end if;
+         if Objects.Kind (Current) /= Objects.Array_Object then
+            Invalid (Walk, Target);
+            return;
+         end if;
+         Continue := True;
+      end Resolve_Named;
+
+      Ok : Boolean;
    begin
       Target := (others => <>);
       Name_Trees.Count_Entry (Walk, Budget, Result);
@@ -220,66 +338,10 @@ package body Pdflib.Internal.Destinations is
       end if;
       if Objects.Kind (Current) in Objects.Name_Object | Objects.String_Object then
          Target.Named := True;
-         declare
-            Key    : constant Byte_Array :=
-              (if Objects.Kind (Current) = Objects.String_Object then Objects.Bytes (Current)
-               else [for C of Objects.Name_Text (Current) => Byte (Character'Pos (C))]);
-            Found_Value : Objects.Object;
-         begin
-            Target.Name := To_Unbounded_String (To_Text (Key));
-            if Objects.Kind (Current) = Objects.Name_Object then
-               --  PDF 1.1 /Dests dictionary of the catalog.
-               declare
-                  Dests : Objects.Object;
-               begin
-                  Walk.Direct (Objects.Get (View.State.Catalog, "Dests"), Dests, Result);
-                  if Result /= Success then
-                     return;
-                  end if;
-                  if Objects.Kind (Dests) = Objects.Dictionary_Object
-                    and then Objects.Has_Key (Dests, Objects.Name_Text (Current))
-                  then
-                     Found_Value := Objects.Get (Dests, Objects.Name_Text (Current));
-                     Found := True;
-                  end if;
-               end;
-            end if;
-            if not Found then
-               declare
-                  Names : Objects.Object;
-               begin
-                  Walk.Direct (Objects.Get (View.State.Catalog, "Names"), Names, Result);
-                  if Result /= Success then
-                     return;
-                  end if;
-                  if Objects.Kind (Names) = Objects.Dictionary_Object and then Objects.Has_Key (Names, "Dests") then
-                     Name_Trees.Find_Name (Walk, Objects.Get (Names, "Dests"), Key, Budget, Found_Value, Found, Result);
-                     if Result /= Success then
-                        return;
-                     end if;
-                  end if;
-               end;
-            end if;
-            if not Found then
-               Invalid (Walk, Target);
-               return;
-            end if;
-            Walk.Direct (Found_Value, Current, Result);
-            if Result /= Success then
-               return;
-            end if;
-            --  A named value is an array or a dictionary whose /D is one.
-            if Objects.Kind (Current) = Objects.Dictionary_Object then
-               Walk.Direct (Objects.Get (Current, "D"), Current, Result);
-               if Result /= Success then
-                  return;
-               end if;
-            end if;
-            if Objects.Kind (Current) /= Objects.Array_Object then
-               Invalid (Walk, Target);
-               return;
-            end if;
-         end;
+         Resolve_Named (Ok);
+         if not Ok then
+            return;
+         end if;
       elsif Objects.Kind (Current) = Objects.Dictionary_Object then
          Walk.Direct (Objects.Get (Current, "D"), Current, Result);
          if Result /= Success then
