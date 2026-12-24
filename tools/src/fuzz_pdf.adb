@@ -102,68 +102,79 @@ procedure Fuzz_Pdf is
    Opened, Built, Complete, With_Text, Slow_Count : Natural := 0;
    Max_Time : Duration := 0.0;
    Started  : constant Ada.Calendar.Time := Ada.Calendar.Clock;
-   K        : Positive := 1;
-begin
-   while K <= Ada.Command_Line.Argument_Count loop
-      declare
-         Flag : constant String := Ada.Command_Line.Argument (K);
-      begin
-         if K = Ada.Command_Line.Argument_Count then
-            Ada.Text_IO.Put_Line ("usage: fuzz_pdf [--count N] [--seed S] [--store DIR]");
-            Beat.Stop;
-            Ada.Command_Line.Set_Exit_Status (Ada.Command_Line.Failure);
-            return;
-         end if;
+
+   --  Reads the options into Count, Seed and Store; False, after printing why, when they are malformed.
+   function Parse_Arguments return Boolean is
+      K : Positive := 1;
+   begin
+      while K <= Ada.Command_Line.Argument_Count loop
          declare
-            Value : constant String := Ada.Command_Line.Argument (K + 1);
+            Flag : constant String := Ada.Command_Line.Argument (K);
          begin
-            if Flag = "--count" then
-               Count := Natural'Value (Value);
-            elsif Flag = "--seed" then
-               Seed := Interfaces.Unsigned_64'Value (Value);
-            elsif Flag = "--store" then
-               Store := To_Unbounded_String (Value);
-            else
-               Ada.Text_IO.Put_Line ("fuzz_pdf: unknown option " & Flag);
-               Beat.Stop;
-               Ada.Command_Line.Set_Exit_Status (Ada.Command_Line.Failure);
-               return;
+            if K = Ada.Command_Line.Argument_Count then
+               Ada.Text_IO.Put_Line ("usage: fuzz_pdf [--count N] [--seed S] [--store DIR]");
+               return False;
             end if;
+            declare
+               Value : constant String := Ada.Command_Line.Argument (K + 1);
+            begin
+               if Flag = "--count" then
+                  Count := Natural'Value (Value);
+               elsif Flag = "--seed" then
+                  Seed := Interfaces.Unsigned_64'Value (Value);
+               elsif Flag = "--store" then
+                  Store := To_Unbounded_String (Value);
+               else
+                  Ada.Text_IO.Put_Line ("fuzz_pdf: unknown option " & Flag);
+                  return False;
+               end if;
+            end;
+            K := K + 2;
          end;
-         K := K + 2;
-      end;
-   end loop;
+      end loop;
+      return True;
+   end Parse_Arguments;
+
+   --  Runs input number Index of G through the harness (twice for every 100th), stores it when it fails,
+   --  and counts its outcome.
+   procedure Run_Input (Index : Positive) is
+      Input : constant String := Pdflib.Testing.Seeds.Mutant (G);
+      Bytes : constant Pdflib.Byte_Array := H.To_Bytes (Input);
+      T0    : constant Ada.Calendar.Time := Ada.Calendar.Clock;
+      Item  : H.Outcome;
+      Spent : Duration;
+   begin
+      Beat.Mark (Index, Input);
+      Item := H.Exercise (Bytes);
+      Spent := Ada.Calendar.Clock - T0;
+      Max_Time := Duration'Max (Max_Time, Spent);
+      if Spent > Slow then
+         Slow_Count := Slow_Count + 1;
+      end if;
+      if Item.Passed and then Index mod 100 = 0 and then H.Exercise (Bytes).Digest /= Item.Digest then
+         Item.Passed := False;
+         Item.Message := To_Unbounded_String ("nondeterministic outcome");
+      end if;
+      if not Item.Passed then
+         Failures := Failures + 1;
+         Ada.Text_IO.Put_Line ("FAIL input" & Index'Image & ": " & To_String (Item.Message));
+         Save (Index, Input);
+      end if;
+      Opened := Opened + (if Item.Opened then 1 else 0);
+      Built := Built + (if Item.Built > 0 then 1 else 0);
+      Complete := Complete + (if Item.Complete > 0 then 1 else 0);
+      With_Text := With_Text + (if Item.Glyphs > 0 then 1 else 0);
+   end Run_Input;
+begin
+   if not Parse_Arguments then
+      Beat.Stop;
+      Ada.Command_Line.Set_Exit_Status (Ada.Command_Line.Failure);
+      return;
+   end if;
 
    Pdflib.Testing.Seeds.Reset (G, Seed);
    for Index in 1 .. Count loop
-      declare
-         Input : constant String := Pdflib.Testing.Seeds.Mutant (G);
-         Bytes : constant Pdflib.Byte_Array := H.To_Bytes (Input);
-         T0    : constant Ada.Calendar.Time := Ada.Calendar.Clock;
-         Item  : H.Outcome;
-         Spent : Duration;
-      begin
-         Beat.Mark (Index, Input);
-         Item := H.Exercise (Bytes);
-         Spent := Ada.Calendar.Clock - T0;
-         Max_Time := Duration'Max (Max_Time, Spent);
-         if Spent > Slow then
-            Slow_Count := Slow_Count + 1;
-         end if;
-         if Item.Passed and then Index mod 100 = 0 and then H.Exercise (Bytes).Digest /= Item.Digest then
-            Item.Passed := False;
-            Item.Message := To_Unbounded_String ("nondeterministic outcome");
-         end if;
-         if not Item.Passed then
-            Failures := Failures + 1;
-            Ada.Text_IO.Put_Line ("FAIL input" & Index'Image & ": " & To_String (Item.Message));
-            Save (Index, Input);
-         end if;
-         Opened := Opened + (if Item.Opened then 1 else 0);
-         Built := Built + (if Item.Built > 0 then 1 else 0);
-         Complete := Complete + (if Item.Complete > 0 then 1 else 0);
-         With_Text := With_Text + (if Item.Glyphs > 0 then 1 else 0);
-      end;
+      Run_Input (Index);
    end loop;
    Beat.Stop;
    Ada.Text_IO.Put_Line

@@ -186,6 +186,53 @@ procedure Check_Subset is
    function Starts (Text : String; Prefix : String) return Boolean is
      (Text'Length >= Prefix'Length and then Text (Text'First .. Text'First + Prefix'Length - 1) = Prefix);
 
+   --  Checks one row of the PDF_SUBSET.md table and counts it in Rows when it is well formed. The last
+   --  two cells are Phase and Tests; the state is the second (capabilities contain no '|').
+   procedure Check_Row (Line : String; Rows : in out Natural) is
+      Bars  : array (1 .. 5) of Natural := [others => 0];
+      Count : Natural := 0;
+   begin
+      for J in Line'Range loop
+         if Line (J) = '|' and then Count < Bars'Last then
+            Count := Count + 1;
+            Bars (Count) := J;
+         end if;
+      end loop;
+      if Count /= 5 or else Line (Line'Last) /= '|' then
+         Finding ("malformed table row: " & Line (Line'First .. Natural'Min (Line'Last, Line'First + 60)));
+         return;
+      end if;
+      declare
+         Capability : constant String := Trim (Line (Bars (1) + 1 .. Bars (2) - 1));
+         State      : constant String := Trim (Line (Bars (2) + 1 .. Bars (3) - 1));
+         Tests      : constant String := Trim (Line (Bars (4) + 1 .. Line'Last - 1));
+         Label      : constant String :=
+           Capability (Capability'First .. Natural'Min (Capability'Last, Capability'First + 50));
+         Ids        : Natural := 0;
+
+         --  Counts Id and reports it when no evidence name has it.
+         procedure Visit (Id : String) is
+         begin
+            Ids := Ids + 1;
+            if not Has_Evidence (Id) then
+               Finding ("""" & Label & """ names " & Id & ", which no test or lane has");
+            end if;
+         end Visit;
+
+         procedure Visit_All is new For_Each_Id (Visit);
+      begin
+         Rows := Rows + 1;
+         Visit_All (Tests);
+         if Ids = 0 and then not (Starts (State, "prohibited") or else Starts (State, "deferred")
+                                  or else Starts (State, "not yet")
+                                  or else Starts (State, "not supported"))
+         then
+            Finding ("""" & Label & """ is " & State (State'First .. Natural'Min (State'Last,
+                     State'First + 30)) & " without a test");
+         end if;
+      end;
+   end Check_Row;
+
    --  The table rows of PDF_SUBSET.md.
    procedure Check_Matrix (Text : String) is
       Rows      : Natural := 0;
@@ -202,52 +249,7 @@ procedure Check_Subset is
                elsif In_Table and then Starts (Line, "|---") then
                   null;
                elsif In_Table and then Starts (Line, "|") then
-                  --  The last two cells are Phase and Tests; the state is the
-                  --  second (capabilities contain no '|').
-                  declare
-                     Bars  : array (1 .. 5) of Natural := [others => 0];
-                     Count : Natural := 0;
-                  begin
-                     for J in Line'Range loop
-                        if Line (J) = '|' and then Count < Bars'Last then
-                           Count := Count + 1;
-                           Bars (Count) := J;
-                        end if;
-                     end loop;
-                     if Count /= 5 or else Line (Line'Last) /= '|' then
-                        Finding ("malformed table row: "
-                                 & Line (Line'First .. Natural'Min (Line'Last, Line'First + 60)));
-                     else
-                        declare
-                           Capability : constant String := Trim (Line (Bars (1) + 1 .. Bars (2) - 1));
-                           State      : constant String := Trim (Line (Bars (2) + 1 .. Bars (3) - 1));
-                           Tests      : constant String := Trim (Line (Bars (4) + 1 .. Line'Last - 1));
-                           Label      : constant String :=
-                             Capability (Capability'First .. Natural'Min (Capability'Last, Capability'First + 50));
-                           Ids        : Natural := 0;
-
-                           procedure Visit (Id : String) is
-                           begin
-                              Ids := Ids + 1;
-                              if not Has_Evidence (Id) then
-                                 Finding ("""" & Label & """ names " & Id & ", which no test or lane has");
-                              end if;
-                           end Visit;
-
-                           procedure Visit_All is new For_Each_Id (Visit);
-                        begin
-                           Rows := Rows + 1;
-                           Visit_All (Tests);
-                           if Ids = 0 and then not (Starts (State, "prohibited") or else Starts (State, "deferred")
-                                                    or else Starts (State, "not yet")
-                                                    or else Starts (State, "not supported"))
-                           then
-                              Finding ("""" & Label & """ is " & State (State'First .. Natural'Min (State'Last,
-                                       State'First + 30)) & " without a test");
-                           end if;
-                        end;
-                     end if;
-                  end;
+                  Check_Row (Line, Rows);
                elsif In_Table then
                   In_Table := False;
                end if;
