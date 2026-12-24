@@ -141,7 +141,11 @@ package body Pdflib.Internal.Sources is
                end if;
                Stream_IO.Set_Index (Item.File, Stream_IO.Positive_Count (Offset + 1));
                declare
-                  Raw  : Ada.Streams.Stream_Element_Array (1 .. Ada.Streams.Stream_Element_Offset (Buffer'Length));
+                  pragma Compile_Time_Error
+                    (Ada.Streams.Stream_Element'Size /= Byte'Size, "a stream element is not a byte");
+                  --  Read straight into Buffer: a byte and a stream element have the same representation.
+                  Raw  : Ada.Streams.Stream_Element_Array (1 .. Ada.Streams.Stream_Element_Offset (Buffer'Length))
+                    with Import, Address => Buffer'Address;
                   Last : Ada.Streams.Stream_Element_Offset;
                begin
                   Stream_IO.Read (Item.File, Raw, Last);
@@ -150,9 +154,6 @@ package body Pdflib.Internal.Sources is
                      Result := IO_Error;
                      return;
                   end if;
-                  for I in Raw'Range loop
-                     Buffer (Buffer'First + Natural (I - 1)) := Byte (Raw (I));
-                  end loop;
                   Result := Success;
                end;
             exception

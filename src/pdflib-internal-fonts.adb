@@ -1,7 +1,6 @@
 with Ada.Characters.Handling;
 with Ada.Strings.Unbounded;
 with Ada.Streams;
-with Ada.Unchecked_Deallocation;
 with Pdflib.Internal.Byte_Buffers;
 with Pdflib.Internal.Encodings;
 with Pdflib.Internal.Filters;
@@ -23,23 +22,6 @@ package body Pdflib.Internal.Fonts is
    use type TF.Outline_Format;
    use type TF.Segment_Kind;
    use type TF.Builtin_Encoding;
-
-   type Stream_Access is access Ada.Streams.Stream_Element_Array;
-
-   procedure Free is new Ada.Unchecked_Deallocation (Ada.Streams.Stream_Element_Array, Stream_Access);
-
-   --  A transient heap copy of a font program for textrender (a substitute
-   --  may be tens of megabytes, too large for the stack).
-   type Stream_Copy is new Ada.Finalization.Limited_Controlled with record
-      Data : Stream_Access;
-   end record;
-
-   overriding procedure Finalize (Item : in out Stream_Copy);
-
-   overriding procedure Finalize (Item : in out Stream_Copy) is
-   begin
-      Free (Item.Data);
-   end Finalize;
 
    overriding procedure Finalize (Item : in out Holder) is
    begin
@@ -619,7 +601,12 @@ package body Pdflib.Internal.Fonts is
       end Load_Program;
 
       procedure Load_Sfnt (Data : Byte_Array; Bare_CFF : Boolean; Face : Natural := 0) is
-         Copy    : Stream_Copy;
+         pragma Compile_Time_Error
+           (Ada.Streams.Stream_Element'Size /= Byte'Size, "a stream element is not a byte");
+         --  textrender copies the bytes it loads, so it reads them in place: a byte and a stream element have the
+         --  same representation.
+         View    : constant Ada.Streams.Stream_Element_Array (1 .. Ada.Streams.Stream_Element_Offset (Data'Length))
+           with Import, Address => Data'Address;
          Outcome : TF.Load_Result;
       begin
          if Byte_Count (Data'Length) > Op.Profile.Font_Bytes then
@@ -635,12 +622,8 @@ package body Pdflib.Internal.Fonts is
          --  The font is finalized before the operation ends (see Load).
          Item.Program.Op := Op.all'Unchecked_Access;
          Item.Program.Reserved := Byte_Count (Data'Length);
-         Copy.Data := new Ada.Streams.Stream_Element_Array (1 .. Ada.Streams.Stream_Element_Offset (Data'Length));
-         for I in Data'Range loop
-            Copy.Data (Ada.Streams.Stream_Element_Offset (I - Data'First + 1)) := Ada.Streams.Stream_Element (Data (I));
-         end loop;
-         Outcome := (if Bare_CFF then TF.Load_CFF (Item.Program.Face, Copy.Data.all)
-                     else TF.Load_From_Memory (Item.Program.Face, Copy.Data.all, Face));
+         Outcome := (if Bare_CFF then TF.Load_CFF (Item.Program.Face, View)
+                     else TF.Load_From_Memory (Item.Program.Face, View, Face));
          if Outcome /= TF.Loaded then
             Fail (Diag.Font_Invalid);
             return;
