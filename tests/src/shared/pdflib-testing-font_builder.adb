@@ -156,6 +156,41 @@ package body Pdflib.Testing.Font_Builder is
             return "";
          when CJK_Unicode =>
             return U16 (0) & U16 (1) & U16 (3) & U16 (1) & U32 (12) & Format_4 (CJK, CJK_Glyphs);
+         when Unicode_Trimmed =>
+            declare
+               Map : Unbounded_String;
+            begin
+               for Code in 16#20# .. 16#44# loop
+                  Append (Map, U16 (case Code is
+                                       when 16#20# => 5, when 16#41# .. 16#44# => Code - 16#40#, when others => 0));
+               end loop;
+               return U16 (0) & U16 (1) & U16 (3) & U16 (1) & U32 (12)
+                 & U16 (6) & U16 (10 + Length (Map)) & U16 (0) & U16 (16#20#) & U16 (16#25#) & To_String (Map);
+            end;
+         when Unicode_Groups =>
+            declare
+               function Group (First, Last, Glyph : Natural) return String is (U32 (First) & U32 (Last) & U32 (Glyph));
+               Groups : constant String :=
+                 Group (16#20#, 16#20#, 5) & Group (16#41#, 16#42#, 1) & Group (16#1_F600#, 16#1_F601#, 3);
+            begin
+               return U16 (0) & U16 (2) & U16 (3) & U16 (1) & U32 (20) & U16 (3) & U16 (10) & U32 (20)
+                 & U16 (12) & U16 (0) & U32 (16 + Groups'Length) & U32 (0) & U32 (3) & Groups;
+            end;
+         when Unicode_Glyph_Array =>
+            declare
+               --  Segments U+0020 (by delta), U+0041 .. U+0045 (offset 4: the glyph array follows the
+               --  idRangeOffset words) and the final U+FFFF.
+               Data : constant String :=
+                 U16 (6) & U16 (4) & U16 (1) & U16 (2)
+                 & U16 (16#20#) & U16 (16#45#) & U16 (16#FFFF#) & U16 (0)
+                 & U16 (16#20#) & U16 (16#41#) & U16 (16#FFFF#)
+                 & U16 ((5 - 16#20# + 65_536) mod 65_536) & U16 (0) & U16 (1)
+                 & U16 (0) & U16 (4) & U16 (0)
+                 & U16 (1) & U16 (2) & U16 (3) & U16 (4) & U16 (0);
+            begin
+               return U16 (0) & U16 (1) & U16 (3) & U16 (1) & U32 (12) & U16 (4) & U16 (6 + Data'Length) & U16 (0)
+                 & Data;
+            end;
       end case;
    end Cmap;
 
@@ -593,7 +628,8 @@ package body Pdflib.Testing.Font_Builder is
       Pixels        : String;
       Alpha         : Boolean := False;
       Orientation   : Positive := 1;
-      Strip_Past    : Boolean := False) return String
+      Strip_Past    : Boolean := False;
+      Compression   : Positive := 1) return String
    is
       Samples : constant Natural := (if Alpha then 4 else 3);
       Count   : constant Natural := (if Alpha then 11 else 10);
@@ -617,14 +653,14 @@ package body Pdflib.Testing.Font_Builder is
         & W16 (Count)
         & Long (256, Width) & Long (257, Height)
         & W16 (258) & W16 (3) & W32 (Samples) & W32 (Bits_At)
-        & Short (259, 1) & Short (262, 2)
+        & Short (259, Compression) & Short (262, 2)
         & Long (273, (if Strip_Past then Data_At + Pixels'Length + 100 else Data_At))
         & Short (274, Orientation) & Short (277, Samples) & Long (278, Height) & Long (279, Pixels'Length)
         & (if Alpha then Short (338, 2) else "")
         & W32 (0) & To_String (Bits) & Pixels;
    end TIFF;
 
-   function JPEG (Width, Height : Positive; Pixels : String) return String is
+   function JPEG (Width, Height : Positive; Pixels : String; Components : Positive := 3) return String is
       Input   : aliased Jpeglib.Streams.Byte_Array := [1 .. Pixels'Length => 0];
       Storage : Jpeglib.Streams.Byte_Array_Access := new Jpeglib.Streams.Byte_Array (1 .. Pixels'Length + 65_536);
       Target  : aliased Jpeglib.Streams.Fixed_Buffer_Destination;
@@ -640,7 +676,10 @@ package body Pdflib.Testing.Font_Builder is
       Jpeglib.Encoding.Initialize (Coder, Target'Access, (Quality => 95, others => <>));
       Outcome := Jpeglib.Encoding.Encode_Image
         (Coder, (Descriptor => (Width => Jpeglib.Image_Width (Width), Height => Jpeglib.Image_Height (Height),
-                                Format => Jpeglib.Images.RGB_24, Stride => Jpeglib.Row_Stride (Width * 3),
+                                Format => (case Components is
+                                              when 1 => Jpeglib.Images.Gray_8, when 4 => Jpeglib.Images.CMYK_32,
+                                              when others => Jpeglib.Images.RGB_24),
+                                Stride => Jpeglib.Row_Stride (Width * Components),
                                 Accessible_Bytes => Jpeglib.Byte_Count (Input'Length)),
                  Storage => Input'Unchecked_Access));
       if not Jpeglib.Results.Succeeded (Outcome) then

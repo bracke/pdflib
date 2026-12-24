@@ -1144,8 +1144,10 @@ package body Pdflib.Text is
       Options  : Extraction_Options := Default_Options;
       Cancel   : Cancellation.Token_Access := null) is
    begin
-      if not (Geometry.Is_Finite (Region.Lower_Left.X) and then Geometry.Is_Finite (Region.Lower_Left.Y)
-              and then Geometry.Is_Finite (Region.Upper_Right.X) and then Geometry.Is_Finite (Region.Upper_Right.Y))
+      --  'Valid on the components themselves (it is False for an infinity or a NaN): passed to
+      --  Geometry.Is_Finite, a non-finite value would fail that call's validity check instead.
+      if not (Region.Lower_Left.X'Valid and then Region.Lower_Left.Y'Valid and then Region.Upper_Right.X'Valid
+              and then Region.Upper_Right.Y'Valid)
       then
          Clear (Target);
          Messages.Clear;

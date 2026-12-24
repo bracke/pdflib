@@ -1,3 +1,4 @@
+with Ada.Unchecked_Conversion;
 with AUnit.Assertions;
 with Interfaces;
 with Pdflib.Cancellation;
@@ -538,6 +539,60 @@ package body Pdflib.Testing.Test_Text is
       end;
    end Test_Geometry;
 
+   --  P09-03: selection against turned and degenerate boxes, an invalid region, line breaks as spaces.
+   procedure Test_Selection_Edges (T : in out AUnit.Test_Cases.Test_Case'Class) is
+      pragma Unreferenced (T);
+      TT       : constant Extra_List := TrueType_Objects;
+      List     : DL.Display_List;
+      Target   : TX.Extracted_Text;
+      Messages : Diag.Diagnostic_List;
+      Result   : Status;
+   begin
+      --  A glyph turned 45 degrees: its quad spans x 44.3 .. 56.4, y 48.6 .. 60.6, but a region in the
+      --  corner of that bounding box, below the quad's base edge, does not touch it.
+      Build (File ("BT /F1 10 Tf 0.7071 0.7071 -0.7071 0.7071 50 50 Tm (A) Tj ET", "/F1 5 0 R", TT), List,
+             Messages, Result);
+      Assert (Result = Success, "turned build: " & Result'Image);
+      TX.Extract_Region (List, ((55.0, 49.0), (56.0, 50.0)), TX.Intersecting, Target, Messages, Result);
+      Assert (Result = Success, "turned region: " & Result'Image);
+      Check_Text (TX.Text (Target), W (""), "outside the turned quad, inside its bounds");
+      TX.Extract_Region (List, ((50.0, 52.0), (51.0, 53.0)), TX.Intersecting, Target, Messages, Result);
+      Check_Text (TX.Text (Target), W ("A"), "inside the turned quad");
+      --  Horizontal scale 0: a quad without width is still selected by a region holding it.
+      Build (File ("BT /F1 10 Tf 0 Tz 20 30 Td (A) Tj ET", "/F1 5 0 R", TT), List, Messages, Result);
+      Assert (Result = Success, "flat build: " & Result'Image);
+      TX.Extract_Region (List, ((10.0, 20.0), (30.0, 50.0)), TX.Intersecting, Target, Messages, Result);
+      Assert (Result = Success, "flat region: " & Result'Image);
+      Check_Text (TX.Text (Target), W ("A"), "a quad of no width");
+      --  A region that is not finite is an invalid argument, the text emptied.
+      declare
+         type Words is array (1 .. 4) of Interfaces.Unsigned_64;
+         function To_Region is new Ada.Unchecked_Conversion (Words, Geometry.Rectangle);
+         --  (0, 0) .. (+Inf, 100), as IEEE bits: no scalar of the test holds the infinity.
+         Region : constant Geometry.Rectangle :=
+           To_Region ([0, 0, 16#7FF0_0000_0000_0000#, 16#4059_0000_0000_0000#]);
+      begin
+         TX.Extract_Region (List, Region, TX.Intersecting, Target, Messages, Result);
+         Assert (Result = Invalid_Argument and then Diag.Contains (Messages, Diag.Invalid_Argument_Value)
+                 and then TX.Length (Target) = 0, "an infinite region: " & Result'Image);
+         TX.Extract_Region (List, To_Region ([0, 16#7FF8_0000_0000_0000#, 0, 0]), TX.Center_Inside, Target, Messages,
+                            Result);
+         Assert (Result = Invalid_Argument, "a NaN region: " & Result'Image);
+      end;
+      --  Without line breaks, lines are separated by a space.
+      Build (File ("BT /F1 10 Tf 20 50 Td (AB) Tj 0 -20 Td (CD) Tj ET", "/F1 5 0 R", TT), List, Messages, Result);
+      TX.Extract (List, Target, Messages, Result, (Insert_Line_Breaks => False, others => <>));
+      Assert (Result = Success, "no line breaks: " & Result'Image);
+      Check_Text (TX.Text (Target), W ("AB CD"), "a line break as a space");
+      TX.Extract (List, Target, Messages, Result, (Insert_Line_Breaks => False, Insert_Spaces => False, others => <>));
+      Check_Text (TX.Text (Target), W ("ABCD"), "neither breaks nor spaces");
+      --  A number inside a right-to-left run of a left-to-right line keeps its order.
+      Check_Text (Text_Of ("BT 3 Tr /F1 10 Tf 20 50 Td (Label: CB 12 A end) Tj ET",
+                           Helvetica ("1 beginbfrange <41> <43> <05D0> endbfrange")),
+                  "Label: " & W (16#05D0#) & " 12 " & W (16#05D1#) & W (16#05D2#) & " end",
+                  "a number in an embedded right-to-left run");
+   end Test_Selection_Edges;
+
    ---------------------------------------------------------------------------
    --  P09-04
 
@@ -871,6 +926,9 @@ package body Pdflib.Testing.Test_Text is
                         "P09-02 missing or bad ToUnicode falls back only to verified maps, else U+FFFD");
       Register_Routine (T, Test_Geometry'Access,
                         "P09-03 quads under transforms and rotation, selection granularity, invisible and hidden");
+      Register_Routine (T, Test_Selection_Edges'Access,
+                        "P09-03 selection of turned and flat quads, infinite regions, lines joined by spaces, "
+                        & "bidi numbers");
       Register_Routine (T, Test_Limits'Access,
                         "P09-04 extraction cap, invalid Unicode, bounded work, cancellation, no fabrication");
       Register_Routine (T, Test_Combined_Text'Access,
