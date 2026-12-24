@@ -489,9 +489,11 @@ during implementation that refine it.
     composited once through the existing clip, coverage, soft mask, alpha and blend path, Background
     filling the rest in patterns as for the other types, never for `sh`.
   - Mesh edges are antialiased on the render's sample grid (1, 4, 16 or 64 samples at the global positions
-    of `Pdflib.Internal.Scan`). Each triangle also reports the samples it covers, edges included (so a
-    sample on an edge shared by two triangles is covered by both and shared edges leave no seam), inside
-    BBox, tested per sample; the buffer keeps their union per pixel. A pixel's colour is that of the last
+    of `Pdflib.Internal.Scan`). Each triangle also reports the samples it covers: per sample row the span
+    between its edges' crossings, ends included, each crossing computed from the edge's end points in a
+    fixed order (lower y, then lower x, first), so the two triangles sharing an edge compute the same
+    crossing, a sample on it is covered by both and shared edges leave no seam; with BBox each covered
+    sample is also tested against it. The buffer keeps their union per pixel. A pixel's colour is that of the last
     triangle covering its centre, exactly as without antialiasing; a pixel whose centre no triangle covers
     but some of whose samples one does takes the colour of the last such triangle at the centre with the
     barycentric weights clamped (negative weights set to 0, the rest renormalised), which is deterministic
@@ -508,7 +510,8 @@ during implementation that refine it.
     different depth leave (before, pixel centres in them stayed unpainted); folded parts outside an
     outline's nonzero region rely on the triangles. The buffer has a ring of one pixel around the painted
     block so tiles equal whole renders, and the sample buffer (8 bytes a pixel) and the outline mask are
-    reserved as operation work like the colour buffer; sample tests are charged as work. At one sample per
+    reserved as operation work like the colour buffer; the sample work is charged (Grid units per pixel
+    a triangle touches). At one sample per
     pixel all of this reduces to the centre rule. AntiAlias is ignored (it is a hint, and MuPDF 1.23.10 and
     Poppler 24.02 ignore it too; both draw mesh edges aliased, at pixel centres).
     Patches are transformed to device space and subdivided adaptively, depth first, lower parameters

@@ -155,7 +155,9 @@ package Pdflib.Internal.Shadings is
    --  For each triangle in painting order and each pixel (Column, Row of the
    --  block) it touches: Cover receives the samples of the Grid x Grid
    --  lattice of Scan (global positions) the triangle covers inside BBox,
-   --  edges included, unless the pixel's samples are all covered already
+   --  edges included (crossings of each sample row computed from the edge's
+   --  end points in a fixed order, the same for both triangles sharing the
+   --  edge), unless the pixel's samples are all covered already
    --  (Covered) and its centre painted (Centre_Painted); then Paint receives
    --  the colour at the centre (X0 + Column + 0.5, Y0 + Row + 0.5) with
    --  Centre True when the triangle covers the centre, or, when it covers
