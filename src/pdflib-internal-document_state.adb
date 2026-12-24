@@ -1,12 +1,20 @@
+with Ada.Strings.Unbounded;
+
 package body Pdflib.Internal.Document_State is
 
    protected body Font_Setting is
       procedure Set (Path : String) is
       begin
-         Value := Ada.Strings.Unbounded.To_Unbounded_String (Path);
+         Value.Directory := Ada.Strings.Unbounded.To_Unbounded_String (Path);
       end Set;
 
-      function Get return String is (Ada.Strings.Unbounded.To_String (Value));
+      procedure Set_CJK
+        (Collection : Font_Substitutes.Collection; Style : Font_Substitutes.Style; Path : String; Face : Natural) is
+      begin
+         Value.CJK (Collection, Style) := (Ada.Strings.Unbounded.To_Unbounded_String (Path), Face);
+      end Set_CJK;
+
+      function Get return Font_Substitutes.Settings is (Value);
    end Font_Setting;
 
    function Get (Item : Pdflib.Document_Base'Class) return State_Access is

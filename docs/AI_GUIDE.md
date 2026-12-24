@@ -8,8 +8,8 @@ that are easy to get wrong.
 - Ada 2022 only, for every committed program, generator and fixture. Scratch Python or shell is never
   committed. `check_all` fails on a file of another language anywhere in the tree.
 - No foreign engines, no subprocesses from the library, no scripting. Never add a Type 4 function, TrueType
-  bytecode or action. Documents never choose a path: only the caller's `Open_File` path and the fixed
-  substitute-font names are opened, and the P15-02 file audit checks that.
+  bytecode or action. Documents never choose a path: only the caller's `Open_File` path, the fixed
+  substitute-font names and the caller's `Set_CJK_Font` files are opened, and the P15-02 file audit checks that.
 - Nothing is advertised in `docs/PDF_SUBSET.md` without code and a test whose routine name carries the
   acceptance ID. `tools/bin/check_subset` enforces it.
 - Changes to `zlib`, `jpeglib`, `textrender` or `i18n` are made in those projects with the user's

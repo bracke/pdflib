@@ -24,7 +24,9 @@ package Pdflib.Testing.Font_Builder is
    --  @value Mac_Only Only the (1,0) map.
    --  @value Symbol_Only Only a (3,0) map, for U+F020 and U+F041 .. U+F044.
    --  @value No_Cmap No cmap table at all (as CIDFontType2 programs often are).
-   type Cmap_Kind is (Unicode_And_Mac, Mac_Only, Symbol_Only, No_Cmap);
+   --  @value CJK_Unicode Only (3,1), for U+3042 (glyph 1), U+65E5 (glyph 2),
+   --  U+672C (glyph 4) and U+D55C (glyph 1): a stand-in CJK font.
+   type Cmap_Kind is (Unicode_And_Mac, Mac_Only, Symbol_Only, No_Cmap, CJK_Unicode);
 
    --  A TrueType (glyf) font.
    --  @param Maps Its character maps.
@@ -32,6 +34,12 @@ package Pdflib.Testing.Font_Builder is
    --  decrease (malformed).
    --  @return The font file.
    function TrueType (Maps : Cmap_Kind := Unicode_And_Mac; Corrupt_Glyph : Natural := 0) return String;
+
+   --  A TrueType collection (.ttc) of two faces, First being face 0.
+   --  @param First A font file from this package.
+   --  @param Second Another.
+   --  @return The collection file.
+   function Collection (First, Second : String) return String;
 
    --  A bare name-keyed CFF font: glyphs .notdef, A, B, C, custom.glyph,
    --  space, with a custom built-in encoding A=65, B=66, C=67, space=32,

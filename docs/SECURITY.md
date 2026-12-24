@@ -8,8 +8,9 @@ pdflib treats every document as hostile input.
   (imports, process launch, sockets, file creation, environment access).
 - **No document-originated I/O.** Only the caller opens a file. External stream references, file
   specifications, URIs and attachments are reported as inert data. The only files pdflib opens are the
-  caller's document and, from the caller's standard-font directory, the 14 fixed substitute names; the
-  test "P15-02 file audit" records every open while hostile documents (external /F streams, Launch,
+  caller's document, from the caller's standard-font directory the 14 fixed substitute names, and the CJK
+  font files the caller names with `Documents.Set_CJK_Font` (whose header that call reads; SPECIFICATION
+  D31); the test "P15-02 file audit" records every open while hostile documents (external /F streams, Launch,
   GoToR, URI, embedded files, path-like font and CMap names, every fuzz seed and regression) are
   processed beside decoy files, and fails on any other path.
 - **Bounded resources.** Every byte the library holds is reserved first against a per-owner ceiling and

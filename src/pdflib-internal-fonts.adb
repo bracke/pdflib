@@ -1,4 +1,7 @@
+with Ada.Characters.Handling;
+with Ada.Strings.Unbounded;
 with Ada.Streams;
+with Ada.Unchecked_Deallocation;
 with Pdflib.Internal.Byte_Buffers;
 with Pdflib.Internal.Encodings;
 with Pdflib.Internal.Filters;
@@ -20,6 +23,23 @@ package body Pdflib.Internal.Fonts is
    use type TF.Outline_Format;
    use type TF.Segment_Kind;
    use type TF.Builtin_Encoding;
+
+   type Stream_Access is access Ada.Streams.Stream_Element_Array;
+
+   procedure Free is new Ada.Unchecked_Deallocation (Ada.Streams.Stream_Element_Array, Stream_Access);
+
+   --  A transient heap copy of a font program for textrender (a substitute
+   --  may be tens of megabytes, too large for the stack).
+   type Stream_Copy is new Ada.Finalization.Limited_Controlled with record
+      Data : Stream_Access;
+   end record;
+
+   overriding procedure Finalize (Item : in out Stream_Copy);
+
+   overriding procedure Finalize (Item : in out Stream_Copy) is
+   begin
+      Free (Item.Data);
+   end Finalize;
 
    overriding procedure Finalize (Item : in out Holder) is
    begin
@@ -469,10 +489,11 @@ package body Pdflib.Internal.Fonts is
    procedure Load
      (Walk           : in out Resolver.Traversal;
       Dictionary     : Objects.Object;
-      Font_Directory : String;
+      Substitutes    : Font_Substitutes.Settings;
       Item           : in out Font;
       Result         : out Status)
    is
+      Font_Directory : constant String := Font_Substitutes.Directory (Substitutes);
       Op : constant not null access Budgets.Operation := Walk.Op;
 
       procedure Fail (Id : Diag.Code; Value : Status := Invalid_Document) is
@@ -581,9 +602,9 @@ package body Pdflib.Internal.Fonts is
       end Load_Inverse;
 
       --  Loads font program bytes into Item.Program.
-      procedure Load_Sfnt (Data : Byte_Array; Bare_CFF : Boolean);
+      procedure Load_Sfnt (Data : Byte_Array; Bare_CFF : Boolean; Face : Natural := 0);
 
-      procedure Load_Program (Data : Byte_Array; Bare_CFF : Boolean) is
+      procedure Load_Program (Data : Byte_Array; Bare_CFF : Boolean; Face : Natural := 0) is
       begin
          if not Bare_CFF and then Lacks_Cmap (Data) then
             if Byte_Count (Data'Length) + 128 > Op.Profile.Font_Bytes then
@@ -591,14 +612,14 @@ package body Pdflib.Internal.Fonts is
                return;
             end if;
             Item.No_Cmap := True;
-            Load_Sfnt (With_Empty_Cmap (Data), Bare_CFF);
+            Load_Sfnt (With_Empty_Cmap (Data), Bare_CFF, Face);
          else
-            Load_Sfnt (Data, Bare_CFF);
+            Load_Sfnt (Data, Bare_CFF, Face);
          end if;
       end Load_Program;
 
-      procedure Load_Sfnt (Data : Byte_Array; Bare_CFF : Boolean) is
-         Copy : Ada.Streams.Stream_Element_Array (1 .. Ada.Streams.Stream_Element_Offset (Data'Length));
+      procedure Load_Sfnt (Data : Byte_Array; Bare_CFF : Boolean; Face : Natural := 0) is
+         Copy    : Stream_Copy;
          Outcome : TF.Load_Result;
       begin
          if Byte_Count (Data'Length) > Op.Profile.Font_Bytes then
@@ -614,11 +635,12 @@ package body Pdflib.Internal.Fonts is
          --  The font is finalized before the operation ends (see Load).
          Item.Program.Op := Op.all'Unchecked_Access;
          Item.Program.Reserved := Byte_Count (Data'Length);
+         Copy.Data := new Ada.Streams.Stream_Element_Array (1 .. Ada.Streams.Stream_Element_Offset (Data'Length));
          for I in Data'Range loop
-            Copy (Ada.Streams.Stream_Element_Offset (I - Data'First + 1)) := Ada.Streams.Stream_Element (Data (I));
+            Copy.Data (Ada.Streams.Stream_Element_Offset (I - Data'First + 1)) := Ada.Streams.Stream_Element (Data (I));
          end loop;
-         Outcome := (if Bare_CFF then TF.Load_CFF (Item.Program.Face, Copy)
-                     else TF.Load_From_Memory (Item.Program.Face, Copy));
+         Outcome := (if Bare_CFF then TF.Load_CFF (Item.Program.Face, Copy.Data.all)
+                     else TF.Load_From_Memory (Item.Program.Face, Copy.Data.all, Face));
          if Outcome /= TF.Loaded then
             Fail (Diag.Font_Invalid);
             return;
@@ -743,15 +765,14 @@ package body Pdflib.Internal.Fonts is
          end if;
       end Load_Substitute;
 
-      procedure Load_Substitute_Program (Index : Positive) is
+      --  Reads a caller-named font file into Data (reserved against the
+      --  operation). A file that cannot be opened or read is Unsupported_Feature
+      --  with Font_Unsupported; one larger than Font_Bytes Resource_Limit_Exceeded.
+      procedure Read_Font_File (Path : String; Data : in out Byte_Buffers.Owned) is
          File   : Sources.Source;
          Length : Byte_Count;
       begin
-         if Font_Directory'Length = 0 then
-            Fail (Diag.Font_Unsupported, Unsupported_Feature);
-            return;
-         end if;
-         File.Open_File (Font_Directory & "/" & Substitute_File (Index), Op.Profile.Font_Bytes, Result);
+         File.Open_File (Path, Op.Profile.Font_Bytes, Result);
          if Result = Resource_Limit_Exceeded then
             Fail (Diag.Limit_Exceeded, Resource_Limit_Exceeded);
             return;
@@ -760,15 +781,26 @@ package body Pdflib.Internal.Fonts is
             return;
          end if;
          Length := File.Length;
+         if Length = 0 then
+            File.Close;
+            Fail (Diag.Font_Unsupported, Unsupported_Feature);
+            return;
+         end if;
+         Byte_Buffers.Allocate (Data, Op.all'Unchecked_Access, Natural (Length), Result);
+         if Result /= Success then
+            File.Close;
+            Fail (Diag.Limit_Exceeded, Resource_Limit_Exceeded);
+            return;
+         end if;
          declare
-            Data   : Byte_Array (1 .. Natural (Length));
+            Bytes  : Byte_Array renames Data.Data.all;
             Offset : Byte_Count := 0;
          begin
             while Offset < Length loop
                declare
                   Chunk : constant Byte_Count := Byte_Count'Min (Length - Offset, Sources.Max_Read);
                begin
-                  File.Read_At (Offset, Data (Natural (Offset) + 1 .. Natural (Offset + Chunk)), Result);
+                  File.Read_At (Offset, Bytes (Natural (Offset) + 1 .. Natural (Offset + Chunk)), Result);
                   if Result /= Success then
                      File.Close;
                      Fail (Diag.Font_Unsupported, Unsupported_Feature);
@@ -777,9 +809,22 @@ package body Pdflib.Internal.Fonts is
                   Offset := Offset + Chunk;
                end;
             end loop;
-            File.Close;
-            Load_Program (Data, Bare_CFF => False);
          end;
+         File.Close;
+      end Read_Font_File;
+
+      procedure Load_Substitute_Program (Index : Positive) is
+         Data : Byte_Buffers.Owned;
+      begin
+         if Font_Directory'Length = 0 then
+            Fail (Diag.Font_Unsupported, Unsupported_Feature);
+            return;
+         end if;
+         Read_Font_File (Font_Directory & "/" & Substitute_File (Index), Data);
+         if Result /= Success then
+            return;
+         end if;
+         Load_Program (Data.Data.all, Bare_CFF => False);
          if Result = Success then
             Item.Substitute := True;
             Op.Note (Diag.Font_Substituted_Note, Diag.Warning);
@@ -1443,11 +1488,103 @@ package body Pdflib.Internal.Fonts is
          end loop;
       end Load_Metrics;
 
+      --  Draws a CID font without a program with the caller's CJK font
+      --  (SPECIFICATION D31): its collection's (an Adobe ordering; for other
+      --  orderings with /ToUnicode, the first collection with a font) font
+      --  of its style (Serif by flag 2 or name, falling back to Sans). Without
+      --  such a font, or when the file cannot be read as a font, the font
+      --  stays without a program (a warning names an unreadable file).
+      procedure Load_CJK_Substitute (CID_Font, Descriptor : Objects.Object) is
+         package FS renames Font_Substitutes;
+         use type Ada.Strings.Unbounded.Unbounded_String;
+         Base_Font : constant Objects.Object := Get (CID_Font, "BaseFont");
+         Flags     : constant Objects.Object := Get (Descriptor, "Flags");
+         Name      : constant String :=
+           (if Objects.Kind (Base_Font) = Objects.Name_Object then Without_Subset (Objects.Name_Text (Base_Font))
+            else "");
+         Lower     : constant String := Ada.Characters.Handling.To_Lower (Name);
+         Serif     : constant Boolean :=
+           (Objects.Kind (Flags) = Objects.Integer_Object and then (Objects.Integer_Value (Flags) / 2) mod 2 = 1)
+           or else Contains (Lower, "mincho") or else Contains (Lower, "ming") or else Contains (Lower, "song")
+           or else Contains (Lower, "sung") or else Contains (Lower, "batang") or else Contains (Lower, "myungjo")
+           or else Contains (Lower, "myeongjo") or else Contains (Lower, "serif") or else Contains (Lower, "simsun")
+           or else Contains (Lower, "ryumin") or else Contains (Name, "Min");
+         Chosen    : FS.Collection := FS.Japan1;
+         Found     : Boolean := True;
+         Before    : constant Diag.Diagnostic_List := Op.Messages.all;
+         Data      : Byte_Buffers.Owned;
+
+         function Has (C : FS.Collection) return Boolean is
+           (Substitutes.CJK (C, FS.Sans).Path /= Ada.Strings.Unbounded.Null_Unbounded_String
+            or else Substitutes.CJK (C, FS.Serif).Path /= Ada.Strings.Unbounded.Null_Unbounded_String);
+      begin
+         if Result /= Success then
+            return;
+         end if;
+         case Item.Ordering_Name is
+            when Japan1 => Chosen := FS.Japan1;
+            when GB1 => Chosen := FS.GB1;
+            when CNS1 => Chosen := FS.CNS1;
+            when Korea1 => Chosen := FS.Korea1;
+            when No_Ordering =>
+               Found := False;
+               if Item.Has_To_Unicode then
+                  for C in FS.Collection loop
+                     if Has (C) then
+                        Chosen := C;
+                        Found := True;
+                        exit;
+                     end if;
+                  end loop;
+               end if;
+         end case;
+         if not Found or else not Has (Chosen) then
+            return;
+         end if;
+         declare
+            Role : constant FS.Role :=
+              (if Serif and then Substitutes.CJK (Chosen, FS.Serif).Path /= Ada.Strings.Unbounded.Null_Unbounded_String
+               then Substitutes.CJK (Chosen, FS.Serif) else Substitutes.CJK (Chosen, FS.Sans));
+         begin
+            if Role.Path = Ada.Strings.Unbounded.Null_Unbounded_String then
+               return;   --  only a Serif font, and this font is not serif
+            end if;
+            Read_Font_File (Ada.Strings.Unbounded.To_String (Role.Path), Data);
+            if Result = Success then
+               Load_Program (Data.Data.all, Bare_CFF => False, Face => Role.Face);
+            end if;
+         end;
+         Data.Free;
+         if Result in Invalid_Document | Unsupported_Feature then
+            --  Not a usable font: drawn as without a substitute.
+            Op.Messages.all := Before;
+            Op.Note (Diag.Font_Unsupported, Diag.Warning);
+            Item.Kind := No_Program;
+            Item.Reason := Diag.Font_Unsupported;
+            Item.No_Cmap := False;
+            Result := Success;
+            return;
+         elsif Result /= Success then
+            return;
+         end if;
+         if Item.Ordering_Name /= No_Ordering and then not Item.Has_Collection then
+            CMaps.Load_Collection (Op.all, Ordering_Text (Item.Ordering_Name), Item.Collection, Result);
+            if Result /= Success then
+               return;
+            end if;
+            Item.Collection_Glyphs := True;
+         end if;
+         Item.CJK_Substitute := True;
+         Item.Substitute := True;
+         Op.Note (Diag.Font_Substituted_Note, Diag.Warning);
+         Op.Messages.Flag (Diag.Font_Substituted);
+      end Load_CJK_Substitute;
+
       procedure Load_Composite is
          Descendants : constant Objects.Object := Get (Dictionary, "DescendantFonts");
          CID_Font    : Objects.Object;
          Descriptor  : Objects.Object;
-         Embedded    : Boolean;
+         Embedded    : Boolean := True;
       begin
          if Result /= Success then
             return;
@@ -1495,7 +1632,7 @@ package body Pdflib.Internal.Fonts is
                elsif Result /= Success then
                   return;
                elsif not Embedded then
-                  --  No CID-keyed substitutes are bundled.
+                  --  Perhaps the caller's CJK font, once the text maps are loaded.
                   Item.Kind := No_Program;
                   Item.Reason := Diag.Font_Unsupported;
                end if;
@@ -1605,6 +1742,12 @@ package body Pdflib.Internal.Fonts is
                end if;
             end if;
          end if;
+         if not Embedded then
+            Load_CJK_Substitute (CID_Font, Descriptor);
+            if Result /= Success then
+               return;
+            end if;
+         end if;
          Item.Loaded := True;
       end Load_Composite;
 
@@ -1661,6 +1804,58 @@ package body Pdflib.Internal.Fonts is
       return 0;
    end Find_Vertical;
 
+   --  A CJK substitute's glyph for a code and its CID (SPECIFICATION D31):
+   --  the substitute's cmap at the CID's Unicode value from the collection
+   --  map, else at the code's /ToUnicode value, else at the code of a
+   --  Uni... encoding; only a value of one scalar is looked up. 0 for none.
+   function CJK_Glyph (Item : Font; Code : Interfaces.Unsigned_32; Length : CMaps.Code_Length; CID : Natural)
+                       return Natural
+   is
+      use type Interfaces.Unsigned_32;
+
+      --  The glyph of the one scalar in Units (1 .. Count), or 0.
+      function Glyph_Of (Units : CMaps.Unit_Array; Count : Natural) return Natural is
+         Scalar : Natural;
+         G      : Natural;
+      begin
+         if Count = 1 and then Units (1) not in 16#D800# .. 16#DFFF# then
+            Scalar := Natural (Units (1));
+         elsif Count = 2 and then Units (1) in 16#D800# .. 16#DBFF# and then Units (2) in 16#DC00# .. 16#DFFF# then
+            Scalar := 16#1_0000# + (Natural (Units (1)) - 16#D800#) * 1_024 + (Natural (Units (2)) - 16#DC00#);
+         else
+            return 0;
+         end if;
+         if TF.Glyph_Index_Of (Item.Program.Face, Scalar, G) and then G < TF.Num_Glyphs (Item.Program.Face) then
+            return G;
+         end if;
+         return 0;
+      end Glyph_Of;
+
+      Units : CMaps.Unit_Array;
+      Count : Natural;
+      G     : Natural := 0;
+   begin
+      if (Item.Has_Collection or else Item.Collection_Glyphs) and then CID <= 16#FFFF# then
+         CMaps.Lookup_Unicode (Item.Collection, Interfaces.Unsigned_32 (CID), 2, Units, Count);
+         G := Glyph_Of (Units, Count);
+      end if;
+      if G = 0 and then Item.Has_To_Unicode then
+         CMaps.Lookup_Unicode (Item.To_Unicode, Code, Length, Units, Count);
+         G := Glyph_Of (Units, Count);
+      end if;
+      if G = 0 and then CMaps.Unicode_Codes (Item.Encoding) and then Length in 2 | 4 then
+         Units := [others => 0];
+         if Length = 2 then
+            Units (1) := Interfaces.Unsigned_16 (Code);
+         else
+            Units (1) := Interfaces.Unsigned_16 (Interfaces.Shift_Right (Code, 16));
+            Units (2) := Interfaces.Unsigned_16 (Code and 16#FFFF#);
+         end if;
+         G := Glyph_Of (Units, Length / 2);
+      end if;
+      return G;
+   end CJK_Glyph;
+
    procedure Next
      (Item     : Font;
       Bytes    : Byte_Array;
@@ -1695,6 +1890,8 @@ package body Pdflib.Internal.Fonts is
          end if;
          if Item.Kind = No_Program then
             G := 0;
+         elsif Item.CJK_Substitute then
+            G := (if Matched then CJK_Glyph (Item, Glyph.Code, Glyph.Length, CID) else 0);
          elsif Item.CID_Keyed then
             if not TF.Glyph_Of_CID (Item.Program.Face, CID, G) then
                G := 0;
@@ -1723,6 +1920,17 @@ package body Pdflib.Internal.Fonts is
                Glyph.Origin_Y := Item.DW2_Vy;
             end if;
          end;
+         if Item.CJK_Substitute and then Glyph.Found and then Glyph.Width > 0.0 then
+            --  The substitute's advance in thousandths of text space.
+            declare
+               Advance : constant Long_Float :=
+                 Long_Float (TF.Advance_Width (Item.Program.Face, G)) * Item.Matrix.A * 1000.0;
+            begin
+               if Advance > 0.0 then
+                  Glyph.Stretch := Glyph.Width / Advance;
+               end if;
+            end;
+         end if;
       end;
    end Next;
 

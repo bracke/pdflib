@@ -3,12 +3,14 @@ with Ada.Unchecked_Deallocation;
 with Pdflib.Internal.Budgets;
 with Pdflib.Internal.Cross_References;
 with Pdflib.Internal.Document_State;
+with Pdflib.Internal.Font_Substitutes;
 with Pdflib.Internal.Image_Cache;
 with Pdflib.Internal.Objects;
 with Pdflib.Internal.Page_Tree;
 with Pdflib.Internal.Resolver;
 with Pdflib.Internal.Security;
 with Pdflib.Internal.Sources;
+with Textrender.Fonts;
 
 package body Pdflib.Documents is
 
@@ -580,6 +582,46 @@ package body Pdflib.Documents is
       State_Of.Get (Item).Fonts.Set (Path);
       Result := Success;
    end Set_Standard_Font_Directory;
+
+   procedure Set_CJK_Font
+     (Item       : in out Document;
+      Collection : CJK_Collection;
+      Style      : CJK_Style;
+      Path       : String;
+      Result     : out Status;
+      Face_Index : Natural := 0)
+   is
+      use type Ada.Directories.File_Kind;
+   begin
+      if Item.Core = null then
+         Result := Invalid_State;
+         return;
+      end if;
+      if Path'Length > 0 then
+         begin
+            if not Ada.Directories.Exists (Path)
+              or else Ada.Directories.Kind (Path) /= Ada.Directories.Ordinary_File
+            then
+               Result := Invalid_Argument;
+               return;
+            end if;
+         exception
+            when Ada.Directories.Name_Error | Ada.Directories.Use_Error =>
+               Result := Invalid_Argument;
+               return;
+         end;
+         --  Only the header: a collection's face count, 1 for a single font, 0 for no font.
+         if Face_Index >= Textrender.Fonts.Face_Count (Path) then
+            Result := Invalid_Argument;
+            return;
+         end if;
+      end if;
+      State_Of.Get (Item).Fonts.Set_CJK
+        (Internal.Font_Substitutes.Collection'Val (CJK_Collection'Pos (Collection)),
+         Internal.Font_Substitutes.Style'Val (CJK_Style'Pos (Style)), Path,
+         (if Path'Length = 0 then 0 else Face_Index));
+      Result := Success;
+   end Set_CJK_Font;
 
    function Store (Item : Document) return not null access Resolver.Store is
      (State_Of.Get (Item).Store'Access);

@@ -133,6 +133,8 @@ package body Pdflib.Testing.Font_Builder is
    end Format_0;
 
    Latin  : constant Code_Array := [16#20#, 16#41#, 16#42#, 16#43#, 16#44#];
+   CJK        : constant Code_Array := [16#3042#, 16#65E5#, 16#672C#, 16#D55C#];
+   CJK_Glyphs : constant Code_Array := [1, 2, 4, 1];
    Symbol : constant Code_Array := [16#F020#, 16#F041#, 16#F042#, 16#F043#, 16#F044#];
    Glyphs : constant Code_Array := [5, 1, 2, 3, 4];
 
@@ -152,6 +154,8 @@ package body Pdflib.Testing.Font_Builder is
             return U16 (0) & U16 (1) & U16 (3) & U16 (0) & U32 (12) & Format_4 (Symbol, Glyphs);
          when No_Cmap =>
             return "";
+         when CJK_Unicode =>
+            return U16 (0) & U16 (1) & U16 (3) & U16 (1) & U32 (12) & Format_4 (CJK, CJK_Glyphs);
       end case;
    end Cmap;
 
@@ -221,6 +225,39 @@ package body Pdflib.Testing.Font_Builder is
          return Sfnt (U32 (16#0001_0000#), Common & Make ("cmap", Cmap (Maps)));
       end;
    end TrueType;
+
+   --  The big-endian number of Count bytes at Data (At ..).
+   function Get (Data : String; At_Index, Count : Positive) return Natural is
+      Value : Natural := 0;
+   begin
+      for K in 0 .. Count - 1 loop
+         Value := Value * 256 + Character'Pos (Data (Data'First + At_Index - 1 + K));
+      end loop;
+      return Value;
+   end Get;
+
+   --  An sfnt file whose table offsets are moved by Base, for a place in a collection.
+   function Relocate (Font : String; Base : Natural) return String is
+      Result : String := Font;
+      Count  : constant Natural := Get (Font, 5, 2);
+   begin
+      for T in 0 .. Count - 1 loop
+         declare
+            At_Index : constant Positive := Result'First + 12 + 16 * T + 8;
+         begin
+            Result (At_Index .. At_Index + 3) := U32 (Get (Font, 12 + 16 * T + 9, 4) + Base);
+         end;
+      end loop;
+      return Result;
+   end Relocate;
+
+   function Collection (First, Second : String) return String is
+      Header : constant Natural := 20;
+      One    : constant String := Pad4 (First);
+   begin
+      return "ttcf" & U32 (16#0001_0000#) & U32 (2) & U32 (Header) & U32 (Header + One'Length)
+        & Relocate (One, Header) & Relocate (Second, Header + One'Length);
+   end Collection;
 
    ---------------------------------------------------------------------------
    --  CFF

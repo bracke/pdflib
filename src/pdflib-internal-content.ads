@@ -1,5 +1,6 @@
 with Pdflib.Geometry;
 with Pdflib.Internal.Display_Data;
+with Pdflib.Internal.Font_Substitutes;
 with Pdflib.Internal.Image_Cache;
 with Pdflib.Internal.Objects;
 with Pdflib.Internal.Optional_Content;
@@ -46,7 +47,7 @@ package Pdflib.Internal.Content is
    --  @param Annotations Whether annotation appearances are appended.
    --  @param Rotated Whether the page has a non-zero /Rotate.
    --  @param Cache The document's image cache, or null for none.
-   --  @param Font_Directory The caller's standard font directory, or "".
+   --  @param Substitutes The caller's substitute fonts.
    --  @param Target An empty snapshot whose pool is bound.
    --  @param Complete Whether every operator was fully represented.
    --  @param Result Success, Invalid_Document, Unsupported_Feature,
@@ -64,7 +65,7 @@ package Pdflib.Internal.Content is
       Annotations     : Boolean;
       Rotated         : Boolean;
       Cache           : access Image_Cache.Cache;
-      Font_Directory  : String;
+      Substitutes     : Font_Substitutes.Settings;
       Target          : in out Display_Data.Snapshot;
       Complete        : out Boolean;
       Result          : out Status;

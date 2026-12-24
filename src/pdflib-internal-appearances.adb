@@ -2,6 +2,7 @@ with Ada.Numerics.Long_Elementary_Functions;
 with Ada.Strings.Wide_Wide_Unbounded;
 with Pdflib.Diagnostics;
 with Pdflib.Internal.Appearance_Text;
+with Pdflib.Internal.Font_Substitutes;
 with Pdflib.Internal.Fonts;
 with Pdflib.Internal.Text_Strings;
 
@@ -477,7 +478,7 @@ package body Pdflib.Internal.Appearances is
          Outcome    : Status;
       begin
          --  Widths and codes only: the content compiler draws it from the caller's directory.
-         Fonts.Load (Walk, Dictionary, "", Faces (2), Outcome);
+         Fonts.Load (Walk, Dictionary, Font_Substitutes.None, Faces (2), Outcome);
          if Outcome /= Success then
             Result := Outcome;
             raise Resolve_Failed;
@@ -522,7 +523,7 @@ package body Pdflib.Internal.Appearances is
                   if Objects.Is_Name (Subtype_Name, "Type0") or else Objects.Is_Name (Subtype_Name, "Type3") then
                      raise Unavailable_Entry;   --  two-byte codes and glyph procedures are not generated
                   end if;
-                  Fonts.Load (Walk, Font_Dict, "", Faces (1), Outcome);
+                  Fonts.Load (Walk, Font_Dict, Font_Substitutes.None, Faces (1), Outcome);
                   if Outcome = Success and then not Fonts.Is_Composite (Faces (1)) then
                      Chosen := 1;
                      Font_Resource := Raw;
