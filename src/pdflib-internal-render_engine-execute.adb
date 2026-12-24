@@ -537,6 +537,34 @@ is
       Inv   : Geometry.Matrix;
       Valid : Boolean;
       Y0, Y1, X0, X1 : Integer;
+
+      --  Paints pixel (X, Y) in the shading's colour at its centre.
+      procedure Shade_Pixel (X, Y : Integer) is
+         Index : constant Natural := Y * Area.Width + X;
+         Bits  : constant Unsigned_64 :=
+           (if Whole_Clip then Clip (Index) else Scratch (Index) and Clip (Index));
+      begin
+         if Bits /= 0 then
+            declare
+               P       : constant Geometry.Point :=
+                 Geometry.Apply (Inv, (Long_Float (Area.X0 + X) + 0.5, Long_Float (Area.Y0 + Y) + 0.5));
+               C       : DC.Colour;
+               Defined : Boolean;
+               Shape, Opacity : Float;
+            begin
+               Shadings.Colour_At (S, Data.Functions, P, C, Defined);
+               if not Defined and then Use_Background and then S.Has_Background then
+                  C := S.Background;
+                  Defined := True;
+               end if;
+               if Defined then
+                  Split (Float (Scan.Population (Bits)) / Samples, Alpha, Mask_Value (Mask, Index), AIS,
+                         Shape, Opacity);
+                  Composite (Index, Shape, Opacity, To_Rgb (C), Mode);
+               end if;
+            end;
+         end if;
+      end Shade_Pixel;
    begin
       Geometry.Invert (M, Inv, Valid);
       if not Valid then
@@ -567,32 +595,7 @@ is
          Op.Charge (Byte_Count (X1 - X0 + 1) * 4, Result);
          exit when Result /= Success;
          for X in X0 .. X1 loop
-            declare
-               Index : constant Natural := Y * Area.Width + X;
-               Bits  : constant Unsigned_64 :=
-                 (if Whole_Clip then Clip (Index) else Scratch (Index) and Clip (Index));
-            begin
-               if Bits /= 0 then
-                  declare
-                     P       : constant Geometry.Point :=
-                       Geometry.Apply (Inv, (Long_Float (Area.X0 + X) + 0.5, Long_Float (Area.Y0 + Y) + 0.5));
-                     C       : DC.Colour;
-                     Defined : Boolean;
-                     Shape, Opacity : Float;
-                  begin
-                     Shadings.Colour_At (S, Data.Functions, P, C, Defined);
-                     if not Defined and then Use_Background and then S.Has_Background then
-                        C := S.Background;
-                        Defined := True;
-                     end if;
-                     if Defined then
-                        Split (Float (Scan.Population (Bits)) / Samples, Alpha, Mask_Value (Mask, Index), AIS,
-                               Shape, Opacity);
-                        Composite (Index, Shape, Opacity, To_Rgb (C), Mode);
-                     end if;
-                  end;
-               end if;
-            end;
+            Shade_Pixel (X, Y);
          end loop;
       end loop;
    end Paint_Shaded;
@@ -615,91 +618,127 @@ is
       Push_Scratch_Clip;
    end Push_Clip;
 
+   --  Pops up to Count clips, never below the program's entry depth Clip_Depth.
+   procedure Pop_Clips (Count, Clip_Depth : Natural) is
+   begin
+      for N in 1 .. Count loop
+         exit when Natural (Clips.Length) <= Clip_Depth;   --  never below the program's entry
+         Drop_Mask;
+      end loop;
+   end Pop_Clips;
+
+   --  Fill_Path, Stroke_Path and Fill_And_Stroke_Path.
+   procedure Path_Command (Item : DC.Command; Override : Boolean; Override_Colour : RGB) is
+   begin
+      case Item.Kind is
+         when DC.Fill_Path =>
+            Paint_Path (Item, False, Override, Override_Colour);
+         when DC.Stroke_Path =>
+            Paint_Path (Item, True, Override, Override_Colour);
+         when others =>   --  DC.Fill_And_Stroke_Path
+            Paint_Path (Item, False, Override, Override_Colour);
+            if Result = Success then
+               Paint_Path (Item, True, Override, Override_Colour);
+            end if;
+      end case;
+   end Path_Command;
+
+   --  Paint_Shading: the shading over the whole clip.
+   procedure Shading_Command (Item : DC.Command) is
+      Mask : Float_Access;
+   begin
+      Mask_For (Item.Soft_Mask, Mask);
+      if Result = Success then
+         Paint_Shaded (Data.Shadings (Item.Shading), Geometry.Multiply (Item.Transform, Current),
+                       Float (Item.Fill_Alpha), Mask, Item.Blend, Item.Alpha_Is_Shape,
+                       Use_Background => False, Whole_Clip => True);
+      end if;
+   end Shading_Command;
+
+   --  Begin_Group: a transparency group layer.
+   procedure Group_Command (Item : DC.Command) is
+      Mask : Float_Access;
+   begin
+      Mask_For (Item.Soft_Mask, Mask);
+      if Result = Success then
+         Push_Layer (Item.Isolated, Item.Knockout, Float (Item.Fill_Alpha), Item.Blend, Mask);
+      end if;
+   end Group_Command;
+
+   --  Begin_Annotation. NoZoom (ISO 32000-2 12.5.3): the appearance keeps the size it has at
+   --  magnification 1 (72 dpi per canonical unit), about its /Rect's
+   --  upper-left corner. The magnification is the device transform's.
+   procedure Begin_Annotation (Item : DC.Command; From_Main : Boolean) is
+   begin
+      if Item.Fixed_Size and then From_Main and then not In_Fixed then
+         declare
+            Zoom : constant Long_Float :=
+              Ada.Numerics.Long_Elementary_Functions.Sqrt
+                (abs (Device.A * Device.D - Device.B * Device.C));
+         begin
+            if Zoom > 0.0 then
+               declare
+                  F : constant Long_Float := 1.0 / Zoom;
+                  S : constant Geometry.Matrix :=
+                    (A => F, B => 0.0, C => 0.0, D => F,
+                     E => Item.Anchor.X * (1.0 - F), F => Item.Anchor.Y * (1.0 - F));
+               begin
+                  Unzoomed := Current;
+                  Current := Geometry.Multiply (S, Current);
+                  In_Fixed := True;
+               end;
+            end if;
+         end;
+      end if;
+   end Begin_Annotation;
+
+   --  End_Annotation: leaves a NoZoom appearance.
+   procedure End_Annotation (From_Main : Boolean) is
+   begin
+      if In_Fixed and then From_Main then
+         Current := Unzoomed;
+         In_Fixed := False;
+      end if;
+   end End_Annotation;
+
+   --  Executes one command of a program entered at clip depth Clip_Depth.
+   procedure Command
+     (Item : DC.Command; From_Main : Boolean; Clip_Depth : Natural; Override : Boolean; Override_Colour : RGB) is
+   begin
+      case Item.Kind is
+         when DC.Fill_Path | DC.Stroke_Path | DC.Fill_And_Stroke_Path =>
+            Path_Command (Item, Override, Override_Colour);
+         when DC.Push_Clip =>
+            Push_Clip (Item);
+         when DC.Pop_Clip =>
+            Pop_Clips (Item.Count, Clip_Depth);
+         when DC.Draw_Image =>
+            Draw_Image (Item, Override, Override_Colour);
+         when DC.Paint_Shading =>
+            Shading_Command (Item);
+         when DC.Begin_Group =>
+            Group_Command (Item);
+         when DC.End_Group =>
+            Pop_Layer;
+         when DC.Begin_Annotation =>
+            Begin_Annotation (Item, From_Main);
+         when DC.End_Annotation =>
+            End_Annotation (From_Main);
+         when DC.Begin_Form | DC.End_Form | DC.Text_Run
+            | DC.Begin_Marked_Content | DC.End_Marked_Content
+            | DC.Marked_Point =>
+            null;   --  structure only; a text run's glyphs follow it as path commands
+      end case;
+   end Command;
+
    procedure Run (From_Main : Boolean; First, Count : Natural; Override : Boolean; Override_Colour : RGB) is
       Clip_Depth : constant Natural := Natural (Clips.Length);
    begin
       for K in First .. First + Count - 1 loop
          Op.Charge (16, Result);
          exit when Result /= Success;
-         declare
-            Item : constant DC.Command := (if From_Main then Data.Commands (K) else Data.Programs (K));
-         begin
-            case Item.Kind is
-               when DC.Fill_Path =>
-                  Paint_Path (Item, False, Override, Override_Colour);
-               when DC.Stroke_Path =>
-                  Paint_Path (Item, True, Override, Override_Colour);
-               when DC.Fill_And_Stroke_Path =>
-                  Paint_Path (Item, False, Override, Override_Colour);
-                  if Result = Success then
-                     Paint_Path (Item, True, Override, Override_Colour);
-                  end if;
-               when DC.Push_Clip =>
-                  Push_Clip (Item);
-               when DC.Pop_Clip =>
-                  for N in 1 .. Item.Count loop
-                     exit when Natural (Clips.Length) <= Clip_Depth;   --  never below the program's entry
-                     Drop_Mask;
-                  end loop;
-               when DC.Draw_Image =>
-                  Draw_Image (Item, Override, Override_Colour);
-               when DC.Paint_Shading =>
-                  declare
-                     Mask : Float_Access;
-                  begin
-                     Mask_For (Item.Soft_Mask, Mask);
-                     if Result = Success then
-                        Paint_Shaded (Data.Shadings (Item.Shading), Geometry.Multiply (Item.Transform, Current),
-                                      Float (Item.Fill_Alpha), Mask, Item.Blend, Item.Alpha_Is_Shape,
-                                      Use_Background => False, Whole_Clip => True);
-                     end if;
-                  end;
-               when DC.Begin_Group =>
-                  declare
-                     Mask : Float_Access;
-                  begin
-                     Mask_For (Item.Soft_Mask, Mask);
-                     if Result = Success then
-                        Push_Layer (Item.Isolated, Item.Knockout, Float (Item.Fill_Alpha), Item.Blend, Mask);
-                     end if;
-                  end;
-               when DC.End_Group =>
-                  Pop_Layer;
-               when DC.Begin_Annotation =>
-                  --  NoZoom (ISO 32000-2 12.5.3): the appearance keeps the size it has at
-                  --  magnification 1 (72 dpi per canonical unit), about its /Rect's
-                  --  upper-left corner. The magnification is the device transform's.
-                  if Item.Fixed_Size and then From_Main and then not In_Fixed then
-                     declare
-                        Zoom : constant Long_Float :=
-                          Ada.Numerics.Long_Elementary_Functions.Sqrt
-                            (abs (Device.A * Device.D - Device.B * Device.C));
-                     begin
-                        if Zoom > 0.0 then
-                           declare
-                              F : constant Long_Float := 1.0 / Zoom;
-                              S : constant Geometry.Matrix :=
-                                (A => F, B => 0.0, C => 0.0, D => F,
-                                 E => Item.Anchor.X * (1.0 - F), F => Item.Anchor.Y * (1.0 - F));
-                           begin
-                              Unzoomed := Current;
-                              Current := Geometry.Multiply (S, Current);
-                              In_Fixed := True;
-                           end;
-                        end if;
-                     end;
-                  end if;
-               when DC.End_Annotation =>
-                  if In_Fixed and then From_Main then
-                     Current := Unzoomed;
-                     In_Fixed := False;
-                  end if;
-               when DC.Begin_Form | DC.End_Form | DC.Text_Run
-                  | DC.Begin_Marked_Content | DC.End_Marked_Content
-                  | DC.Marked_Point =>
-                  null;   --  structure only; a text run's glyphs follow it as path commands
-            end case;
-         end;
+         Command ((if From_Main then Data.Commands (K) else Data.Programs (K)), From_Main, Clip_Depth, Override,
+                  Override_Colour);
          exit when Result /= Success;
       end loop;
       while Result = Success and then Natural (Clips.Length) > Clip_Depth loop

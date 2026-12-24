@@ -57,6 +57,45 @@ package body Pdflib.Internal.Render_Engine is
    function Hard_Light (Cb, Cs : Float) return Float is
      (if Cs <= 0.5 then Cb * 2.0 * Cs else Screen (Cb, 2.0 * Cs - 1.0));
 
+   --  ColorDodge.
+   function Dodge (Cb, Cs : Float) return Float is
+   begin
+      if Cb <= 0.0 then
+         return 0.0;
+      elsif Cs >= 1.0 then
+         return 1.0;
+      else
+         return Float'Min (1.0, Cb / (1.0 - Cs));
+      end if;
+   end Dodge;
+
+   --  ColorBurn.
+   function Burn (Cb, Cs : Float) return Float is
+   begin
+      if Cb >= 1.0 then
+         return 1.0;
+      elsif Cs <= 0.0 then
+         return 0.0;
+      else
+         return 1.0 - Float'Min (1.0, (1.0 - Cb) / Cs);
+      end if;
+   end Burn;
+
+   --  SoftLight.
+   function Soft_Light (Cb, Cs : Float) return Float is
+   begin
+      if Cs <= 0.5 then
+         return Cb - (1.0 - 2.0 * Cs) * Cb * (1.0 - Cb);
+      else
+         declare
+            D : constant Float :=
+              (if Cb <= 0.25 then ((16.0 * Cb - 12.0) * Cb + 4.0) * Cb else Math.Sqrt (Cb));
+         begin
+            return Cb + (2.0 * Cs - 1.0) * (D - Cb);
+         end;
+      end if;
+   end Soft_Light;
+
    function Blend (Mode : DC.Blend_Mode; Cb, Cs : Float) return Float is
    begin
       case Mode is
@@ -73,34 +112,13 @@ package body Pdflib.Internal.Render_Engine is
          when DC.Lighten =>
             return Float'Max (Cb, Cs);
          when DC.Color_Dodge =>
-            if Cb <= 0.0 then
-               return 0.0;
-            elsif Cs >= 1.0 then
-               return 1.0;
-            else
-               return Float'Min (1.0, Cb / (1.0 - Cs));
-            end if;
+            return Dodge (Cb, Cs);
          when DC.Color_Burn =>
-            if Cb >= 1.0 then
-               return 1.0;
-            elsif Cs <= 0.0 then
-               return 0.0;
-            else
-               return 1.0 - Float'Min (1.0, (1.0 - Cb) / Cs);
-            end if;
+            return Burn (Cb, Cs);
          when DC.Hard_Light =>
             return Hard_Light (Cb, Cs);
          when DC.Soft_Light =>
-            if Cs <= 0.5 then
-               return Cb - (1.0 - 2.0 * Cs) * Cb * (1.0 - Cb);
-            else
-               declare
-                  D : constant Float :=
-                    (if Cb <= 0.25 then ((16.0 * Cb - 12.0) * Cb + 4.0) * Cb else Math.Sqrt (Cb));
-               begin
-                  return Cb + (2.0 * Cs - 1.0) * (D - Cb);
-               end;
-            end if;
+            return Soft_Light (Cb, Cs);
          when DC.Difference =>
             return abs (Cb - Cs);
          when DC.Exclusion =>

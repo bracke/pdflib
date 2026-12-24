@@ -12,6 +12,59 @@ is
    Domain     : Scan.Mask_Access;
    Box        : Scan.Pixel_Box;
    Corners    : Paths.Polygon_Set;
+
+   --  The defined shading colour C over the Background, by the share Inner of the painted samples Bits it
+   --  covers.
+   function Over_Background (C : DC.Colour; Inner, Bits : Unsigned_64) return RGB is
+   begin
+      if Inner = Bits then
+         return To_Rgb (C);
+      else
+         declare
+            F : constant Float := Float (Scan.Population (Inner)) / Float (Scan.Population (Bits));
+            V : constant RGB := To_Rgb (C);
+         begin
+            return (F * V.R + (1.0 - F) * Back.R, F * V.G + (1.0 - F) * Back.G,
+                    F * V.B + (1.0 - F) * Back.B);
+         end;
+      end if;
+   end Over_Background;
+
+   --  Paints pixel (X, Y): the colour at its centre clamped to the Domain, on the Domain's coverage.
+   procedure Paint_Pixel (X, Y : Integer) is
+      Index : constant Natural := Y * Area.Width + X;
+      Bits  : constant Unsigned_64 :=
+        (if Whole_Clip then Clip (Index) else Scratch (Index) and Clip (Index));
+      Inner : constant Unsigned_64 := Bits and Domain (Index);
+   begin
+      if Inner /= 0 or else (Bits /= 0 and then Background) then
+         declare
+            P       : constant Geometry.Point :=
+              Geometry.Apply (Inv, (Long_Float (Area.X0 + X) + 0.5, Long_Float (Area.Y0 + Y) + 0.5));
+            C       : DC.Colour;
+            Defined : Boolean := False;
+            Source  : RGB;
+            Shape, Opacity : Float;
+         begin
+            if Inner /= 0 then
+               Shadings.Colour_At (S, Data.Functions, P, C, Defined, Clamp => True);
+            end if;
+            if not Background then
+               if Defined then
+                  Split (Float (Scan.Population (Inner)) / Samples, Alpha, Mask_Value (Mask, Index), AIS,
+                         Shape, Opacity);
+                  Composite (Index, Shape, Opacity, To_Rgb (C), Mode);
+               end if;
+            else
+               --  The shading over its Background, by the share of the painted samples it covers.
+               Source := (if Defined then Over_Background (C, Inner, Bits) else Back);
+               Split (Float (Scan.Population (Bits)) / Samples, Alpha, Mask_Value (Mask, Index), AIS,
+                      Shape, Opacity);
+               Composite (Index, Shape, Opacity, Source, Mode);
+            end if;
+         end;
+      end if;
+   end Paint_Pixel;
 begin
    Geometry.Invert (M, Inv, Valid);
    if Valid then
@@ -43,52 +96,7 @@ begin
       Op.Charge (Byte_Count (X1 - X0 + 1) * 4, Result);
       exit when Result /= Success;
       for X in X0 .. X1 loop
-         declare
-            Index : constant Natural := Y * Area.Width + X;
-            Bits  : constant Unsigned_64 :=
-              (if Whole_Clip then Clip (Index) else Scratch (Index) and Clip (Index));
-            Inner : constant Unsigned_64 := Bits and Domain (Index);
-         begin
-            if Inner /= 0 or else (Bits /= 0 and then Background) then
-               declare
-                  P       : constant Geometry.Point :=
-                    Geometry.Apply (Inv, (Long_Float (Area.X0 + X) + 0.5, Long_Float (Area.Y0 + Y) + 0.5));
-                  C       : DC.Colour;
-                  Defined : Boolean := False;
-                  Source  : RGB;
-                  Shape, Opacity : Float;
-               begin
-                  if Inner /= 0 then
-                     Shadings.Colour_At (S, Data.Functions, P, C, Defined, Clamp => True);
-                  end if;
-                  if not Background then
-                     if Defined then
-                        Split (Float (Scan.Population (Inner)) / Samples, Alpha, Mask_Value (Mask, Index), AIS,
-                               Shape, Opacity);
-                        Composite (Index, Shape, Opacity, To_Rgb (C), Mode);
-                     end if;
-                  else
-                     --  The shading over its Background, by the share of the painted samples it covers.
-                     if not Defined then
-                        Source := Back;
-                     elsif Inner = Bits then
-                        Source := To_Rgb (C);
-                     else
-                        declare
-                           F : constant Float := Float (Scan.Population (Inner)) / Float (Scan.Population (Bits));
-                           V : constant RGB := To_Rgb (C);
-                        begin
-                           Source := (F * V.R + (1.0 - F) * Back.R, F * V.G + (1.0 - F) * Back.G,
-                                      F * V.B + (1.0 - F) * Back.B);
-                        end;
-                     end if;
-                     Split (Float (Scan.Population (Bits)) / Samples, Alpha, Mask_Value (Mask, Index), AIS,
-                            Shape, Opacity);
-                     Composite (Index, Shape, Opacity, Source, Mode);
-                  end if;
-               end;
-            end if;
-         end;
+         Paint_Pixel (X, Y);
       end loop;
    end loop;
    Scan.Free (Domain);

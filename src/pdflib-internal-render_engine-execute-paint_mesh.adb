@@ -18,28 +18,30 @@ is
 
    function Within (V : Long_Float; Low, High : Integer) return Integer is
      (Integer (Long_Float'Max (Long_Float (Low), Long_Float'Min (Long_Float (High), V))));
-begin
-   if not Background then
-      --  Only the mesh's own device bounds can be painted.
-      declare
-         LX, LY, HX, HY : Long_Float;
-      begin
-         Shadings.Bounds (S, M, LX, LY, HX, HY);
-         if LX > HX or else not (Geometry.Is_Finite (LX) and then Geometry.Is_Finite (LY)
-                                 and then Geometry.Is_Finite (HX) and then Geometry.Is_Finite (HY))
-         then
-            return;
-         end if;
-         BX0 := Within (Long_Float'Floor (LX) - Long_Float (Area.X0), X0, X1 + 1);
-         BY0 := Within (Long_Float'Floor (LY) - Long_Float (Area.Y0), Y0, Y1 + 1);
-         BX1 := Within (Long_Float'Ceiling (HX) - Long_Float (Area.X0), X0 - 1, X1);
-         BY1 := Within (Long_Float'Ceiling (HY) - Long_Float (Area.Y0), Y0 - 1, Y1);
-         if BX0 > BX1 or else BY0 > BY1 then
-            return;
-         end if;
-      end;
-   end if;
-   declare
+
+   --  Whether the bounds are an ordered box of finite coordinates.
+   function Usable_Bounds (LX, LY, HX, HY : Long_Float) return Boolean is
+     (not (LX > HX or else not (Geometry.Is_Finite (LX) and then Geometry.Is_Finite (LY)
+                                and then Geometry.Is_Finite (HX) and then Geometry.Is_Finite (HY))));
+
+   --  Only the mesh's own device bounds can be painted: the block shrinks to them; Empty when none is left.
+   procedure Limit_To_Bounds (Empty : out Boolean) is
+      LX, LY, HX, HY : Long_Float;
+   begin
+      Empty := True;
+      Shadings.Bounds (S, M, LX, LY, HX, HY);
+      if not Usable_Bounds (LX, LY, HX, HY) then
+         return;
+      end if;
+      BX0 := Within (Long_Float'Floor (LX) - Long_Float (Area.X0), X0, X1 + 1);
+      BY0 := Within (Long_Float'Floor (LY) - Long_Float (Area.Y0), Y0, Y1 + 1);
+      BX1 := Within (Long_Float'Ceiling (HX) - Long_Float (Area.X0), X0 - 1, X1);
+      BY1 := Within (Long_Float'Ceiling (HY) - Long_Float (Area.Y0), Y0 - 1, Y1);
+      Empty := BX0 > BX1 or else BY0 > BY1;
+   end Limit_To_Bounds;
+
+   --  Draws the mesh into the buffer of the block and its ring and composites it.
+   procedure Paint_Block is
       Columns : constant Positive := BX1 - BX0 + 3;   --  the block and its ring
       Rows    : constant Positive := BY1 - BY0 + 3;
 
@@ -80,7 +82,6 @@ begin
          Inv     : Geometry.Matrix := Geometry.Identity;
          Valid   : Boolean := True;
          Unbounded : Boolean := False;
-         K       : Positive := 1;
 
          --  Appends B (k / N) for k in 0 .. N - 1 of the cubic Q0 .. Q3 with
          --  the terms summed in an order that reversing the curve keeps.
@@ -119,6 +120,83 @@ begin
                end;
             end loop;
          end Curve;
+
+         --  The outline of every patch as a closed contour of Lines, until a failure (Result) or a
+         --  curve that is not finite (Unbounded).
+         procedure Trace_Patches is
+            K : Positive := 1;
+         begin
+            while K + Stride - 1 <= Natural (S.Mesh.Length) loop
+               declare
+                  function P (I, J : Natural) return Geometry.Point is
+                    (Geometry.Apply (M, (S.Mesh (K + 2 * (4 * I + J)), S.Mesh (K + 2 * (4 * I + J) + 1))));
+                  First : constant Positive := Natural (Lines.Points.Length) + 1;
+               begin
+                  Curve (P (0, 0), P (0, 1), P (0, 2), P (0, 3));
+                  if Result = Success then
+                     Curve (P (0, 3), P (1, 3), P (2, 3), P (3, 3));
+                  end if;
+                  if Result = Success then
+                     Curve (P (3, 3), P (3, 2), P (3, 1), P (3, 0));
+                  end if;
+                  if Result = Success then
+                     Curve (P (3, 0), P (2, 0), P (1, 0), P (0, 0));
+                  end if;
+                  exit when Result /= Success or else Unbounded;
+                  Lines.Contours.Append
+                    (Paths.Contour'(First => First, Count => Natural (Lines.Points.Length) - First + 1,
+                                    Closed => True));
+               end;
+               K := K + Stride;
+            end loop;
+         end Trace_Patches;
+
+         --  Whether sample Bit of buffer pixel (Column, Row) lies inside the shading's BBox.
+         function In_BBox (Column, Row : Natural; Bit : Natural) return Boolean is
+            Q : constant Geometry.Point := Geometry.Apply
+              (Inv, (Long_Float (Area.X0 + BX0 - 1 + Column)
+                       + (Long_Float (Bit mod Grid) + 0.5) / Long_Float (Grid),
+                     Long_Float (Area.Y0 + BY0 - 1 + Row)
+                       + (Long_Float (Bit / Grid) + 0.5) / Long_Float (Grid)));
+         begin
+            return Q.X >= S.BBox.Lower_Left.X and then Q.X <= S.BBox.Upper_Right.X
+              and then Q.Y >= S.BBox.Lower_Left.Y
+              and then Q.Y <= S.BBox.Upper_Right.Y;
+         end In_BBox;
+
+         --  Extra without the samples of buffer pixel (Column, Row) outside the shading's BBox.
+         function Clipped_To_BBox (Column, Row : Natural; Extra : Unsigned_64) return Unsigned_64 is
+            Kept : Unsigned_64 := Extra;
+         begin
+            for Bit in 0 .. Grid * Grid - 1 loop
+               if (Kept and Shift_Left (1, Bit)) /= 0 then
+                  if not In_BBox (Column, Row, Bit) then
+                     Kept := Kept and not Shift_Left (1, Bit);
+                  end if;
+               end if;
+            end loop;
+            return Kept;
+         end Clipped_To_BBox;
+
+         --  Adds the outline's samples in Box to the coloured buffer pixels.
+         procedure Merge_Outline is
+         begin
+            for Row in Box.Y0 .. Box.Y1 loop
+               for Column in Box.X0 .. Box.X1 loop
+                  declare
+                     Cell  : constant Natural := Row * Columns + Column;
+                     Extra : Unsigned_64 := Outline (Cell) and not Covers (Cell);
+                  begin
+                     if Extra /= 0 and then Buffer (4 * Cell + 3) > 0.0 then
+                        if S.Has_BBox then
+                           Extra := Clipped_To_BBox (Column, Row, Extra);
+                        end if;
+                        Covers (Cell) := Covers (Cell) or Extra;
+                     end if;
+                  end;
+               end loop;
+            end loop;
+         end Merge_Outline;
       begin
          if S.Has_BBox then
             Geometry.Invert (M, Inv, Valid);
@@ -126,34 +204,13 @@ begin
                return;
             end if;
          end if;
-         while K + Stride - 1 <= Natural (S.Mesh.Length) loop
-            declare
-               function P (I, J : Natural) return Geometry.Point is
-                 (Geometry.Apply (M, (S.Mesh (K + 2 * (4 * I + J)), S.Mesh (K + 2 * (4 * I + J) + 1))));
-               First : constant Positive := Natural (Lines.Points.Length) + 1;
-            begin
-               Curve (P (0, 0), P (0, 1), P (0, 2), P (0, 3));
-               if Result = Success then
-                  Curve (P (0, 3), P (1, 3), P (2, 3), P (3, 3));
-               end if;
-               if Result = Success then
-                  Curve (P (3, 3), P (3, 2), P (3, 1), P (3, 0));
-               end if;
-               if Result = Success then
-                  Curve (P (3, 0), P (2, 0), P (1, 0), P (0, 0));
-               end if;
-               if Result /= Success then
-                  Limit;
-                  return;
-               elsif Unbounded then
-                  return;   --  no outline: the triangles alone give the coverage
-               end if;
-               Lines.Contours.Append
-                 (Paths.Contour'(First => First, Count => Natural (Lines.Points.Length) - First + 1,
-                                 Closed => True));
-            end;
-            K := K + Stride;
-         end loop;
+         Trace_Patches;
+         if Result /= Success then
+            Limit;
+            return;
+         elsif Unbounded then
+            return;   --  no outline: the triangles alone give the coverage
+         end if;
          Op.Reserve_Work (Bytes, Result);
          if Result /= Success then
             Limit;
@@ -163,38 +220,7 @@ begin
          Scan.Fill (Lines, DC.Nonzero, (Area.X0 + BX0 - 1, Area.Y0 + BY0 - 1, Columns, Rows), Grid,
                     Outline.all, Box, Op, Result);
          if Result = Success and then not Box.Empty then
-            for Row in Box.Y0 .. Box.Y1 loop
-               for Column in Box.X0 .. Box.X1 loop
-                  declare
-                     Cell  : constant Natural := Row * Columns + Column;
-                     Extra : Unsigned_64 := Outline (Cell) and not Covers (Cell);
-                  begin
-                     if Extra /= 0 and then Buffer (4 * Cell + 3) > 0.0 then
-                        if S.Has_BBox then
-                           for Bit in 0 .. Grid * Grid - 1 loop
-                              if (Extra and Shift_Left (1, Bit)) /= 0 then
-                                 declare
-                                    Q : constant Geometry.Point := Geometry.Apply
-                                      (Inv, (Long_Float (Area.X0 + BX0 - 1 + Column)
-                                               + (Long_Float (Bit mod Grid) + 0.5) / Long_Float (Grid),
-                                             Long_Float (Area.Y0 + BY0 - 1 + Row)
-                                               + (Long_Float (Bit / Grid) + 0.5) / Long_Float (Grid)));
-                                 begin
-                                    if not (Q.X >= S.BBox.Lower_Left.X and then Q.X <= S.BBox.Upper_Right.X
-                                            and then Q.Y >= S.BBox.Lower_Left.Y
-                                            and then Q.Y <= S.BBox.Upper_Right.Y)
-                                    then
-                                       Extra := Extra and not Shift_Left (1, Bit);
-                                    end if;
-                                 end;
-                              end if;
-                           end loop;
-                        end if;
-                        Covers (Cell) := Covers (Cell) or Extra;
-                     end if;
-                  end;
-               end loop;
-            end loop;
+            Merge_Outline;
          end if;
          Scan.Free (Outline);
          Op.Release_Work (Bytes);
@@ -210,6 +236,79 @@ begin
             Reserved := Reserved - Cover_Bytes;
          end if;
       end Release;
+
+      --  Whether the centres of buffer pixel Cell and of its eight neighbours are all painted.
+      function Interior (Cell : Natural) return Boolean is
+         Result_Value : Boolean := True;
+      begin
+         for DY in -1 .. 1 loop
+            for DX in -1 .. 1 loop
+               if Buffer (4 * (Cell + DY * Columns + DX) + 3) /= State_Centre then
+                  Result_Value := False;
+               end if;
+            end loop;
+         end loop;
+         return Result_Value;
+      end Interior;
+
+      --  The mesh colour at buffer offset Base over its Background, by the share of the painted samples Bits
+      --  the mesh covers (Mesh_Bits).
+      function Over_Background (Base : Natural; State : Float; Mesh_Bits, Bits : Unsigned_64) return RGB is
+      begin
+         if State = 0.0 or else Mesh_Bits = 0 then
+            return To_Rgb (S.Background);
+         elsif Mesh_Bits = Bits then
+            return (Buffer (Base), Buffer (Base + 1), Buffer (Base + 2));
+         else
+            declare
+               F    : constant Float :=
+                 Float (Scan.Population (Mesh_Bits)) / Float (Scan.Population (Bits));
+               Back : constant RGB := To_Rgb (S.Background);
+            begin
+               return (F * Buffer (Base) + (1.0 - F) * Clip_Unit (Back.R),
+                       F * Buffer (Base + 1) + (1.0 - F) * Clip_Unit (Back.G),
+                       F * Buffer (Base + 2) + (1.0 - F) * Clip_Unit (Back.B));
+            end;
+         end if;
+      end Over_Background;
+
+      --  Composites device pixel (X, Y) from its buffer pixel.
+      procedure Composite_Pixel (X, Y : Integer) is
+         Index : constant Natural := Y * Area.Width + X;
+         Bits  : constant Unsigned_64 :=
+           (if Whole_Clip then Clip (Index) else Scratch (Index) and Clip (Index));
+         Cell  : constant Natural := (Y - BY0 + 1) * Columns + (X - BX0 + 1);
+         Base  : constant Natural := 4 * Cell;
+         State : constant Float := Buffer (Base + 3);
+         Mesh_Bits : Unsigned_64;
+         Shape, Opacity : Float;
+         Source : RGB;
+      begin
+         if Bits /= 0 and then (State > 0.0 or else Background) then
+            --  A pixel whose centre and whose eight neighbours' centres the mesh
+            --  covers is interior and fully covered: cracks between adjacent
+            --  patch pieces never show as seams.
+            Mesh_Bits := Covers (Cell);
+            if State = State_Centre and then Interior (Cell) then
+               Mesh_Bits := All_Samples;
+            end if;
+            Mesh_Bits := Mesh_Bits and Bits;
+            if not Background then
+               if Mesh_Bits /= 0 then
+                  Split (Float (Scan.Population (Mesh_Bits)) / Samples, Alpha, Mask_Value (Mask, Index),
+                         AIS, Shape, Opacity);
+                  Composite (Index, Shape, Opacity, (Buffer (Base), Buffer (Base + 1), Buffer (Base + 2)),
+                             Mode);
+               end if;
+            else
+               --  The mesh over its Background, by the share of the painted samples it covers.
+               Source := Over_Background (Base, State, Mesh_Bits, Bits);
+               Split (Float (Scan.Population (Bits)) / Samples, Alpha, Mask_Value (Mask, Index), AIS,
+                      Shape, Opacity);
+               Composite (Index, Shape, Opacity, Source, Mode);
+            end if;
+         end if;
+      end Composite_Pixel;
    begin
       New_Floats (4 * Columns * Rows, Buffer);
       if Result /= Success then
@@ -237,72 +336,19 @@ begin
          Op.Charge (Byte_Count (Columns) * 4, Result);
          exit when Result /= Success;
          for X in BX0 .. BX1 loop
-            declare
-               Index : constant Natural := Y * Area.Width + X;
-               Bits  : constant Unsigned_64 :=
-                 (if Whole_Clip then Clip (Index) else Scratch (Index) and Clip (Index));
-               Cell  : constant Natural := (Y - BY0 + 1) * Columns + (X - BX0 + 1);
-               Base  : constant Natural := 4 * Cell;
-               State : constant Float := Buffer (Base + 3);
-               Mesh_Bits : Unsigned_64;
-               Shape, Opacity : Float;
-               Source : RGB;
-            begin
-               if Bits /= 0 and then (State > 0.0 or else Background) then
-                  --  A pixel whose centre and whose eight neighbours' centres the mesh
-                  --  covers is interior and fully covered: cracks between adjacent
-                  --  patch pieces never show as seams.
-                  Mesh_Bits := Covers (Cell);
-                  if State = State_Centre then
-                     declare
-                        Interior : Boolean := True;
-                     begin
-                        for DY in -1 .. 1 loop
-                           for DX in -1 .. 1 loop
-                              if Buffer (4 * (Cell + DY * Columns + DX) + 3) /= State_Centre then
-                                 Interior := False;
-                              end if;
-                           end loop;
-                        end loop;
-                        if Interior then
-                           Mesh_Bits := All_Samples;
-                        end if;
-                     end;
-                  end if;
-                  if not Background then
-                     Mesh_Bits := Mesh_Bits and Bits;
-                     if Mesh_Bits /= 0 then
-                        Split (Float (Scan.Population (Mesh_Bits)) / Samples, Alpha, Mask_Value (Mask, Index),
-                               AIS, Shape, Opacity);
-                        Composite (Index, Shape, Opacity, (Buffer (Base), Buffer (Base + 1), Buffer (Base + 2)),
-                                   Mode);
-                     end if;
-                  else
-                     --  The mesh over its Background, by the share of the painted samples it covers.
-                     Mesh_Bits := Mesh_Bits and Bits;
-                     if State = 0.0 or else Mesh_Bits = 0 then
-                        Source := To_Rgb (S.Background);
-                     elsif Mesh_Bits = Bits then
-                        Source := (Buffer (Base), Buffer (Base + 1), Buffer (Base + 2));
-                     else
-                        declare
-                           F    : constant Float :=
-                             Float (Scan.Population (Mesh_Bits)) / Float (Scan.Population (Bits));
-                           Back : constant RGB := To_Rgb (S.Background);
-                        begin
-                           Source := (F * Buffer (Base) + (1.0 - F) * Clip_Unit (Back.R),
-                                      F * Buffer (Base + 1) + (1.0 - F) * Clip_Unit (Back.G),
-                                      F * Buffer (Base + 2) + (1.0 - F) * Clip_Unit (Back.B));
-                        end;
-                     end if;
-                     Split (Float (Scan.Population (Bits)) / Samples, Alpha, Mask_Value (Mask, Index), AIS,
-                            Shape, Opacity);
-                     Composite (Index, Shape, Opacity, Source, Mode);
-                  end if;
-               end if;
-            end;
+            Composite_Pixel (X, Y);
          end loop;
       end loop;
       Release;
-   end;
+   end Paint_Block;
+
+   Empty : Boolean;
+begin
+   if not Background then
+      Limit_To_Bounds (Empty);
+      if Empty then
+         return;
+      end if;
+   end if;
+   Paint_Block;
 end Paint_Mesh;
