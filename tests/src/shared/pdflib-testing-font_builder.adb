@@ -198,7 +198,22 @@ package body Pdflib.Testing.Font_Builder is
       & U16 (16#0023#) & U16 (1) & I16 (0) & I16 (0)
       & U16 (16#0003#) & U16 (2) & I16 (700) & I16 (0));
 
-   function TrueType (Maps : Cmap_Kind := Unicode_And_Mac; Corrupt_Glyph : Natural := 0) return String is
+   --  GSUB: script DFLT's default language system names feature 'vert',
+   --  whose one lookup is a single substitution (format 1) of glyph 1 by
+   --  glyph 1 + 1.
+   function Vertical_GSUB return String is
+      Scripts  : constant String := U16 (1) & "DFLT" & U16 (8) & U16 (4) & U16 (0)
+        & U16 (0) & U16 (16#FFFF#) & U16 (1) & U16 (0);
+      Features : constant String := U16 (1) & "vert" & U16 (8) & U16 (0) & U16 (1) & U16 (0);
+      Lookups  : constant String := U16 (1) & U16 (4) & U16 (1) & U16 (0) & U16 (1) & U16 (8)
+        & U16 (1) & U16 (6) & U16 (1) & U16 (1) & U16 (1) & U16 (1);
+   begin
+      return U16 (1) & U16 (0) & U16 (10) & U16 (10 + Scripts'Length) & U16 (10 + Scripts'Length + Features'Length)
+        & Scripts & Features & Lookups;
+   end Vertical_GSUB;
+
+   function TrueType (Maps : Cmap_Kind := Unicode_And_Mac; Corrupt_Glyph : Natural := 0;
+                      Vertical_Forms : Boolean := False) return String is
       Glyph_Data : constant array (0 .. 5) of Unbounded_String :=
         [To_Unbounded_String (""),
          To_Unbounded_String (Simple ([(100, 0, True), (600, 0, True), (600, 500, True), (100, 500, True)],
@@ -219,7 +234,9 @@ package body Pdflib.Testing.Font_Builder is
            [Make ("head", Head), Make ("hhea", Hhea (6)), Make ("maxp", U32 (16#0000_5000#) & U16 (6)),
             Make ("hmtx", Hmtx), Make ("loca", To_String (Loca)), Make ("glyf", To_String (Glyf))];
       begin
-         if Maps = No_Cmap then
+         if Vertical_Forms and then Maps /= No_Cmap then
+            return Sfnt (U32 (16#0001_0000#), Common & Make ("cmap", Cmap (Maps)) & Make ("GSUB", Vertical_GSUB));
+         elsif Maps = No_Cmap then
             return Sfnt (U32 (16#0001_0000#), Common);
          end if;
          return Sfnt (U32 (16#0001_0000#), Common & Make ("cmap", Cmap (Maps)));

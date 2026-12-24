@@ -9,7 +9,7 @@ used through a `Pdflib.Internal.*` adapter that maps status and accounts resourc
 | zlib | b381bd8ad764761f0469e6ec3cd80513d8e459f2 (0.1.0) | FlateDecode (phase 3) | usable through streaming API; see notes |
 | cryptolib | def40e3 (0.1.0-dev + `CryptoLib.RC4`, added for pdflib) | decryption (D24): MD5, SHA-256/384/512, AES-CBC, RC4; zlib uses its Adler-32/CRC32 | pure Ada; pinned by path (`../cryptolib`); used by `Pdflib.Internal.Security` only |
 | jpeglib | b4bf967 (0.1.0-dev + upstream extensions for pdflib: 55dd4db cooperative cancellation; JPEG 2000 and JBIG2 decoders, merged at f1fcf6c; the JBIG2 extended template d3dcc08, JPEG 2000 resolution reduction 6fb6692, JPX files c063ae2; 32-bit tile planes, `Decode_Tiles` and `Working_Bytes_Needed` 0050ac1; decode-time `Max_Width`/`Max_Height` 65d14a7; T.81 conformance fixes a16e29b, 338c0ef, 6532fc9; progressive coefficient clearing 4fcedb0; DC/EOB decision c4b179c; 64 KiB stack bound d5d429b, b4bf967) | DCTDecode (phase 10), JPXDecode and JBIG2Decode (D19) | usable; see notes |
-| textrender | e0626ae (1.1.0 + upstream extensions for pdflib: d0d72bf, b688ae4, 3a4fba5, fcb8eb9, e0626ae) | glyph outlines (phase 8) | pinned by path (`../textrender`, all crates); used by `Pdflib.Internal.Fonts` only |
+| textrender | 36bea28 (1.1.0 + upstream extensions for pdflib: d0d72bf, b688ae4, 3a4fba5, fcb8eb9, e0626ae, 1217796, 049c698 and 36bea28) | glyph outlines (phase 8), vertical forms (D31) | pinned by path (`../textrender`, all crates); used by `Pdflib.Internal.Fonts` only |
 | imagelib | 093a990 (0.1.0-dev) | sbix TIFF glyphs (D20) | pinned by path (`../imagelib`, all crates); used by `Pdflib.Internal.Glyph_Pictures` only |
 | giflib | 7dd7976 (0.1.0-dev) | none directly; imagelib needs it | pinned by path (`../giflib`, all crates) |
 | i18n | 7e942449656da48f208d2982eea7b31a7e1fbe73 (1.1.0) | not adopted | see notes |
@@ -182,6 +182,14 @@ Added upstream by textrender commit e0626ae, with the user's authorization (SPEC
     (`Jpeg_Colour_Image`, `Tiff_Colour_Image`), their size read from the JPEG frame header or the first
     TIFF image directory; without `Any_Format` only PNG is offered, as before, so other callers that
     decode PNG alone are unaffected.
+
+Added upstream by textrender commits 049c698 and 36bea28, with the user's authorization (SPECIFICATION D31):
+
+13. `Vertical_Glyph (F, Glyph)` and `Has_Vertical_Forms (F)` read GSUB single substitutions (lookup type
+    1, formats 1 and 2, also behind type 7 Extension lookups) of the `vrt2` feature, else `vert`, from the
+    DFLT script's default language system or, when it names neither, every script's default language
+    system; indexed once at load, every subtable, coverage table and substitute bounded by the GSUB table
+    and the glyph count (malformed data substitutes nothing). No other GSUB lookup is read.
 
 ## imagelib and giflib
 

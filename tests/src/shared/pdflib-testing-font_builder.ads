@@ -32,8 +32,12 @@ package Pdflib.Testing.Font_Builder is
    --  @param Maps Its character maps.
    --  @param Corrupt_Glyph When nonzero, that glyph's contour end points
    --  decrease (malformed).
+   --  @param Vertical_Forms Whether a GSUB table substitutes glyph 2 for
+   --  glyph 1 under the 'vert' feature of the DFLT script (a vertical form);
+   --  only with a cmap.
    --  @return The font file.
-   function TrueType (Maps : Cmap_Kind := Unicode_And_Mac; Corrupt_Glyph : Natural := 0) return String;
+   function TrueType (Maps : Cmap_Kind := Unicode_And_Mac; Corrupt_Glyph : Natural := 0;
+                      Vertical_Forms : Boolean := False) return String;
 
    --  A TrueType collection (.ttc) of two faces, First being face 0.
    --  @param First A font file from this package.

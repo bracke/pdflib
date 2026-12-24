@@ -12,7 +12,7 @@ acceptance ID passes; otherwise its state and blockers are listed.
 | 5 | Catalog, page tree, metadata | complete (P05-01..05) |
 | 6 | Content compiler and display lists | complete (P06-01..05; text glyphs were added in phase 8, images in phase 10, colour, shadings and transparency in phase 11) |
 | 7 | Software path renderer | complete (P07-01..05; transparency groups, blend modes and soft masks were added in phase 11) |
-| 8 | Fonts and text rendering | complete (P08-01..05; Type3 glyphs drawn since D12, embedded Type 1 since D13, CFF2 since D14; CID fonts without a program drawn with caller-supplied CJK fonts since D31, D31-01..04) |
+| 8 | Fonts and text rendering | complete (P08-01..05; Type3 glyphs drawn since D12, embedded Type 1 since D13, CFF2 since D14; CID fonts without a program drawn with caller-supplied CJK fonts since D31, D31-01..06) |
 | 9 | Text extraction | complete (P09-01..04; reading order is a documented heuristic) |
 | 10 | Raster images | complete (P10-01..05; JPX and JBIG2 added after phase 16, SPECIFICATION D19; reduced JPX decoding, D26) |
 | 11 | Colour, functions, patterns, transparency | complete (P11-01..05; P11-05 includes font paths in groups, soft masks, patterns and text clips; shading types 1 and 4–7 added after phase 16, SPECIFICATION D29; DeviceCMYK through the document's output intent added after phase 16, SPECIFICATION D30, D30-01..09, including page-level /OutputIntents) |

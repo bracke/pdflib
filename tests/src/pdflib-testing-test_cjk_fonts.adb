@@ -6,6 +6,7 @@ with Pdflib.Display_Commands;
 with Pdflib.Display_Lists;
 with Pdflib.Documents;
 with Pdflib.Geometry;
+with Pdflib.Internal.Font_Substitutes;
 with Pdflib.Internal.Test_Support;
 with Pdflib.Limits;
 with Pdflib.Testing.Font_Builder;
@@ -40,10 +41,12 @@ package body Pdflib.Testing.Test_CJK_Fonts is
 
    function CJK_Font return String is (Support.Artifact_Dir & "/d31-cjk.ttf");
    function Pair_Font return String is (Support.Artifact_Dir & "/d31-pair.ttc");
+   function Vertical_Font return String is (Support.Artifact_Dir & "/d31-vertical.ttf");
 
    procedure Write_Fonts is
    begin
       Support.Write_File (CJK_Font, FB.TrueType (FB.CJK_Unicode));
+      Support.Write_File (Vertical_Font, FB.TrueType (FB.CJK_Unicode, Vertical_Forms => True));
       Support.Write_File (Pair_Font, FB.Collection (FB.TrueType (FB.Unicode_And_Mac), FB.TrueType (FB.CJK_Unicode)));
    end Write_Fonts;
 
@@ -83,10 +86,11 @@ package body Pdflib.Testing.Test_CJK_Fonts is
       DL.Build (List, Doc, 1, Messages, Result, Mode);
    end Build;
 
-   --  A ToUnicode stream mapping two-byte codes to UTF-16 values, as pairs of hexadecimal digits.
+   --  A ToUnicode stream mapping two-byte codes to UTF-16 values, as pairs of hexadecimal strings.
    function To_Unicode (Pairs : String) return String is
      ("/CIDInit /ProcSet findresource begin 12 dict begin begincmap /CMapName /D31 def /CMapType 2 def"
-      & " 1 begincodespacerange <0000> <FFFF> endcodespacerange 1 beginbfchar " & Pairs
+      & " 1 begincodespacerange <0000> <FFFF> endcodespacerange"
+      & Natural'Image ([for C of Pairs => (if C = '<' then 1 else 0)]'Reduce ("+", 0) / 2) & " beginbfchar " & Pairs
       & " endbfchar endcmap CMapName currentdict /CMap defineresource pop end end");
 
    --  /F1 5 0 R: a Type0 font whose CIDFont has no embedded program.
@@ -153,7 +157,8 @@ package body Pdflib.Testing.Test_CJK_Fonts is
       Roles   : Role_List;
       Expect  : Box;
       Label   : String;
-      Curved  : Boolean := False)
+      Curved  : Boolean := False;
+      Catalog : String := "")
    is
       List     : DL.Display_List;
       Messages : Diag.Diagnostic_List;
@@ -161,7 +166,7 @@ package body Pdflib.Testing.Test_CJK_Fonts is
       Bounds   : Box;
       Curves   : Boolean;
    begin
-      Build (File (Content, "/F1 5 0 R", Objects), Roles, List, Messages, Result);
+      Build (File (Content, "/F1 5 0 R", Objects, Catalog_Extra => Catalog), Roles, List, Messages, Result);
       Assert (Result = Success, Label & ": build " & Result'Image);
       Assert (Diag.Flags (Messages) (Diag.Font_Substituted), Label & ": Font_Substituted");
       Fill (List, Bounds, Curves);
@@ -178,13 +183,15 @@ package body Pdflib.Testing.Test_CJK_Fonts is
       Code    : Diag.Code;
       Label   : String;
       Mode    : DL.Build_Mode := DL.Strict;
-      Profile : Limits.Limit_Profile := Limits.Default_Profile)
+      Profile : Limits.Limit_Profile := Limits.Default_Profile;
+      Catalog : String := "")
    is
       List     : DL.Display_List;
       Messages : Diag.Diagnostic_List;
       Result   : Status;
    begin
-      Build (File (Content, "/F1 5 0 R", Objects), Roles, List, Messages, Result, Mode, Profile);
+      Build (File (Content, "/F1 5 0 R", Objects, Catalog_Extra => Catalog), Roles, List, Messages, Result, Mode,
+             Profile);
       Assert (Result = Expect, Label & ": " & Result'Image);
       Assert (Diag.Contains (Messages, Code), Label & ": " & Code'Image & " missing");
    end Expect_Status;
@@ -384,6 +391,141 @@ package body Pdflib.Testing.Test_CJK_Fonts is
       end;
    end Failures;
 
+
+   ---------------------------------------------------------------------------
+   --  D31-05
+
+   procedure Vertical_Forms (T : in out AUnit.Test_Cases.Test_Case'Class) is
+      pragma Unreferenced (T);
+      Show  : constant String := "BT /F1 10 Tf 20 30 Td <020E> Tj ET";
+      Roles : constant Role_List := [1 => Role (Docs.Japan1, Docs.Sans, Vertical_Font)];
+   begin
+      Write_Fonts;
+      --  Horizontal writing keeps the horizontal form: the square.
+      Expect_Fill (Show, CID_Font, Roles, Square, "horizontal");
+      --  Vertical writing draws the vertical form (the triangle, stretched by
+      --  1400 / 600) at the position vector (w0 / 2, 880).
+      Expect_Fill (Show, CID_Font (Encoding => "/Identity-V"), Roles,
+                   (13.0, 21.2, 20.0 + (500.0 * 1400.0 / 600.0 - 700.0) / 100.0, 26.2), "Identity-V");
+      --  A font without vertical forms draws the horizontal one upright.
+      Expect_Fill (Show, CID_Font (Encoding => "/Identity-V"), Japan1_Sans, (15.0, 21.2, 25.0, 26.2),
+                   "no GSUB");
+   end Vertical_Forms;
+
+   ---------------------------------------------------------------------------
+   --  D31-06
+
+   procedure Other_Orderings (T : in out AUnit.Test_Cases.Test_Case'Class) is
+      pragma Unreferenced (T);
+      package FS renames Pdflib.Internal.Font_Substitutes;
+      use type FS.Collection;
+
+      procedure Expect_Language (Tag : String; Found : Boolean; Item : FS.Collection := FS.Japan1) is
+         Hit    : Boolean;
+         Result : FS.Collection;
+      begin
+         FS.Language_Collection (Tag, Hit, Result);
+         Assert (Hit = Found and then (not Found or else Result = Item), "language " & Tag & ": " & Hit'Image
+                 & " " & Result'Image);
+      end Expect_Language;
+
+      procedure Expect_Name (Name : String; Found : Boolean; Item : FS.Collection := FS.Japan1) is
+         Hit    : Boolean;
+         Result : FS.Collection;
+      begin
+         FS.Name_Collection (Name, Hit, Result);
+         Assert (Hit = Found and then (not Found or else Result = Item), "name " & Name & ": " & Hit'Image
+                 & " " & Result'Image);
+      end Expect_Name;
+
+      Show : constant String := "BT /F1 10 Tf 20 30 Td <0001> Tj ET";
+
+      --  An Identity font named Name whose code 1 is U+65E5 (the triangle), with more ToUnicode pairs.
+      function Identity (Name : String; More : String := ""; Ordering : String := "Identity") return Extra_List is
+        (CID_Font (Ordering, Name, Metrics => "/W [1 [600]]", Map => "<0001> <65E5>" & More));
+
+      --  The collection that draws: every other one set maps no CJK (face 0).
+      function Only (Drawn : Docs.CJK_Collection) return Role_List is
+         use type Docs.CJK_Collection;
+         function Pick (C : Docs.CJK_Collection) return Role_Setting is
+           (if C = Drawn then Role (C, Docs.Sans, CJK_Font) else Role (C, Docs.Sans, Pair_Font, 0));
+      begin
+         return [Pick (Docs.Japan1), Pick (Docs.GB1), Pick (Docs.CNS1), Pick (Docs.Korea1)];
+      end Only;
+   begin
+      Write_Fonts;
+      --  BCP 47 tags.
+      Expect_Language ("ja", True, FS.Japan1);
+      Expect_Language ("JA-jp", True, FS.Japan1);
+      Expect_Language ("ko-KR", True, FS.Korea1);
+      Expect_Language ("zh", True, FS.GB1);
+      Expect_Language ("zh-CN", True, FS.GB1);
+      Expect_Language ("zh-SG", True, FS.GB1);
+      Expect_Language ("zh-Hans", True, FS.GB1);
+      Expect_Language ("zh-Hans-HK", True, FS.GB1);
+      Expect_Language ("zh-Hant-CN", True, FS.CNS1);
+      Expect_Language ("ZH_tw", True, FS.CNS1);
+      Expect_Language ("zh-HK", True, FS.CNS1);
+      Expect_Language ("zh-MO", True, FS.CNS1);
+      Expect_Language ("zh-x-tw", True, FS.GB1);
+      Expect_Language ("en-US", False);
+      Expect_Language ("jav", False);
+      Expect_Language ("", False);
+      Expect_Language ("-", False);
+      Expect_Language ("x-ja", False);
+      --  Family names.
+      Expect_Name ("MS-PGothic", True, FS.Japan1);
+      Expect_Name ("KozGoPr6N-Medium", True, FS.Japan1);
+      Expect_Name ("IPAexMincho", True, FS.Japan1);
+      Expect_Name ("Yu Gothic UI", True, FS.Japan1);
+      Expect_Name ("SimHei", True, FS.GB1);
+      Expect_Name ("NSimSun", True, FS.GB1);
+      Expect_Name ("Microsoft YaHei", True, FS.GB1);
+      Expect_Name ("FZShuSong-Z01-GB", True, FS.GB1);
+      Expect_Name ("PMingLiU", True, FS.CNS1);
+      Expect_Name ("MicrosoftJhengHei", True, FS.CNS1);
+      Expect_Name ("MSungStd-Light-Acro", True, FS.CNS1);
+      Expect_Name ("Malgun Gothic", True, FS.Korea1);
+      Expect_Name ("NanumGothic", True, FS.Korea1);
+      Expect_Name ("HYGoThic-Medium", True, FS.Korea1);
+      Expect_Name ("KS-Myungjo", True, FS.Korea1);
+      Expect_Name ("Arial", False);
+      Expect_Name ("RGBGothic", False);
+      Expect_Name ("Samsung-Sans", False);
+      Expect_Name ("Bookshelf", False);
+      Expect_Name ("", False);
+
+      --  1. The name, when its collection has a font; else the next rule.
+      Expect_Fill (Show, Identity ("SimSun"), Only (Docs.GB1), Triangle, "name SimSun: GB1");
+      Expect_Fill (Show, Identity ("ABCDEF+Batang"), Only (Docs.Korea1), Triangle, "subset name Batang: Korea1");
+      Expect_Fill (Show, Identity ("SimSun", Ordering => "Unknown"), Only (Docs.GB1), Triangle,
+                   "an Adobe registry of another ordering");
+      Expect_Status (Show, Identity ("TestFont"), Only (Docs.GB1), Unsupported_Feature, Diag.Glyph_Missing,
+                     "no hint: Japan1 first");
+      Expect_Fill (Show, Identity ("Batang"), [Role (Docs.Japan1, Docs.Sans, Pair_Font, 0),
+                                               Role (Docs.CNS1, Docs.Sans, CJK_Font)], Triangle,
+                   "a hint without a font falls through", Catalog => "/Lang (zh-TW)");
+      --  2. The script of ToUnicode's values: Hangul, kana.
+      Expect_Fill (Show, Identity ("TestFont", " <0002> <AC00>"), Only (Docs.Korea1), Triangle, "Hangul: Korea1");
+      Expect_Fill (Show, Identity ("TestFont", " <0002> <3042>"), Only (Docs.Japan1), Triangle,
+                   "kana before /Lang", Catalog => "/Lang (zh-Hans)");
+      Expect_Fill (Show, Identity ("TestFont", " <0002> <3042> <0003> <AC00> <0004> <D55C>"), Only (Docs.Korea1),
+                   Triangle, "more Hangul than kana");
+      Expect_Fill (Show, Identity ("SimSun", " <0002> <3042>"), Only (Docs.GB1), Triangle, "the name before kana");
+      --  3. The catalog's /Lang, also as UTF-16.
+      Expect_Fill (Show, Identity ("TestFont"), Only (Docs.CNS1), Triangle, "/Lang zh-Hant",
+                   Catalog => "/Lang (zh-Hant)");
+      Expect_Fill (Show, Identity ("TestFont"), Only (Docs.Korea1), Triangle, "/Lang UTF-16 ko",
+                   Catalog => "/Lang <FEFF006B006F>");
+      Expect_Status (Show, Identity ("TestFont"), Only (Docs.GB1), Unsupported_Feature, Diag.Glyph_Missing,
+                     "/Lang en: the order", Catalog => "/Lang (en)");
+      Expect_Status (Show, Identity ("TestFont"), Only (Docs.GB1), Unsupported_Feature, Diag.Glyph_Missing,
+                     "/Lang not a string", Catalog => "/Lang /zh");
+      --  The hints are not applied to the four Adobe orderings.
+      Expect_Fill ("BT /F1 10 Tf 20 30 Td <0CD4> Tj ET", CID_Font (Font_Name => "SimSun"), Only (Docs.Japan1),
+                   Triangle, "Adobe-Japan1 named SimSun stays Japan1", Catalog => "/Lang (zh)");
+   end Other_Orderings;
+
    overriding procedure Register_Tests (T : in out Test) is
       use AUnit.Test_Cases.Registration;
    begin
@@ -397,6 +539,10 @@ package body Pdflib.Testing.Test_CJK_Fonts is
                         & "ToUnicode, collection map before ToUnicode");
       Register_Routine (T, Failures'Access,
                         "D31-04 unusable substitutes, Font_Bytes, missing glyphs, embedded programs kept");
+      Register_Routine (T, Vertical_Forms'Access,
+                        "D31-05 vertical writing draws the substitute's GSUB vertical forms");
+      Register_Routine (T, Other_Orderings'Access,
+                        "D31-06 collection of other orderings: family names, ToUnicode script, /Lang, then order");
    end Register_Tests;
 
 end Pdflib.Testing.Test_CJK_Fonts;

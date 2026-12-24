@@ -152,6 +152,24 @@ package Pdflib.Internal.CMaps is
    --  @return Number of entries it holds, its own and inherited.
    function Entry_Count (Item : CMap) return Natural;
 
+   --  A range of UTF-16 code units.
+   --  @field First The first unit.
+   --  @field Last The last unit.
+   type Unit_Range is record
+      First, Last : Interfaces.Unsigned_16 := 0;
+   end record;
+
+   type Unit_Range_Array is array (Positive range <>) of Unit_Range;
+
+   --  How many codes of a text map (a ToUnicode map) map to one code unit in
+   --  one of Ranges, reading at most Limit of its bfchar and bfrange entries
+   --  and of a bfrange's listed destinations, so the work is bounded.
+   --  @param Item A text map.
+   --  @param Ranges The units counted.
+   --  @param Limit The most entries and destinations read.
+   --  @return The count.
+   function Count_Values (Item : CMap; Ranges : Unit_Range_Array; Limit : Positive) return Natural;
+
 private
 
    use type Interfaces.Unsigned_32;
