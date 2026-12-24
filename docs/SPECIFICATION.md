@@ -544,8 +544,8 @@ during implementation that refine it.
     /CMYK, the base of Indexed and of an uncoloured-pattern space, the alternate of Separation and
     DeviceN, the device fallback of an ICCBased space whose profile cannot be used (its
     `ICC_Profile_Not_Applied` stays), images (XObject and inline; samples are converted after decoding,
-    so the filter does not matter; a JPXDecode image without /ColorSpace whose data is CMYK takes the
-    same path, which no test covers separately), shadings and the initial colour. A DefaultCMYK resource takes precedence (ISO 32000-2
+    so the filter does not matter: DCTDecode CMYK and a JPXDecode image without /ColorSpace whose data
+    is CMYK take the same path, D30-09), shadings and the initial colour. A DefaultCMYK resource takes precedence (ISO 32000-2
     §8.6.5.6); when it falls back to DeviceCMYK, the intent applies to that. The current rendering intent
     (`ri`, /RI, an image's /Intent) selects the profile's A2B0/A2B1/A2B2 as for ICCBased (D22), and the
     result goes to sRGB like every other profile colour (D17). An ICCBased space whose stream is the
@@ -565,18 +565,52 @@ during implementation that refine it.
     whether the intent applied), so the choice has to be made there for every kind of colour to follow
     it. With the intent applied, the list's colours are DeviceRGB (like ICCBased colour); with
     `Use_Output_Intent => False` DeviceCMYK stays DeviceCMYK and the renderer converts it naively, as
-    before. `Search` builds without it (colour does not affect text). Page-level /OutputIntents (PDF 2.0)
-    are not read.
+    before. `Search` builds without it (colour does not affect text).
+  - Page-level intents (PDF 2.0). ISO 32000-2 Table 31 gives a page object an optional /OutputIntents:
+    "(Optional; PDF 2.0) An array of output intent dictionaries that specifies the colour characteristics
+    of output devices on which this page might be rendered (see 14.11.5)". Table 31 marks only
+    Resources, MediaBox, CropBox and Rotate inheritable, so the key is read from the page dictionary
+    itself, never from the page tree. A page's output intents take precedence over the document's for
+    that page (the reading PDF/X-6, ISO 15930-9, relies on; the exact §14.11.5 sentence was not
+    available to check, only Table 31 and secondary descriptions of it). The page's array is examined
+    with the catalog's rule (array order, at most 16, the same skips and warnings); when it gives a
+    usable CMYK profile, that profile converts DeviceCMYK for everything drawn on the page — its
+    content, forms, patterns, transparency groups, soft masks, Type 3 glyphs and annotation
+    appearances. When the page has the key but no usable four-channel profile (only RGB or gray
+    intents, an empty array, a non-array, or only unusable profiles, each warned as above), the
+    catalog's selection applies: the precedence is between descriptions of the output device, and a
+    page that gives DeviceCMYK no characterisation (or a broken one) leaves the document's as the best
+    description of that device for its CMYK, while naive conversion would discard a usable, declared
+    profile.
+  - Caching. The catalog's selection is kept as before. The cache also keeps what each profile stream
+    read as (usable profile, or the warning it produced), keyed by the stream's object reference, for
+    at most 8 streams per document (`Output_Intents.Max_Profiles`); each kept entry is bounded by
+    Function_Samples, as the catalog's profile is, and is charged, like it, to the build that first
+    read it. Pages sharing a profile stream (directly or through different intent dictionaries)
+    therefore decode and parse it once per document; warnings are re-issued by each build. A stream
+    past the bound is not kept: every build that uses it reads it again, charged to that build's
+    operation, so a file with thousands of distinct profiles costs per-build work but no document
+    memory. Decoded images are shared across pages through the document's image cache; its key
+    includes the profile stream that converted DeviceCMYK (`Image_Cache.Key.Intent_Profile`), so an
+    image drawn on pages with different intents is decoded for each, and pages with the same profile
+    share one decode. A profile stream without an object number cannot be told apart, so images
+    converted through it are not shared.
   - Reference: for `ICC_Builder.CMYK_Press` (a press-like lut16 profile built by the tests) pdflib's
     sRGB values equal LittleCMS 2.14 (`transicc -i profile -o *sRGB`, and Poppler 24.02's `pdftoppm
     -defaultcmykprofile`) within one level at grid corners, along edges and on face diagonals, for
     relative colorimetric and perceptual. Inside a cell they differ by up to about 6 levels where the
     grid is not linear, because pdflib interpolates the 4-D table multilinearly and LittleCMS
     tetrahedrally (ICC.1 does not fix the method); the tests check only points where both agree.
-  - Tests D30-01 to D30-05 (`Pdflib.Testing.Test_Output_Intents`): selection, the option, RGB and gray
+  - Tests D30-01 to D30-09 (`Pdflib.Testing.Test_Output_Intents`): selection, the option, RGB and gray
     intents, fallbacks with each warning, DefaultCMYK precedence, rendering intents, images, inline
-    images, Indexed, Separation, shadings and patterns, and reading once per document. They fail when the
-    intent is not passed to the build.
+    images, Indexed, Separation, shadings and patterns, and reading once per document (01–05); a page's
+    intent over the catalog's, for forms, tiling patterns and annotation appearances, and not inherited
+    from the page tree (06); the page-to-catalog fallback and its warnings (07); an image shared by
+    pages with different intents decoded apart, one decode and one parse for a shared profile, and the
+    Max_Profiles bound with ten distinct page profiles (08); a DCTDecode CMYK image and a hand-written
+    JPEG 2000 codestream with four components and no /ColorSpace (09). They fail when the intent is not
+    passed to the build, when the page's /OutputIntents are ignored, when the image key leaves out the
+    profile, or when profile streams are not kept.
 - D31 (after phase 16, 2026-12-24, implements the plan's §13 "explicit configured caller-owned trusted
   substitution provider" for non-embedded CID fonts, at the user's decision on the API): CID fonts
   (CIDFontType0 and CIDFontType2) without an embedded program are drawn with font files the caller names.

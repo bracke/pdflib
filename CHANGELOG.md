@@ -103,7 +103,11 @@
   longer flagged `Approximate_Colour` and arrives in display lists as DeviceRGB. RGB and gray intents
   are ignored. An unusable profile is a warning and leaves the naive conversion. The profile is read
   once per document. `Display_Lists.Build` takes `Use_Output_Intent : Boolean := True`; False keeps the
-  previous behaviour.
+  previous behaviour. A page's own /OutputIntents (PDF 2.0, not inherited) take precedence over the
+  catalog's for that page and everything drawn on it; a page array without a usable CMYK profile falls
+  back to the catalog's. Pages sharing a profile stream parse it once (up to 8 profile streams kept per
+  document), and decoded images are cached per profile, so an image shared by pages with different
+  intents is converted for each.
 - JPEG 2000 memory (SPECIFICATION D27): JPXDecode now counts all its memory as operation work (the
   compressed copy, 2-byte sample planes filled tile by tile, and jpeglib's working memory, stated
   exactly by jpeglib 0050ac1, which also halves it with 32-bit tile planes). The default

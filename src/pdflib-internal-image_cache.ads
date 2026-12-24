@@ -66,12 +66,15 @@ package Pdflib.Internal.Image_Cache is
    --  @field Want_Width With Want_Height, the drawn size a JPXDecode image
    --  was decoded at a reduced resolution for (0 and 0: in full).
    --  @field Want_Height See Want_Width.
+   --  @field Intent_Profile The OutputIntent profile stream DeviceCMYK was
+   --  converted through ((0, 0): none; SPECIFICATION D30).
    type Key is record
       Number      : Objects.Object_Number := 0;
       Generation  : Natural := 0;
       Context     : Natural := 0;
       Want_Width  : Natural := 0;
       Want_Height : Natural := 0;
+      Intent_Profile : Objects.Reference := (0, 0);
    end record;
 
    function "<" (Left, Right : Key) return Boolean;

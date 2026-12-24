@@ -3,6 +3,7 @@ with Ada.Unchecked_Deallocation;
 package body Pdflib.Internal.Image_Cache is
 
    use type Objects.Object_Number;
+   use type Objects.Generation_Number;
 
    procedure Free is new Ada.Unchecked_Deallocation (Shared, Shared_Access);
 
@@ -58,6 +59,14 @@ package body Pdflib.Internal.Image_Cache is
       end if;
    end Finalize;
 
+   --  The order of the keys' Want_Height, then Intent_Profile.
+   function Later_Size (Left, Right : Key) return Boolean is
+     (Left.Want_Height < Right.Want_Height
+      or else (Left.Want_Height = Right.Want_Height
+               and then (Left.Intent_Profile.Number < Right.Intent_Profile.Number
+                         or else (Left.Intent_Profile.Number = Right.Intent_Profile.Number
+                                  and then Left.Intent_Profile.Generation < Right.Intent_Profile.Generation))));
+
    function "<" (Left, Right : Key) return Boolean is
      (Left.Number < Right.Number
       or else (Left.Number = Right.Number
@@ -67,8 +76,7 @@ package body Pdflib.Internal.Image_Cache is
                                             or else (Left.Context = Right.Context
                                                      and then (Left.Want_Width < Right.Want_Width
                                                                or else (Left.Want_Width = Right.Want_Width
-                                                                        and then Left.Want_Height
-                                                                                 < Right.Want_Height))))))));
+                                                                        and then Later_Size (Left, Right)))))))));
 
    protected body Store is
 
