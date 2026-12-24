@@ -93,6 +93,19 @@ package body Pdflib.Internal.Glyph_Pictures is
       end if;
    end Decode_Jpeg;
 
+   --  The status of a TIFF decoding that did not give the expected image.
+   procedure Fail_Decoding (Op : in out Budgets.Operation; Outcome : Imagelib.Outcome; Result : out Status) is
+   begin
+      case Outcome is
+         when Imagelib.Unsupported =>
+            Result := Unsupported_Feature;
+         when Imagelib.Over_Limit | Imagelib.Out_Of_Memory =>
+            Op.Fail (Diagnostics.Limit_Exceeded, Resource_Limit_Exceeded, Result);
+         when others =>
+            Result := Invalid_Document;
+      end case;
+   end Fail_Decoding;
+
    procedure Decode_Tiff
      (Op       : in out Budgets.Operation;
       Data     : Byte_Array;
@@ -148,14 +161,7 @@ package body Pdflib.Internal.Glyph_Pictures is
       then
          Op.Release_Work (Reserved);
          Reserved := 0;
-         case Outcome is
-            when Imagelib.Unsupported =>
-               Result := Unsupported_Feature;
-            when Imagelib.Over_Limit | Imagelib.Out_Of_Memory =>
-               Op.Fail (Diagnostics.Limit_Exceeded, Resource_Limit_Exceeded, Result);
-            when others =>
-               Result := Invalid_Document;
-         end case;
+         Fail_Decoding (Op, Outcome, Result);
          return;
       end if;
       Image := new Images.Image'(Width => Width, Height => Height, Interpolate => True, others => <>);

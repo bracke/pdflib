@@ -10,6 +10,36 @@ package body Pdflib.Internal.Font_Substitutes is
    function Has_CJK (Item : Settings) return Boolean is
      (for some Role of Item.CJK => Role.Path /= Ada.Strings.Unbounded.Null_Unbounded_String);
 
+   --  The language of a non-Chinese primary subtag: Japanese, Korean or none.
+   function Primary_Language (Subtag : String) return Language_Choice is
+     (if Subtag in "ja" | "jpn" then (Found => True, Item => Japan1, Hong_Kong => False)
+      elsif Subtag in "ko" | "kor" then (Found => True, Item => Korea1, Hong_Kong => False)
+      else No_Language);
+
+   --  Notes a later subtag of a Chinese tag: its script (0 none, 1 GB1, 2 CNS1), its region (0 none, 1 GB1,
+   --  2 CNS1), whether the region is HK or MO; Stop when a private use or an extension subtag ends the scan.
+   procedure Note_Subtag
+     (Subtag  : String;
+      Script  : in out Natural;
+      Region  : in out Natural;
+      Special : in out Boolean;
+      Stop    : out Boolean) is
+   begin
+      Stop := False;
+      if Script = 0 and then Subtag = "hans" then
+         Script := 1;
+      elsif Script = 0 and then Subtag = "hant" then
+         Script := 2;
+      elsif Region = 0 and then Subtag in "cn" | "sg" then
+         Region := 1;
+      elsif Region = 0 and then Subtag in "tw" | "hk" | "mo" then
+         Region := 2;
+         Special := Subtag /= "tw";
+      elsif Subtag in "x" | "u" | "t" then
+         Stop := True;   --  private use or an extension: no script or region follows
+      end if;
+   end Note_Subtag;
+
    function Language_Of (Tag : String) return Language_Choice is
       Lower   : constant String := To_Lower (Tag);
       First   : Natural := Lower'First;
@@ -28,27 +58,16 @@ package body Pdflib.Internal.Font_Substitutes is
             Index := Index + 1;
             declare
                Subtag : constant String := Lower (First .. Last - 1);
+               Stop   : Boolean := False;
             begin
                if Index = 1 then
-                  if Subtag in "ja" | "jpn" then
-                     return (Found => True, Item => Japan1, Hong_Kong => False);
-                  elsif Subtag in "ko" | "kor" then
-                     return (Found => True, Item => Korea1, Hong_Kong => False);
-                  elsif Subtag not in "zh" | "zho" | "chi" then
-                     return No_Language;
+                  if Subtag not in "zh" | "zho" | "chi" then
+                     return Primary_Language (Subtag);
                   end if;
-               elsif Script = 0 and then Subtag = "hans" then
-                  Script := 1;
-               elsif Script = 0 and then Subtag = "hant" then
-                  Script := 2;
-               elsif Region = 0 and then Subtag in "cn" | "sg" then
-                  Region := 1;
-               elsif Region = 0 and then Subtag in "tw" | "hk" | "mo" then
-                  Region := 2;
-                  Special := Subtag /= "tw";
-               elsif Subtag in "x" | "u" | "t" then
-                  exit;   --  private use or an extension: no script or region follows
+               else
+                  Note_Subtag (Subtag, Script, Region, Special, Stop);
                end if;
+               exit when Stop;
             end;
             First := Last + 1;
          end;
@@ -206,49 +225,57 @@ package body Pdflib.Internal.Font_Substitutes is
       return L;
    end Split;
 
+   --  Whether token I of L matches the Head hint Wanted: capitals only, beginning with Wanted: Wanted
+   --  itself, or at most two more capitals when a camel-case token follows directly (HYSMyeongJo,
+   --  IPAPGothic; not HYUNDAI, IPANEMA).
+   function Head_Matches (L : Token_List; I : Positive; Wanted : String) return Boolean is
+      Text   : String renames L.Text;
+      T      : constant Token := L.Tokens (I);
+      Length : constant Positive := T.Last - T.First + 1;
+   begin
+      return Length >= Wanted'Length
+        and then Text (T.First .. T.First + Wanted'Length - 1) = Wanted
+        and then (for all K in T.First .. T.Last => Text (K) in 'A' .. 'Z')
+        and then (Length = Wanted'Length
+                  or else (Length <= Wanted'Length + 2 and then I < L.Count
+                           and then L.Tokens (I + 1).First = T.Last + 1
+                           and then Text (T.Last + 1) in 'A' .. 'Z'));
+   end Head_Matches;
+
+   --  Whether the tokens of L from I on spell the Words hint Wanted (lower case), case ignored.
+   function Words_Match (L : Token_List; I : Positive; Wanted : String) return Boolean is
+      Text    : String renames L.Text;
+      Spelled : Natural := 0;   --  characters of Wanted the run has spelled
+      Same    : Boolean := True;
+   begin
+      for J in I .. L.Count loop
+         for K in L.Tokens (J).First .. L.Tokens (J).Last loop
+            Spelled := Spelled + 1;
+            Same := Spelled <= Wanted'Length and then To_Lower (Text (K)) = Wanted (Spelled);
+            exit when not Same;
+         end loop;
+         exit when not Same;
+         if Spelled = Wanted'Length then
+            return True;
+         end if;
+      end loop;
+      return False;
+   end Words_Match;
+
    --  Whether Entry_Value matches the tokens of L.
    function Matches (L : Token_List; Entry_Value : Hint) return Boolean is
       Wanted : String renames Entry_Value.Text (1 .. Entry_Value.Length);
-      Text   : String renames L.Text;
    begin
       for I in 1 .. L.Count loop
          case Entry_Value.Kind is
             when Head =>
-               --  Capitals only, beginning with Wanted: Wanted itself, or at
-               --  most two more capitals when a camel-case token follows
-               --  directly (HYSMyeongJo, IPAPGothic; not HYUNDAI, IPANEMA).
-               declare
-                  T      : constant Token := L.Tokens (I);
-                  Length : constant Positive := T.Last - T.First + 1;
-               begin
-                  if Length >= Wanted'Length
-                    and then Text (T.First .. T.First + Wanted'Length - 1) = Wanted
-                    and then (for all K in T.First .. T.Last => Text (K) in 'A' .. 'Z')
-                    and then (Length = Wanted'Length
-                              or else (Length <= Wanted'Length + 2 and then I < L.Count
-                                       and then L.Tokens (I + 1).First = T.Last + 1
-                                       and then Text (T.Last + 1) in 'A' .. 'Z'))
-                  then
-                     return True;
-                  end if;
-               end;
+               if Head_Matches (L, I, Wanted) then
+                  return True;
+               end if;
             when Words =>
-               declare
-                  Spelled : Natural := 0;   --  characters of Wanted the run has spelled
-                  Same    : Boolean := True;
-               begin
-                  for J in I .. L.Count loop
-                     for K in L.Tokens (J).First .. L.Tokens (J).Last loop
-                        Spelled := Spelled + 1;
-                        Same := Spelled <= Wanted'Length and then To_Lower (Text (K)) = Wanted (Spelled);
-                        exit when not Same;
-                     end loop;
-                     exit when not Same;
-                     if Spelled = Wanted'Length then
-                        return True;
-                     end if;
-                  end loop;
-               end;
+               if Words_Match (L, I, Wanted) then
+                  return True;
+               end if;
          end case;
       end loop;
       return False;
