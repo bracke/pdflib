@@ -136,8 +136,9 @@ is
       Begin_Marked_Content, End_Marked_Content, Marked_Point, Draw_Image, Paint_Shading, Begin_Group, End_Group,
       Begin_Annotation, End_Annotation);
 
-   --  Separable blend modes (ISO 32000-2 11.3.5.2); Compatible is Normal.
-   --  The nonseparable modes are not supported in V1.
+   --  Blend modes: the separable modes (ISO 32000-2 11.3.5.2; Compatible
+   --  is Normal) and the non-separable modes (11.3.5.3), which pdflib
+   --  computes on straight RGB colour.
    --  @enum Normal Source colour (B = Cs).
    --  @enum Multiply Product of backdrop and source.
    --  @enum Screen Complement of the product of the complements.
@@ -150,9 +151,13 @@ is
    --  @enum Soft_Light Darkens or lightens, chosen by the source.
    --  @enum Difference Absolute difference of backdrop and source.
    --  @enum Exclusion Like Difference with lower contrast (Cb + Cs - 2 Cb Cs).
+   --  @enum Hue Hue of the source with saturation and luminosity of the backdrop.
+   --  @enum Saturation Saturation of the source with hue and luminosity of the backdrop.
+   --  @enum Color Hue and saturation of the source with luminosity of the backdrop.
+   --  @enum Luminosity Luminosity of the source with hue and saturation of the backdrop.
    type Blend_Mode is
      (Normal, Multiply, Screen, Overlay, Darken, Lighten, Color_Dodge, Color_Burn, Hard_Light, Soft_Light,
-      Difference, Exclusion);
+      Difference, Exclusion, Hue, Saturation, Color, Luminosity);
 
    --  Text-showing parameters of a Text_Run (raw operands of the text state).
    --  @field Font Font resource name.
@@ -221,6 +226,11 @@ is
    --  @field Ink Painting commands: the identifier of the plate colours of the
    --  fill and stroke for the overprint simulation (0: the process colours
    --  given by Fill_Colour and Stroke_Colour, every colorant painted).
+   --  @field Transfer Transfer function set of the graphics state (TR or
+   --  TR2, ISO 32000-2 10.5) in effect for a painting command, an identifier
+   --  of the display list from 1; 0 is the identity (also for /Identity and
+   --  /Default). The renderer applies it per pixel in the output device's
+   --  RGB space, using the set of the topmost fully opaque object (11.7.5.2).
    type Command is record
       Kind          : Command_Kind := Fill_Path;
       Offset        : Byte_Count := 0;
@@ -249,6 +259,7 @@ is
       Fixed_Size    : Boolean := False;
       Anchor        : Geometry.Point;
       Ink           : Natural := 0;
+      Transfer      : Natural := 0;
    end record;
 
 end Pdflib.Display_Commands;

@@ -12,7 +12,7 @@ with Pdflib.Internal.Scan;
 --  formula: shape is the fraction of the pixel's samples inside both the
 --  painted shape and the current clip (so successive clips intersect per
 --  sample and partial coverage is never applied twice), opacity is the
---  constant alpha times the soft mask, and the separable blend mode mixes
+--  constant alpha times the soft mask, and the blend mode mixes
 --  source and backdrop colour in straight RGB. Transparency groups are
 --  layers: isolated groups start transparent, non-isolated groups start
 --  from the backdrop, which is removed again when the group is composited;
@@ -23,7 +23,10 @@ with Pdflib.Internal.Scan;
 --  ones, counted against Shading_Pieces); tiling
 --  pattern cells are replayed for every cell touching the painted area,
 --  counted against Pattern_Tiles. Colours arrive in RGB (conversion is
---  done by the compiler). The initial clip is the page rectangle.
+--  done by the compiler). The initial clip is the page rectangle. The
+--  non-separable blend modes work on the straight RGB colour as a whole.
+--  Transfer functions are recorded per pixel while painting and applied
+--  by the caller once compositing (and output conversion) is complete.
 package Pdflib.Internal.Render_Engine is
 
    type Float_Array is array (Natural range <>) of Float;
@@ -36,6 +39,13 @@ package Pdflib.Internal.Render_Engine is
       R, G, B, A : Float := 0.0;
    end record;
 
+   --  Per pixel: the transfer function set (Display_Data.Transfers, from 1)
+   --  that applies there, 0 for the identity (ISO 32000-2 11.7.5.2).
+   type Transfer_Map is array (Natural range <>) of Natural;
+   type Transfer_Map_Access is access Transfer_Map;
+
+   procedure Free (Item : in out Transfer_Map_Access);
+
    --  Renders Data into Pixels (pre-filled by the caller with Background is
    --  not required: Execute fills it).
    --  @param Data The snapshot.
@@ -44,6 +54,10 @@ package Pdflib.Internal.Render_Engine is
    --  @param Grid Samples per pixel axis.
    --  @param Background Initial premultiplied pixel value.
    --  @param Pixels 4 * Width * Height values.
+   --  @param Transfers null, or Width * Height entries (or more) that receive
+   --  for every pixel the transfer set of the topmost elementary object
+   --  painted there if it is fully opaque (alpha 1, Normal, no soft mask, no
+   --  image SMask, in groups that are so too), else 0.
    --  @param Op Accounting, cancellation and diagnostics.
    --  @param Result Success, Cancelled, Resource_Limit_Exceeded or Invalid_Argument.
    --  @param Pass 0 renders RGB; 1 .. 4 render the plates 3 * Pass - 2 ..
@@ -56,6 +70,7 @@ package Pdflib.Internal.Render_Engine is
       Grid       : Scan.Grid_Size;
       Background : Colour;
       Pixels     : in out Float_Array;
+      Transfers  : Transfer_Map_Access;
       Op         : in out Budgets.Operation;
       Result     : out Status;
       Pass       : Natural := 0)
@@ -68,13 +83,16 @@ package Pdflib.Internal.Render_Engine is
    --  process plates through the store's DeviceCMYK profile (or naively),
    --  multiplied in linear light with the appearance of every spot plate
    --  and of the background (ISO 32000-2 10.8.3). Approximate_Colour is
-   --  flagged. Parameters as Execute.
+   --  flagged. Parameters as Execute; Transfers is recorded by the first
+   --  pass (shape is the same on every pass) and applied by the caller to
+   --  the RGB result, as on the RGB path.
    --  @param Data The snapshot.
    --  @param Device Canonical-to-device transform.
    --  @param Area The device region rendered.
    --  @param Grid Samples per pixel axis.
    --  @param Background Initial premultiplied pixel value.
    --  @param Pixels 4 * Width * Height values.
+   --  @param Transfers As for Execute.
    --  @param Op Accounting, cancellation and diagnostics.
    --  @param Result Success, Cancelled, Resource_Limit_Exceeded or Invalid_Argument.
    procedure Execute_Plates
@@ -84,7 +102,13 @@ package Pdflib.Internal.Render_Engine is
       Grid       : Scan.Grid_Size;
       Background : Colour;
       Pixels     : in out Float_Array;
+      Transfers  : Transfer_Map_Access;
       Op         : in out Budgets.Operation;
       Result     : out Status);
+
+   --  Applies the transfer sets of Transfers to the straight colour of
+   --  premultiplied Pixels (the pixel K of Transfers'First + K at Pixels'First + 4 K).
+   procedure Apply_Transfers (Data : Display_Data.Snapshot; Transfers : Transfer_Map; Pixels : in out Float_Array)
+   with Pre => Pixels'Length <= 4 * Transfers'Length;
 
 end Pdflib.Internal.Render_Engine;

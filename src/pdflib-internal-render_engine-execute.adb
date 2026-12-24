@@ -6,6 +6,7 @@ procedure Execute
    Grid       : Scan.Grid_Size;
    Background : Colour;
    Pixels     : in out Float_Array;
+   Transfers  : Transfer_Map_Access;
    Op         : in out Budgets.Operation;
    Result     : out Status;
    Pass       : Natural := 0)
@@ -31,6 +32,8 @@ is
    In_Fixed    : Boolean := False;            --  inside a NoZoom appearance
    Plate_Pass  : Natural := Pass;             --  0: RGB; else the plates rendered (D33), 0 inside soft masks
    Paint       : DD.Ink := DD.Default_Ink;    --  the ink of the paint being composited
+   Marking     : Boolean := False;            --  painting records Mark_Id in Transfers (11.7.5.2)
+   Mark_Id     : Natural := 0;                --  transfer set of the elementary object painted, 0: default
 
    ------------------------------------------------------------------
    --  Accounted buffers
@@ -214,7 +217,11 @@ is
 
       procedure Into (T : in out Float_Array; Init : Float_Access; Group : Float_Access; Knock : Boolean) is
          Base : constant Natural := Index * 4;
-         S    : constant array (0 .. 2) of Float := [Source.R, Source.G, Source.B];
+         S    : constant Channels := [Source.R, Source.G, Source.B];
+
+         --  The straight colour of premultiplied P at Base with alpha A.
+         function Straight (P : Float_Array; A : Float) return Channels is
+           ([for K in Channels'Range => (if A > 0.0 then Clip_Unit (P (Base + K) / A) else 0.0)]);
       begin
          if Plate_Pass > 0 then
             Into_Plates (T, Index, Init, Group, Knock, Shape, Opacity, Source, Mode);
@@ -222,14 +229,15 @@ is
             declare
                As : constant Float := Shape * Opacity;
                Ab : constant Float := T (Base + 3);
+               B  : Channels;
             begin
                if As <= 0.0 then
                   return;
                end if;
+               B := Blend (Mode, Straight (T, Ab), S);
                for K in 0 .. 2 loop
                   declare
-                     Cb  : constant Float := (if Ab > 0.0 then Clip_Unit (T (Base + K) / Ab) else 0.0);
-                     Mix : constant Float := (1.0 - Ab) * S (K) + Ab * Blend (Mode, Cb, S (K));
+                     Mix : constant Float := (1.0 - Ab) * S (K) + Ab * B (K);
                   begin
                      T (Base + K) := (1.0 - As) * T (Base + K) + As * Mix;
                   end;
@@ -245,15 +253,16 @@ is
             declare
                A0 : constant Float := (if Init = null then 0.0 else Init (Base + 3));
                As : constant Float := Opacity;
+               B  : Channels;
             begin
                if Shape <= 0.0 then
                   return;
                end if;
+               B := Blend (Mode, (if Init = null then [others => 0.0] else Straight (Init.all, A0)), S);
                for K in 0 .. 2 loop
                   declare
                      P0  : constant Float := (if Init = null then 0.0 else Init (Base + K));
-                     C0  : constant Float := (if A0 > 0.0 then Clip_Unit (P0 / A0) else 0.0);
-                     Mix : constant Float := (1.0 - A0) * S (K) + A0 * Blend (Mode, C0, S (K));
+                     Mix : constant Float := (1.0 - A0) * S (K) + A0 * B (K);
                      P1  : constant Float := (1.0 - As) * P0 + As * Mix;
                   begin
                      T (Base + K) := (1.0 - Shape) * T (Base + K) + Shape * P1;
@@ -267,6 +276,9 @@ is
          end if;
       end Into;
    begin
+      if Marking and then Shape > 0.0 then
+         Transfers (Transfers'First + Index) := Mark_Id;   --  the topmost elementary object here
+      end if;
       if Layers.Is_Empty then
          Into (Pixels, null, null, False);
       else
@@ -521,6 +533,7 @@ is
          Full  : Scan.Mask_Access;
          Saved : constant Geometry.Matrix := Current;
          Back  : constant RGB := To_Rgb (M.Backdrop);
+         Was_Marking : constant Boolean := Marking;
       begin
          New_Floats (Cells, Values);
          if Result /= Success then
@@ -540,7 +553,9 @@ is
             return;
          end if;
          Current := Geometry.Multiply (M.Matrix, Saved);
+         Marking := False;   --  the mask group is not painted on the page
          Run (False, M.Program.First, M.Program.Count, False, (0.0, 0.0, 0.0));
+         Marking := Was_Marking;
          Current := Saved;
          if Result /= Success then
             Pop_Layer (Paint => False);
@@ -726,12 +741,36 @@ is
       end loop;
    end Pop_Clips;
 
+   --  The transfer set an elementary object of the page records where it
+   --  paints: its own if it is fully opaque (ISO 32000-2 11.7.5.2), else 0.
+   function Mark_For (Item : DC.Command; Stroking : Boolean) return Natural is
+      Opaque : Boolean :=
+        Item.Transfer /= 0 and then Item.Blend = DC.Normal and then Item.Soft_Mask = 0
+        and then (if Stroking then Item.Stroke_Alpha else Item.Fill_Alpha) = 1.0;
+   begin
+      if Opaque and then Item.Kind = DC.Draw_Image then
+         declare
+            Image : constant Images.Image_Access := Image_Cache.Get (Data.Images (Item.Image));
+         begin
+            Opaque := not Image.Soft_Mask;   --  an image with an SMask is not fully opaque
+         end;
+      end if;
+      for L of Layers loop
+         Opaque := Opaque and then L.Alpha = 1.0 and then L.Mode = DC.Normal and then L.Mask = null;
+      end loop;
+      return (if Opaque then Item.Transfer else 0);
+   end Mark_For;
+
    --  Fills then strokes Item, each with its ink.
-   procedure Fill_Then_Stroke (Item : DC.Command; Override : Boolean; Override_Colour : RGB) is
+   procedure Fill_Then_Stroke (Item : DC.Command; From_Main : Boolean; Override : Boolean; Override_Colour : RGB)
+   is
    begin
       Select_Ink (Item, False);
       Paint_Path (Item, False, Override, Override_Colour);
       if Result = Success then
+         if From_Main and then Marking then
+            Mark_Id := Mark_For (Item, Stroking => True);
+         end if;
          Select_Ink (Item, True);
          Paint_Path (Item, True, Override, Override_Colour);
       end if;
@@ -750,7 +789,8 @@ is
    --  B, B*, b, b* and text modes 2 and 6 that overprint (11.7.4.4): fill
    --  and stroke at alpha 1 in a non-isolated, non-knockout group composited
    --  with the alpha, blend mode and soft mask of Item.
-   procedure Paint_Overprint_Group (Item : DC.Command; Override : Boolean; Override_Colour : RGB) is
+   procedure Paint_Overprint_Group
+     (Item : DC.Command; From_Main : Boolean; Override : Boolean; Override_Colour : RGB) is
       Mask  : Float_Access;
       Inner : DC.Command := Item;
    begin
@@ -767,12 +807,12 @@ is
       Inner.Blend := DC.Normal;
       Inner.Soft_Mask := 0;
       Inner.Alpha_Is_Shape := False;
-      Fill_Then_Stroke (Inner, Override, Override_Colour);
+      Fill_Then_Stroke (Inner, From_Main, Override, Override_Colour);
       Pop_Layer (Paint => Result = Success);
    end Paint_Overprint_Group;
 
    --  Fill_Path, Stroke_Path and Fill_And_Stroke_Path.
-   procedure Path_Command (Item : DC.Command; Override : Boolean; Override_Colour : RGB) is
+   procedure Path_Command (Item : DC.Command; From_Main : Boolean; Override : Boolean; Override_Colour : RGB) is
    begin
       case Item.Kind is
          when DC.Fill_Path =>
@@ -783,9 +823,9 @@ is
             Paint_Path (Item, True, Override, Override_Colour);
          when others =>   --  DC.Fill_And_Stroke_Path
             if Overprint_Group (Item) then
-               Paint_Overprint_Group (Item, Override, Override_Colour);
+               Paint_Overprint_Group (Item, From_Main, Override, Override_Colour);
             else
-               Fill_Then_Stroke (Item, Override, Override_Colour);
+               Fill_Then_Stroke (Item, From_Main, Override, Override_Colour);
             end if;
       end case;
    end Path_Command;
@@ -852,9 +892,17 @@ is
    procedure Command
      (Item : DC.Command; From_Main : Boolean; Clip_Depth : Natural; Override : Boolean; Override_Colour : RGB) is
    begin
+      if From_Main then
+         --  Page content: an elementary object records its transfer set;
+         --  pattern cells and mask groups keep that of the object using them.
+         Marking := Transfers /= null
+           and then Item.Kind in DC.Fill_Path | DC.Stroke_Path | DC.Fill_And_Stroke_Path | DC.Draw_Image
+                               | DC.Paint_Shading;
+         Mark_Id := (if Marking then Mark_For (Item, Stroking => Item.Kind = DC.Stroke_Path) else 0);
+      end if;
       case Item.Kind is
          when DC.Fill_Path | DC.Stroke_Path | DC.Fill_And_Stroke_Path =>
-            Path_Command (Item, Override, Override_Colour);
+            Path_Command (Item, From_Main, Override, Override_Colour);
          when DC.Push_Clip =>
             Push_Clip (Item);
          when DC.Pop_Clip =>
@@ -897,6 +945,9 @@ is
 
 begin
    Result := Success;
+   if Transfers /= null then
+      Transfers (Transfers'First .. Transfers'First + Cells - 1) := [others => 0];   --  the page default
+   end if;
    for K in 0 .. Cells - 1 loop
       Pixels (4 * K) := Background.R;
       Pixels (4 * K + 1) := Background.G;

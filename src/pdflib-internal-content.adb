@@ -128,6 +128,7 @@ package body Pdflib.Internal.Content is
       Text          : Text_State;
       Clips         : Natural := 0;   --  Push_Clip commands since this level began
       Intent        : ICC.Intent := ICC.Relative_Colorimetric;   --  ri, /RI
+      Transfer      : Natural := 0;   --  TR, TR2: a set of Target.Transfers, 0: identity
       Fill_Source   : Colour_Source;
       Stroke_Source : Colour_Source;
       Fill_Overprint   : Boolean := False;   --  op

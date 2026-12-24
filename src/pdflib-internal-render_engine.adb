@@ -34,6 +34,31 @@ package body Pdflib.Internal.Render_Engine is
       Free_Floats (Item);
    end Free;
 
+   procedure Free_Map is new Ada.Unchecked_Deallocation (Transfer_Map, Transfer_Map_Access);
+
+   procedure Free (Item : in out Transfer_Map_Access) is
+   begin
+      Free_Map (Item);
+   end Free;
+
+   procedure Apply_Transfers (Data : Display_Data.Snapshot; Transfers : Transfer_Map; Pixels : in out Float_Array) is
+   begin
+      for K in 0 .. Pixels'Length / 4 - 1 loop
+         declare
+            Id   : constant Natural := Transfers (Transfers'First + K);
+            Base : constant Natural := Pixels'First + 4 * K;
+            A    : constant Float := Pixels (Base + 3);
+         begin
+            if Id /= 0 and then A > 0.0 then
+               for C in 0 .. 2 loop
+                  Pixels (Base + C) :=
+                    A * Display_Data.Apply (Data.Transfers (Id).Curves (C + 1), Pixels (Base + C) / A);
+               end loop;
+            end if;
+         end;
+      end loop;
+   end Apply_Transfers;
+
    package Mask_Stacks is new Ada.Containers.Vectors (Positive, Scan.Mask_Access, Scan."=");
 
    --  Device-space flattening tolerance in pixels (§12.1).
@@ -48,6 +73,9 @@ package body Pdflib.Internal.Render_Engine is
    end record;
 
    function Clip_Unit (V : Float) return Float is (Float'Max (0.0, Float'Min (1.0, V)));
+
+   --  Red, green and blue of a straight colour.
+   type Channels is array (0 .. 2) of Float;
 
    ---------------------------------------------------------------------------
    --  Separable blend functions (ISO 32000-2 11.3.5.2)
@@ -96,7 +124,9 @@ package body Pdflib.Internal.Render_Engine is
       end if;
    end Soft_Light;
 
-   function Blend (Mode : DC.Blend_Mode; Cb, Cs : Float) return Float is
+   subtype Separable_Mode is DC.Blend_Mode range DC.Normal .. DC.Exclusion;
+
+   function Blend (Mode : Separable_Mode; Cb, Cs : Float) return Float is
    begin
       case Mode is
          when DC.Normal =>
@@ -123,6 +153,94 @@ package body Pdflib.Internal.Render_Engine is
             return abs (Cb - Cs);
          when DC.Exclusion =>
             return Cb + Cs - 2.0 * Cb * Cs;
+      end case;
+   end Blend;
+
+   ---------------------------------------------------------------------------
+   --  Non-separable blend functions (ISO 32000-2 11.3.5.3), on RGB
+
+   function Lum (C : Channels) return Float is (0.3 * C (0) + 0.59 * C (1) + 0.11 * C (2));
+
+   function Smallest (C : Channels) return Float is (Float'Min (C (0), Float'Min (C (1), C (2))));
+   function Largest (C : Channels) return Float is (Float'Max (C (0), Float'Max (C (1), C (2))));
+
+   function Sat (C : Channels) return Float is (Largest (C) - Smallest (C));
+
+   --  ClipColor: brings the components into [0, 1] keeping the luminosity.
+   --  N and X are taken on entry, as in the standard's definition.
+   function Clip_Colour (C : Channels) return Channels is
+      L : constant Float := Lum (C);
+      N : constant Float := Smallest (C);
+      X : constant Float := Largest (C);
+      R : Channels := C;
+   begin
+      if N < 0.0 and then L - N > 0.0 then
+         for K in R'Range loop
+            R (K) := L + (R (K) - L) * L / (L - N);
+         end loop;
+      end if;
+      if X > 1.0 and then X - L > 0.0 then
+         for K in R'Range loop
+            R (K) := L + (R (K) - L) * (1.0 - L) / (X - L);
+         end loop;
+      end if;
+      return [for K in R'Range => Clip_Unit (R (K))];   --  rounding residue only
+   end Clip_Colour;
+
+   function Set_Lum (C : Channels; L : Float) return Channels is
+      D : constant Float := L - Lum (C);
+   begin
+      return Clip_Colour ([C (0) + D, C (1) + D, C (2) + D]);
+   end Set_Lum;
+
+   --  Indices of the smallest, middle and largest components (ties keep index order).
+   type Order is record
+      Lo, Mid, Hi : Natural range 0 .. 2 := 0;
+   end record;
+
+   function Order_Of (C : Channels) return Order is
+   begin
+      if C (0) <= C (1) then
+         if C (1) <= C (2) then
+            return (0, 1, 2);
+         elsif C (0) <= C (2) then
+            return (0, 2, 1);
+         else
+            return (2, 0, 1);
+         end if;
+      elsif C (0) <= C (2) then
+         return (1, 0, 2);
+      elsif C (1) <= C (2) then
+         return (1, 2, 0);
+      else
+         return (2, 1, 0);
+      end if;
+   end Order_Of;
+
+   function Set_Sat (C : Channels; S : Float) return Channels is
+      O : constant Order := Order_Of (C);
+      R : Channels := [others => 0.0];
+   begin
+      if C (O.Hi) > C (O.Lo) then
+         R (O.Mid) := (C (O.Mid) - C (O.Lo)) * S / (C (O.Hi) - C (O.Lo));
+         R (O.Hi) := S;
+      end if;
+      return R;
+   end Set_Sat;
+
+   function Blend (Mode : DC.Blend_Mode; Cb, Cs : Channels) return Channels is
+   begin
+      case Mode is
+         when Separable_Mode =>
+            return [for K in Channels'Range => Blend (Mode, Cb (K), Cs (K))];
+         when DC.Hue =>
+            return Set_Lum (Set_Sat (Cs, Sat (Cb)), Lum (Cb));
+         when DC.Saturation =>
+            return Set_Lum (Set_Sat (Cb, Sat (Cs)), Lum (Cb));
+         when DC.Color =>
+            return Set_Lum (Cs, Lum (Cb));
+         when DC.Luminosity =>
+            return Set_Lum (Cb, Lum (Cs));
       end case;
    end Blend;
 
@@ -155,6 +273,7 @@ package body Pdflib.Internal.Render_Engine is
       Grid       : Scan.Grid_Size;
       Background : Colour;
       Pixels     : in out Float_Array;
+      Transfers  : Transfer_Map_Access;
       Op         : in out Budgets.Operation;
       Result     : out Status;
       Pass       : Natural := 0) is separate;
@@ -166,6 +285,7 @@ package body Pdflib.Internal.Render_Engine is
       Grid       : Scan.Grid_Size;
       Background : Colour;
       Pixels     : in out Float_Array;
+      Transfers  : Transfer_Map_Access;
       Op         : in out Budgets.Operation;
       Result     : out Status) is separate;
 

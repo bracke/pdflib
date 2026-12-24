@@ -8,6 +8,7 @@ procedure Execute_Plates
    Grid       : Scan.Grid_Size;
    Background : Colour;
    Pixels     : in out Float_Array;
+   Transfers  : Transfer_Map_Access;
    Op         : in out Budgets.Operation;
    Result     : out Status)
 is
@@ -174,10 +175,10 @@ begin
       Allocate (Rest);
    end if;
    if Result = Success then
-      Execute (Data, Device, Area, Grid, Paper, Process.all, Op, Result, Pass => 1);
+      Execute (Data, Device, Area, Grid, Paper, Process.all, Transfers, Op, Result, Pass => 1);
    end if;
    if Result = Success then
-      Execute (Data, Device, Area, Grid, Paper, Rest.all, Op, Result, Pass => 2);
+      Execute (Data, Device, Area, Grid, Paper, Rest.all, null, Op, Result, Pass => 2);
    end if;
    if Result = Success then
       Show_Process;
@@ -185,7 +186,7 @@ begin
    for Pass in 2 .. Passes loop
       exit when Result /= Success;
       if Pass > 2 then
-         Execute (Data, Device, Area, Grid, Paper, Rest.all, Op, Result, Pass => Pass);
+         Execute (Data, Device, Area, Grid, Paper, Rest.all, null, Op, Result, Pass => Pass);
          exit when Result /= Success;
       end if;
       Show_Spots (Pass);

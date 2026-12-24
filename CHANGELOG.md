@@ -164,8 +164,17 @@
   (Noto CJK's fullwidth colon), are drawn (textrender 3db6a70); textrender now matches HarfBuzz on every
   glyph compared. Language escapes in UTF-8 text strings are removed from the text, as in UTF-16BE ones
   (SPECIFICATION D31, D31-07, P15-03).
+- Non-separable blend modes and transfer functions (SPECIFICATION D32): /BM Hue, Saturation, Color and
+  Luminosity are composited on straight RGB (`Display_Commands.Blend_Mode` gains the four values), also as
+  the first recognised name of a /BM array; /TR and /TR2 (TR2 first) with type 0, 2 or 3 functions of one
+  input and one output, or an array of four (red, green, blue; the gray one unused on the RGB device), are
+  applied in the output device's RGB after compositing and output-profile conversion, per pixel from the
+  topmost fully opaque object (ISO 32000-2 11.7.5.2). `Display_Commands.Command` gains `Transfer`. Type 4
+  transfer functions stay unsupported; OP/op, HT, BG and UCR are unchanged.
 - Overprint is simulated: OP, op and OPM are no longer Unsupported_Feature. A page whose painting overprints is
   composited on CMYK and up to eight spot ink plates with the compatible overprint blend mode of ISO 32000-2
   11.7.4 and shown in RGB through the CMYK output intent (or naively), spot plates through their tint
   transform; other pages render as before. `Render_Options.Simulate_Overprint` (default True) turns it off,
-  giving the knockout result; `Display_Commands.Command` gains `Ink` (SPECIFICATION D33, D33-01..06).
+  giving the knockout result; `Display_Commands.Command` gains `Ink`. The non-separable modes of D32 follow the CMYK rule of
+  ISO 32000-2 11.3.5.3 on plates (spots Normal), and transfer functions apply to the RGB result of plate
+  pages as on other pages (SPECIFICATION D33, D33-01..08).

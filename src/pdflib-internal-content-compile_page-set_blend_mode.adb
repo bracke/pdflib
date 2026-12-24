@@ -1,43 +1,43 @@
+with Ada.Characters.Handling;
 separate (Pdflib.Internal.Content.Compile_Page)
 procedure Set_Blend_Mode (Value : Objects.Object) is
+   --  The PDF name of a blend mode (ISO 32000-2 Tables 134 and 135): its
+   --  identifier in mixed case without underscores (Color_Dodge: ColorDodge).
+   function Pdf_Name (Mode : DC.Blend_Mode) return String is
+      Image  : constant String := DC.Blend_Mode'Image (Mode);
+      Text   : String (1 .. Image'Length);
+      Last   : Natural := 0;
+      Upper  : Boolean := True;
+   begin
+      for Ch of Image loop
+         if Ch = '_' then
+            Upper := True;
+         else
+            Last := Last + 1;
+            Text (Last) := (if Upper then Ada.Characters.Handling.To_Upper (Ch)
+                            else Ada.Characters.Handling.To_Lower (Ch));
+            Upper := False;
+         end if;
+      end loop;
+      return Text (1 .. Last);
+   end Pdf_Name;
+
    function Mode_Of (Name : Objects.Object; Mode : out DC.Blend_Mode) return Boolean is
    begin
       Mode := DC.Normal;
       if Objects.Kind (Name) /= Objects.Name_Object then
          return False;
       end if;
-      declare
-         Text : constant String := Objects.Name_Text (Name);
-      begin
-         if Text = "Normal" or else Text = "Compatible" then
-            Mode := DC.Normal;
-         elsif Text = "Multiply" then
-            Mode := DC.Multiply;
-         elsif Text = "Screen" then
-            Mode := DC.Screen;
-         elsif Text = "Overlay" then
-            Mode := DC.Overlay;
-         elsif Text = "Darken" then
-            Mode := DC.Darken;
-         elsif Text = "Lighten" then
-            Mode := DC.Lighten;
-         elsif Text = "ColorDodge" then
-            Mode := DC.Color_Dodge;
-         elsif Text = "ColorBurn" then
-            Mode := DC.Color_Burn;
-         elsif Text = "HardLight" then
-            Mode := DC.Hard_Light;
-         elsif Text = "SoftLight" then
-            Mode := DC.Soft_Light;
-         elsif Text = "Difference" then
-            Mode := DC.Difference;
-         elsif Text = "Exclusion" then
-            Mode := DC.Exclusion;
-         else
-            return False;   --  Hue, Saturation, Color, Luminosity (deferred) or unknown
+      if Objects.Name_Text (Name) = "Compatible" then
+         return True;
+      end if;
+      for M in DC.Blend_Mode loop
+         if Objects.Name_Text (Name) = Pdf_Name (M) then
+            Mode := M;
+            return True;
          end if;
-      end;
-      return True;
+      end loop;
+      return False;   --  unknown
    end Mode_Of;
 
    Mode : DC.Blend_Mode;

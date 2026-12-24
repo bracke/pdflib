@@ -42,13 +42,17 @@ package body Pdflib.Testing.Test_Overprint is
 
 
    --  Graphics states: O1 overprints in nonzero mode, O0 in mode 0; Fo only
-   --  the fill, Op_Default by /OP alone, Stroke_Only /OP true /op false.
+   --  the fill, Op_Default by /OP alone, Stroke_Only /OP true /op false; Lu
+   --  and Hu with the non-separable modes Luminosity and Hue, Tr with an
+   --  inverting transfer function.
    States : constant String :=
      "/ExtGState << /O1 << /OP true /op true /OPM 1 >> /O0 << /OP true /op true /OPM 0 >>"
      & " /Fo << /op true /OPM 1 >> /Od << /OP true /OPM 1 >> /Ox << /OP true /op false /OPM 1 >>"
      & " /Mu << /OP true /op true /OPM 1 /BM /Multiply >> /Sc << /OP true /op true /OPM 1 /BM /Screen >>"
      & " /Ha << /OP true /op true /OPM 1 /ca 0.5 >> /Bh << /OP true /op true /OPM 1 /ca 0.5 /CA 0.5 >>"
-     & " /Hn << /ca 0.5 >> >>";
+     & " /Hn << /ca 0.5 >> /Lu << /OP true /op true /OPM 1 /BM /Luminosity >>"
+     & " /Hu << /OP true /op true /OPM 1 /BM /Hue >>"
+     & " /Tr << /OP true /op true /OPM 1 /TR << /FunctionType 2 /Domain [0 1] /C0 [1] /C1 [0] /N 1 >> >> >>";
 
    --  Gold: a spot colorant shown as CMYK (0, 0.3, 1, 0) at tint 1.
    Gold_Tint : constant String := "<< /FunctionType 2 /Domain [0 1] /C0 [0 0 0 0] /C1 [0 0.3 1 0] /N 1 >>";
@@ -354,6 +358,39 @@ package body Pdflib.Testing.Test_Overprint is
       end;
    end Unchanged_And_Limits;
 
+   ------------------------------------------------------------------
+   --  D33-07
+
+   --  Non-separable modes on plates (11.3.5.3, 11.7.4.2): C, M and Y blend
+   --  as complementary RGB, K from the backdrop (Hue) or the source (Luminosity).
+   procedure Nonseparable_Modes (T : in out AUnit.Test_Cases.Test_Case'Class) is
+      pragma Unreferenced (T);
+   begin
+      --  Backdrop C 0.5; magenta 0.5 keeps C, Y and K (OPM 1). Cb = (0.5, 1, 1), the kept source
+      --  Cs = (0.5, 0.5, 1); SetLum (Cb, 0.555) = (0.205, 0.705, 0.705).
+      Expect (File ("0.5 0 0 0 k 0 0 10 10 re f /Lu gs 0 0.5 0 0 k 0 0 10 10 re f"), 52, 180, 180,
+              "Luminosity with overprint");
+      --  Backdrop C 0.3 K 0.4; source M 0.5 K 0.8 keeps C and Y. Hue of Cs = (0.7, 0.5, 1) with the
+      --  saturation 0.3 and luminosity 0.91 of Cb = (0.7, 1, 1): (0.92987, 0.883117, 1); K stays 0.4.
+      Expect (File ("0.3 0 0 0.4 k 0 0 10 10 re f /Hu gs 0 0.5 0 0.8 k 0 0 10 10 re f"), 142, 135, 153,
+              "Hue with overprint: K from the backdrop");
+   end Nonseparable_Modes;
+
+   ------------------------------------------------------------------
+   --  D33-08
+
+   --  Transfer functions (D32) on plate pages: applied to the RGB result,
+   --  from the topmost fully opaque object.
+   procedure Transfer_On_Plates (T : in out AUnit.Test_Cases.Test_Case'Class) is
+      pragma Unreferenced (T);
+      Page : constant Byte_Array := File (Cyan_Backdrop & "/Tr gs 0 0.4 0 0 k 0 0 10 5 re f");
+   begin
+      --  Overprint gives (0.6, 0.6, 1), inverted by the transfer.
+      Expect (Page, 102, 102, 0, "overprint, then the transfer", Y => 8);
+      Expect (Page, 153, 255, 255, "the backdrop alone: identity", Y => 2);
+      Expect (Page, 0, 102, 0, "knockout, then the transfer", Simulate => False, Y => 8);
+   end Transfer_On_Plates;
+
    overriding procedure Register_Tests (T : in out Test) is
       use AUnit.Test_Cases.Registration;
    begin
@@ -367,6 +404,8 @@ package body Pdflib.Testing.Test_Overprint is
                         "D33-05 transparency groups, blend modes, alpha, fill and stroke as one object");
       Register_Routine (T, Unchanged_And_Limits'Access,
                         "D33-06 pages without overprint unchanged; more than eight spots; output intent");
+      Register_Routine (T, Nonseparable_Modes'Access, "D33-07 non-separable blend modes on plates");
+      Register_Routine (T, Transfer_On_Plates'Access, "D33-08 transfer functions on plate pages");
    end Register_Tests;
 
 end Pdflib.Testing.Test_Overprint;
