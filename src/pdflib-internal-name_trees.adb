@@ -87,6 +87,98 @@ package body Pdflib.Internal.Name_Trees is
          Dict  : Objects.Object;
          Names : Objects.Object;
          Kids  : Objects.Object;
+         Stop  : Boolean;
+
+         --  Scans this node's /Names pairs for Key. Stop is True when Search must return now
+         --  (failure or Key found).
+         procedure Scan_Names (Stop : out Boolean) is
+         begin
+            Stop := True;
+            if Objects.Kind (Names) = Objects.Array_Object then
+               if Objects.Length (Names) mod 2 /= 0 then
+                  Walk.Op.Fail (Diag.Object_Malformed, Invalid_Document, Result);
+                  return;
+               end if;
+               for K in 1 .. Objects.Length (Names) / 2 loop
+                  declare
+                     Item : Objects.Object;
+                  begin
+                     Count_Entry (Walk, Budget, Result);
+                     if Result = Success then
+                        Walk.Direct (Objects.Element (Names, 2 * K - 1), Item, Result);
+                     end if;
+                     if Result /= Success then
+                        return;
+                     end if;
+                     if Objects.Kind (Item) /= Objects.String_Object then
+                        Walk.Op.Note (Diag.Object_Malformed, Diag.Warning);
+                     elsif Objects.Bytes (Item) = Key then
+                        Value := Objects.Element (Names, 2 * K);
+                        Found := True;
+                        return;
+                     end if;
+                  end;
+               end loop;
+            elsif not Objects.Is_Null (Names) then
+               Walk.Op.Fail (Diag.Object_Malformed, Invalid_Document, Result);
+               return;
+            end if;
+            Stop := False;
+         end Scan_Names;
+
+         --  Reads the kid dictionary's /Limits; Skip is True when well-formed Limits exclude Key.
+         procedure Read_Limits (Kid : Objects.Object; Skip : out Boolean) is
+            Limits : Objects.Object;
+         begin
+            Skip := False;
+            Walk.Direct (Objects.Get (Kid, "Limits"), Limits, Result);
+            if Result /= Success then
+               return;
+            end if;
+            --  Well-formed Limits exclude the kid; anything else is searched.
+            if Objects.Kind (Limits) = Objects.Array_Object and then Objects.Length (Limits) = 2
+              and then Objects.Kind (Objects.Element (Limits, 1)) = Objects.String_Object
+              and then Objects.Kind (Objects.Element (Limits, 2)) = Objects.String_Object
+            then
+               Skip := Less (Key, Objects.Bytes (Objects.Element (Limits, 1)))
+                 or else Less (Objects.Bytes (Objects.Element (Limits, 2)), Key);
+            end if;
+         end Read_Limits;
+
+         --  Searches this node's /Kids. Stop is True when Search must return now.
+         procedure Scan_Kids (Stop : out Boolean) is
+         begin
+            Stop := True;
+            if Objects.Kind (Kids) = Objects.Array_Object then
+               for K in 1 .. Objects.Length (Kids) loop
+                  declare
+                     Kid    : Objects.Object;
+                     Skip   : Boolean := False;
+                  begin
+                     Walk.Direct (Objects.Element (Kids, K), Kid, Result);
+                     if Result /= Success then
+                        return;
+                     end if;
+                     if Use_Limits and then Objects.Kind (Kid) = Objects.Dictionary_Object then
+                        Read_Limits (Kid, Skip);
+                        if Result /= Success then
+                           return;
+                        end if;
+                     end if;
+                     if not Skip then
+                        Search (Objects.Element (Kids, K), Depth + 1);
+                        if Result /= Success or else Found then
+                           return;
+                        end if;
+                     end if;
+                  end;
+               end loop;
+            elsif not Objects.Is_Null (Kids) then
+               Walk.Op.Fail (Diag.Object_Malformed, Invalid_Document, Result);
+               return;
+            end if;
+            Stop := False;
+         end Scan_Kids;
       begin
          Enter (Walk, Node, Visited, Depth, Budget, Dict, Result);
          if Result /= Success then
@@ -99,70 +191,12 @@ package body Pdflib.Internal.Name_Trees is
          if Result /= Success then
             return;
          end if;
-         if Objects.Kind (Names) = Objects.Array_Object then
-            if Objects.Length (Names) mod 2 /= 0 then
-               Walk.Op.Fail (Diag.Object_Malformed, Invalid_Document, Result);
-               return;
-            end if;
-            for K in 1 .. Objects.Length (Names) / 2 loop
-               declare
-                  Item : Objects.Object;
-               begin
-                  Count_Entry (Walk, Budget, Result);
-                  if Result = Success then
-                     Walk.Direct (Objects.Element (Names, 2 * K - 1), Item, Result);
-                  end if;
-                  if Result /= Success then
-                     return;
-                  end if;
-                  if Objects.Kind (Item) /= Objects.String_Object then
-                     Walk.Op.Note (Diag.Object_Malformed, Diag.Warning);
-                  elsif Objects.Bytes (Item) = Key then
-                     Value := Objects.Element (Names, 2 * K);
-                     Found := True;
-                     return;
-                  end if;
-               end;
-            end loop;
-         elsif not Objects.Is_Null (Names) then
-            Walk.Op.Fail (Diag.Object_Malformed, Invalid_Document, Result);
+         Scan_Names (Stop);
+         if Stop then
             return;
          end if;
-         if Objects.Kind (Kids) = Objects.Array_Object then
-            for K in 1 .. Objects.Length (Kids) loop
-               declare
-                  Kid    : Objects.Object;
-                  Limits : Objects.Object;
-                  Skip   : Boolean := False;
-               begin
-                  Walk.Direct (Objects.Element (Kids, K), Kid, Result);
-                  if Result /= Success then
-                     return;
-                  end if;
-                  if Use_Limits and then Objects.Kind (Kid) = Objects.Dictionary_Object then
-                     Walk.Direct (Objects.Get (Kid, "Limits"), Limits, Result);
-                     if Result /= Success then
-                        return;
-                     end if;
-                     --  Well-formed Limits exclude the kid; anything else is searched.
-                     if Objects.Kind (Limits) = Objects.Array_Object and then Objects.Length (Limits) = 2
-                       and then Objects.Kind (Objects.Element (Limits, 1)) = Objects.String_Object
-                       and then Objects.Kind (Objects.Element (Limits, 2)) = Objects.String_Object
-                     then
-                        Skip := Less (Key, Objects.Bytes (Objects.Element (Limits, 1)))
-                          or else Less (Objects.Bytes (Objects.Element (Limits, 2)), Key);
-                     end if;
-                  end if;
-                  if not Skip then
-                     Search (Objects.Element (Kids, K), Depth + 1);
-                     if Result /= Success or else Found then
-                        return;
-                     end if;
-                  end if;
-               end;
-            end loop;
-         elsif not Objects.Is_Null (Kids) then
-            Walk.Op.Fail (Diag.Object_Malformed, Invalid_Document, Result);
+         Scan_Kids (Stop);
+         if Stop then
             return;
          end if;
          Result := Success;
