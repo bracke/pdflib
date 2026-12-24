@@ -19,6 +19,33 @@ procedure Run_Glyph (F : Fonts.Font; Code : Natural; Glyph_Space : Geometry.Matr
    Saved_CText : constant Boolean := C.Clip_Text;
    Saved_Off   : constant Byte_Count := C.Offset;
    Saved_Uncol : constant Natural := C.Uncoloured_Glyph;
+
+   --  The ink of a d1 glyph: its box in canonical space.
+   procedure Record_Glyph_Ink is
+   begin
+      if C.Has_Glyph_Box and then not Target.Clusters.Is_Empty then
+         declare
+            B    : constant Geometry.Rectangle := C.Glyph_Box;
+            Low  : Geometry.Point := (Long_Float'Last, Long_Float'Last);
+            High : Geometry.Point := (Long_Float'First, Long_Float'First);
+            Last : DD.Cluster renames Target.Clusters.Reference (Target.Clusters.Last_Index);
+            type Corners is array (1 .. 4) of Geometry.Point;
+         begin
+            for Corner of Corners'
+              [B.Lower_Left, (B.Upper_Right.X, B.Lower_Left.Y), B.Upper_Right, (B.Lower_Left.X, B.Upper_Right.Y)]
+            loop
+               declare
+                  P : constant Geometry.Point := Geometry.Apply (Glyph_Space, Corner);
+               begin
+                  Low := (Long_Float'Min (Low.X, P.X), Long_Float'Min (Low.Y, P.Y));
+                  High := (Long_Float'Max (High.X, P.X), Long_Float'Max (High.Y, P.Y));
+               end;
+            end loop;
+            Last.Ink := (Low, High);
+            Last.Has_Ink := True;
+         end;
+      end if;
+   end Record_Glyph_Ink;
 begin
    if not Bounded (Glyph_Space) then
       Fail (Diag.Limit_Exceeded, Resource_Limit_Exceeded);
@@ -91,29 +118,7 @@ begin
    C.Text_Clip := Saved_Clip;
    C.Clip_Text := Saved_CText;
    C.Offset := Saved_Off;
-   --  The ink of a d1 glyph: its box in canonical space.
-   if C.Has_Glyph_Box and then not Target.Clusters.Is_Empty then
-      declare
-         B    : constant Geometry.Rectangle := C.Glyph_Box;
-         Low  : Geometry.Point := (Long_Float'Last, Long_Float'Last);
-         High : Geometry.Point := (Long_Float'First, Long_Float'First);
-         Last : DD.Cluster renames Target.Clusters.Reference (Target.Clusters.Last_Index);
-         type Corners is array (1 .. 4) of Geometry.Point;
-      begin
-         for Corner of Corners'
-           [B.Lower_Left, (B.Upper_Right.X, B.Lower_Left.Y), B.Upper_Right, (B.Lower_Left.X, B.Upper_Right.Y)]
-         loop
-            declare
-               P : constant Geometry.Point := Geometry.Apply (Glyph_Space, Corner);
-            begin
-               Low := (Long_Float'Min (Low.X, P.X), Long_Float'Min (Low.Y, P.Y));
-               High := (Long_Float'Max (High.X, P.X), Long_Float'Max (High.Y, P.Y));
-            end;
-         end loop;
-         Last.Ink := (Low, High);
-         Last.Has_Ink := True;
-      end;
-   end if;
+   Record_Glyph_Ink;
    C.Has_Glyph_Box := False;
    Result := Success;
 end Run_Glyph;

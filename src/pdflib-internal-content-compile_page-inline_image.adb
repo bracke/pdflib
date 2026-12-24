@@ -53,117 +53,109 @@ procedure Inline_Image (Lex : in out Lexer.Lexer) is
       Lex.Seek (After);
    end Finish_With;
 
-   Length : Natural;
-   Known  : Boolean;
-begin
-   if Count /= 0 then
-      Bad_Operands;
-      return;
-   end if;
-   --  Dictionary.
-   loop
+   --  Reads the value of the inline image dictionary entry Key and adds the entry.
+   procedure Read_Entry (Key : Byte_Array) is
+      Key_Text : String (1 .. Key'Length);
+      Value   : Objects.Object;
+      Charged : Byte_Count;
+   begin
+      for K in Key'Range loop
+         Key_Text (K - Key'First + 1) := Character'Val (Key (K));
+      end loop;
       Lex.Next (Token, Result);
       if Result /= Success then
          return;
       end if;
-      exit when Token.Kind = Lexer.Keyword_Token and then Lex.Is_Keyword (Token, "ID");
-      if Token.Kind /= Lexer.Name_Token then
+      if Token.Kind = Lexer.End_Of_Input
+        or else (Token.Kind = Lexer.Keyword_Token and then not Lex.Is_Keyword (Token, "true")
+                 and then not Lex.Is_Keyword (Token, "false") and then not Lex.Is_Keyword (Token, "null"))
+      then
          Fail (Diag.Image_Invalid);
          return;
       end if;
-      declare
-         Key     : constant Byte_Array := Lex.Text;
-         Key_Text : String (1 .. Key'Length);
-         Value   : Objects.Object;
-         Charged : Byte_Count;
-      begin
-         for K in Key'Range loop
-            Key_Text (K - Key'First + 1) := Character'Val (Key (K));
-         end loop;
+      Parser.Parse_Object_From (Lex, Op.all, Token, Value, Charged, Result);
+      if Result /= Success then
+         return;
+      end if;
+      if Objects.Kind (Value) = Objects.Reference_Object or else Objects.Kind (Value) = Objects.Stream_Object
+      then
+         Fail (Diag.Image_Invalid);
+         return;
+      end if;
+      if Builder.Count >= 64 then
+         Fail (Diag.Limit_Exceeded, Resource_Limit_Exceeded);
+         return;
+      end if;
+      Builder.Insert (Key_Text, Value, Inserted);
+      if not Inserted then
+         Fail (Diag.Image_Invalid);
+         return;
+      end if;
+   end Read_Entry;
+
+   --  Reads the inline image dictionary up to ID into Builder.
+   procedure Read_Dictionary is
+   begin
+      if Count /= 0 then
+         Bad_Operands;
+         return;
+      end if;
+      --  Dictionary.
+      loop
          Lex.Next (Token, Result);
          if Result /= Success then
             return;
          end if;
-         if Token.Kind = Lexer.End_Of_Input
-           or else (Token.Kind = Lexer.Keyword_Token and then not Lex.Is_Keyword (Token, "true")
-                    and then not Lex.Is_Keyword (Token, "false") and then not Lex.Is_Keyword (Token, "null"))
-         then
+         exit when Token.Kind = Lexer.Keyword_Token and then Lex.Is_Keyword (Token, "ID");
+         if Token.Kind /= Lexer.Name_Token then
             Fail (Diag.Image_Invalid);
             return;
          end if;
-         Parser.Parse_Object_From (Lex, Op.all, Token, Value, Charged, Result);
+         Read_Entry (Lex.Text);
          if Result /= Success then
             return;
          end if;
-         if Objects.Kind (Value) = Objects.Reference_Object or else Objects.Kind (Value) = Objects.Stream_Object
-         then
-            Fail (Diag.Image_Invalid);
-            return;
+      end loop;
+   end Read_Dictionary;
+
+   --  Unfiltered data of Length bytes at Start: the extent is exact.
+   procedure Known_Extent (Length : Natural) is
+      Stop  : constant Byte_Count := Start + Byte_Count (Length);
+      After : Byte_Count := Stop;
+      Data  : Byte_Buffers.Owned;
+      Image : Images.Image_Access;
+      Before : constant Diagnostics.Diagnostic_List := Op.Messages.all;
+   begin
+      if Stop > Limit then
+         Fail (Diag.Image_Invalid);
+         return;
+      end if;
+      while After < Limit and then Lexer.Is_Whitespace (At_Byte (After)) loop
+         After := After + 1;
+      end loop;
+      --  EI must follow the data, separated by white space.
+      if not EI_At (After) or else (After = Stop and then Length > 0) then
+         Fail (Diag.Image_Invalid);
+         return;
+      end if;
+      Copy (Start, Stop, Data);
+      if Result /= Success then
+         return;
+      end if;
+      Images.Load (Walk, Dict, Data, C.Resources, True, Image, Result, C.GS.Intent,
+                   Output_Intent => (if OI.Found then OI.Profile'Access else null));
+      if Result /= Success then
+         Image_Failed (Before);
+         if Result = Success then
+            Lex.Seek (After + 2);
          end if;
-         if Builder.Count >= 64 then
-            Fail (Diag.Limit_Exceeded, Resource_Limit_Exceeded);
-            return;
-         end if;
-         Builder.Insert (Key_Text, Value, Inserted);
-         if not Inserted then
-            Fail (Diag.Image_Invalid);
-            return;
-         end if;
-      end;
-   end loop;
-   Builder.Finish (Dict);
-   --  Exactly one white-space byte follows ID.
-   Start := Lex.Position;
-   if Start >= Limit or else not Lexer.Is_Whitespace (At_Byte (Start)) then
-      Fail (Diag.Image_Invalid);
-      return;
-   end if;
-   Start := Start + 1;
-   --  A header that cannot be decoded leaves the data extent unknown:
-   --  always an error, so the data is never read as operators.
-   Images.Inline_Data_Length (Walk, Dict, C.Resources, Length, Known, Result);
-   if Result /= Success then
-      return;
-   end if;
-   if Known then
-      declare
-         Stop  : constant Byte_Count := Start + Byte_Count (Length);
-         After : Byte_Count := Stop;
-         Data  : Byte_Buffers.Owned;
-         Image : Images.Image_Access;
-         Before : constant Diagnostics.Diagnostic_List := Op.Messages.all;
-      begin
-         if Stop > Limit then
-            Fail (Diag.Image_Invalid);
-            return;
-         end if;
-         while After < Limit and then Lexer.Is_Whitespace (At_Byte (After)) loop
-            After := After + 1;
-         end loop;
-         --  EI must follow the data, separated by white space.
-         if not EI_At (After) or else (After = Stop and then Length > 0) then
-            Fail (Diag.Image_Invalid);
-            return;
-         end if;
-         Copy (Start, Stop, Data);
-         if Result /= Success then
-            return;
-         end if;
-         Images.Load (Walk, Dict, Data, C.Resources, True, Image, Result, C.GS.Intent,
-                      Output_Intent => (if OI.Found then OI.Profile'Access else null));
-         if Result /= Success then
-            Image_Failed (Before);
-            if Result = Success then
-               Lex.Seek (After + 2);
-            end if;
-            return;
-         end if;
-         Finish_With (Image, After + 2);
-      end;
-      return;
-   end if;
+         return;
+      end if;
+      Finish_With (Image, After + 2);
+   end Known_Extent;
+
    --  Filtered data: try EI candidates in order.
-   declare
+   procedure Try_Candidates is
       Candidates : Natural := 0;
       Pos        : Byte_Count := Start;
    begin
@@ -202,5 +194,32 @@ begin
          end if;
       end loop;
       Fail (Diag.Image_Invalid);   --  no candidate decodes: ambiguous or truncated
-   end;
+   end Try_Candidates;
+
+   Length : Natural;
+   Known  : Boolean;
+begin
+   Read_Dictionary;
+   if Result /= Success then
+      return;
+   end if;
+   Builder.Finish (Dict);
+   --  Exactly one white-space byte follows ID.
+   Start := Lex.Position;
+   if Start >= Limit or else not Lexer.Is_Whitespace (At_Byte (Start)) then
+      Fail (Diag.Image_Invalid);
+      return;
+   end if;
+   Start := Start + 1;
+   --  A header that cannot be decoded leaves the data extent unknown:
+   --  always an error, so the data is never read as operators.
+   Images.Inline_Data_Length (Walk, Dict, C.Resources, Length, Known, Result);
+   if Result /= Success then
+      return;
+   end if;
+   if Known then
+      Known_Extent (Length);
+      return;
+   end if;
+   Try_Candidates;
 end Inline_Image;

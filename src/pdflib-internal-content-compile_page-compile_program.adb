@@ -26,6 +26,26 @@ is
    Saved_Marked : constant Natural := C.Marked;
    Saved_Marks  : constant Mark_Vectors.Vector := C.Marks;
    Saved_Struct : constant Objects.Object := Struct_Parents;
+
+   --  A form's MCIDs belong to its own /StructParents entry.
+   procedure Read_Struct_Parents is
+   begin
+      Struct_Parents := Objects.Null_Value;
+      if not Parent_Tree.Is_Empty then
+         declare
+            Key : Objects.Object;
+         begin
+            Walk.Direct (Objects.Get (Dict, "StructParents"), Key, Result);
+            if Result /= Success then
+               return;
+            end if;
+            Struct_Parents := Structure_Array (Key);
+            if Result /= Success then
+               return;
+            end if;
+         end;
+      end if;
+   end Read_Struct_Parents;
 begin
    Program := (First => 1, Count => 0);
    if C.Programs.Contains (Number) then
@@ -65,21 +85,9 @@ begin
    C.Hidden_At := 0;   --  a program is drawn wherever it is used
    C.Marked := 0;
    C.Marks.Clear;
-   --  A form's MCIDs belong to its own /StructParents entry.
-   Struct_Parents := Objects.Null_Value;
-   if not Parent_Tree.Is_Empty then
-      declare
-         Key : Objects.Object;
-      begin
-         Walk.Direct (Objects.Get (Dict, "StructParents"), Key, Result);
-         if Result /= Success then
-            return;
-         end if;
-         Struct_Parents := Structure_Array (Key);
-         if Result /= Success then
-            return;
-         end if;
-      end;
+   Read_Struct_Parents;
+   if Result /= Success then
+      return;
    end if;
    Begin_Program;
    if BBox_Clip then

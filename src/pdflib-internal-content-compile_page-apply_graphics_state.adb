@@ -2,6 +2,188 @@ separate (Pdflib.Internal.Content.Compile_Page)
 procedure Apply_Graphics_State is
    Dict : Objects.Object;
    Raw  : Objects.Object;
+
+   --  /LC and /LJ.
+   procedure Cap_Join_Entry (Key : String; Value : Objects.Object) is
+   begin
+      if Objects.Kind (Value) /= Objects.Integer_Object or else Objects.Integer_Value (Value) not in 0 .. 2
+      then
+         Fail (Diag.Resource_Invalid);
+         return;
+      end if;
+      if Key = "LC" then
+         C.GS.Stroke.Cap := DC.Line_Cap'Val (Objects.Integer_Value (Value));
+      else
+         C.GS.Stroke.Join := DC.Line_Join'Val (Objects.Integer_Value (Value));
+      end if;
+   end Cap_Join_Entry;
+
+   --  /LW, /LC, /LJ, /ML and /D.
+   procedure Line_Entry (Key : String; Value : Objects.Object) is
+   begin
+      if Key = "LW" then
+         if not Objects.Is_Number (Value) or else Objects.Number_Value (Value) < 0.0 then
+            Fail (Diag.Resource_Invalid);
+            return;
+         end if;
+         C.GS.Stroke.Width := Objects.Number_Value (Value);
+      elsif Key in "LC" | "LJ" then
+         Cap_Join_Entry (Key, Value);
+      elsif Key = "ML" then
+         if not Objects.Is_Number (Value) or else Objects.Number_Value (Value) < 1.0 then
+            Fail (Diag.Resource_Invalid);
+            return;
+         end if;
+         C.GS.Stroke.Miter_Limit := Objects.Number_Value (Value);
+      else
+         if Objects.Kind (Value) /= Objects.Array_Object or else Objects.Length (Value) /= 2 then
+            Fail (Diag.Resource_Invalid);
+            return;
+         end if;
+         Set_Dash (Objects.Element (Value, 1), Objects.Element (Value, 2));
+      end if;
+   end Line_Entry;
+
+   --  /SMask.
+   procedure Soft_Mask_Entry (Value : Objects.Object) is
+   begin
+      if Objects.Is_Name (Value, "None") then
+         C.GS.Soft_Mask := 0;
+      elsif Objects.Kind (Value) = Objects.Dictionary_Object then
+         Set_Soft_Mask (Value);
+      else
+         Fail (Diag.Resource_Invalid);
+      end if;
+   end Soft_Mask_Entry;
+
+   --  /CA, /ca, /RI, /AIS, /BM and /SMask.
+   procedure Colour_Entry (Key : String; Value : Objects.Object) is
+   begin
+      if Key in "CA" | "ca" then
+         if not Objects.Is_Number (Value) then
+            Fail (Diag.Resource_Invalid);
+            return;
+         end if;
+         if Key = "CA" then
+            C.GS.Stroke_Alpha := Clamp (Objects.Number_Value (Value));
+         else
+            C.GS.Fill_Alpha := Clamp (Objects.Number_Value (Value));
+         end if;
+      elsif Key = "RI" then
+         --  The rendering intent of ICC-based colour (SPECIFICATION D22).
+         if Objects.Kind (Value) /= Objects.Name_Object then
+            Fail (Diag.Resource_Invalid);
+            return;
+         end if;
+         Set_Intent (ICC.Intent_Of (Objects.Name_Text (Value)));
+      elsif Key = "AIS" then
+         if Objects.Kind (Value) /= Objects.Boolean_Object then
+            Fail (Diag.Resource_Invalid);
+            return;
+         end if;
+         C.GS.Alpha_Shape := Objects.Boolean_Value (Value);
+      elsif Key = "BM" then
+         Set_Blend_Mode (Value);
+      else
+         Soft_Mask_Entry (Value);
+      end if;
+   end Colour_Entry;
+
+   --  /FL, /SM, /SA, /TK and /OPM: checked, without effect here.
+   procedure Tolerance_Entry (Key : String; Value : Objects.Object) is
+   begin
+      if Key in "FL" | "SM" then
+         --  Flatness and smoothness are device tolerances; the
+         --  renderer uses its own fixed tolerance.
+         if not Objects.Is_Number (Value) or else Objects.Number_Value (Value) < 0.0 then
+            Fail (Diag.Resource_Invalid);
+         end if;
+      elsif Key in "SA" | "TK" then
+         --  Stroke adjustment is a device hint; text knockout only
+         --  affects text, which is not painted before phase 8.
+         if Objects.Kind (Value) /= Objects.Boolean_Object then
+            Fail (Diag.Resource_Invalid);
+         end if;
+      else
+         if Objects.Kind (Value) /= Objects.Integer_Object or else Objects.Integer_Value (Value) not in 0 .. 1
+         then
+            Fail (Diag.Resource_Invalid);
+         end if;
+      end if;
+   end Tolerance_Entry;
+
+   --  /OP, /op, /HT, /BG, /BG2, /UCR, /UCR2, /TR and /TR2: only their
+   --  neutral values are supported.
+   procedure Output_Entry (Key : String; Value : Objects.Object) is
+   begin
+      if Key in "OP" | "op" then
+         if Objects.Kind (Value) /= Objects.Boolean_Object then
+            Fail (Diag.Resource_Invalid);
+            return;
+         end if;
+         if Objects.Boolean_Value (Value) then
+            Later_Phase;   --  overprint changes visible output; not simulated
+         end if;
+      elsif Key in "HT" | "BG" | "BG2" | "UCR" | "UCR2" then
+         --  Halftones, black generation and undercolour removal:
+         --  only their defaults are neutral here.
+         if not Objects.Is_Name (Value, "Default") then
+            Later_Phase;
+         end if;
+      else
+         --  Transfer functions other than the identity change
+         --  visible output and are not applied (Type 4 never).
+         if not (Objects.Is_Name (Value, "Identity") or else Objects.Is_Name (Value, "Default")) then
+            Later_Phase (Diag.Function_Invalid);
+         end if;
+      end if;
+   end Output_Entry;
+
+   --  /Font [font size]: as Tf, with the font by reference.
+   procedure Font_Entry_Of (Value : Objects.Object) is
+      Font : Objects.Object;
+   begin
+      if Objects.Kind (Value) /= Objects.Array_Object or else Objects.Length (Value) /= 2
+        or else not Objects.Is_Number (Objects.Element (Value, 2))
+      then
+         Fail (Diag.Resource_Invalid);
+         return;
+      end if;
+      Walk.Direct (Objects.Element (Value, 1), Font, Result);
+      if Result /= Success then
+         return;
+      end if;
+      if Objects.Kind (Font) /= Objects.Dictionary_Object then
+         Fail (Diag.Resource_Invalid);
+         return;
+      end if;
+      Select_Font (Font, Objects.Element (Value, 1));
+      if Result /= Success then
+         return;
+      end if;
+      C.GS.Text.Font := DC.No_Name;
+      C.GS.Text.Size := Objects.Number_Value (Objects.Element (Value, 2));
+   end Font_Entry_Of;
+
+   --  Applies one entry of the ExtGState dictionary; Result /= Success when it fails.
+   procedure Apply_Entry (Key : String; Value : Objects.Object) is
+   begin
+      if Key = "Type" then
+         null;
+      elsif Key in "LW" | "LC" | "LJ" | "ML" | "D" then
+         Line_Entry (Key, Value);
+      elsif Key in "CA" | "ca" | "RI" | "AIS" | "BM" | "SMask" then
+         Colour_Entry (Key, Value);
+      elsif Key in "FL" | "SM" | "SA" | "TK" | "OPM" then
+         Tolerance_Entry (Key, Value);
+      elsif Key in "OP" | "op" | "HT" | "BG" | "BG2" | "UCR" | "UCR2" | "TR" | "TR2" then
+         Output_Entry (Key, Value);
+      elsif Key = "Font" then
+         Font_Entry_Of (Value);
+      else
+         Op.Note (Diag.Resource_Invalid, Diag.Warning, Local_Offset);
+      end if;
+   end Apply_Entry;
 begin
    if Count /= 1 or else Objects.Kind (Arg (1)) /= Objects.Name_Object then
       Bad_Operands;
@@ -24,157 +206,9 @@ begin
          if Result /= Success then
             return;
          end if;
-         if Key = "Type" then
-            null;
-         elsif Key = "LW" then
-            if not Objects.Is_Number (Value) or else Objects.Number_Value (Value) < 0.0 then
-               Fail (Diag.Resource_Invalid);
-               return;
-            end if;
-            C.GS.Stroke.Width := Objects.Number_Value (Value);
-         elsif Key = "LC" or else Key = "LJ" then
-            if Objects.Kind (Value) /= Objects.Integer_Object or else Objects.Integer_Value (Value) not in 0 .. 2
-            then
-               Fail (Diag.Resource_Invalid);
-               return;
-            end if;
-            if Key = "LC" then
-               C.GS.Stroke.Cap := DC.Line_Cap'Val (Objects.Integer_Value (Value));
-            else
-               C.GS.Stroke.Join := DC.Line_Join'Val (Objects.Integer_Value (Value));
-            end if;
-         elsif Key = "ML" then
-            if not Objects.Is_Number (Value) or else Objects.Number_Value (Value) < 1.0 then
-               Fail (Diag.Resource_Invalid);
-               return;
-            end if;
-            C.GS.Stroke.Miter_Limit := Objects.Number_Value (Value);
-         elsif Key = "D" then
-            if Objects.Kind (Value) /= Objects.Array_Object or else Objects.Length (Value) /= 2 then
-               Fail (Diag.Resource_Invalid);
-               return;
-            end if;
-            Set_Dash (Objects.Element (Value, 1), Objects.Element (Value, 2));
-            if Result /= Success then
-               return;
-            end if;
-         elsif Key = "CA" or else Key = "ca" then
-            if not Objects.Is_Number (Value) then
-               Fail (Diag.Resource_Invalid);
-               return;
-            end if;
-            if Key = "CA" then
-               C.GS.Stroke_Alpha := Clamp (Objects.Number_Value (Value));
-            else
-               C.GS.Fill_Alpha := Clamp (Objects.Number_Value (Value));
-            end if;
-         elsif Key = "RI" then
-            --  The rendering intent of ICC-based colour (SPECIFICATION D22).
-            if Objects.Kind (Value) /= Objects.Name_Object then
-               Fail (Diag.Resource_Invalid);
-               return;
-            end if;
-            Set_Intent (ICC.Intent_Of (Objects.Name_Text (Value)));
-         elsif Key = "FL" or else Key = "SM" then
-            --  Flatness and smoothness are device tolerances; the
-            --  renderer uses its own fixed tolerance.
-            if not Objects.Is_Number (Value) or else Objects.Number_Value (Value) < 0.0 then
-               Fail (Diag.Resource_Invalid);
-               return;
-            end if;
-         elsif Key = "SA" or else Key = "TK" then
-            --  Stroke adjustment is a device hint; text knockout only
-            --  affects text, which is not painted before phase 8.
-            if Objects.Kind (Value) /= Objects.Boolean_Object then
-               Fail (Diag.Resource_Invalid);
-               return;
-            end if;
-         elsif Key = "AIS" then
-            if Objects.Kind (Value) /= Objects.Boolean_Object then
-               Fail (Diag.Resource_Invalid);
-               return;
-            end if;
-            C.GS.Alpha_Shape := Objects.Boolean_Value (Value);
-         elsif Key = "OP" or else Key = "op" then
-            if Objects.Kind (Value) /= Objects.Boolean_Object then
-               Fail (Diag.Resource_Invalid);
-               return;
-            end if;
-            if Objects.Boolean_Value (Value) then
-               Later_Phase;   --  overprint changes visible output; not simulated
-               if Result /= Success then
-                  return;
-               end if;
-            end if;
-         elsif Key = "OPM" then
-            if Objects.Kind (Value) /= Objects.Integer_Object or else Objects.Integer_Value (Value) not in 0 .. 1
-            then
-               Fail (Diag.Resource_Invalid);
-               return;
-            end if;
-         elsif Key = "HT" or else Key = "BG" or else Key = "BG2" or else Key = "UCR" or else Key = "UCR2" then
-            --  Halftones, black generation and undercolour removal:
-            --  only their defaults are neutral here.
-            if not Objects.Is_Name (Value, "Default") then
-               Later_Phase;
-               if Result /= Success then
-                  return;
-               end if;
-            end if;
-         elsif Key = "BM" then
-            Set_Blend_Mode (Value);
-            if Result /= Success then
-               return;
-            end if;
-         elsif Key = "SMask" then
-            if Objects.Is_Name (Value, "None") then
-               C.GS.Soft_Mask := 0;
-            elsif Objects.Kind (Value) = Objects.Dictionary_Object then
-               Set_Soft_Mask (Value);
-               if Result /= Success then
-                  return;
-               end if;
-            else
-               Fail (Diag.Resource_Invalid);
-               return;
-            end if;
-         elsif Key = "TR" or else Key = "TR2" then
-            --  Transfer functions other than the identity change
-            --  visible output and are not applied (Type 4 never).
-            if not (Objects.Is_Name (Value, "Identity") or else Objects.Is_Name (Value, "Default")) then
-               Later_Phase (Diag.Function_Invalid);
-               if Result /= Success then
-                  return;
-               end if;
-            end if;
-         elsif Key = "Font" then
-            --  [font size]: as Tf, with the font by reference.
-            if Objects.Kind (Value) /= Objects.Array_Object or else Objects.Length (Value) /= 2
-              or else not Objects.Is_Number (Objects.Element (Value, 2))
-            then
-               Fail (Diag.Resource_Invalid);
-               return;
-            end if;
-            declare
-               Font : Objects.Object;
-            begin
-               Walk.Direct (Objects.Element (Value, 1), Font, Result);
-               if Result /= Success then
-                  return;
-               end if;
-               if Objects.Kind (Font) /= Objects.Dictionary_Object then
-                  Fail (Diag.Resource_Invalid);
-                  return;
-               end if;
-               Select_Font (Font, Objects.Element (Value, 1));
-               if Result /= Success then
-                  return;
-               end if;
-               C.GS.Text.Font := DC.No_Name;
-               C.GS.Text.Size := Objects.Number_Value (Objects.Element (Value, 2));
-            end;
-         else
-            Op.Note (Diag.Resource_Invalid, Diag.Warning, Local_Offset);
+         Apply_Entry (Key, Value);
+         if Result /= Success then
+            return;
          end if;
       end;
    end loop;

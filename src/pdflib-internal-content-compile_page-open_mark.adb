@@ -2,20 +2,10 @@ separate (Pdflib.Internal.Content.Compile_Page)
 procedure Open_Mark (Properties : Objects.Object) is
    M     : Mark := (Language => Current_Language, others => <>);
    Value : Objects.Object;
-begin
-   Result := Success;
-   if Objects.Kind (Properties) = Objects.Dictionary_Object then
-      Walk.Direct (Objects.Get (Properties, "MCID"), Value, Result);
-      if Result /= Success then
-         return;
-      end if;
-      if Objects.Kind (Value) = Objects.Integer_Object and then Objects.Integer_Value (Value) in 0 .. 2 ** 31 - 1
-      then
-         M.Marked_Id := Integer (Objects.Integer_Value (Value));
-      end if;
-      --  A sequence in the structure hierarchy takes its structure
-      --  element's language, over the enclosing one (ISO 32000-2
-      --  14.9.2.3); its own /Lang, below, is more specific still.
+
+   --  The language of the sequence: its structure element's, then its own /Lang.
+   procedure Mark_Language is
+   begin
       if M.Marked_Id >= 0 and then Objects.Kind (Struct_Parents) = Objects.Array_Object then
          declare
             Found    : Boolean;
@@ -48,6 +38,11 @@ begin
             end;
          end if;
       end if;
+   end Mark_Language;
+
+   --  /ActualText: the span the sequence begins, unless one is open.
+   procedure Mark_Span is
+   begin
       Walk.Direct (Objects.Get (Properties, "ActualText"), Value, Result);
       if Result /= Success then
          return;
@@ -78,6 +73,26 @@ begin
          end;
       elsif Objects.Kind (Value) not in Objects.String_Object | Objects.Null_Object then
          Op.Note (Diag.Object_Malformed, Diag.Warning, Local_Offset);
+      end if;
+   end Mark_Span;
+begin
+   Result := Success;
+   if Objects.Kind (Properties) = Objects.Dictionary_Object then
+      Walk.Direct (Objects.Get (Properties, "MCID"), Value, Result);
+      if Result /= Success then
+         return;
+      end if;
+      if Objects.Kind (Value) = Objects.Integer_Object and then Objects.Integer_Value (Value) in 0 .. 2 ** 31 - 1
+      then
+         M.Marked_Id := Integer (Objects.Integer_Value (Value));
+      end if;
+      Mark_Language;
+      if Result /= Success then
+         return;
+      end if;
+      Mark_Span;
+      if Result /= Success then
+         return;
       end if;
    end if;
    C.Marks.Append (M);
