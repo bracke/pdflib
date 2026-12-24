@@ -539,9 +539,11 @@ during implementation that refine it.
     a patch whose control points span at most a pixel each way is one cell) or 2 ** Curve_Subdivision_Depth.
     A patch whose control points lie outside the block is skipped (one piece); cells outside it are
     not drawn. Painting order: patches in stream order, later over earlier; within a patch the cells in
-    order of v, then u, both ascending, later over earlier. ISO 32000-2 8.7.4.5.7 says that if more than
-    one point (u, v) maps to the same device point, the one with the largest v is selected, and among
-    those with the same v the one with the largest u; the grid order gives exactly that at cell
+    order of v, then u, both ascending, later over earlier. ISO 32000-2 8.7.4.5.7: "If more than one point
+    (u, v) in parameter space is mapped to the same point in device space, the point selected shall be the
+    one with the largest value of v. If multiple points have the same v, the one with the largest value of
+    u shall be selected. If one patch overlaps another, the patch that appears later in the data stream
+    shall paint over the earlier one." The grid order gives exactly that at cell
     resolution (the depth-first adaptive order did not: a piece split along u first painted its whole
     high-u half over the low-u half, so a fold whose sheets met at different u showed the smaller v).
     The cost stays within measurement noise (user CPU, mean of three runs on a loaded machine, scratch,
