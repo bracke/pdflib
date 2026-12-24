@@ -682,6 +682,82 @@ package body Pdflib.Testing.Test_Structure is
       end;
    end Linearized_Tail_And_Lifecycle;
 
+   --  Reopening through a context, profiles that do not validate, the document's live-byte budget while it opens,
+   --  and the standard font directory's checks.
+   procedure Open_Edges (T : in out AUnit.Test_Cases.Test_Case'Class) is
+      pragma Unreferenced (T);
+      W   : Writer.Writer;
+      Ctx : Contexts.Context;
+      Doc : Documents.Document;
+      R   : Status;
+      P   : Limits.Limit_Profile := Limits.Default_Profile;
+   begin
+      Basic_File (W);
+      W.Classic_Xref ("<< /Size 4 /Root 1 0 R >>");
+      --  The standard font directory needs an open document and an existing directory.
+      Documents.Set_Standard_Font_Directory (Doc, Artifact_Dir, R);
+      Assert (R = Invalid_State, "a font directory for a closed document");
+      Contexts.Create (Ctx, Limits.Default_Profile, R);
+      Documents.Open_Memory (Doc, W.Bytes, Ctx, R);
+      Assert (R = Success, "open in a context: " & R'Image);
+      Documents.Open_Memory (Doc, W.Bytes, Ctx, R);
+      Assert (R = Invalid_State and then Documents.Is_Open (Doc), "reopen through a context");
+      Documents.Set_Standard_Font_Directory (Doc, Artifact_Dir & "/no such directory", R);
+      Assert (R = Invalid_Argument, "a missing font directory");
+      Documents.Set_Standard_Font_Directory (Doc, Fixture_Dir & "/MANIFEST.md", R);
+      Assert (R = Invalid_Argument, "a font directory that is a file");
+      Documents.Set_Standard_Font_Directory (Doc, Artifact_Dir, R);
+      Assert (R = Success, "an existing directory");
+      Documents.Close (Doc);
+      Contexts.Destroy (Ctx);
+      --  A private profile that does not validate.
+      P.Memory_Source_Bytes := P.Document_Live_Bytes + 1;
+      Assert (Open_Status (W.Bytes, P) = Invalid_Argument, "an inconsistent profile");
+      --  The document budget holds the source, then the index entries and the page list: too little fails the
+      --  open with Limit_Exceeded, enough opens it.
+      declare
+         Paged   : Writer.Writer;
+         Failed  : Natural := 0;
+         Opened  : Natural := 0;
+      begin
+         Paged.Header;
+         Paged.Object (1, Catalog);
+         Paged.Object (2, "<< /Type /Pages /Kids [3 0 R 4 0 R 5 0 R] /Count 3 /MediaBox [0 0 10 10] >>");
+         for N in 3 .. 5 loop
+            Paged.Object (N, "<< /Type /Page /Parent 2 0 R >>");
+         end loop;
+         Paged.Classic_Xref ("<< /Size 6 /Root 1 0 R >>");
+         for Extra in 0 .. 2_000 loop
+            P := Limits.Default_Profile;
+            P.Document_Live_Bytes := Byte_Count (Paged.Bytes'Length) + Byte_Count (4 * Extra);
+            P.Memory_Source_Bytes := Byte_Count (Paged.Bytes'Length);
+            P.Cache_Bytes := Byte_Count (Paged.Bytes'Length);
+            Documents.Open_Memory (Doc, Paged.Bytes, P, R, Repair => False);
+            if R = Success then
+               Opened := Opened + 1;
+               Documents.Close (Doc);
+            else
+               Assert (R = Resource_Limit_Exceeded and then Opened = 0
+                       and then Documents.Open_Diagnostics (Doc).Contains (Diag.Limit_Exceeded),
+                       "budget" & Extra'Image & ": " & R'Image);
+               Failed := Failed + 1;
+            end if;
+         end loop;
+         Assert (Failed > 0 and then Opened > 0, "failed" & Failed'Image & ", opened" & Opened'Image);
+      end;
+      --  A catalog /Names that cannot be read fails the open.
+      declare
+         Broken : Writer.Writer;
+      begin
+         Broken.Header;
+         Broken.Object (1, "<< /Type /Catalog /Pages 2 0 R /Names 3 0 R >>");
+         Broken.Object (2, Pages);
+         Broken.Object (3, "[1 0");
+         Broken.Classic_Xref ("<< /Size 4 /Root 1 0 R >>");
+         Assert (Open_Status (Broken.Bytes) = Invalid_Document, "unreadable /Names");
+      end;
+   end Open_Edges;
+
    procedure Frozen_Fixtures (T : in out AUnit.Test_Cases.Test_Case'Class) is
       pragma Unreferenced (T);
       use Pdflib.Testing.Fixtures;
@@ -712,6 +788,8 @@ package body Pdflib.Testing.Test_Structure is
       Register_Routine (T, Encryption_And_Statuses'Access, "P04-04 encryption first, distinct statuses");
       Register_Routine (T, Linearized_Tail_And_Lifecycle'Access,
                         "P04-05 linearized, bounded tail and header, open lifecycle, chunked file");
+      Register_Routine (T, Open_Edges'Access,
+                        "P04-05 reopen in a context, invalid profile, live-byte budget while opening, font directory");
       Register_Routine (T, Frozen_Fixtures'Access, "P04-01 P04-05 frozen generated fixtures open from files");
    end Register_Tests;
 
