@@ -27,6 +27,17 @@ package body Pdflib.Internal.Colour_Spaces is
       return True;
    end Device_Of;
 
+   type Name_Access is access constant String;
+
+   Cyan_Name    : aliased constant String := "Cyan";
+   Magenta_Name : aliased constant String := "Magenta";
+   Yellow_Name  : aliased constant String := "Yellow";
+   Black_Name   : aliased constant String := "Black";
+
+   --  The process colorants, by plate.
+   Process_Names : constant array (1 .. 4) of Name_Access :=
+     [Cyan_Name'Access, Magenta_Name'Access, Yellow_Name'Access, Black_Name'Access];
+
    function Default_Name (Kind : DC.Colour_Space_Kind) return String is
      (case Kind is
          when DC.Device_Gray => "DefaultGray", when DC.Device_RGB => "DefaultRGB",
@@ -546,8 +557,28 @@ package body Pdflib.Internal.Colour_Spaces is
             Read_Lookup (Table, Needed);
          end Indexed_Space;
 
+         --  The overprint plate of colorant Name (a name object; SPECIFICATION D33).
+         function Code_Of (Name : Objects.Object) return Colorant_Code is
+            Text  : constant String := Objects.Name_Text (Name);
+            Plate : Natural;
+         begin
+            if Text = "None" then
+               return No_Colorant;
+            elsif Text = "All" then
+               return All_Colorants;
+            end if;
+            for K in Process_Names'Range loop
+               if Text = Process_Names (K).all then
+                  return Colorant_Code (K);
+               end if;
+            end loop;
+            Functions.Find_Spot (Tints, Text, Plate);
+            return (if Plate = 0 then Unplated else First_Spot + Colorant_Code (Plate) - 1);
+         end Code_Of;
+
          --  DeviceN colorant Names (an array of names, at most Max_Components) and the optional attributes.
-         procedure Read_Colorants (Names : Objects.Object; Count, Marking : in out Natural) is
+         procedure Read_Colorants
+           (Names : Objects.Object; Count, Marking : in out Natural; Codes : in out Colorant_Codes) is
             Extra : Objects.Object;
          begin
             if Objects.Kind (Names) /= Objects.Array_Object or else Objects.Length (Names) = 0 then
@@ -569,6 +600,9 @@ package body Pdflib.Internal.Colour_Spaces is
                   end if;
                   if not Objects.Is_Name (Name, "None") then
                      Marking := Marking + 1;
+                  end if;
+                  if K <= Max_Components then
+                     Codes (K) := Code_Of (Name);
                   end if;
                end;
             end loop;
@@ -592,6 +626,7 @@ package body Pdflib.Internal.Colour_Spaces is
             Names   : Objects.Object;
             Count   : Natural := 1;
             Marking : Natural := 0;   --  colorants other than /None
+            Codes   : Colorant_Codes := [others => No_Colorant];
          begin
             Walk.Direct (Objects.Element (Direct, 2), Names, Result);
             if Result /= Success then
@@ -603,8 +638,9 @@ package body Pdflib.Internal.Colour_Spaces is
                   return;
                end if;
                Marking := (if Objects.Is_Name (Names, "None") then 0 else 1);
+               Codes (1) := Code_Of (Names);
             else
-               Read_Colorants (Names, Count, Marking);
+               Read_Colorants (Names, Count, Marking, Codes);
                if Result /= Success then
                   return;
                end if;
@@ -625,6 +661,7 @@ package body Pdflib.Internal.Colour_Spaces is
             end if;
             Item.Tinted := Count;
             Item.No_Marks := Marking = 0;
+            Item.Colorants := Codes;
          end Tinted_Space;
 
          --  [Family ...]: dispatches on the family name and the array length.
@@ -687,6 +724,11 @@ package body Pdflib.Internal.Colour_Spaces is
       end if;
    end Use_Output_Intent;
 
+   --  Samples the appearance of the spot plates Item's tints name that have none yet (SPECIFICATION D33):
+   --  the colour of the tint alone, every other component 0, as the renderer shows it in sRGB.
+   --  Samples the appearance of the spot plates Item's tints name that have none yet (SPECIFICATION D33).
+   procedure Sample_Spots (Tints : in out Functions.Store; Item : Space) is separate;
+
    procedure Resolve
      (Walk          : in out Resolver.Traversal;
       Value         : Objects.Object;
@@ -701,6 +743,7 @@ package body Pdflib.Internal.Colour_Spaces is
       Resolve_Internal (Walk, Value, Resources, Inline, Tints, Item, Result, Allow_Pattern, Use_Defaults => True);
       if Result = Success then
          Use_Output_Intent (Tints, Item);
+         Sample_Spots (Tints, Item);
       end if;
    end Resolve;
 
@@ -717,6 +760,7 @@ package body Pdflib.Internal.Colour_Spaces is
       Apply_Default (Walk, Kind, Resources, Tints, Item, Result);
       if Result = Success then
          Use_Output_Intent (Tints, Item);
+         Sample_Spots (Tints, Item);
       end if;
    end Device_Space;
 
@@ -886,7 +930,7 @@ package body Pdflib.Internal.Colour_Spaces is
       end;
    end To_Colour;
 
-   function Lookup_Colour (Item : Space; Tints : Functions.Store; Index : Natural) return DC.Colour is
+   function Index_Values (Item : Space; Index : Natural) return Value_Array is
       N      : constant Positive := Value_Components (Item);
       I      : constant Natural := Natural'Min (Index, Item.Hival);
       Values : Value_Array := [others => 0.0];
@@ -899,8 +943,11 @@ package body Pdflib.Internal.Colour_Spaces is
             Values (K) := Low + Long_Float (Item.Lookup (I * N + K)) * (High - Low) / 255.0;
          end;
       end loop;
-      return To_Colour (Item, Tints, Values);
-   end Lookup_Colour;
+      return Values;
+   end Index_Values;
+
+   function Lookup_Colour (Item : Space; Tints : Functions.Store; Index : Natural) return DC.Colour is
+     (To_Colour (Item, Tints, Index_Values (Item, Index)));
 
    function Initial_Colour (Item : Space; Tints : Functions.Store) return DC.Colour is
    begin

@@ -130,6 +130,9 @@ package body Pdflib.Internal.Content is
       Intent        : ICC.Intent := ICC.Relative_Colorimetric;   --  ri, /RI
       Fill_Source   : Colour_Source;
       Stroke_Source : Colour_Source;
+      Fill_Overprint   : Boolean := False;   --  op
+      Stroke_Overprint : Boolean := False;   --  OP
+      Nonzero_Overprint : Boolean := False;  --  OPM 1
    end record;
 
    package State_Vectors is new Ada.Containers.Vectors (Positive, Graphics_State);

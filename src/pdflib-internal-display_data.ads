@@ -58,6 +58,42 @@ package Pdflib.Internal.Display_Data is
       Transfer : Functions.Function_Id := Functions.No_Function;
    end record;
 
+   --  Plates of the overprint simulation (SPECIFICATION D33): 1 .. 4 the
+   --  process colorants cyan, magenta, yellow and black, then the spot
+   --  plates of the snapshot's function store.
+   Plate_Count : constant := 4 + Functions.Max_Spots;
+
+   subtype Plate is Positive range 1 .. Plate_Count;
+
+   --  Subtractive tints, by plate.
+   type Plate_Tints is array (Plate) of Float;
+
+   type Plate_Flags is array (Plate) of Boolean;
+
+   --  How one paint marks the plates.
+   --  @field Process Whether Tints (1 .. 4) are the process tints; otherwise
+   --  they follow from the command's colour (DeviceGray as black, DeviceRGB
+   --  as its complements, DeviceCMYK as given).
+   --  @field Tints The tints, spot tints included (0 where not specified).
+   --  @field Keep The plates the paint leaves as the backdrop (overprint:
+   --  the compatible overprint blend mode, ISO 32000-2 11.7.4.3).
+   type Ink is record
+      Process : Boolean := False;
+      Tints   : Plate_Tints := [others => 0.0];
+      Keep    : Plate_Flags := [others => False];
+   end record;
+
+   --  The ink of the fill and of the stroke of a command.
+   type Ink_Pair is record
+      Fill   : Ink;
+      Stroke : Ink;
+   end record;
+
+   --  The ink of a command without an Ink identifier.
+   Default_Ink : constant Ink := (others => <>);
+
+   package Ink_Vectors is new Ada.Containers.Vectors (Positive, Ink_Pair);
+
    package Pattern_Vectors is new Ada.Containers.Vectors (Positive, Pattern);
    package Mask_Vectors is new Ada.Containers.Vectors (Positive, Soft_Mask);
    package Shading_Vectors is new Ada.Containers.Vectors (Positive, Shadings.Shading, Shadings."=");
@@ -151,6 +187,7 @@ package Pdflib.Internal.Display_Data is
    Cluster_Bytes : constant := 256;
    Scalar_Bytes  : constant := 4;
    Span_Bytes    : constant := 64;
+   Ink_Bytes     : constant := 128;
 
    type Snapshot is new Pdflib.Snapshot_Core with record
       Pool        : Budgets.Pool;
@@ -168,6 +205,8 @@ package Pdflib.Internal.Display_Data is
       Scalars     : Scalar_Vectors.Vector;  --  their text, and ActualText
       Spans       : Span_Vectors.Vector;
       Text_Complete : Boolean := True;      --  no shown text was lost (font, annotation)
+      Inks        : Ink_Vectors.Vector;     --  plate colours of painting commands (Command.Ink)
+      Overprint   : Boolean := False;       --  an ink keeps a plate: the page uses overprint (D33)
       Functions   : Pdflib.Internal.Functions.Store;
       Complete    : Boolean := False;
       Page_Index  : Positive := 1;

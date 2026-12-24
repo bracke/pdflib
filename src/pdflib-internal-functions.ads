@@ -1,5 +1,6 @@
 with Ada.Containers.Ordered_Maps;
 with Ada.Containers.Vectors;
+with Ada.Strings.Unbounded;
 with Pdflib.Internal.ICC;
 with Pdflib.Internal.Objects;
 with Pdflib.Internal.Resolver;
@@ -33,6 +34,11 @@ with Pdflib.Internal.Resolver;
 --  A store also keeps the ICC profiles of the colour spaces whose tints or
 --  values it converts (Add_Profile), so a display list holds everything its
 --  shadings need at render time.
+--
+--  It also numbers the spot colorants of the colour spaces it resolves, for
+--  the overprint simulation (SPECIFICATION D33): the first Max_Spots distinct
+--  colorant names other than Cyan, Magenta, Yellow, Black, All and None get a
+--  plate each, with the sRGB appearance of their tints.
 package Pdflib.Internal.Functions is
 
    Max_Inputs  : constant := 8;
@@ -125,6 +131,49 @@ package Pdflib.Internal.Functions is
    --  @return The profile DeviceCMYK is converted with, or No_Profile.
    function Device_CMYK (Source : Store) return Profile_Id;
 
+   --  Most spot colorants with a plate of their own.
+   Max_Spots : constant := 8;
+
+   --  Steps of a sampled spot appearance: tint K / Appearance_Steps for K in 0 .. Appearance_Steps.
+   Appearance_Steps : constant := 255;
+
+   --  The sRGB appearance (red, green, blue) of a spot colorant at the sampled tints.
+   type Spot_Appearance is array (0 .. Appearance_Steps, 1 .. 3) of Float;
+
+   --  The plate of spot colorant Name, registered when new and a plate is free.
+   --  @param Target The store.
+   --  @param Name The colorant name.
+   --  @param Plate Its plate, 1 .. Max_Spots; 0 when every plate holds another name.
+   procedure Find_Spot (Target : in out Store; Name : String; Plate : out Natural);
+
+   --  @param Source The store.
+   --  @return The number of spot plates registered.
+   function Spots (Source : Store) return Natural;
+
+   --  @param Source The store.
+   --  @param Plate A registered plate.
+   --  @return Whether its appearance was set.
+   function Has_Appearance (Source : Store; Plate : Positive) return Boolean
+   with Pre => Plate <= Spots (Source);
+
+   --  Sets the appearance of a plate (its first definition wins).
+   --  @param Target The store.
+   --  @param Plate A registered plate.
+   --  @param Table Its appearance.
+   procedure Set_Appearance (Target : in out Store; Plate : Positive; Table : Spot_Appearance)
+   with Pre => Plate <= Spots (Target);
+
+   --  The sRGB appearance of a tint of a plate, linear between the samples;
+   --  white for a plate without appearance.
+   --  @param Source The store.
+   --  @param Plate A registered plate.
+   --  @param Tint The tint, clamped to [0, 1].
+   --  @param Red Receives red.
+   --  @param Green Receives green.
+   --  @param Blue Receives blue.
+   procedure Spot_Colour (Source : Store; Plate : Positive; Tint : Float; Red, Green, Blue : out Float)
+   with Pre => Plate <= Spots (Source);
+
 private
 
    type Function_Kind is (Sampled, Exponential, Stitching);
@@ -189,6 +238,15 @@ private
    package Profile_Vectors is new Ada.Containers.Vectors (Positive, ICC.Profile, ICC."=");
    package Profile_Maps is new Ada.Containers.Ordered_Maps (Parsed_Key, Profile_Id);
 
+   --  A spot plate: its colorant name and appearance.
+   type Spot is record
+      Name    : Ada.Strings.Unbounded.Unbounded_String;
+      Known   : Boolean := False;
+      Samples : Spot_Appearance := [others => [others => 1.0]];
+   end record;
+
+   package Spot_Vectors is new Ada.Containers.Vectors (Positive, Spot);
+
    type Store is limited record
       Nodes    : Node_Vectors.Vector;
       Floats   : Float_Vectors.Vector;
@@ -198,6 +256,7 @@ private
       Read     : Profile_Maps.Map;         --  indirect profile streams already read
       Profile_Floats : Natural := 0;       --  entries the profiles hold
       CMYK     : Profile_Id := No_Profile; --  the profile DeviceCMYK means (OutputIntent)
+      Plates   : Spot_Vectors.Vector;      --  spot colorants, by plate (SPECIFICATION D33)
    end record;
 
 end Pdflib.Internal.Functions;

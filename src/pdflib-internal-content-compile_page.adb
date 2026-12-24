@@ -93,7 +93,11 @@ is
       return DC.Name_Id (Target.Names.Length);
    end Add_Name;
 
+   --  Sets the Ink of a painting command from the graphics state (SPECIFICATION D33).
+   procedure Assign_Ink (Item : in out DC.Command) is separate;
+
    procedure Emit (Item : DC.Command) is
+      Inked : DC.Command := Item;
    begin
       if C.Hidden_At > 0 and then Item.Kind in DC.Fill_Path | DC.Stroke_Path | DC.Fill_And_Stroke_Path
         | DC.Draw_Image | DC.Paint_Shading | DC.Text_Run
@@ -101,12 +105,16 @@ is
          Result := Success;   --  hidden optional content paints nothing
          return;
       end if;
+      Assign_Ink (Inked);
+      if Result /= Success then
+         return;
+      end if;
       Reserve (DD.Command_Bytes);
       if Result = Success then
          if C.Sub.Is_Empty then
-            Target.Commands.Append (Item);
+            Target.Commands.Append (Inked);
          else
-            C.Sub.Reference (C.Sub.Last_Index).Append (Item);
+            C.Sub.Reference (C.Sub.Last_Index).Append (Inked);
          end if;
       end if;
    end Emit;

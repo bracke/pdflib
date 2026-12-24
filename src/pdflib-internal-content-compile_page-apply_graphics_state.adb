@@ -89,7 +89,7 @@ procedure Apply_Graphics_State is
       end if;
    end Colour_Entry;
 
-   --  /FL, /SM, /SA, /TK and /OPM: checked, without effect here.
+   --  /FL, /SM, /SA and /TK: checked, without effect here; /OPM: the overprint mode (SPECIFICATION D33).
    procedure Tolerance_Entry (Key : String; Value : Objects.Object) is
    begin
       if Key in "FL" | "SM" then
@@ -108,11 +108,15 @@ procedure Apply_Graphics_State is
          if Objects.Kind (Value) /= Objects.Integer_Object or else Objects.Integer_Value (Value) not in 0 .. 1
          then
             Fail (Diag.Resource_Invalid);
+            return;
          end if;
+         C.GS.Nonzero_Overprint := Objects.Integer_Value (Value) = 1;
       end if;
    end Tolerance_Entry;
 
-   --  /OP, /op, /HT, /BG, /BG2, /UCR, /UCR2, /TR and /TR2: only their
+   --  /OP and /op: the overprint parameters, simulated by the renderer
+   --  (SPECIFICATION D33); /op defaults to /OP when absent (ISO 32000-2
+   --  Table 57). /HT, /BG, /BG2, /UCR, /UCR2, /TR and /TR2: only their
    --  neutral values are supported.
    procedure Output_Entry (Key : String; Value : Objects.Object) is
    begin
@@ -121,8 +125,13 @@ procedure Apply_Graphics_State is
             Fail (Diag.Resource_Invalid);
             return;
          end if;
-         if Objects.Boolean_Value (Value) then
-            Later_Phase;   --  overprint changes visible output; not simulated
+         if Key = "op" then
+            C.GS.Fill_Overprint := Objects.Boolean_Value (Value);
+         else
+            C.GS.Stroke_Overprint := Objects.Boolean_Value (Value);
+            if not Objects.Has_Key (Dict, "op") then
+               C.GS.Fill_Overprint := Objects.Boolean_Value (Value);
+            end if;
          end if;
       elsif Key in "HT" | "BG" | "BG2" | "UCR" | "UCR2" then
          --  Halftones, black generation and undercolour removal:

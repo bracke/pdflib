@@ -62,6 +62,20 @@ package Pdflib.Internal.Colour_Spaces is
    type Matrix_Values is array (1 .. 9) of Long_Float;
    type Range_Values is array (1 .. 4) of Long_Float;
 
+   --  What a component of a tinted space marks in the overprint simulation (SPECIFICATION D33):
+   --  None (0), the process colorants Cyan, Magenta, Yellow and Black (1 .. 4), All (5), the spot
+   --  plates of the caller's store (First_Spot .. Last_Spot) or no plate (Unplated: the store's plates
+   --  were all taken).
+   type Colorant_Code is range 0 .. 6 + Functions.Max_Spots;
+
+   No_Colorant   : constant Colorant_Code := 0;
+   All_Colorants : constant Colorant_Code := 5;
+   First_Spot    : constant Colorant_Code := 6;
+   Last_Spot     : constant Colorant_Code := 5 + Functions.Max_Spots;
+   Unplated      : constant Colorant_Code := 6 + Functions.Max_Spots;
+
+   type Colorant_Codes is array (1 .. Max_Components) of Colorant_Code;
+
    type Space is record
       Family     : Family_Kind := Device;                    --  of the colour values (or of the base)
       Device     : DC.Colour_Space_Kind := DC.Device_Gray;   --  Device family: the space; others: 1 or 3 components
@@ -71,6 +85,7 @@ package Pdflib.Internal.Colour_Spaces is
       Tinted     : Natural range 0 .. Max_Components := 0;   --  Separation (1) or DeviceN colorants; 0 otherwise
       Tint       : Functions.Function_Id := Functions.No_Function;   --  their tint transform, in the caller's store
       No_Marks   : Boolean := False;   --  Separation /None, or DeviceN of only /None: never marks the page
+      Colorants  : Colorant_Codes := [others => No_Colorant];   --  of the Tinted components
       ICC        : Boolean := False;   --  an ICC profile was not applied
       Profile    : Functions.Profile_Id := Functions.No_Profile;   --  the applied profile, in the caller's store
       Intent     : Internal.ICC.Intent := Internal.ICC.Relative_Colorimetric;   --  the intent it is used under
@@ -164,6 +179,10 @@ package Pdflib.Internal.Colour_Spaces is
 
    --  The output colour of an Indexed entry (Index clamped to 0 .. Hival).
    function Lookup_Colour (Item : Space; Tints : Functions.Store; Index : Natural) return DC.Colour
+   with Pre => Item.Indexed;
+
+   --  The component values of an Indexed entry (Index clamped to 0 .. Hival), in the base space.
+   function Index_Values (Item : Space; Index : Natural) return Value_Array
    with Pre => Item.Indexed;
 
    --  The initial colour of a space (black, index 0, or every tint 1).

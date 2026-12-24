@@ -218,6 +218,9 @@ is
    --  @field Anchor Begin_Annotation: the upper-left corner of the
    --  annotation's /Rect in canonical page space, the point a NoZoom or
    --  NoRotate appearance keeps fixed.
+   --  @field Ink Painting commands: the identifier of the plate colours of the
+   --  fill and stroke for the overprint simulation (0: the process colours
+   --  given by Fill_Colour and Stroke_Colour, every colorant painted).
    type Command is record
       Kind          : Command_Kind := Fill_Path;
       Offset        : Byte_Count := 0;
@@ -245,6 +248,7 @@ is
       Annotation    : Natural := 0;
       Fixed_Size    : Boolean := False;
       Anchor        : Geometry.Point;
+      Ink           : Natural := 0;
    end record;
 
 end Pdflib.Display_Commands;

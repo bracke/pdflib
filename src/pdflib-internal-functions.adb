@@ -754,7 +754,7 @@ package body Pdflib.Internal.Functions is
    function Footprint (Source : Store) return Byte_Count is
      (Byte_Count (Source.Nodes.Length) * 512 + Byte_Count (Source.Floats.Length) * 8
       + Byte_Count (Source.Ids.Length) * 8 + Byte_Count (Source.Profiles.Length) * 1_024
-      + Byte_Count (Source.Profile_Floats) * 8);
+      + Byte_Count (Source.Profile_Floats) * 8 + Byte_Count (Source.Plates.Length) * 4_096);
 
    function Find_Profile (Source : Store; Reference : Objects.Reference; Channels : Positive) return Profile_Id is
       Key : constant Parsed_Key := (Reference.Number, Reference.Generation, Channels, 0);
@@ -791,5 +791,48 @@ package body Pdflib.Internal.Functions is
    end Set_Device_CMYK;
 
    function Device_CMYK (Source : Store) return Profile_Id is (Source.CMYK);
+
+   procedure Find_Spot (Target : in out Store; Name : String; Plate : out Natural) is
+      use type Ada.Strings.Unbounded.Unbounded_String;
+   begin
+      for K in 1 .. Natural (Target.Plates.Length) loop
+         if Target.Plates (K).Name = Name then
+            Plate := K;
+            return;
+         end if;
+      end loop;
+      if Natural (Target.Plates.Length) >= Max_Spots then
+         Plate := 0;
+         return;
+      end if;
+      Target.Plates.Append (Spot'(Name => Ada.Strings.Unbounded.To_Unbounded_String (Name), others => <>));
+      Plate := Natural (Target.Plates.Length);
+   end Find_Spot;
+
+   function Spots (Source : Store) return Natural is (Natural (Source.Plates.Length));
+
+   function Has_Appearance (Source : Store; Plate : Positive) return Boolean is (Source.Plates (Plate).Known);
+
+   procedure Set_Appearance (Target : in out Store; Plate : Positive; Table : Spot_Appearance) is
+   begin
+      if not Target.Plates (Plate).Known then
+         Target.Plates.Reference (Plate).Samples := Table;
+         Target.Plates.Reference (Plate).Known := True;
+      end if;
+   end Set_Appearance;
+
+   procedure Spot_Colour (Source : Store; Plate : Positive; Tint : Float; Red, Green, Blue : out Float) is
+      Item : Spot renames Source.Plates.Constant_Reference (Plate);
+      T    : constant Float := Float'Max (0.0, Float'Min (1.0, Tint)) * Float (Appearance_Steps);
+      Low  : constant Natural := Natural'Min (Appearance_Steps - 1, Natural (Float'Floor (T)));
+      F    : constant Float := T - Float (Low);
+
+      function Mix (Channel : Positive) return Float is
+        ((1.0 - F) * Item.Samples (Low, Channel) + F * Item.Samples (Low + 1, Channel));
+   begin
+      Red := Mix (1);
+      Green := Mix (2);
+      Blue := Mix (3);
+   end Spot_Colour;
 
 end Pdflib.Internal.Functions;

@@ -129,6 +129,7 @@ procedure Show (Bytes : Byte_Array; Adjustment : Long_Float) is
             C.GS.Fill_Source := Saved.Stroke_Source;
             C.GS.Fill_Alpha := Saved.Stroke_Alpha;
             C.GS.Fill_Pattern := Saved.Stroke_Pattern;
+            C.GS.Fill_Overprint := Saved.Stroke_Overprint;
          end if;
          Paint_Image (Id);
          for K in 0 .. 3 loop
