@@ -34,50 +34,60 @@ procedure Annotation (Position : Positive; Value : Objects.Object) is
          end if;
       end if;
    end Note_Actions;
-begin
-   Walk.Direct (Value, Dict, Result);
-   if Result /= Success then
-      return;
-   end if;
-   if Objects.Kind (Dict) /= Objects.Dictionary_Object then
-      Op.Note (Diag.Object_Malformed, Diag.Warning, Arguments => [1 => Long_Long_Integer (Position)]);
-      return;
-   end if;
-   Walk.Direct (Objects.Get (Dict, "Subtype"), Kind_Name, Result);
-   if Result /= Success then
-      return;
-   end if;
-   declare
-      F : Objects.Object;
+
+   --  Reads the annotation dictionary, its subtype and flags and notes its
+   --  actions. Proceed is False when the annotation is not drawn.
+   procedure Read_Annotation (Proceed : out Boolean) is
    begin
-      Walk.Direct (Objects.Get (Dict, "F"), F, Result);
+      Proceed := False;
+      Walk.Direct (Value, Dict, Result);
       if Result /= Success then
          return;
       end if;
-      if Objects.Kind (F) = Objects.Integer_Object and then Objects.Integer_Value (F) >= 0 then
-         Flags := Objects.Integer_Value (F) mod 2 ** 32;
-      elsif not Objects.Is_Null (F) then
+      if Objects.Kind (Dict) /= Objects.Dictionary_Object then
          Op.Note (Diag.Object_Malformed, Diag.Warning, Arguments => [1 => Long_Long_Integer (Position)]);
+         return;
       end if;
-   end;
-   Note_Actions;
-   if Result /= Success then
-      return;
-   end if;
-   --  Visibility for the intent.
-   if Objects.Is_Name (Kind_Name, "Popup") or else Has_Flag (Flags, Flag_Hidden)
-     or else (Intent = Optional_Content.View and then Has_Flag (Flags, Flag_No_View))
-     or else (Intent = Optional_Content.Print and then not Has_Flag (Flags, Flag_Print))
-     or else (Has_Flag (Flags, Flag_Invisible)
-              and then not (Objects.Kind (Kind_Name) = Objects.Name_Object
-                            and then Is_Standard (Objects.Name_Text (Kind_Name))))
-   then
-      return;
-   end if;
-   if Objects.Has_Key (Dict, "OC") then
+      Walk.Direct (Objects.Get (Dict, "Subtype"), Kind_Name, Result);
+      if Result /= Success then
+         return;
+      end if;
       declare
-         Visible : Boolean;
+         F : Objects.Object;
       begin
+         Walk.Direct (Objects.Get (Dict, "F"), F, Result);
+         if Result /= Success then
+            return;
+         end if;
+         if Objects.Kind (F) = Objects.Integer_Object and then Objects.Integer_Value (F) >= 0 then
+            Flags := Objects.Integer_Value (F) mod 2 ** 32;
+         elsif not Objects.Is_Null (F) then
+            Op.Note (Diag.Object_Malformed, Diag.Warning, Arguments => [1 => Long_Long_Integer (Position)]);
+         end if;
+      end;
+      Note_Actions;
+      if Result /= Success then
+         return;
+      end if;
+      Proceed := True;
+   end Read_Annotation;
+
+   --  Whether the flags or the subtype hide the annotation for the intent.
+   function Hidden_By_Flags return Boolean is
+     (Objects.Is_Name (Kind_Name, "Popup") or else Has_Flag (Flags, Flag_Hidden)
+      or else (Intent = Optional_Content.View and then Has_Flag (Flags, Flag_No_View))
+      or else (Intent = Optional_Content.Print and then not Has_Flag (Flags, Flag_Print))
+      or else (Has_Flag (Flags, Flag_Invisible)
+               and then not (Objects.Kind (Kind_Name) = Objects.Name_Object
+                             and then Is_Standard (Objects.Name_Text (Kind_Name)))));
+
+   --  Proceed is False when the annotation's optional content hides it or
+   --  its visibility cannot be decided (Result tells which).
+   procedure Annotation_Visible (Proceed : out Boolean) is
+      Visible : Boolean;
+   begin
+      Proceed := False;
+      if Objects.Has_Key (Dict, "OC") then
          Optional_Content.Is_Visible (Walk, C.Visibility, Objects.Get (Dict, "OC"), Visible, Result);
          if Result /= Success then
             if Result = Unsupported_Feature and then C.Mode = Best_Effort then
@@ -88,75 +98,87 @@ begin
          if not Visible then
             return;
          end if;
-      end;
-   end if;
+      end if;
+      Proceed := True;
+   end Annotation_Visible;
+
    --  The normal appearance, selected by /AS when it is a state dictionary.
-   Walk.Direct (Objects.Get (Dict, "AP"), AP, Result);
-   if Result /= Success then
-      return;
-   end if;
-   if Objects.Kind (AP) = Objects.Dictionary_Object then
-      Raw := Objects.Get (AP, "N");
-      Walk.Direct (Raw, Normal, Result);
+   --  Proceed is False when nothing is drawn.
+   procedure Select_Appearance (Proceed : out Boolean) is
+   begin
+      Proceed := False;
+      Walk.Direct (Objects.Get (Dict, "AP"), AP, Result);
       if Result /= Success then
          return;
       end if;
-      if Objects.Kind (Normal) = Objects.Dictionary_Object then
-         declare
-            State : Objects.Object;
-         begin
-            Walk.Direct (Objects.Get (Dict, "AS"), State, Result);
-            if Result /= Success then
-               return;
-            end if;
-            if Objects.Kind (State) /= Objects.Name_Object then
-               Missing_Appearance;   --  a state dictionary needs /AS
-               return;
-            end if;
-            if not Objects.Has_Key (Normal, Objects.Name_Text (State)) then
-               return;   --  no appearance for this state: nothing is drawn
-            end if;
-            Raw := Objects.Get (Normal, Objects.Name_Text (State));
-            Walk.Direct (Raw, Stream, Result);
-            if Result /= Success then
-               return;
-            end if;
-         end;
-      else
-         Stream := Normal;
-      end if;
-   end if;
-   Synthetic :=
-     Objects.Kind (Stream) /= Objects.Stream_Object or else Objects.Kind (Raw) /= Objects.Reference_Object;
-   if Synthetic then
-      declare
-         Kind : Appearances.Outcome;
-      begin
-         Appearances.Synthesize
-           (Walk, Dict, (if Objects.Kind (Kind_Name) = Objects.Name_Object then Objects.Name_Text (Kind_Name)
-                         else ""),
-            Catalog, Natural (Op.Profile.Path_Segments), Magnitude, Generated, Generated_Resources, Kind, Result);
+      if Objects.Kind (AP) = Objects.Dictionary_Object then
+         Raw := Objects.Get (AP, "N");
+         Walk.Direct (Raw, Normal, Result);
          if Result /= Success then
             return;
          end if;
-         case Kind is
-            when Appearances.Drawn =>
-               null;
-            when Appearances.Nothing =>
-               return;   --  transparent colours or no width: nothing to draw
-            when Appearances.Unavailable =>
-               Missing_Appearance;   --  what Appearances does not draw
-               return;
-            when Appearances.Malformed =>
-               Op.Note (Diag.Object_Malformed, Diag.Warning, Arguments => [1 => Long_Long_Integer (Position)]);
-               return;
-            when Appearances.Too_Large =>
-               Fail (Diag.Limit_Exceeded, Resource_Limit_Exceeded);
-               return;
-         end case;
-      end;
-   end if;
-   declare
+         if Objects.Kind (Normal) = Objects.Dictionary_Object then
+            declare
+               State : Objects.Object;
+            begin
+               Walk.Direct (Objects.Get (Dict, "AS"), State, Result);
+               if Result /= Success then
+                  return;
+               end if;
+               if Objects.Kind (State) /= Objects.Name_Object then
+                  Missing_Appearance;   --  a state dictionary needs /AS
+                  return;
+               end if;
+               if not Objects.Has_Key (Normal, Objects.Name_Text (State)) then
+                  return;   --  no appearance for this state: nothing is drawn
+               end if;
+               Raw := Objects.Get (Normal, Objects.Name_Text (State));
+               Walk.Direct (Raw, Stream, Result);
+               if Result /= Success then
+                  return;
+               end if;
+            end;
+         else
+            Stream := Normal;
+         end if;
+      end if;
+      Proceed := True;
+   end Select_Appearance;
+
+   --  Synthesizes the appearance from the annotation's own entries.
+   --  Proceed is False when nothing is drawn.
+   procedure Synthesize (Proceed : out Boolean) is
+      Kind : Appearances.Outcome;
+   begin
+      Proceed := False;
+      Appearances.Synthesize
+        (Walk, Dict, (if Objects.Kind (Kind_Name) = Objects.Name_Object then Objects.Name_Text (Kind_Name)
+                      else ""),
+         Catalog, Natural (Op.Profile.Path_Segments), Magnitude, Generated, Generated_Resources, Kind, Result);
+      if Result /= Success then
+         return;
+      end if;
+      case Kind is
+         when Appearances.Drawn =>
+            null;
+         when Appearances.Nothing =>
+            return;   --  transparent colours or no width: nothing to draw
+         when Appearances.Unavailable =>
+            Missing_Appearance;   --  what Appearances does not draw
+            return;
+         when Appearances.Malformed =>
+            Op.Note (Diag.Object_Malformed, Diag.Warning, Arguments => [1 => Long_Long_Integer (Position)]);
+            return;
+         when Appearances.Too_Large =>
+            Fail (Diag.Limit_Exceeded, Resource_Limit_Exceeded);
+            return;
+      end case;
+      Proceed := True;
+   end Synthesize;
+
+   --  Paints the selected or synthesized appearance; in Best_Effort a
+   --  failure drops this annotation only.
+   procedure Paint_Appearance is
       Saved_Length   : constant Natural := Natural (Target.Commands.Length);
       Saved_Clusters : constant Ada.Containers.Count_Type := Target.Clusters.Length;
       Saved_Spans    : constant Ada.Containers.Count_Type := Target.Spans.Length;
@@ -332,5 +354,33 @@ begin
          C.Expect_Setter := False;
          Result := Success;
       end if;
-   end;
+   end Paint_Appearance;
+
+   Proceed : Boolean;
+begin
+   Read_Annotation (Proceed);
+   if not Proceed then
+      return;
+   end if;
+   --  Visibility for the intent.
+   if Hidden_By_Flags then
+      return;
+   end if;
+   Annotation_Visible (Proceed);
+   if not Proceed then
+      return;
+   end if;
+   Select_Appearance (Proceed);
+   if not Proceed then
+      return;
+   end if;
+   Synthetic :=
+     Objects.Kind (Stream) /= Objects.Stream_Object or else Objects.Kind (Raw) /= Objects.Reference_Object;
+   if Synthetic then
+      Synthesize (Proceed);
+      if not Proceed then
+         return;
+      end if;
+   end if;
+   Paint_Appearance;
 end Annotation;

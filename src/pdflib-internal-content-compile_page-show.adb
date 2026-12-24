@@ -23,39 +23,42 @@ procedure Show (Bytes : Byte_Array; Adjustment : Long_Float) is
       end if;
       Glyph_Path.Append (Segment);
    end Add_Glyph_Segment;
-begin
-   --  The raw run, kept for text extraction.
-   Reserve (Byte_Count (Bytes'Length));
-   if Result /= Success then
-      return;
-   end if;
-   Item := Base_Command (DC.Text_Run);
-   Item.Text :=
-     (Font              => T.Font,
-      Size              => T.Size,
-      Text_Matrix       => C.Text_Matrix,
-      Matrix_Known      => C.Matrix_Known,
-      Adjustment        => Adjustment,
-      Character_Spacing => T.Character_Spacing,
-      Word_Spacing      => T.Word_Spacing,
-      Horizontal_Scale  => T.Horizontal_Scale,
-      Leading           => T.Leading,
-      Rise              => T.Rise,
-      Render_Mode       => T.Render_Mode,
-      Bytes             => (First => Natural (Target.Bytes.Length) + 1, Count => Bytes'Length));
-   for B of Bytes loop
-      Target.Bytes.Append (B);
-   end loop;
-   Emit (Item);
-   if Result /= Success then
-      return;
-   end if;
-   Run := (if C.Sub.Is_Empty and then C.Hidden_At = 0 and then C.In_Glyph = 0
-           then Natural (Target.Commands.Length) else 0);
-   Current_Font (Index);
-   if Result /= Success then
-      return;
-   elsif Index = 0 then
+
+   --  Emits the raw run, kept for text extraction, and sets Run.
+   procedure Emit_Run is
+   begin
+      Reserve (Byte_Count (Bytes'Length));
+      if Result /= Success then
+         return;
+      end if;
+      Item := Base_Command (DC.Text_Run);
+      Item.Text :=
+        (Font              => T.Font,
+         Size              => T.Size,
+         Text_Matrix       => C.Text_Matrix,
+         Matrix_Known      => C.Matrix_Known,
+         Adjustment        => Adjustment,
+         Character_Spacing => T.Character_Spacing,
+         Word_Spacing      => T.Word_Spacing,
+         Horizontal_Scale  => T.Horizontal_Scale,
+         Leading           => T.Leading,
+         Rise              => T.Rise,
+         Render_Mode       => T.Render_Mode,
+         Bytes             => (First => Natural (Target.Bytes.Length) + 1, Count => Bytes'Length));
+      for B of Bytes loop
+         Target.Bytes.Append (B);
+      end loop;
+      Emit (Item);
+      if Result /= Success then
+         return;
+      end if;
+      Run := (if C.Sub.Is_Empty and then C.Hidden_At = 0 and then C.In_Glyph = 0
+              then Natural (Target.Commands.Length) else 0);
+   end Emit_Run;
+
+   --  The run's font is unavailable: nothing is drawn.
+   procedure Without_Font is
+   begin
       if Clip then
          --  The clip after ET would depend on the missing outlines.
          Fail (Diag.Feature_Unsupported, Unsupported_Feature);
@@ -65,9 +68,11 @@ begin
       if C.Hidden_At = 0 and then C.Sub.Is_Empty and then C.In_Glyph = 0 then
          Target.Text_Complete := False;   --  its codes cannot be read
       end if;
-      return;
-   end if;
-   declare
+   end Without_Font;
+
+   --  Places, records and draws the glyphs of the run with the font of
+   --  entry Index. Result /= Success when the run fails.
+   procedure Show_Glyphs is
       F        : Fonts.Font renames C.Font_Set.Items (Index).Font.all;
       Vertical : constant Boolean := Fonts.Vertical (F);
       Position : Natural := Bytes'First;
@@ -145,92 +150,248 @@ begin
             end;
          end if;
       end Paint_Bitmap;
-   begin
+
       --  The innermost MCID and the outermost ActualText span.
-      for M of C.Marks loop
-         if M.Marked_Id >= 0 then
-            Marked_Id := M.Marked_Id;
-         end if;
-         if Span = 0 then
-            Span := M.Span;
-         end if;
-      end loop;
-      if Clip and then Bitmaps then
-         --  A bitmap cannot join a clipping path.
-         Fail (Diag.Feature_Unsupported, Unsupported_Feature);
-         return;
-      elsif Clip and then not Type3 then
-         C.Clip_Text := True;
-      end if;
-      if Draw and then not Fonts.Has_Program (F) then
-         --  Placed and extracted, but its glyphs cannot be drawn.
-         if Clip then
-            Fail (Fonts.Missing_Program (F), Unsupported_Feature);
+      procedure Find_Marks is
+      begin
+         for M of C.Marks loop
+            if M.Marked_Id >= 0 then
+               Marked_Id := M.Marked_Id;
+            end if;
+            if Span = 0 then
+               Span := M.Span;
+            end if;
+         end loop;
+      end Find_Marks;
+
+      --  Checks that the run can clip and draw as asked; clears Draw for a
+      --  font without a program in Best_Effort.
+      procedure Check_Drawing is
+      begin
+         if Clip and then Bitmaps then
+            --  A bitmap cannot join a clipping path.
+            Fail (Diag.Feature_Unsupported, Unsupported_Feature);
             return;
-         elsif C.Mode = Strict then
-            Fail (Fonts.Missing_Program (F), Unsupported_Feature);
+         elsif Clip and then not Type3 then
+            C.Clip_Text := True;
+         end if;
+         if Draw and then not Fonts.Has_Program (F) then
+            --  Placed and extracted, but its glyphs cannot be drawn.
+            if Clip then
+               Fail (Fonts.Missing_Program (F), Unsupported_Feature);
+               return;
+            elsif C.Mode = Strict then
+               Fail (Fonts.Missing_Program (F), Unsupported_Feature);
+               return;
+            end if;
+            declare
+               E : Font_Entry renames C.Font_Set.Items.Reference (Index);
+            begin
+               if not E.Reported then
+                  E.Reported := True;
+                  Op.Note (Fonts.Missing_Program (F), Diag.Warning, Local_Offset);
+                  Op.Messages.Flag (Diag.Unsupported_Visible_Content);
+               end if;
+            end;
+            C.Complete := False;
+            Draw := False;
+         end if;
+      end Check_Drawing;
+
+      --  Reads the next glyph G at Position and records its cluster.
+      procedure Record_Glyph is
+         Code_At : constant Positive := Position;
+         Mapping : Fonts.Text_Mapping;
+      begin
+         Fonts.Next (F, Bytes, Position, G);
+         Fonts.Map_Text (F, G, Mapping);
+         Reserve (DD.Cluster_Bytes + DD.Scalar_Bytes * Byte_Count (Mapping.Count));
+         if Result /= Success then
             return;
+         end if;
+         for K in 1 .. Mapping.Count loop
+            Target.Scalars.Append (Mapping.Scalars (K));
+         end loop;
+         Target.Clusters.Append
+           (DD.Cluster'(Run         => Run,
+             Code_First  => Bytes_At + (Code_At - Bytes'First),
+             Code_Length => G.Length,
+             Code        => G.Code,
+             Font        => Index,
+             Glyph       => (if G.Found then G.Glyph else 0),
+             Text_First  => Natural (Target.Scalars.Length) - Mapping.Count + 1,
+             Text_Count  => Mapping.Count,
+             Source      => DD.Text_Source'Val (Fonts.Text_Source'Pos (Mapping.Source)),
+             Placement   => Geometry.Multiply
+               (Geometry.Multiply
+                  ((if Vertical
+                    then (T.Size * Scale, 0.0, 0.0, T.Size, -G.Origin_X / 1000.0 * T.Size * Scale,
+                          -G.Origin_Y / 1000.0 * T.Size + T.Rise)
+                    else (T.Size * Scale, 0.0, 0.0, T.Size, 0.0, T.Rise)),
+                   C.Text_Matrix),
+                C.GS.CTM),
+             Advance     => (0.0, 0.0),
+             Width       => G.Width / 1000.0,
+             Ascent      => Ascent,
+             Descent     => Descent,
+             Ink         => ((0.0, 0.0), (0.0, 0.0)),
+             Has_Ink     => False,
+             Visible     => Paint,
+             Hidden      => C.Hidden_At > 0,
+             In_Program  => not C.Sub.Is_Empty or else C.In_Glyph > 0,
+             Vertical    => Vertical,
+             Marked_Id   => Marked_Id,
+             Span        => Span));
+      end Record_Glyph;
+
+      --  Draws glyph G of a bitmap font.
+      procedure Draw_Bitmap is
+         Picture : Fonts.Bitmap_Glyph;
+         Outcome : Fonts.Outline_Result;
+      begin
+         Fonts.Bitmap (F, G.Glyph, Picture, Outcome, Result);
+         if Result /= Success then
+            return;
+         end if;
+         case Outcome is
+            when Fonts.Complete =>
+               Paint_Bitmap (Picture, G.Glyph, Placement_Of (G));
+            when Fonts.Malformed =>
+               if C.Mode = Strict then
+                  Fail (Diag.Font_Invalid);
+                  return;
+               end if;
+               Later_Phase (Diag.Font_Invalid);
+            when others =>
+               Later_Phase (Diag.Glyph_Missing);
+         end case;
+      end Draw_Bitmap;
+
+      --  The ink of the last cluster: the points of the glyph outline
+      --  segments after Mark, control points included.
+      procedure Record_Ink (Mark : Ada.Containers.Count_Type) is
+         Low  : Geometry.Point := (Long_Float'Last, Long_Float'Last);
+         High : Geometry.Point := (Long_Float'First, Long_Float'First);
+
+         --  In canonical space.
+         procedure Cover (User : Geometry.Point) is
+            P : constant Geometry.Point := Geometry.Apply (C.GS.CTM, User);
+         begin
+            Low := (Long_Float'Min (Low.X, P.X), Long_Float'Min (Low.Y, P.Y));
+            High := (Long_Float'Max (High.X, P.X), Long_Float'Max (High.Y, P.Y));
+         end Cover;
+      begin
+         for K in Natural (Mark) + 1 .. Natural (Glyph_Path.Length) loop
+            declare
+               S : constant DC.Segment := Glyph_Path (K);
+            begin
+               case S.Kind is
+                  when DC.Move_To | DC.Line_To =>
+                     Cover (S.P1);
+                  when DC.Curve_To =>
+                     Cover (S.P1);
+                     Cover (S.P2);
+                     Cover (S.P3);
+                  when DC.Close_Path =>
+                     null;
+               end case;
+            end;
+         end loop;
+         if Low.X <= High.X then
+            declare
+               Last : DD.Cluster renames Target.Clusters.Reference (Target.Clusters.Last_Index);
+            begin
+               Last.Ink := (Low, High);
+               Last.Has_Ink := True;
+            end;
+         end if;
+      end Record_Ink;
+
+      --  Draws glyph G of an outline font into Glyph_Path.
+      procedure Draw_Outline is
+         Placement : constant Geometry.Matrix := Placement_Of (G);
+         Mark    : constant Ada.Containers.Count_Type := Glyph_Path.Length;
+         Budget  : Natural := Natural (Op.Profile.Glyph_Outline_Points);
+         Outcome : Fonts.Outline_Result;
+      begin
+         Fonts.Outline (F, G.Glyph, Placement, Budget, Add_Glyph_Segment'Access, Outcome);
+         if Overflow then
+            Fail (Diag.Limit_Exceeded, Resource_Limit_Exceeded);
+            return;
+         end if;
+         case Outcome is
+            when Fonts.Complete =>
+               if Glyph_Path.Length > Mark then
+                  Record_Ink (Mark);
+               end if;
+            when Fonts.Budget_Exhausted | Fonts.Limit_Exceeded =>
+               Fail (Diag.Limit_Exceeded, Resource_Limit_Exceeded);
+            when Fonts.Missing | Fonts.Malformed =>
+               --  Never show part of a glyph as if it were whole.
+               Glyph_Path.Set_Length (Mark);
+               if Outcome = Fonts.Malformed and then C.Mode = Strict then
+                  --  Malformed data, not an unsupported feature.
+                  Fail (Diag.Font_Invalid);
+                  return;
+               end if;
+               Later_Phase (if Outcome = Fonts.Missing then Diag.Glyph_Missing else Diag.Font_Invalid);
+         end case;
+      end Draw_Outline;
+
+      --  Draws glyph G when the run draws.
+      procedure Draw_Glyph is
+      begin
+         if not Draw then
+            return;
+         elsif not G.Found then
+            Later_Phase (Diag.Glyph_Missing);
+         elsif Type3 then
+            Run_Glyph
+              (F, Natural (G.Code),
+               Geometry.Multiply
+                 (Geometry.Multiply
+                    (Fonts.Font_Matrix (F), Geometry.Multiply
+                       ((T.Size * Scale, 0.0, 0.0, T.Size, 0.0, T.Rise), C.Text_Matrix)),
+                  C.GS.CTM));
+         elsif Bitmaps then
+            Draw_Bitmap;
+         else
+            Draw_Outline;
+         end if;
+      end Draw_Glyph;
+
+      --  Advances the text matrix past glyph G and records the advance.
+      procedure Advance_Glyph is
+         Space : constant Long_Float :=
+           (if G.Length = 1 and then G.Code = 32 then T.Word_Spacing else 0.0);
+         Before : constant Geometry.Matrix := C.Text_Matrix;
+      begin
+         if Vertical then
+            Advance (G.Vertical_Advance / 1000.0 * T.Size + T.Character_Spacing + Space, True);
+         else
+            Advance ((G.Width / 1000.0 * T.Size + T.Character_Spacing + Space) * Scale, False);
          end if;
          declare
-            E : Font_Entry renames C.Font_Set.Items.Reference (Index);
+            From : constant Geometry.Point := Geometry.Apply (C.GS.CTM, (Before.E, Before.F));
+            To   : constant Geometry.Point := Geometry.Apply (C.GS.CTM, (C.Text_Matrix.E, C.Text_Matrix.F));
          begin
-            if not E.Reported then
-               E.Reported := True;
-               Op.Note (Fonts.Missing_Program (F), Diag.Warning, Local_Offset);
-               Op.Messages.Flag (Diag.Unsupported_Visible_Content);
-            end if;
+            Target.Clusters.Reference (Target.Clusters.Last_Index).Advance := (To.X - From.X, To.Y - From.Y);
          end;
-         C.Complete := False;
-         Draw := False;
+      end Advance_Glyph;
+   begin
+      Find_Marks;
+      Check_Drawing;
+      if Result /= Success then
+         return;
       end if;
       if Adjustment /= 0.0 then
          Advance (-Adjustment / 1000.0 * T.Size * (if Vertical then 1.0 else Scale), Vertical);
       end if;
       while Position <= Bytes'Last loop
-         declare
-            Code_At : constant Positive := Position;
-            Mapping : Fonts.Text_Mapping;
-         begin
-            Fonts.Next (F, Bytes, Position, G);
-            Fonts.Map_Text (F, G, Mapping);
-            Reserve (DD.Cluster_Bytes + DD.Scalar_Bytes * Byte_Count (Mapping.Count));
-            if Result /= Success then
-               return;
-            end if;
-            for K in 1 .. Mapping.Count loop
-               Target.Scalars.Append (Mapping.Scalars (K));
-            end loop;
-            Target.Clusters.Append
-              (DD.Cluster'(Run         => Run,
-                Code_First  => Bytes_At + (Code_At - Bytes'First),
-                Code_Length => G.Length,
-                Code        => G.Code,
-                Font        => Index,
-                Glyph       => (if G.Found then G.Glyph else 0),
-                Text_First  => Natural (Target.Scalars.Length) - Mapping.Count + 1,
-                Text_Count  => Mapping.Count,
-                Source      => DD.Text_Source'Val (Fonts.Text_Source'Pos (Mapping.Source)),
-                Placement   => Geometry.Multiply
-                  (Geometry.Multiply
-                     ((if Vertical
-                       then (T.Size * Scale, 0.0, 0.0, T.Size, -G.Origin_X / 1000.0 * T.Size * Scale,
-                             -G.Origin_Y / 1000.0 * T.Size + T.Rise)
-                       else (T.Size * Scale, 0.0, 0.0, T.Size, 0.0, T.Rise)),
-                      C.Text_Matrix),
-                   C.GS.CTM),
-                Advance     => (0.0, 0.0),
-                Width       => G.Width / 1000.0,
-                Ascent      => Ascent,
-                Descent     => Descent,
-                Ink         => ((0.0, 0.0), (0.0, 0.0)),
-                Has_Ink     => False,
-                Visible     => Paint,
-                Hidden      => C.Hidden_At > 0,
-                In_Program  => not C.Sub.Is_Empty or else C.In_Glyph > 0,
-                Vertical    => Vertical,
-                Marked_Id   => Marked_Id,
-                Span        => Span));
-         end;
+         Record_Glyph;
+         if Result /= Success then
+            return;
+         end if;
          C.Glyphs := C.Glyphs + 1;
          if C.Glyphs > Natural (Op.Profile.Glyphs_Per_Page) then
             Fail (Diag.Limit_Exceeded, Resource_Limit_Exceeded);
@@ -240,170 +401,58 @@ begin
          if Result /= Success then
             return;
          end if;
-         if Draw and then G.Found and then Type3 then
-            Run_Glyph
-              (F, Natural (G.Code),
-               Geometry.Multiply
-                 (Geometry.Multiply
-                    (Fonts.Font_Matrix (F), Geometry.Multiply
-                       ((T.Size * Scale, 0.0, 0.0, T.Size, 0.0, T.Rise), C.Text_Matrix)),
-                  C.GS.CTM));
-            if Result /= Success then
-               return;
-            end if;
-         elsif Draw and then G.Found and then Bitmaps then
-            declare
-               Picture : Fonts.Bitmap_Glyph;
-               Outcome : Fonts.Outline_Result;
-            begin
-               Fonts.Bitmap (F, G.Glyph, Picture, Outcome, Result);
-               if Result /= Success then
-                  return;
-               end if;
-               case Outcome is
-                  when Fonts.Complete =>
-                     Paint_Bitmap (Picture, G.Glyph, Placement_Of (G));
-                     if Result /= Success then
-                        return;
-                     end if;
-                  when Fonts.Malformed =>
-                     if C.Mode = Strict then
-                        Fail (Diag.Font_Invalid);
-                        return;
-                     end if;
-                     Later_Phase (Diag.Font_Invalid);
-                     if Result /= Success then
-                        return;
-                     end if;
-                  when others =>
-                     Later_Phase (Diag.Glyph_Missing);
-                     if Result /= Success then
-                        return;
-                     end if;
-               end case;
-            end;
-         elsif Draw and then G.Found then
-            declare
-               Placement : constant Geometry.Matrix := Placement_Of (G);
-               Mark    : constant Ada.Containers.Count_Type := Glyph_Path.Length;
-               Budget  : Natural := Natural (Op.Profile.Glyph_Outline_Points);
-               Outcome : Fonts.Outline_Result;
-            begin
-               Fonts.Outline (F, G.Glyph, Placement, Budget, Add_Glyph_Segment'Access, Outcome);
-               if Overflow then
-                  Fail (Diag.Limit_Exceeded, Resource_Limit_Exceeded);
-                  return;
-               end if;
-               case Outcome is
-                  when Fonts.Complete =>
-                     --  The ink: the outline's points, control points included.
-                     if Glyph_Path.Length > Mark then
-                        declare
-                           Low  : Geometry.Point := (Long_Float'Last, Long_Float'Last);
-                           High : Geometry.Point := (Long_Float'First, Long_Float'First);
-
-                           --  In canonical space.
-                           procedure Cover (User : Geometry.Point) is
-                              P : constant Geometry.Point := Geometry.Apply (C.GS.CTM, User);
-                           begin
-                              Low := (Long_Float'Min (Low.X, P.X), Long_Float'Min (Low.Y, P.Y));
-                              High := (Long_Float'Max (High.X, P.X), Long_Float'Max (High.Y, P.Y));
-                           end Cover;
-                        begin
-                           for K in Natural (Mark) + 1 .. Natural (Glyph_Path.Length) loop
-                              declare
-                                 S : constant DC.Segment := Glyph_Path (K);
-                              begin
-                                 case S.Kind is
-                                    when DC.Move_To | DC.Line_To =>
-                                       Cover (S.P1);
-                                    when DC.Curve_To =>
-                                       Cover (S.P1);
-                                       Cover (S.P2);
-                                       Cover (S.P3);
-                                    when DC.Close_Path =>
-                                       null;
-                                 end case;
-                              end;
-                           end loop;
-                           if Low.X <= High.X then
-                              declare
-                                 Last : DD.Cluster renames Target.Clusters.Reference (Target.Clusters.Last_Index);
-                              begin
-                                 Last.Ink := (Low, High);
-                                 Last.Has_Ink := True;
-                              end;
-                           end if;
-                        end;
-                     end if;
-                  when Fonts.Budget_Exhausted | Fonts.Limit_Exceeded =>
-                     Fail (Diag.Limit_Exceeded, Resource_Limit_Exceeded);
-                     return;
-                  when Fonts.Missing | Fonts.Malformed =>
-                     --  Never show part of a glyph as if it were whole.
-                     Glyph_Path.Set_Length (Mark);
-                     if Outcome = Fonts.Malformed and then C.Mode = Strict then
-                        --  Malformed data, not an unsupported feature.
-                        Fail (Diag.Font_Invalid);
-                        return;
-                     end if;
-                     Later_Phase (if Outcome = Fonts.Missing then Diag.Glyph_Missing else Diag.Font_Invalid);
-                     if Result /= Success then
-                        return;
-                     end if;
-               end case;
-            end;
-         elsif Draw then
-            Later_Phase (Diag.Glyph_Missing);
-            if Result /= Success then
-               return;
-            end if;
-         end if;
-         declare
-            Space : constant Long_Float :=
-              (if G.Length = 1 and then G.Code = 32 then T.Word_Spacing else 0.0);
-            Before : constant Geometry.Matrix := C.Text_Matrix;
-         begin
-            if Vertical then
-               Advance (G.Vertical_Advance / 1000.0 * T.Size + T.Character_Spacing + Space, True);
-            else
-               Advance ((G.Width / 1000.0 * T.Size + T.Character_Spacing + Space) * Scale, False);
-            end if;
-            declare
-               From : constant Geometry.Point := Geometry.Apply (C.GS.CTM, (Before.E, Before.F));
-               To   : constant Geometry.Point := Geometry.Apply (C.GS.CTM, (C.Text_Matrix.E, C.Text_Matrix.F));
-            begin
-               Target.Clusters.Reference (Target.Clusters.Last_Index).Advance := (To.X - From.X, To.Y - From.Y);
-            end;
-         end;
-      end loop;
-   end;
-   if Paint and then not Glyph_Path.Is_Empty then
-      declare
-         Stored : DC.Item_Range;
-      begin
-         Store_Segments (Glyph_Path, Stored);
+         Draw_Glyph;
          if Result /= Success then
             return;
          end if;
-         declare
-            --  A side whose space is a /None colorant makes no marks.
-            Fills   : constant Boolean := T.Render_Mode in 0 | 2 | 4 | 6 and then not C.GS.Fill_Space.No_Marks;
-            Strokes : constant Boolean :=
-              T.Render_Mode in 1 | 2 | 5 | 6 and then not C.GS.Stroke_Space.No_Marks;
-         begin
-            if Fills or else Strokes then
-               Item := Base_Command ((if Fills and then Strokes then DC.Fill_And_Stroke_Path
-                                      elsif Fills then DC.Fill_Path else DC.Stroke_Path));
-               Item.Path := Stored;
-               Item.Rule := DC.Nonzero;
-               Emit (Item);
-               if Result /= Success then
-                  return;
-               end if;
-            end if;
-         end;
+         Advance_Glyph;
+      end loop;
+   end Show_Glyphs;
+
+   --  Paints the outlines collected for a painting rendering mode.
+   procedure Paint_Glyph_Path is
+      Stored : DC.Item_Range;
+   begin
+      Store_Segments (Glyph_Path, Stored);
+      if Result /= Success then
+         return;
+      end if;
+      declare
+         --  A side whose space is a /None colorant makes no marks.
+         Fills   : constant Boolean := T.Render_Mode in 0 | 2 | 4 | 6 and then not C.GS.Fill_Space.No_Marks;
+         Strokes : constant Boolean :=
+           T.Render_Mode in 1 | 2 | 5 | 6 and then not C.GS.Stroke_Space.No_Marks;
+      begin
+         if Fills or else Strokes then
+            Item := Base_Command ((if Fills and then Strokes then DC.Fill_And_Stroke_Path
+                                   elsif Fills then DC.Fill_Path else DC.Stroke_Path));
+            Item.Path := Stored;
+            Item.Rule := DC.Nonzero;
+            Emit (Item);
+         end if;
       end;
+   end Paint_Glyph_Path;
+begin
+   Emit_Run;
+   if Result /= Success then
+      return;
+   end if;
+   Current_Font (Index);
+   if Result /= Success then
+      return;
+   elsif Index = 0 then
+      Without_Font;
+      return;
+   end if;
+   Show_Glyphs;
+   if Result /= Success then
+      return;
+   end if;
+   if Paint and then not Glyph_Path.Is_Empty then
+      Paint_Glyph_Path;
+      if Result /= Success then
+         return;
+      end if;
    end if;
    if Clip then
       C.Text_Clip.Append (Glyph_Path);
