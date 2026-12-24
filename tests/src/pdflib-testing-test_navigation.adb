@@ -11,6 +11,7 @@ with Pdflib.Forms;
 with Pdflib.Limits;
 with Pdflib.Navigation;
 with Pdflib.Rendering;
+with Pdflib.Testing.Font_Files;
 with Pdflib.Testing.Writer;
 with Pdflib.Text;
 
@@ -980,6 +981,96 @@ package body Pdflib.Testing.Test_Navigation is
       end;
    end Active_Content;
 
+   --  Malformed annotation entries: exact status and code; what is not drawn.
+   procedure Malformed_Annotations (T : in out AUnit.Test_Cases.Test_Case'Class) is
+      use type Diagnostics.Code;
+      pragma Unreferenced (T);
+      package FF renames Pdflib.Testing.Font_Files;
+      Form : constant String := "/Type /XObject /Subtype /Form";
+      Tiny : constant String := "0.000000000000000000000001";
+      Objects : constant FF.Extra_List :=
+        [FF.Obj (5, "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"),
+         FF.Obj (7, "<< /Type /OCG /Name (g) >>"),
+         FF.Obj (8, "<< /Type /OCMD /OCGs [7 0 R] /VE [/Not 7 0 R] >>"),
+         FF.Str (9, Form & " /BBox [0 0 10 10]", "1 0 0 rg 0 0 10 10 re f"),
+         FF.Str (10, Form & " /BBox [0 0 10 10] /Resources << /Font << /F1 5 0 R >> >>",
+                 "BT /F1 5 Tf (a) Tj ET q"),
+         FF.Str (11, Form & " /BBox [0 0 " & Tiny & " " & Tiny & "]", "0 0 1 1 re f"),
+         FF.Str (12, Form & " /BBox [0 0 0 10]", "0 0 1 1 re f"),
+         FF.Obj (99, "<< /Broken")];
+      Catalog : constant String := "/OCProperties << /OCGs [7 0 R] /D << >> >>";
+
+      type Text_Access is access constant String;
+      type Case_Row is record
+         Annotation : Text_Access;
+         Mode       : DL.Build_Mode;
+         Expected   : Status;
+         Id         : Diagnostics.Code;
+         Drawn      : Boolean;   --  the annotation's commands are in the list
+      end record;
+
+      function A (Text : String) return Text_Access is (new String'(Text));
+
+      St  : constant DL.Build_Mode := DL.Strict;
+      BE  : constant DL.Build_Mode := DL.Best_Effort;
+      Mal : constant Diagnostics.Code := Diagnostics.Object_Malformed;
+      None : constant Diagnostics.Code := Diagnostics.No_Code;
+      Rows : constant array (Positive range <>) of Case_Row :=
+        [(A ("/Subtype 99 0 R /Rect [0 0 10 10] /AP << /N 9 0 R >>"), St, Invalid_Document, Mal, False),
+         (A ("/Subtype /Square /Rect [0 0 10 10] /F (x) /AP << /N 9 0 R >>"), St, Success, Mal, True),
+         (A ("/Subtype /Link /Rect [0 0 10 10] /A 99 0 R /AP << /N 9 0 R >>"), St, Invalid_Document, Mal, False),
+         (A ("/Subtype /Square /Rect [0 0 10 10] /F 99 0 R /AP << /N 9 0 R >>"), St, Invalid_Document, Mal, False),
+         --  Invisible hides only nonstandard annotation types.
+         (A ("/Subtype /Foo /Rect [0 0 10 10] /F 1 /AP << /N 9 0 R >>"), St, Success, None, False),
+         (A ("/Subtype /Square /Rect [0 0 10 10] /F 1 /AP << /N 9 0 R >>"), St, Success, None, True),
+         (A ("/Subtype /Square /Rect [0 0 10 10] /OC 8 0 R /AP << /N 9 0 R >>"), St, Unsupported_Feature,
+          Diagnostics.Optional_Content_Unsupported, False),
+         (A ("/Subtype /Square /Rect [0 0 10 10] /OC 8 0 R /AP << /N 9 0 R >>"), BE, Incomplete_Rendering,
+          Diagnostics.Optional_Content_Unsupported, False),
+         (A ("/Subtype /Square /Rect [0 0 10 10] /AP 99 0 R"), St, Invalid_Document, Mal, False),
+         (A ("/Subtype /Widget /Rect [0 0 10 10] /AS 99 0 R /AP << /N << /On 9 0 R >> >>"), St, Invalid_Document,
+          Mal, False),
+         (A ("/Subtype /Widget /Rect [0 0 10 10] /AS /Off /AP << /N << /On 9 0 R >> >>"), St, Success, None, False),
+         (A ("/Subtype /Widget /Rect [0 0 10 10] /AS /On /AP << /N << /On 99 0 R >> >>"), St, Invalid_Document,
+          Mal, False),
+         --  Rectangles and boxes the appearance cannot be mapped onto.
+         (A ("/Subtype /Square /Rect [0 0 1] /AP << /N 9 0 R >>"), St, Invalid_Document,
+          Diagnostics.Resource_Invalid, False),
+         (A ("/Subtype /Square /Rect [0 0 1] /AP << /N 9 0 R >>"), BE, Incomplete_Rendering,
+          Diagnostics.Resource_Invalid, False),
+         (A ("/Subtype /Square /Rect [0 0 0 10] /AP << /N 9 0 R >>"), St, Success, None, False),
+         (A ("/Subtype /Square /Rect [0 0 10 10] /AP << /N 12 0 R >>"), St, Success, None, False),
+         (A ("/Subtype /Square /Rect [0 0 10000000 10000000] /AP << /N 11 0 R >>"), St, Resource_Limit_Exceeded,
+          Diagnostics.Limit_Exceeded, False),
+         --  A failing appearance that showed text: dropped with its text in Best_Effort.
+         (A ("/Subtype /Square /Rect [0 0 10 10] /AP << /N 10 0 R >>"), St, Invalid_Document,
+          Diagnostics.Graphics_State_Unbalanced, False),
+         (A ("/Subtype /Square /Rect [0 0 10 10] /AP << /N 10 0 R >>"), BE, Incomplete_Rendering,
+          Diagnostics.Graphics_State_Unbalanced, False)];
+
+      procedure Run (Page_Extra : String; Mode : DL.Build_Mode; Expected : Status; Id : Diagnostics.Code;
+                     Drawn : Boolean; Label : String)
+      is
+         List     : DL.Display_List;
+         Messages : Diagnostics.Diagnostic_List;
+         Result   : Status;
+      begin
+         FF.Build (FF.File ("", "/F1 5 0 R", Objects, Page_Extra => Page_Extra, Catalog_Extra => Catalog),
+                   List, Messages, Result, Mode, Font_Dir => FF.Fonts_Dir);
+         Assert (Result = Expected, Label & ": " & Result'Image & " " & Messages.Primary_Failure.Id'Image);
+         Assert (Id = Diagnostics.No_Code or else Messages.Contains (Id), Label & ": no " & Id'Image);
+         if Result in Success | Incomplete_Rendering then
+            Assert ((DL.Length (List) > 0) = Drawn, Label & ": drawn" & DL.Length (List)'Image);
+         end if;
+      end Run;
+   begin
+      for Row of Rows loop
+         Run ("/Annots [<< " & Row.Annotation.all & " >>]", Row.Mode, Row.Expected, Row.Id, Row.Drawn,
+              Row.Annotation.all & " " & Row.Mode'Image);
+      end loop;
+      Run ("/Annots 5", DL.Strict, Success, Mal, False, "Annots not an array");
+   end Malformed_Annotations;
+
    overriding procedure Register_Tests (T : in out Test) is
       use AUnit.Test_Cases.Registration;
    begin
@@ -989,6 +1080,8 @@ package body Pdflib.Testing.Test_Navigation is
                         "P12-02 NoZoom keeps its size at every resolution, NoRotate its orientation; tiles agree");
       Register_Routine (T, Appearances'Access,
                         "P12-02 normal appearances, AS, Matrix/BBox to Rect, Hidden/NoView/Print, missing AP");
+      Register_Routine (T, Malformed_Annotations'Access,
+                        "P12-02 malformed annotation entries, states, rectangles and failing appearances");
       Register_Routine (T, Synthesized_Appearances'Access,
                         "P12-02 appearances drawn from Link, shape, line, Ink, markup and Widget entries");
       Register_Routine (T, Form_Fields'Access,

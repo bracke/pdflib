@@ -9,6 +9,7 @@ with Pdflib.Geometry;
 with Pdflib.Internal.Font_Substitutes;
 with Pdflib.Internal.Test_Support;
 with Pdflib.Limits;
+with Pdflib.Rendering;
 with Pdflib.Testing.Font_Builder;
 with Pdflib.Testing.Font_Files;
 with Pdflib.Text;
@@ -788,6 +789,78 @@ package body Pdflib.Testing.Test_CJK_Fonts is
                     All_Roles, [Vertical_Square, Vertical_Composite], "Adobe-CNS1: zh-TW, then zh-HK");
    end Language_Systems;
 
+   ---------------------------------------------------------------------------
+   --  D31-07 edges
+
+   --  Parent-tree lookups that miss or find no array, a pattern cell's own
+   --  /StructParents, a language variant shown again, and the font limit
+   --  counting variants.
+   procedure Language_Edges (T : in out AUnit.Test_Cases.Test_Case'Class) is
+      pragma Unreferenced (T);
+      Mark : constant String := "/F1 10 Tf 20 30 Td <0001> Tj";
+      function Marked (Id : Natural) return String is ("/P << /MCID" & Id'Image & " >> BDC BT " & Mark & " ET EMC");
+      Tree : constant Extra_List :=
+        [Obj (20, "<< /Type /StructTreeRoot /ParentTree 21 0 R >>"),
+         Obj (21, "<< /Nums [0 [22 0 R] 1 [24 0 R] 2 [22 0 R] 3 5] >>"),
+         Obj (22, "<< /Type /StructElem /S /P /P 20 0 R /Lang (zh-Hant) >>"),
+         Obj (24, "<< /Type /StructElem /S /P /P 20 0 R /Lang (ko) >>"),
+         Str (31, "/PatternType 1 /PaintType 1 /TilingType 1 /BBox [0 0 200 100] /XStep 200 /YStep 100"
+              & " /Resources << /Font << /F1 5 0 R >> >> /StructParents 1", Marked (0))];
+      Objects : constant Extra_List := Identity_Font & Tree;
+      Catalog : constant String := "/Lang (ja) /StructTreeRoot 20 0 R";
+      Vertical : constant Extra_List := Identity_Font ("65E5", Vertical => True);
+      Roles    : constant Role_List :=
+        [Role (Docs.Japan1, Docs.Sans, Language_Font), Role (Docs.CNS1, Docs.Sans, Vertical_Font)];
+      P : Limits.Limit_Profile := Limits.Default_Profile;
+   begin
+      Write_Fonts;
+      Expect_Fill (Marked (0), Objects, Only (Docs.CNS1), Triangle, "the first of four entries", Catalog => Catalog,
+                   Page => "/StructParents 0");
+      Expect_Fill (Marked (0), Objects, Only (Docs.Japan1), Triangle, "/StructParents not in the tree",
+                   Catalog => Catalog, Page => "/StructParents 7");
+      Expect_Fill (Marked (0), Objects, Only (Docs.Japan1), Triangle, "a tree entry that is no array",
+                   Catalog => Catalog, Page => "/StructParents 3");
+      --  A pattern cell's own /StructParents (ko) chooses its font, not the page's entry (zh-Hant).
+      declare
+         function Drawn (Roles : Role_List; Content : String := "/Pattern cs /P scn 0 0 200 100 re f";
+                         Page : String := "/StructParents 0") return Byte_Array
+         is
+            List     : DL.Display_List;
+            Messages : Diag.Diagnostic_List;
+            Result   : Status;
+            S        : Pdflib.Rendering.Surface;
+         begin
+            Build (File (Content, "/F1 5 0 R", Objects,
+                         Other_Resources => "/Pattern << /P 31 0 R >>", Page_Extra => Page,
+                         Catalog_Extra => Catalog), Roles, List, Messages, Result);
+            Assert (Result = Success, "pattern cell: build " & Result'Image);
+            Pdflib.Rendering.Render (List, 72.0, S, Messages, Result);
+            Assert (Result = Success, "pattern cell: render " & Result'Image);
+            return Pdflib.Rendering.Bytes (S);
+         end Drawn;
+      begin
+         Assert (Drawn (Only (Docs.Korea1)) = Drawn (Only (Docs.Korea1), Marked (0), "/StructParents 1"),
+                 "the cell's ko element decides, not the page's zh-Hant");
+         declare
+            List     : DL.Display_List;
+            Messages : Diag.Diagnostic_List;
+            Result   : Status;
+         begin
+            Build (File ("/Pattern cs /P scn 0 0 200 100 re f", "/F1 5 0 R", Objects,
+                         Other_Resources => "/Pattern << /P 31 0 R >>", Page_Extra => "/StructParents 0",
+                         Catalog_Extra => Catalog), Only (Docs.CNS1), List, Messages, Result);
+            Assert (Result = Unsupported_Feature and then Diag.Contains (Messages, Diag.Glyph_Missing),
+                    "the page's zh-Hant entry is not used in the cell: " & Result'Image);
+         end;
+      end;
+      --  The second zh-Hant run reuses the variant loaded for the first.
+      Expect_Fills (Span ("(ja)", Show_One) & " " & Span ("(zh-Hant)", Show_One) & " " & Span ("(zh-Hant)", Show_One),
+                    Vertical, Roles, [Vertical_Arch, Vertical_Triangle, Vertical_Triangle], "ja, zh-Hant, zh-Hant");
+      P.Font_Count := 1;
+      Expect_Status (Span ("(ja)", Show_One) & " " & Span ("(zh-Hant)", Show_One), Vertical, Roles,
+                     Resource_Limit_Exceeded, Diag.Limit_Exceeded, "a variant beyond Font_Count", Profile => P);
+   end Language_Edges;
+
    overriding procedure Register_Tests (T : in out Test) is
       use AUnit.Test_Cases.Registration;
    begin
@@ -810,6 +883,8 @@ package body Pdflib.Testing.Test_CJK_Fonts is
                         & "per run");
       Register_Routine (T, Language_Systems'Access,
                         "D31-08 vertical forms of the collection's OpenType language system: JAN, ZHS, ZHT, ZHH, KOR");
+      Register_Routine (T, Language_Edges'Access,
+                        "D31-07 parent tree misses, a pattern cell's /StructParents, a reused variant, Font_Count");
    end Register_Tests;
 
 end Pdflib.Testing.Test_CJK_Fonts;

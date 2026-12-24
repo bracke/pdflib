@@ -505,11 +505,72 @@ package body Pdflib.Testing.Test_Render is
       end;
    end Tiles;
 
+   --  P07-02 stroke edges: a dash phase beyond the first dash, zero-length
+   --  dashes with projecting caps, a line after closepath, and the segment
+   --  budget exhausted while stroking (segments, joins, dashes).
+   procedure Stroke_Edges (T : in out AUnit.Test_Cases.Test_Case'Class) is
+      pragma Unreferenced (T);
+      S        : R.Surface;
+      Messages : Diagnostics.Diagnostic_List;
+      Result   : Status;
+   begin
+      --  Phase 4 of [3 2]: one unit of gap, then the dash from x = 1 to 4.
+      Draw ("4 w [3 2] 4 d 0 50 m 100 50 l S", S);
+      Assert (not Dark (S, 0, Row (50.0)) and then Dark (S, 2, Row (50.0)) and then not Dark (S, 5, Row (50.0))
+              and then Dark (S, 7, Row (50.0)), "dash phase past the first dash");
+      --  Zero-length dashes are squares along the path with projecting caps.
+      Draw ("2 J 4 w [0 10] 0 d 0 50 m 100 50 l S", S);
+      Assert (Dark (S, 10, Row (50.0)) and then Dark (S, 11, Row (51.0)) and then not Dark (S, 5, Row (50.0))
+              and then not Dark (S, 10, Row (54.0)), "zero-length dashes with square caps");
+      Draw ("[0 10] 0 d 4 w 0 50 m 100 50 l S", S);
+      Assert (Count_Dark (S) = 0, "zero-length dashes with butt caps paint nothing");
+      --  After h the current point is the subpath's start; l continues from there.
+      Draw ("4 w 10 10 m 50 10 l h 10 50 l S", S);
+      Assert (Dark (S, 10, Row (30.0)) and then Dark (S, 30, Row (10.0)), "line after closepath");
+      --  A DeviceCMYK fill.
+      Draw ("0 1 1 0 k 0 0 10 10 re f", S);
+      Assert (R.Pixel (S, 5, 95) = (255, 0, 0, 255), "DeviceCMYK red");
+      --  A singular image matrix paints nothing.
+      Draw ("q 0 0 0 0 0 0 cm BI /W 1 /H 1 /BPC 8 /CS /G ID x EI Q", S);
+      Assert (Count_Dark (S) = 0, "singular image matrix");
+      --  The segment budget covers stroke polygons, joins and dashes.
+      declare
+         type Text_Access is access constant String;
+         type Budget_Case is record
+            Segments : Positive;
+            Content  : Text_Access;
+         end record;
+         Cases : constant array (1 .. 5) of Budget_Case :=
+           [(10, new String'("4 w 0 0 m 10 0 l 20 5 l 30 0 l S")),     --  the second segment's polygon
+            (12, new String'("4 w 0 0 m 10 0 l 20 5 l S")),            --  the join of an open polyline
+            (15, new String'("4 w 0 0 m 10 0 l 20 5 l h S")),          --  the first join of a closed one
+            (3, new String'("4 w [5 5] 0 d 0 50 m 100 50 l S")),       --  the first dash's polygon
+            (5, new String'("4 w [5 5] 0 d 0 50 m 100 50 l S"))];      --  the first dash boundary
+      begin
+         for C of Cases loop
+            declare
+               P    : Limits.Limit_Profile := Limits.Default_Profile;
+               List : DL.Display_List;
+               Out_S : R.Surface;
+            begin
+               P.Path_Segments := Pdflib.Limits.Count_Limit (C.Segments);
+               Compile (List, C.Content.all, Profile => P);
+               R.Render (List, 72.0, Out_S, Messages, Result, Options);
+               Assert (Result = Resource_Limit_Exceeded and then R.Is_Empty (Out_S)
+                       and then Messages.Contains (Diagnostics.Limit_Exceeded),
+                       "stroke budget" & C.Segments'Image & " " & C.Content.all & ": " & Result'Image);
+            end;
+         end loop;
+      end;
+   end Stroke_Edges;
+
    overriding procedure Register_Tests (T : in out Test) is
       use AUnit.Test_Cases.Registration;
    begin
       Register_Routine (T, Fills'Access, "P07-01 analytic fills, winding rules, holes, self intersections, curves");
       Register_Routine (T, Strokes'Access, "P07-02 caps, joins, miter fallback, dashes, transforms, hairlines");
+      Register_Routine (T, Stroke_Edges'Access,
+                        "P07-02 dash phase, zero-length dashes, line after h, CMYK, singular image, stroke budget");
       Register_Routine (T, Clips'Access, "P07-03 clip intersection and restore, antialiased edges, crop, rotation");
       Register_Routine (T, Buffers'Access, "P07-04 caller buffers, canaries, formats, backgrounds, cleanup");
       Register_Routine (T, Tiles'Access, "P07-05 tiles equal whole render; subdivision and edge limits");

@@ -12,6 +12,7 @@ with Pdflib.Pages;
 with Pdflib.Rendering;
 with Pdflib.Security;
 with Pdflib.Testing.Fixtures;
+with Pdflib.Testing.Seeds;
 with Pdflib.Testing.Writer;
 with Pdflib.Text;
 
@@ -422,6 +423,45 @@ package body Pdflib.Testing.Test_Repair is
       Assert (Pages.Count (Doc) = 1 and then Media_Width (Doc, 1) = 100.0, "the page of the scanned catalog");
    end Catalog_Candidate;
 
+   --  Truncated Flate content cut inside a text object, marked content and a
+   --  saved state: Best_Effort closes what the kept part left open.
+   procedure Truncated_Open_Content (T : in out AUnit.Test_Cases.Test_Case'Class) is
+      pragma Unreferenced (T);
+      Text     : Unbounded_String := To_Unbounded_String ("q 1 0 0 rg 0 0 5 5 re f /T BMC /S BMC BT /F1 1 Tf ");
+      W        : Writer.Writer;
+      Doc      : Documents.Document;
+      List     : DL.Display_List;
+      Messages : Diag.Diagnostic_List;
+      R        : Status;
+   begin
+      for K in 1 .. 400 loop
+         Append (Text, "(abc) Tj ");
+      end loop;
+      Append (Text, "ET EMC EMC Q");
+      declare
+         Packed : constant String := Pdflib.Testing.Seeds.Flate (To_String (Text));
+         Cut    : constant String := Packed (Packed'First .. Packed'First + Packed'Length / 2);
+      begin
+         W.Header;
+         W.Object (1, "<< /Type /Catalog /Pages 2 0 R >>");
+         W.Object (2, "<< /Type /Pages /Kids [3 0 R] /Count 1 >>");
+         W.Object (3, "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /Resources << /Font << /F1"
+                   & " << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> >> >> /Contents 4 0 R >>");
+         W.Stream (4, "/Filter /FlateDecode", Cut);
+         W.Classic_Xref ("<< /Size 5 /Root 1 0 R >>");
+      end;
+      Documents.Open_Memory (Doc, W.Bytes, Limits.Default_Profile, R);
+      Assert (R = Success, "open: " & R'Image);
+      DL.Build (List, Doc, 1, Messages, R);
+      Assert (R = Invalid_Document, "Strict build of truncated content: " & R'Image);
+      DL.Build (List, Doc, 1, Messages, R, DL.Best_Effort);
+      Assert (R = Incomplete_Rendering and then Messages.Contains (Diag.Stream_Truncated_Kept),
+              "Best_Effort build: " & R'Image & " " & Messages.Primary_Failure.Id'Image);
+      Assert (List.Element (1).Kind = Pdflib.Display_Commands.Fill_Path
+              and then List.Element (List.Length).Kind = Pdflib.Display_Commands.End_Marked_Content,
+              "the fill kept, the marked content closed last");
+   end Truncated_Open_Content;
+
    overriding procedure Register_Tests (T : in out Test) is
       use AUnit.Test_Cases.Registration;
    begin
@@ -440,6 +480,8 @@ package body Pdflib.Testing.Test_Repair is
       Register_Routine (T, Stream_Lengths'Access, "D28-07 repairs /Length shorter and longer than the data");
       Register_Routine (T, Truncated_Flate'Access,
                         "D28-08 truncated Flate content and image: kept in Best_Effort, failure in Strict");
+      Register_Routine (T, Truncated_Open_Content'Access,
+                        "D28-08 truncated content inside text, marked content and q: closed in Best_Effort");
       Register_Routine (T, Encrypted'Access, "D28-09 an encrypted file with a broken cross-reference table");
       Register_Routine (T, Catalog_Candidate'Access,
                         "D28-10 a consistent table whose /Root is unusable: the scanned catalog is used");
