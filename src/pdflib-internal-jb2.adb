@@ -52,6 +52,14 @@ package body Pdflib.Internal.JB2 is
       return Data;
    end Copy;
 
+   --  Whether the page dimensions are nonzero and within the profile's image limits.
+   function Page_Fits (Info : J.Page_Info; Bounds : Pdflib.Limits.Limit_Profile) return Boolean is
+     (not (Info.Width = 0 or else Info.Height = 0
+           or else Long_Long_Integer (Info.Width) > Long_Long_Integer (Bounds.Image_Width)
+           or else Long_Long_Integer (Info.Height) > Long_Long_Integer (Bounds.Image_Height)
+           or else Long_Long_Integer (Info.Width) * Long_Long_Integer (Info.Height)
+                   > Long_Long_Integer (Bounds.Image_Pixels)));
+
    procedure Decode
      (Op      : in out Budgets.Operation;
       Input   : Byte_Array;
@@ -124,11 +132,7 @@ package body Pdflib.Internal.JB2 is
             Fail_With (R);
             return;
          end if;
-         if Info.Width = 0 or else Info.Height = 0
-           or else Long_Long_Integer (Info.Width) > Long_Long_Integer (Bounds.Image_Width)
-           or else Long_Long_Integer (Info.Height) > Long_Long_Integer (Bounds.Image_Height)
-           or else Long_Long_Integer (Info.Width) * Long_Long_Integer (Info.Height) > Pixels
-         then
+         if not Page_Fits (Info, Bounds) then
             Clean;
             Op.Fail (Diagnostics.Limit_Exceeded, Resource_Limit_Exceeded, Result);
             return;

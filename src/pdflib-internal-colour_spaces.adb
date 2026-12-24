@@ -134,22 +134,10 @@ package body Pdflib.Internal.Colour_Spaces is
          return True;
       end Numbers;
 
-      --  CalGray, CalRGB or Lab parameters.
-      procedure Calibrated (Family : Family_Kind; Raw : Objects.Object) is
-         Dict   : Objects.Object;
+      --  WhitePoint (required, Y = 1) and BlackPoint (optional, below the white point).
+      procedure Read_White_Black (Dict : Objects.Object) is
          Values : Matrix_Values;
-         V      : Objects.Object;
       begin
-         Walk.Direct (Raw, Dict, Result);
-         if Result /= Success then
-            return;
-         end if;
-         if Objects.Kind (Dict) /= Objects.Dictionary_Object then
-            Fail;
-            return;
-         end if;
-         Item.Family := Family;
-         Item.Device := (if Family = Cal_Gray then DC.Device_Gray else DC.Device_RGB);
          if not Numbers (Dict, "WhitePoint", 3, Values, True) then
             return;
          end if;
@@ -168,60 +156,506 @@ package body Pdflib.Internal.Colour_Spaces is
             end if;
          end loop;
          Item.Black := [Values (1), Values (2), Values (3)];
+      end Read_White_Black;
+
+      --  CalGray /Gamma: a number in (0, 100].
+      procedure Read_Gray_Gamma (Dict : Objects.Object) is
+         V : Objects.Object;
+      begin
+         Walk.Direct (Objects.Get (Dict, "Gamma"), V, Result);
+         if Result /= Success then
+            return;
+         end if;
+         if not Objects.Is_Null (V) then
+            if not Objects.Is_Number (V) or else Objects.Number_Value (V) <= 0.0
+              or else Objects.Number_Value (V) > 100.0
+            then
+               Fail;
+               return;
+            end if;
+            Item.Gamma := [others => Objects.Number_Value (V)];
+         end if;
+      end Read_Gray_Gamma;
+
+      --  CalRGB /Gamma (three numbers in (0, 100]) and /Matrix.
+      procedure Read_RGB_Parameters (Dict : Objects.Object) is
+         Values : Matrix_Values;
+      begin
+         if not Numbers (Dict, "Gamma", 3, Values, False) then
+            return;
+         end if;
+         if Objects.Has_Key (Dict, "Gamma") then
+            for K in 1 .. 3 loop
+               if Values (K) <= 0.0 or else Values (K) > 100.0 then
+                  Fail;
+                  return;
+               end if;
+               Item.Gamma (K) := Values (K);
+            end loop;
+         end if;
+         if Objects.Has_Key (Dict, "Matrix") then
+            if not Numbers (Dict, "Matrix", 9, Values, True) then
+               return;
+            end if;
+            Item.Matrix := Values;
+         end if;
+      end Read_RGB_Parameters;
+
+      --  Lab /Range: two ordered pairs.
+      procedure Read_Lab_Range (Dict : Objects.Object) is
+         Values : Matrix_Values;
+      begin
+         if Objects.Has_Key (Dict, "Range") then
+            if not Numbers (Dict, "Range", 4, Values, True) then
+               return;
+            end if;
+            if Values (1) > Values (2) or else Values (3) > Values (4) then
+               Fail;
+               return;
+            end if;
+            Item.Lab_Range := [Values (1), Values (2), Values (3), Values (4)];
+         end if;
+      end Read_Lab_Range;
+
+      --  CalGray, CalRGB or Lab parameters.
+      procedure Calibrated (Family : Family_Kind; Raw : Objects.Object) is
+         Dict   : Objects.Object;
+      begin
+         Walk.Direct (Raw, Dict, Result);
+         if Result /= Success then
+            return;
+         end if;
+         if Objects.Kind (Dict) /= Objects.Dictionary_Object then
+            Fail;
+            return;
+         end if;
+         Item.Family := Family;
+         Item.Device := (if Family = Cal_Gray then DC.Device_Gray else DC.Device_RGB);
+         Read_White_Black (Dict);
+         if Result /= Success then
+            return;
+         end if;
          case Family is
             when Cal_Gray =>
-               Walk.Direct (Objects.Get (Dict, "Gamma"), V, Result);
-               if Result /= Success then
-                  return;
-               end if;
-               if not Objects.Is_Null (V) then
-                  if not Objects.Is_Number (V) or else Objects.Number_Value (V) <= 0.0
-                    or else Objects.Number_Value (V) > 100.0
-                  then
-                     Fail;
-                     return;
-                  end if;
-                  Item.Gamma := [others => Objects.Number_Value (V)];
-               end if;
+               Read_Gray_Gamma (Dict);
             when Cal_RGB =>
-               if not Numbers (Dict, "Gamma", 3, Values, False) then
-                  return;
-               end if;
-               if Objects.Has_Key (Dict, "Gamma") then
-                  for K in 1 .. 3 loop
-                     if Values (K) <= 0.0 or else Values (K) > 100.0 then
-                        Fail;
-                        return;
-                     end if;
-                     Item.Gamma (K) := Values (K);
-                  end loop;
-               end if;
-               if Objects.Has_Key (Dict, "Matrix") then
-                  if not Numbers (Dict, "Matrix", 9, Values, True) then
-                     return;
-                  end if;
-                  Item.Matrix := Values;
-               end if;
+               Read_RGB_Parameters (Dict);
             when Lab =>
-               if Objects.Has_Key (Dict, "Range") then
-                  if not Numbers (Dict, "Range", 4, Values, True) then
-                     return;
-                  end if;
-                  if Values (1) > Values (2) or else Values (3) > Values (4) then
-                     Fail;
-                     return;
-                  end if;
-                  Item.Lab_Range := [Values (1), Values (2), Values (3), Values (4)];
-               end if;
+               Read_Lab_Range (Dict);
             when Device =>
                null;
          end case;
-         Result := Success;
+         --  Every step leaves Result as Success unless it failed.
       end Calibrated;
+
+      --  Whether Direct names a family that needs parameters (it is then malformed alone).
+      function Parameterised_Family (Direct : Objects.Object) return Boolean is
+        (Objects.Is_Name (Direct, "CalGray") or else Objects.Is_Name (Direct, "CalRGB")
+         or else Objects.Is_Name (Direct, "Lab") or else Objects.Is_Name (Direct, "Indexed")
+         or else Objects.Is_Name (Direct, "ICCBased") or else Objects.Is_Name (Direct, "Separation")
+         or else Objects.Is_Name (Direct, "DeviceN"));
+
+      --  The device space for 1, 3 or 4 components.
+      function Device_For (Channels : Long_Long_Integer) return DC.Colour_Space_Kind is
+        (case Channels is
+            when 1 => DC.Device_Gray, when 3 => DC.Device_RGB, when others => DC.Device_CMYK);
+
+      --  Whether [Family ...] of Length entries is a CalGray, CalRGB or Lab space.
+      function Is_Calibrated (Family : Objects.Object; Length : Natural) return Boolean is
+        (Length = 2
+         and then (Objects.Is_Name (Family, "CalGray") or else Objects.Is_Name (Family, "CalRGB")
+                   or else Objects.Is_Name (Family, "Lab")));
+
+      --  The calibrated family Family names.
+      function Calibrated_Family (Family : Objects.Object) return Family_Kind is
+        (if Objects.Is_Name (Family, "CalGray") then Cal_Gray
+         elsif Objects.Is_Name (Family, "CalRGB") then Cal_RGB else Lab);
+
+      --  Whether [Family ...] of Length entries is an Indexed space where one is allowed.
+      function Is_Indexed (Family : Objects.Object; Length : Natural; Allow_Indexed : Boolean) return Boolean is
+        (Allow_Indexed
+         and then (Objects.Is_Name (Family, "Indexed") or else (Inline and then Objects.Is_Name (Family, "I")))
+         and then Length = 4);
+
+      --  Whether [Family ...] of Length entries is a Separation or DeviceN space.
+      function Is_Tinted (Family : Objects.Object; Length : Natural) return Boolean is
+        ((Objects.Is_Name (Family, "Separation") and then Length = 4)
+         or else (Objects.Is_Name (Family, "DeviceN") and then Length in 4 | 5));
 
       --  Resolves a non-Indexed, non-Pattern space into Item.
       procedure Base (Raw : Objects.Object; Depth : Natural; Allow_Indexed : Boolean; Allow_Pat : Boolean) is
          Direct : Objects.Object;
+
+         --  A device family, with its Default override when defaults apply.
+         procedure Set_Device (Kind : DC.Colour_Space_Kind) is
+         begin
+            Item.Family := Device;
+            Item.Device := Kind;
+            if Use_Defaults then
+               Apply_Default (Walk, Kind, Resources, Tints, Item, Result);
+            else
+               Result := Success;
+            end if;
+         end Set_Device;
+
+         --  A name: a device family, Pattern, or a ColorSpace resource.
+         procedure Named is
+            Kind  : DC.Colour_Space_Kind;
+            Group : Objects.Object;
+         begin
+            if Device_Of (Objects.Name_Text (Direct), Inline, Kind) then
+               Set_Device (Kind);
+               return;
+            end if;
+            if Inline and then Objects.Name_Text (Direct) = "I" then
+               Fail;   --  /I alone is not a space
+               return;
+            end if;
+            if Objects.Is_Name (Direct, "Pattern") then
+               if not Allow_Pat then
+                  Fail;
+                  return;
+               end if;
+               Item.Pattern := True;
+               Result := Success;
+               return;
+            end if;
+            if Parameterised_Family (Direct) then
+               Fail;   --  these families need parameters
+               return;
+            end if;
+            --  A resource name.
+            if Objects.Kind (Resources) not in Objects.Dictionary_Object | Objects.Stream_Object then
+               Fail;   --  a named colour space without resources
+               return;
+            end if;
+            Walk.Direct (Objects.Get (Resources, "ColorSpace"), Group, Result);
+            if Result /= Success then
+               return;
+            end if;
+            if Objects.Kind (Group) /= Objects.Dictionary_Object
+              or else not Objects.Has_Key (Group, Objects.Name_Text (Direct))
+            then
+               Op.Fail (Diagnostics.Resource_Missing, Invalid_Document, Result);
+               return;
+            end if;
+            Base (Objects.Get (Group, Objects.Name_Text (Direct)), Depth + 1, Allow_Indexed, Allow_Pat);
+         end Named;
+
+         --  [Family] alone: a device family or Pattern.
+         procedure Single (Family : Objects.Object) is
+            Kind : DC.Colour_Space_Kind;
+         begin
+            if Device_Of (Objects.Name_Text (Family), Inline, Kind) then
+               Set_Device (Kind);
+            elsif Objects.Is_Name (Family, "Pattern") and then Allow_Pat then
+               Item.Pattern := True;
+               Result := Success;
+            else
+               Fail;
+            end if;
+         end Single;
+
+         --  [/Pattern base]: uncoloured patterns, with the underlying space (not Pattern, not Indexed).
+         procedure Pattern_Space is
+         begin
+            if not Allow_Pat then
+               Fail;
+               return;
+            end if;
+            Base (Objects.Element (Direct, 2), Depth + 1, False, False);
+            if Result /= Success then
+               return;
+            end if;
+            if Item.Indexed then
+               Fail;
+               return;
+            end if;
+            Item.Pattern := True;
+            Item.Has_Base := True;
+         end Pattern_Space;
+
+         --  An ICCBased /Alternate: a space of the same component count, not a special family.
+         procedure Read_Alternate (Dict : Objects.Object) is
+            Saved : constant Positive := Base_Components (Item);
+         begin
+            Base (Objects.Get (Dict, "Alternate"), Depth + 1, False, False);
+            if Result /= Success then
+               return;
+            end if;
+            if Base_Components (Item) /= Saved or else Is_Special (Item) then
+               Fail;   --  alternate with a different component count
+            end if;
+         end Read_Alternate;
+
+         --  Decodes and parses the ICC profile Stream, adding it to the store when usable (Id).
+         procedure Load_Profile
+           (Stream    : Objects.Object;
+            Channels  : Positive;
+            Reference : Objects.Reference;
+            Id        : in out Functions.Profile_Id)
+         is
+            Data    : Byte_Buffers.Owned;
+            Profile : ICC.Profile;
+            Outcome : ICC.Outcome := ICC.Malformed;
+         begin
+            Filters.Decode_Stream (Op.all, Walk.Owner.Source.all, Stream, Data, Result);
+            if Result /= Success then
+               return;
+            end if;
+            if not Data.Is_Empty then
+               ICC.Parse (Byte_Buffers.Data (Data) (1 .. Byte_Buffers.Length (Data)), Channels,
+                          Natural (Op.Profile.Function_Samples), Profile, Outcome);
+            end if;
+            case Outcome is
+               when ICC.Usable =>
+                  Functions.Add_Profile (Tints, Profile, Reference, Id);
+               when ICC.Too_Large =>
+                  Op.Fail (Diagnostics.Limit_Exceeded, Resource_Limit_Exceeded, Result);
+               when ICC.Unsupported =>
+                  Op.Note (Diagnostics.Colour_Space_Unsupported, Diagnostics.Warning);
+               when ICC.Malformed | ICC.Mismatch =>
+                  Op.Note (Diagnostics.Resource_Invalid, Diagnostics.Warning);
+            end case;
+         end Load_Profile;
+
+         --  The profile itself, read once per store; applied, the alternate is not used.
+         procedure Use_Profile (Stream : Objects.Object; Channels : Positive) is
+            Raw       : constant Objects.Object := Objects.Element (Direct, 2);
+            Reference : constant Objects.Reference :=
+              (if Objects.Kind (Raw) = Objects.Reference_Object then Objects.Reference_Value (Raw)
+               else (0, 0));
+            Id        : Functions.Profile_Id := Functions.Find_Profile (Tints, Reference, Channels);
+         begin
+            if Id = Functions.No_Profile then
+               Load_Profile (Stream, Channels, Reference, Id);
+               if Result /= Success then
+                  return;
+               end if;
+            end if;
+            if Id /= Functions.No_Profile then
+               --  Applied: the alternate is not used.
+               Item := (others => <>);
+               Item.Device := Device_For (Long_Long_Integer (Channels));
+               Item.Profile := Id;
+            else
+               Item.ICC := True;
+            end if;
+         end Use_Profile;
+
+         --  [/ICCBased stream].
+         procedure ICC_Based is
+            Stream : Objects.Object;
+            Dict   : Objects.Object;
+            N      : Objects.Object;
+         begin
+            Walk.Direct (Objects.Element (Direct, 2), Stream, Result);
+            if Result /= Success then
+               return;
+            end if;
+            if Objects.Kind (Stream) /= Objects.Stream_Object then
+               Fail;
+               return;
+            end if;
+            Dict := Objects.Stream_Dictionary (Stream);
+            Walk.Direct (Objects.Get (Dict, "N"), N, Result);
+            if Result /= Success then
+               return;
+            end if;
+            if Objects.Kind (N) /= Objects.Integer_Object or else Objects.Integer_Value (N) not in 1 | 3 | 4
+            then
+               Fail;
+               return;
+            end if;
+            Item.Family := Device;
+            Item.Device := Device_For (Objects.Integer_Value (N));
+            if Objects.Has_Key (Dict, "Alternate") then
+               Read_Alternate (Dict);
+               if Result /= Success then
+                  return;
+               end if;
+            end if;
+            Use_Profile (Stream, Natural (Objects.Integer_Value (N)));
+            if Result /= Success then
+               return;
+            end if;
+            Result := Success;
+         end ICC_Based;
+
+         --  The Indexed lookup Table (a string or a stream) of at least Needed bytes.
+         procedure Read_Lookup (Table : Objects.Object; Needed : Natural) is
+         begin
+            if Objects.Kind (Table) = Objects.String_Object then
+               declare
+                  Bytes : constant Byte_Array := Objects.Bytes (Table);
+               begin
+                  if Bytes'Length < Needed then
+                     Fail;
+                     return;
+                  end if;
+                  Item.Lookup (1 .. Needed) := Bytes (Bytes'First .. Bytes'First + Needed - 1);
+               end;
+            elsif Objects.Kind (Table) = Objects.Stream_Object then
+               declare
+                  Data : Byte_Buffers.Owned;
+               begin
+                  Filters.Decode_Stream (Op.all, Walk.Owner.Source.all, Table, Data, Result);
+                  if Result /= Success then
+                     return;
+                  end if;
+                  if Byte_Buffers.Length (Data) < Needed then
+                     Fail;
+                     return;
+                  end if;
+                  Item.Lookup (1 .. Needed) := Byte_Buffers.Data (Data) (1 .. Needed);
+               end;
+            else
+               Fail;
+               return;
+            end if;
+            Result := Success;
+         end Read_Lookup;
+
+         --  [/Indexed base hival lookup].
+         procedure Indexed_Space is
+            Hival  : Objects.Object;
+            Table  : Objects.Object;
+            Needed : Natural;
+         begin
+            Base (Objects.Element (Direct, 2), Depth + 1, False, False);
+            if Result /= Success then
+               return;
+            end if;
+            Walk.Direct (Objects.Element (Direct, 3), Hival, Result);
+            if Result /= Success then
+               return;
+            end if;
+            if Objects.Kind (Hival) /= Objects.Integer_Object
+              or else Objects.Integer_Value (Hival) not in 0 .. 255
+            then
+               Fail;
+               return;
+            end if;
+            Item.Indexed := True;
+            Item.Hival := Natural (Objects.Integer_Value (Hival));
+            Needed := (Item.Hival + 1) * Value_Components (Item);
+            Walk.Direct (Objects.Element (Direct, 4), Table, Result);
+            if Result /= Success then
+               return;
+            end if;
+            Read_Lookup (Table, Needed);
+         end Indexed_Space;
+
+         --  DeviceN colorant Names (an array of names, at most Max_Components) and the optional attributes.
+         procedure Read_Colorants (Names : Objects.Object; Count, Marking : in out Natural) is
+            Extra : Objects.Object;
+         begin
+            if Objects.Kind (Names) /= Objects.Array_Object or else Objects.Length (Names) = 0 then
+               Fail;
+               return;
+            end if;
+            Count := Objects.Length (Names);
+            for K in 1 .. Count loop
+               declare
+                  Name : Objects.Object;
+               begin
+                  Walk.Direct (Objects.Element (Names, K), Name, Result);
+                  if Result /= Success then
+                     return;
+                  end if;
+                  if Objects.Kind (Name) /= Objects.Name_Object then
+                     Fail;
+                     return;
+                  end if;
+                  if not Objects.Is_Name (Name, "None") then
+                     Marking := Marking + 1;
+                  end if;
+               end;
+            end loop;
+            if Count > Max_Components then
+               Fail (Unsupported_Feature);   --  more colorants than a value holds
+               return;
+            end if;
+            if Objects.Length (Direct) = 5 then
+               Walk.Direct (Objects.Element (Direct, 5), Extra, Result);
+               if Result /= Success then
+                  return;
+               end if;
+               if Objects.Kind (Extra) /= Objects.Dictionary_Object then
+                  Fail;   --  the attributes are a dictionary
+               end if;
+            end if;
+         end Read_Colorants;
+
+         --  [/Separation name alternate tint] or [/DeviceN [names] alternate tint attributes?]
+         procedure Tinted_Space (Family : Objects.Object) is
+            Names   : Objects.Object;
+            Count   : Natural := 1;
+            Marking : Natural := 0;   --  colorants other than /None
+         begin
+            Walk.Direct (Objects.Element (Direct, 2), Names, Result);
+            if Result /= Success then
+               return;
+            end if;
+            if Objects.Is_Name (Family, "Separation") then
+               if Objects.Kind (Names) /= Objects.Name_Object then
+                  Fail;
+                  return;
+               end if;
+               Marking := (if Objects.Is_Name (Names, "None") then 0 else 1);
+            else
+               Read_Colorants (Names, Count, Marking);
+               if Result /= Success then
+                  return;
+               end if;
+            end if;
+            --  The alternate: not a special family.
+            Base (Objects.Element (Direct, 3), Depth + 1, False, False);
+            if Result /= Success then
+               return;
+            end if;
+            if Is_Special (Item) then
+               Fail;
+               return;
+            end if;
+            Functions.Parse (Walk, Objects.Element (Direct, 4), Tints, Count, Base_Components (Item),
+                             Item.Tint, Result);
+            if Result /= Success then
+               return;
+            end if;
+            Item.Tinted := Count;
+            Item.No_Marks := Marking = 0;
+         end Tinted_Space;
+
+         --  [Family ...]: dispatches on the family name and the array length.
+         procedure Family_Array is
+            Family : Objects.Object;
+            Length : constant Natural := Objects.Length (Direct);
+         begin
+            Walk.Direct (Objects.Element (Direct, 1), Family, Result);
+            if Result /= Success then
+               return;
+            end if;
+            if Objects.Kind (Family) /= Objects.Name_Object then
+               Fail;
+               return;
+            end if;
+            if Length = 1 then
+               Single (Family);
+            elsif Is_Calibrated (Family, Length) then
+               Calibrated (Calibrated_Family (Family), Objects.Element (Direct, 2));
+            elsif Objects.Is_Name (Family, "Pattern") and then Length = 2 then
+               Pattern_Space;
+            elsif Objects.Is_Name (Family, "ICCBased") and then Length = 2 then
+               ICC_Based;
+            elsif Is_Indexed (Family, Length, Allow_Indexed) then
+               Indexed_Space;
+            elsif Is_Tinted (Family, Length) then
+               Tinted_Space (Family);
+            else
+               Fail;   --  malformed, nested Indexed, or an unknown family
+            end if;
+         end Family_Array;
       begin
          if Depth > Max_Indirection then
             Op.Fail (Diagnostics.Object_Cycle, Invalid_Document, Result);
@@ -232,349 +666,14 @@ package body Pdflib.Internal.Colour_Spaces is
             return;
          end if;
          if Objects.Kind (Direct) = Objects.Name_Object then
-            declare
-               Kind : DC.Colour_Space_Kind;
-            begin
-               if Device_Of (Objects.Name_Text (Direct), Inline, Kind) then
-                  Item.Family := Device;
-                  Item.Device := Kind;
-                  if Use_Defaults then
-                     Apply_Default (Walk, Kind, Resources, Tints, Item, Result);
-                  else
-                     Result := Success;
-                  end if;
-                  return;
-               end if;
-               if Inline and then Objects.Name_Text (Direct) = "I" then
-                  Fail;   --  /I alone is not a space
-                  return;
-               end if;
-               if Objects.Is_Name (Direct, "Pattern") then
-                  if not Allow_Pat then
-                     Fail;
-                     return;
-                  end if;
-                  Item.Pattern := True;
-                  Result := Success;
-                  return;
-               end if;
-               if Objects.Is_Name (Direct, "CalGray") or else Objects.Is_Name (Direct, "CalRGB")
-                 or else Objects.Is_Name (Direct, "Lab") or else Objects.Is_Name (Direct, "Indexed")
-                 or else Objects.Is_Name (Direct, "ICCBased") or else Objects.Is_Name (Direct, "Separation")
-                 or else Objects.Is_Name (Direct, "DeviceN")
-               then
-                  Fail;   --  these families need parameters
-                  return;
-               end if;
-               --  A resource name.
-               declare
-                  Group : Objects.Object;
-               begin
-                  if Objects.Kind (Resources) not in Objects.Dictionary_Object | Objects.Stream_Object then
-                     Fail;   --  a named colour space without resources
-                     return;
-                  end if;
-                  Walk.Direct (Objects.Get (Resources, "ColorSpace"), Group, Result);
-                  if Result /= Success then
-                     return;
-                  end if;
-                  if Objects.Kind (Group) /= Objects.Dictionary_Object
-                    or else not Objects.Has_Key (Group, Objects.Name_Text (Direct))
-                  then
-                     Op.Fail (Diagnostics.Resource_Missing, Invalid_Document, Result);
-                     return;
-                  end if;
-                  Base (Objects.Get (Group, Objects.Name_Text (Direct)), Depth + 1, Allow_Indexed, Allow_Pat);
-               end;
-            end;
+            Named;
             return;
          end if;
          if Objects.Kind (Direct) /= Objects.Array_Object or else Objects.Length (Direct) = 0 then
             Fail;
             return;
          end if;
-         declare
-            Family : Objects.Object;
-         begin
-            Walk.Direct (Objects.Element (Direct, 1), Family, Result);
-            if Result /= Success then
-               return;
-            end if;
-            if Objects.Kind (Family) /= Objects.Name_Object then
-               Fail;
-               return;
-            end if;
-            if Objects.Length (Direct) = 1 then
-               declare
-                  Kind : DC.Colour_Space_Kind;
-               begin
-                  if Device_Of (Objects.Name_Text (Family), Inline, Kind) then
-                     Item.Family := Device;
-                     Item.Device := Kind;
-                     if Use_Defaults then
-                        Apply_Default (Walk, Kind, Resources, Tints, Item, Result);
-                     else
-                        Result := Success;
-                     end if;
-                  elsif Objects.Is_Name (Family, "Pattern") and then Allow_Pat then
-                     Item.Pattern := True;
-                     Result := Success;
-                  else
-                     Fail;
-                  end if;
-               end;
-            elsif Objects.Length (Direct) = 2
-              and then (Objects.Is_Name (Family, "CalGray") or else Objects.Is_Name (Family, "CalRGB")
-                        or else Objects.Is_Name (Family, "Lab"))
-            then
-               Calibrated ((if Objects.Is_Name (Family, "CalGray") then Cal_Gray
-                            elsif Objects.Is_Name (Family, "CalRGB") then Cal_RGB else Lab),
-                           Objects.Element (Direct, 2));
-            elsif Objects.Is_Name (Family, "Pattern") and then Objects.Length (Direct) = 2 then
-               if not Allow_Pat then
-                  Fail;
-                  return;
-               end if;
-               --  Uncoloured patterns: the underlying space (not Pattern, not Indexed).
-               Base (Objects.Element (Direct, 2), Depth + 1, False, False);
-               if Result /= Success then
-                  return;
-               end if;
-               if Item.Indexed then
-                  Fail;
-                  return;
-               end if;
-               Item.Pattern := True;
-               Item.Has_Base := True;
-            elsif Objects.Is_Name (Family, "ICCBased") and then Objects.Length (Direct) = 2 then
-               declare
-                  Stream : Objects.Object;
-                  Dict   : Objects.Object;
-                  N      : Objects.Object;
-               begin
-                  Walk.Direct (Objects.Element (Direct, 2), Stream, Result);
-                  if Result /= Success then
-                     return;
-                  end if;
-                  if Objects.Kind (Stream) /= Objects.Stream_Object then
-                     Fail;
-                     return;
-                  end if;
-                  Dict := Objects.Stream_Dictionary (Stream);
-                  Walk.Direct (Objects.Get (Dict, "N"), N, Result);
-                  if Result /= Success then
-                     return;
-                  end if;
-                  if Objects.Kind (N) /= Objects.Integer_Object or else Objects.Integer_Value (N) not in 1 | 3 | 4
-                  then
-                     Fail;
-                     return;
-                  end if;
-                  Item.Family := Device;
-                  Item.Device := (case Objects.Integer_Value (N) is
-                                     when 1 => DC.Device_Gray, when 3 => DC.Device_RGB, when others => DC.Device_CMYK);
-                  if Objects.Has_Key (Dict, "Alternate") then
-                     declare
-                        Saved : constant Positive := Base_Components (Item);
-                     begin
-                        Base (Objects.Get (Dict, "Alternate"), Depth + 1, False, False);
-                        if Result /= Success then
-                           return;
-                        end if;
-                        if Base_Components (Item) /= Saved or else Is_Special (Item) then
-                           Fail;   --  alternate with a different component count
-                           return;
-                        end if;
-                     end;
-                  end if;
-                  --  The profile itself, read once per store.
-                  declare
-                     Channels  : constant Positive := Natural (Objects.Integer_Value (N));
-                     Raw       : constant Objects.Object := Objects.Element (Direct, 2);
-                     Reference : constant Objects.Reference :=
-                       (if Objects.Kind (Raw) = Objects.Reference_Object then Objects.Reference_Value (Raw)
-                        else (0, 0));
-                     Id        : Functions.Profile_Id := Functions.Find_Profile (Tints, Reference, Channels);
-                  begin
-                     if Id = Functions.No_Profile then
-                        declare
-                           Data    : Byte_Buffers.Owned;
-                           Profile : ICC.Profile;
-                           Outcome : ICC.Outcome := ICC.Malformed;
-                        begin
-                           Filters.Decode_Stream (Op.all, Walk.Owner.Source.all, Stream, Data, Result);
-                           if Result /= Success then
-                              return;
-                           end if;
-                           if not Data.Is_Empty then
-                              ICC.Parse (Byte_Buffers.Data (Data) (1 .. Byte_Buffers.Length (Data)), Channels,
-                                         Natural (Op.Profile.Function_Samples), Profile, Outcome);
-                           end if;
-                           case Outcome is
-                              when ICC.Usable =>
-                                 Functions.Add_Profile (Tints, Profile, Reference, Id);
-                              when ICC.Too_Large =>
-                                 Op.Fail (Diagnostics.Limit_Exceeded, Resource_Limit_Exceeded, Result);
-                                 return;
-                              when ICC.Unsupported =>
-                                 Op.Note (Diagnostics.Colour_Space_Unsupported, Diagnostics.Warning);
-                              when ICC.Malformed | ICC.Mismatch =>
-                                 Op.Note (Diagnostics.Resource_Invalid, Diagnostics.Warning);
-                           end case;
-                        end;
-                     end if;
-                     if Id /= Functions.No_Profile then
-                        --  Applied: the alternate is not used.
-                        Item := (others => <>);
-                        Item.Device := (case Channels is
-                                           when 1 => DC.Device_Gray, when 3 => DC.Device_RGB,
-                                           when others => DC.Device_CMYK);
-                        Item.Profile := Id;
-                     else
-                        Item.ICC := True;
-                     end if;
-                  end;
-                  Result := Success;
-               end;
-            elsif Allow_Indexed
-              and then (Objects.Is_Name (Family, "Indexed") or else (Inline and then Objects.Is_Name (Family, "I")))
-              and then Objects.Length (Direct) = 4
-            then
-               declare
-                  Hival  : Objects.Object;
-                  Table  : Objects.Object;
-                  Needed : Natural;
-               begin
-                  Base (Objects.Element (Direct, 2), Depth + 1, False, False);
-                  if Result /= Success then
-                     return;
-                  end if;
-                  Walk.Direct (Objects.Element (Direct, 3), Hival, Result);
-                  if Result /= Success then
-                     return;
-                  end if;
-                  if Objects.Kind (Hival) /= Objects.Integer_Object
-                    or else Objects.Integer_Value (Hival) not in 0 .. 255
-                  then
-                     Fail;
-                     return;
-                  end if;
-                  Item.Indexed := True;
-                  Item.Hival := Natural (Objects.Integer_Value (Hival));
-                  Needed := (Item.Hival + 1) * Value_Components (Item);
-                  Walk.Direct (Objects.Element (Direct, 4), Table, Result);
-                  if Result /= Success then
-                     return;
-                  end if;
-                  if Objects.Kind (Table) = Objects.String_Object then
-                     declare
-                        Bytes : constant Byte_Array := Objects.Bytes (Table);
-                     begin
-                        if Bytes'Length < Needed then
-                           Fail;
-                           return;
-                        end if;
-                        Item.Lookup (1 .. Needed) := Bytes (Bytes'First .. Bytes'First + Needed - 1);
-                     end;
-                  elsif Objects.Kind (Table) = Objects.Stream_Object then
-                     declare
-                        Data : Byte_Buffers.Owned;
-                     begin
-                        Filters.Decode_Stream (Op.all, Walk.Owner.Source.all, Table, Data, Result);
-                        if Result /= Success then
-                           return;
-                        end if;
-                        if Byte_Buffers.Length (Data) < Needed then
-                           Fail;
-                           return;
-                        end if;
-                        Item.Lookup (1 .. Needed) := Byte_Buffers.Data (Data) (1 .. Needed);
-                     end;
-                  else
-                     Fail;
-                     return;
-                  end if;
-                  Result := Success;
-               end;
-            elsif (Objects.Is_Name (Family, "Separation") and then Objects.Length (Direct) = 4)
-              or else (Objects.Is_Name (Family, "DeviceN") and then Objects.Length (Direct) in 4 | 5)
-            then
-               --  [/Separation name alternate tint] or [/DeviceN [names] alternate tint attributes?]
-               declare
-                  Names   : Objects.Object;
-                  Count   : Natural := 1;
-                  Marking : Natural := 0;   --  colorants other than /None
-                  Extra   : Objects.Object;
-               begin
-                  Walk.Direct (Objects.Element (Direct, 2), Names, Result);
-                  if Result /= Success then
-                     return;
-                  end if;
-                  if Objects.Is_Name (Family, "Separation") then
-                     if Objects.Kind (Names) /= Objects.Name_Object then
-                        Fail;
-                        return;
-                     end if;
-                     Marking := (if Objects.Is_Name (Names, "None") then 0 else 1);
-                  else
-                     if Objects.Kind (Names) /= Objects.Array_Object or else Objects.Length (Names) = 0 then
-                        Fail;
-                        return;
-                     end if;
-                     Count := Objects.Length (Names);
-                     for K in 1 .. Count loop
-                        declare
-                           Name : Objects.Object;
-                        begin
-                           Walk.Direct (Objects.Element (Names, K), Name, Result);
-                           if Result /= Success then
-                              return;
-                           end if;
-                           if Objects.Kind (Name) /= Objects.Name_Object then
-                              Fail;
-                              return;
-                           end if;
-                           if not Objects.Is_Name (Name, "None") then
-                              Marking := Marking + 1;
-                           end if;
-                        end;
-                     end loop;
-                     if Count > Max_Components then
-                        Fail (Unsupported_Feature);   --  more colorants than a value holds
-                        return;
-                     end if;
-                     if Objects.Length (Direct) = 5 then
-                        Walk.Direct (Objects.Element (Direct, 5), Extra, Result);
-                        if Result /= Success then
-                           return;
-                        end if;
-                        if Objects.Kind (Extra) /= Objects.Dictionary_Object then
-                           Fail;   --  the attributes are a dictionary
-                           return;
-                        end if;
-                     end if;
-                  end if;
-                  --  The alternate: not a special family.
-                  Base (Objects.Element (Direct, 3), Depth + 1, False, False);
-                  if Result /= Success then
-                     return;
-                  end if;
-                  if Is_Special (Item) then
-                     Fail;
-                     return;
-                  end if;
-                  Functions.Parse (Walk, Objects.Element (Direct, 4), Tints, Count, Base_Components (Item),
-                                   Item.Tint, Result);
-                  if Result /= Success then
-                     return;
-                  end if;
-                  Item.Tinted := Count;
-                  Item.No_Marks := Marking = 0;
-               end;
-            else
-               Fail;   --  malformed, nested Indexed, or an unknown family
-            end if;
-         end;
+         Family_Array;
       end Base;
    begin
       Item := (others => <>);

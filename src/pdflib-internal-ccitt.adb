@@ -353,6 +353,36 @@ package body Pdflib.Internal.CCITT is
             B2 := (if B1 < Columns then Reference (Index + 1) else Columns);
          end Find_B1;
 
+         --  Horizontal mode: two runs of opposite colours starting at a0.
+         procedure Horizontal_Mode is
+            Start : constant Natural := Natural'Max (A0, 0);
+            R1    : constant Natural := Read_Run (Black);
+            R2    : constant Natural := Read_Run (not Black);
+         begin
+            if Start + R1 + R2 > Columns then
+               raise Corrupt;
+            end if;
+            Add_Change (Start + R1);
+            Add_Change (Start + R1 + R2);
+            A0 := Start + R1 + R2;
+         end Horizontal_Mode;
+
+         --  Vertical mode V0 .. VL3: a1 lies within three columns of b1.
+         procedure Vertical_Mode (Code : Natural) is
+            Delta_Value : constant Integer :=
+              (case Mode'Val (Code) is
+                  when V0 => 0, when VR1 => 1, when VR2 => 2, when VR3 => 3,
+                  when VL1 => -1, when VL2 => -2, when others => -3);
+            A1 : constant Integer := B1 + Delta_Value;
+         begin
+            if A1 < 0 or else A1 > Columns or else A1 < A0 then
+               raise Corrupt;
+            end if;
+            Add_Change (A1);
+            A0 := A1;
+            Black := not Black;
+         end Vertical_Mode;
+
          Code : Natural;
       begin
          while A0 < Columns loop
@@ -362,33 +392,9 @@ package body Pdflib.Internal.CCITT is
                when Pass =>
                   A0 := B2;   --  colour unchanged
                when Horizontal =>
-                  declare
-                     Start : constant Natural := Natural'Max (A0, 0);
-                     R1    : constant Natural := Read_Run (Black);
-                     R2    : constant Natural := Read_Run (not Black);
-                  begin
-                     if Start + R1 + R2 > Columns then
-                        raise Corrupt;
-                     end if;
-                     Add_Change (Start + R1);
-                     Add_Change (Start + R1 + R2);
-                     A0 := Start + R1 + R2;
-                  end;
+                  Horizontal_Mode;
                when V0 .. VL3 =>
-                  declare
-                     Delta_Value : constant Integer :=
-                       (case Mode'Val (Code) is
-                           when V0 => 0, when VR1 => 1, when VR2 => 2, when VR3 => 3,
-                           when VL1 => -1, when VL2 => -2, when others => -3);
-                     A1 : constant Integer := B1 + Delta_Value;
-                  begin
-                     if A1 < 0 or else A1 > Columns or else A1 < A0 then
-                        raise Corrupt;
-                     end if;
-                     Add_Change (A1);
-                     A0 := A1;
-                     Black := not Black;
-                  end;
+                  Vertical_Mode (Code);
                when Extension =>
                   raise Corrupt;   --  uncompressed mode is not supported
             end case;
@@ -424,10 +430,66 @@ package body Pdflib.Internal.CCITT is
          Builder.Append (Row_Data.all, Result);
       end Emit_Row;
 
-      Two_D      : Boolean;
       Row_Limit  : constant Natural := (if Item.Rows > 0 then Item.Rows else Max_Rows);
       Seen_EOL   : Boolean;
       End_Marker : Boolean := False;
+
+      --  Whether a row starts on a byte boundary.
+      function Aligns_Rows return Boolean is
+        (Item.Encoded_Byte_Align and then (Item.K < 0 or else not Item.End_Of_Line));
+
+      --  After an EOL: consumes EOFB or RTC when they follow (setting End_Marker), else rewinds to the EOL's end.
+      procedure Check_End_Marker is
+         Mark : constant Long_Long_Integer := Bit;
+      begin
+         if Item.K > 0 then
+            if Bit < Total_Bits and then Peek = 1 then
+               Bit := Bit + 1;
+               End_Marker := Take_EOL;
+            end if;
+         else
+            End_Marker := Take_EOL;
+         end if;
+         if not End_Marker then
+            Bit := Mark;
+         end if;
+      end Check_End_Marker;
+
+      --  Whether the row is 2-D coded (reading the tag bit when K > 0).
+      function Row_Is_2D return Boolean is
+        (Item.K < 0 or else (Item.K > 0 and then Read_Bit = 0));
+
+      --  Whether /EndOfLine requires an EOL before this row and none was seen.
+      function Missing_EOL return Boolean is
+        (Item.End_Of_Line and then Item.K >= 0 and then not Seen_EOL);
+
+      --  Decodes one row's changing elements (1-D or 2-D by the tag) and emits its bits.
+      procedure Decode_Row is
+         Two_D : constant Boolean := Row_Is_2D;
+      begin
+         Cur_Count := 0;
+         if Two_D then
+            Decode_2D;
+         else
+            Decode_1D;
+         end if;
+         Emit_Row;
+      end Decode_Row;
+
+      --  Consumes end-of-block codes (with their tag bits when K > 0) after the rows.
+      procedure Skip_End_Codes is
+      begin
+         loop
+            exit when not Take_EOL;
+            if Item.K > 0 and then Bit < Total_Bits then
+               Bit := Bit + 1;   --  tag bit after an RTC EOL
+            end if;
+         end loop;
+      end Skip_End_Codes;
+
+      --  Whether the decoded row count contradicts /Rows (or no row was decoded).
+      function Wrong_Row_Count return Boolean is
+        (Rows = 0 or else (Item.Rows > 0 and then Rows /= Item.Rows));
    begin
       Rows := 0;
       Result := Success;
@@ -444,7 +506,7 @@ package body Pdflib.Internal.CCITT is
             return;
          end if;
          --  Row start: byte alignment, optional EOL and the 1-D/2-D tag bit.
-         if Item.Encoded_Byte_Align and then (Item.K < 0 or else not Item.End_Of_Line) then
+         if Aligns_Rows then
             Align;
          end if;
          exit when Item.Rows = 0 and then Bit > Last_One;   --  only fill remains
@@ -452,34 +514,13 @@ package body Pdflib.Internal.CCITT is
          if Seen_EOL then
             --  EOFB (EOL EOL) or RTC (EOL repeated; with K > 0 each EOL is
             --  followed by a 1 tag bit) ends the data.
-            declare
-               Mark : constant Long_Long_Integer := Bit;
-            begin
-               if Item.K > 0 then
-                  if Bit < Total_Bits and then Peek = 1 then
-                     Bit := Bit + 1;
-                     End_Marker := Take_EOL;
-                  end if;
-               else
-                  End_Marker := Take_EOL;
-               end if;
-               if not End_Marker then
-                  Bit := Mark;
-               end if;
-            end;
+            Check_End_Marker;
          end if;
          exit when End_Marker;
-         if Item.End_Of_Line and then Item.K >= 0 and then not Seen_EOL then
+         if Missing_EOL then
             raise Corrupt;
          end if;
-         Two_D := Item.K < 0 or else (Item.K > 0 and then Read_Bit = 0);
-         Cur_Count := 0;
-         if Two_D then
-            Decode_2D;
-         else
-            Decode_1D;
-         end if;
-         Emit_Row;
+         Decode_Row;
          if Result /= Success then
             Clean;
             return;
@@ -490,18 +531,13 @@ package body Pdflib.Internal.CCITT is
          Rows := Rows + 1;
       end loop;
       --  After the rows only end-of-block codes and zero fill may follow.
-      loop
-         exit when not Take_EOL;
-         if Item.K > 0 and then Bit < Total_Bits then
-            Bit := Bit + 1;   --  tag bit after an RTC EOL
-         end if;
-      end loop;
+      Skip_End_Codes;
       if Bit <= Last_One then
          Op.Fail (Diagnostics.Filter_Trailing_Data, Invalid_Document, Result);
          Clean;
          return;
       end if;
-      if Rows = 0 or else (Item.Rows > 0 and then Rows /= Item.Rows) then
+      if Wrong_Row_Count then
          raise Corrupt;
       end if;
       Builder.Finish (Output, Result);

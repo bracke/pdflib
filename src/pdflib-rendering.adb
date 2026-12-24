@@ -158,6 +158,20 @@ package body Pdflib.Rendering is
    --  most Band_Cells * 16 bytes (16 MiB), whatever the output size.
    Band_Cells : constant := 1_048_576;
 
+   --  Whether every coefficient of the matrix is finite ('Valid is False for an infinity or a NaN).
+   function Finite (Device : Geometry.Matrix) return Boolean is
+     (Device.A'Valid and then Device.B'Valid and then Device.C'Valid and then Device.D'Valid
+      and then Device.E'Valid and then Device.F'Valid);
+
+   --  The background the page is composed over.
+   function Background_Of (Options : Render_Options) return Engine.Colour is
+     (case Options.Background is
+         when Opaque_White => (1.0, 1.0, 1.0, 1.0),
+         when Transparent => (0.0, 0.0, 0.0, 0.0),
+         when Opaque_Colour =>
+           (Float (Options.Background_Red), Float (Options.Background_Green),
+            Float (Options.Background_Blue), 1.0));
+
    --  Renders Region into Output (Height rows of Width * bpp bytes, packed),
    --  in horizontal bands of whole rows. A band is exactly a Render_Tile
    --  region, and tiles equal the whole render (P07-05, P14-04), so the
@@ -182,9 +196,7 @@ package body Pdflib.Rendering is
       Messages.Clear;
       --  'Valid is False for an infinity or a NaN; a non-finite caller value
       --  is an argument error, never a failed validity check further in.
-      if not (Device.A'Valid and then Device.B'Valid and then Device.C'Valid and then Device.D'Valid
-              and then Device.E'Valid and then Device.F'Valid)
-      then
+      if not Finite (Device) then
          Messages.Add (Diagnostics.Invalid_Argument_Value, Diagnostics.Error);
          Result := Invalid_Argument;
          return;
@@ -204,12 +216,7 @@ package body Pdflib.Rendering is
          Messages := Op.Messages.all;
          return;
       end if;
-      Back := (case Options.Background is
-                  when Opaque_White => (1.0, 1.0, 1.0, 1.0),
-                  when Transparent => (0.0, 0.0, 0.0, 0.0),
-                  when Opaque_Colour =>
-                    (Float (Options.Background_Red), Float (Options.Background_Green),
-                     Float (Options.Background_Blue), 1.0));
+      Back := Background_Of (Options);
       declare
          Band_Rows  : constant Positive :=
            Positive'Max (1, Natural'Min (Region.Height, Band_Cells / Natural'Max (1, Region.Width)));
