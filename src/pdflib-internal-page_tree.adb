@@ -264,6 +264,97 @@ package body Pdflib.Internal.Page_Tree is
       end Quiet_Resolve;
 
       Letter : Objects.Object;
+
+      --  Walks the Parent chain of the page Node (object Ref), inheriting its attributes, and appends
+      --  the page to Index. Continue is False when Result says the rebuild must stop.
+      procedure Add_Page (Ref : Objects.Reference; Node : Objects.Object; Continue : out Boolean) is
+         Visited   : Number_Sets.Set;
+         Current   : Objects.Object := Node;
+         Depth     : Natural := 0;
+         Resources : Objects.Object := Objects.Get (Node, "Resources");
+         Media_Box : Objects.Object := Objects.Get (Node, "MediaBox");
+         Crop_Box  : Objects.Object := Objects.Get (Node, "CropBox");
+         Rotate    : Objects.Object := Objects.Get (Node, "Rotate");
+         Has_Res   : Boolean := Objects.Has_Key (Node, "Resources");
+         Has_Media : Boolean := Objects.Has_Key (Node, "MediaBox");
+         Has_Crop  : Boolean := Objects.Has_Key (Node, "CropBox");
+         Has_Rot   : Boolean := Objects.Has_Key (Node, "Rotate");
+
+         --  Takes each inheritable attribute from Parent that the page does not have yet.
+         procedure Inherit (Parent : Objects.Object) is
+         begin
+            if not Has_Res and then Objects.Has_Key (Parent, "Resources") then
+               Resources := Objects.Get (Parent, "Resources");
+               Has_Res := True;
+            end if;
+            if not Has_Media and then Objects.Has_Key (Parent, "MediaBox") then
+               Media_Box := Objects.Get (Parent, "MediaBox");
+               Has_Media := True;
+            end if;
+            if not Has_Crop and then Objects.Has_Key (Parent, "CropBox") then
+               Crop_Box := Objects.Get (Parent, "CropBox");
+               Has_Crop := True;
+            end if;
+            if not Has_Rot and then Objects.Has_Key (Parent, "Rotate") then
+               Rotate := Objects.Get (Parent, "Rotate");
+               Has_Rot := True;
+            end if;
+         end Inherit;
+      begin
+         Continue := False;
+         Visited.Insert (Ref.Number);
+         loop
+            declare
+               Link   : constant Objects.Object := Objects.Get (Current, "Parent");
+               Parent : Objects.Object;
+            begin
+               exit when Objects.Kind (Link) /= Objects.Reference_Object;
+               if Visited.Contains (Objects.Reference_Value (Link).Number) then
+                  Op.Fail (Diag.Page_Tree_Invalid, Invalid_Document, Result,
+                           Object => Long_Long_Integer (Objects.Reference_Value (Link).Number),
+                           Generation => Long_Long_Integer (Objects.Reference_Value (Link).Generation));
+                  return;
+               end if;
+               Depth := Depth + 1;
+               if Depth > Natural (Limits_Of.Page_Tree_Depth) then
+                  Op.Fail (Diag.Limit_Exceeded, Resource_Limit_Exceeded, Result,
+                           Object => Long_Long_Integer (Ref.Number),
+                           Generation => Long_Long_Integer (Ref.Generation));
+                  return;
+               end if;
+               Visited.Insert (Objects.Reference_Value (Link).Number);
+               Op.Charge (1, Result);
+               if Result /= Success then
+                  return;
+               end if;
+               Quiet_Resolve (Objects.Reference_Value (Link), Parent);
+               if Result /= Success then
+                  return;
+               end if;
+               exit when Objects.Kind (Parent) /= Objects.Dictionary_Object;
+               Inherit (Parent);
+               Current := Parent;
+            end;
+         end loop;
+         if not Has_Media then
+            Media_Box := Letter;
+            Lettered := Lettered + 1;
+         end if;
+         if Natural (Index.Pages.Length) >= Natural (Limits_Of.Page_Count) then
+            Op.Fail (Diag.Limit_Exceeded, Resource_Limit_Exceeded, Result, Long_Long_Integer (Ref.Number));
+            return;
+         end if;
+         Index.Pages.Append (Page_Entry'
+           (Ref        => Ref,
+            Dictionary => Node,
+            Resources  => Resources,
+            Media_Box  => Media_Box,
+            Crop_Box   => Crop_Box,
+            Rotate     => Rotate));
+         Index.Positions.Insert (Ref.Number, Natural (Index.Pages.Length));
+         Total := Total + Entry_Bytes + Objects.Footprint (Node);
+         Continue := True;
+      end Add_Page;
    begin
       Bytes := 0;
       Index.Pages.Clear;
@@ -281,6 +372,7 @@ package body Pdflib.Internal.Page_Tree is
       for Ref of Candidates loop
          declare
             Node : Objects.Object;
+            Ok   : Boolean;
          begin
             Op.Charge (1, Result);
             if Result /= Success then
@@ -294,86 +386,10 @@ package body Pdflib.Internal.Page_Tree is
               and then Objects.Is_Name (Objects.Get (Node, "Type"), "Page")
               and then not Index.Positions.Contains (Ref.Number)
             then
-               declare
-                  Visited   : Number_Sets.Set;
-                  Current   : Objects.Object := Node;
-                  Depth     : Natural := 0;
-                  Resources : Objects.Object := Objects.Get (Node, "Resources");
-                  Media_Box : Objects.Object := Objects.Get (Node, "MediaBox");
-                  Crop_Box  : Objects.Object := Objects.Get (Node, "CropBox");
-                  Rotate    : Objects.Object := Objects.Get (Node, "Rotate");
-                  Has_Res   : Boolean := Objects.Has_Key (Node, "Resources");
-                  Has_Media : Boolean := Objects.Has_Key (Node, "MediaBox");
-                  Has_Crop  : Boolean := Objects.Has_Key (Node, "CropBox");
-                  Has_Rot   : Boolean := Objects.Has_Key (Node, "Rotate");
-               begin
-                  Visited.Insert (Ref.Number);
-                  loop
-                     declare
-                        Link   : constant Objects.Object := Objects.Get (Current, "Parent");
-                        Parent : Objects.Object;
-                     begin
-                        exit when Objects.Kind (Link) /= Objects.Reference_Object;
-                        if Visited.Contains (Objects.Reference_Value (Link).Number) then
-                           Op.Fail (Diag.Page_Tree_Invalid, Invalid_Document, Result,
-                                    Object => Long_Long_Integer (Objects.Reference_Value (Link).Number),
-                                    Generation => Long_Long_Integer (Objects.Reference_Value (Link).Generation));
-                           return;
-                        end if;
-                        Depth := Depth + 1;
-                        if Depth > Natural (Limits_Of.Page_Tree_Depth) then
-                           Op.Fail (Diag.Limit_Exceeded, Resource_Limit_Exceeded, Result,
-                                    Object => Long_Long_Integer (Ref.Number),
-                                    Generation => Long_Long_Integer (Ref.Generation));
-                           return;
-                        end if;
-                        Visited.Insert (Objects.Reference_Value (Link).Number);
-                        Op.Charge (1, Result);
-                        if Result /= Success then
-                           return;
-                        end if;
-                        Quiet_Resolve (Objects.Reference_Value (Link), Parent);
-                        if Result /= Success then
-                           return;
-                        end if;
-                        exit when Objects.Kind (Parent) /= Objects.Dictionary_Object;
-                        if not Has_Res and then Objects.Has_Key (Parent, "Resources") then
-                           Resources := Objects.Get (Parent, "Resources");
-                           Has_Res := True;
-                        end if;
-                        if not Has_Media and then Objects.Has_Key (Parent, "MediaBox") then
-                           Media_Box := Objects.Get (Parent, "MediaBox");
-                           Has_Media := True;
-                        end if;
-                        if not Has_Crop and then Objects.Has_Key (Parent, "CropBox") then
-                           Crop_Box := Objects.Get (Parent, "CropBox");
-                           Has_Crop := True;
-                        end if;
-                        if not Has_Rot and then Objects.Has_Key (Parent, "Rotate") then
-                           Rotate := Objects.Get (Parent, "Rotate");
-                           Has_Rot := True;
-                        end if;
-                        Current := Parent;
-                     end;
-                  end loop;
-                  if not Has_Media then
-                     Media_Box := Letter;
-                     Lettered := Lettered + 1;
-                  end if;
-                  if Natural (Index.Pages.Length) >= Natural (Limits_Of.Page_Count) then
-                     Op.Fail (Diag.Limit_Exceeded, Resource_Limit_Exceeded, Result, Long_Long_Integer (Ref.Number));
-                     return;
-                  end if;
-                  Index.Pages.Append (Page_Entry'
-                    (Ref        => Ref,
-                     Dictionary => Node,
-                     Resources  => Resources,
-                     Media_Box  => Media_Box,
-                     Crop_Box   => Crop_Box,
-                     Rotate     => Rotate));
-                  Index.Positions.Insert (Ref.Number, Natural (Index.Pages.Length));
-                  Total := Total + Entry_Bytes + Objects.Footprint (Node);
-               end;
+               Add_Page (Ref, Node, Ok);
+               if not Ok then
+                  return;
+               end if;
             end if;
          end;
       end loop;

@@ -124,63 +124,87 @@ package body Pdflib.Limits is
 
       function Within (Value, Bound : Byte_Count) return Boolean is (Value <= Bound);
       function Within (Value, Bound : Count_Limit) return Boolean is (Value <= Bound);
+
+      --  Source, memory and object-table limits are within their maxima.
+      function Storage_Within return Boolean is
+        (Within (Profile.Input_File_Bytes, Max.Input_File_Bytes)
+         and then Within (Profile.Memory_Source_Bytes, Max.Memory_Source_Bytes)
+         and then Within (Profile.Document_Live_Bytes, Max.Document_Live_Bytes)
+         and then Within (Profile.Operation_Work_Bytes, Max.Operation_Work_Bytes)
+         and then Within (Profile.Total_Live_Bytes, Max.Total_Live_Bytes)
+         and then Within (Profile.Max_Concurrent_Operations, Max.Max_Concurrent_Operations)
+         and then Within (Profile.Object_Count, Max.Object_Count)
+         and then Within (Profile.Max_Object_Number, Max.Max_Object_Number)
+         and then Within (Profile.Revision_Count, Max.Revision_Count)
+         and then Within (Profile.Object_Nesting, Max.Object_Nesting));
+
+      --  Structure, token and stream-decoding limits are within their maxima.
+      function Parsing_Within return Boolean is
+        (Within (Profile.Reference_Depth, Max.Reference_Depth)
+         and then Within (Profile.Page_Tree_Depth, Max.Page_Tree_Depth)
+         and then Within (Profile.Page_Count, Max.Page_Count)
+         and then Within (Profile.Container_Entries, Max.Container_Entries)
+         and then Within (Profile.Token_Bytes, Max.Token_Bytes)
+         and then Within (Profile.Numeric_Token_Bytes, Max.Numeric_Token_Bytes)
+         and then Within (Profile.Encoded_Stream_Bytes, Max.Encoded_Stream_Bytes)
+         and then Within (Profile.Decoded_Stream_Bytes, Max.Decoded_Stream_Bytes)
+         and then Within (Profile.Filter_Chain_Length, Max.Filter_Chain_Length)
+         and then Within (Profile.Total_Decoded_Bytes, Max.Total_Decoded_Bytes));
+
+      --  Content-stream, graphics and font-size limits are within their maxima.
+      function Content_Within return Boolean is
+        (Within (Profile.Content_Operations, Max.Content_Operations)
+         and then Within (Profile.Content_Operands, Max.Content_Operands)
+         and then Within (Profile.Nested_Forms, Max.Nested_Forms)
+         and then Within (Profile.Graphics_State_Depth, Max.Graphics_State_Depth)
+         and then Within (Profile.Marked_Content_Depth, Max.Marked_Content_Depth)
+         and then Within (Profile.Pattern_Tiles, Max.Pattern_Tiles)
+         and then Within (Profile.Shading_Pieces, Max.Shading_Pieces)
+         and then Within (Profile.Path_Segments, Max.Path_Segments)
+         and then Within (Profile.Curve_Subdivision_Depth, Max.Curve_Subdivision_Depth)
+         and then Within (Profile.Font_Bytes, Max.Font_Bytes)
+         and then Within (Profile.Font_Count, Max.Font_Count));
+
+      --  Glyph, CMap and image limits are within their maxima.
+      function Glyph_Image_Within return Boolean is
+        (Within (Profile.Glyph_Operations, Max.Glyph_Operations)
+         and then Within (Profile.Glyph_Outline_Points, Max.Glyph_Outline_Points)
+         and then Within (Profile.Glyph_Subroutine_Depth, Max.Glyph_Subroutine_Depth)
+         and then Within (Profile.Glyphs_Per_Page, Max.Glyphs_Per_Page)
+         and then Within (Profile.CMap_Entries, Max.CMap_Entries)
+         and then Within (Profile.CMap_Use_Depth, Max.CMap_Use_Depth)
+         and then Within (Profile.Image_Width, Max.Image_Width)
+         and then Within (Profile.Image_Height, Max.Image_Height)
+         and then Within (Profile.Image_Pixels, Max.Image_Pixels)
+         and then Within (Profile.Image_Decoded_Bytes, Max.Image_Decoded_Bytes));
+
+      --  Output, transparency, function and coordinate limits are within their maxima.
+      function Output_Within return Boolean is
+        (Within (Profile.Output_Width, Max.Output_Width)
+         and then Within (Profile.Output_Height, Max.Output_Height)
+         and then Within (Profile.Output_Pixels, Max.Output_Pixels)
+         and then Within (Profile.Transparency_Group_Depth, Max.Transparency_Group_Depth)
+         and then Within (Profile.Function_Depth, Max.Function_Depth)
+         and then Within (Profile.Function_Samples, Max.Function_Samples)
+         and then Within (Profile.Page_Coordinate_Magnitude, Max.Page_Coordinate_Magnitude));
+
+      --  Navigation, extraction, diagnostic, cache and work limits are within their maxima.
+      function Results_Within return Boolean is
+        (Within (Profile.Outline_Depth, Max.Outline_Depth)
+         and then Within (Profile.Navigation_Entries, Max.Navigation_Entries)
+         and then Within (Profile.Extracted_Characters, Max.Extracted_Characters)
+         and then Within (Profile.Search_Matches, Max.Search_Matches)
+         and then Within (Profile.Diagnostic_Count, Max.Diagnostic_Count)
+         and then Within (Profile.Diagnostic_Bytes, Max.Diagnostic_Bytes)
+         and then Within (Profile.Cache_Bytes, Max.Cache_Bytes)
+         and then Within (Profile.Work_Units, Max.Work_Units));
    begin
-      if not (Within (Profile.Input_File_Bytes, Max.Input_File_Bytes)
-              and then Within (Profile.Memory_Source_Bytes, Max.Memory_Source_Bytes)
-              and then Within (Profile.Document_Live_Bytes, Max.Document_Live_Bytes)
-              and then Within (Profile.Operation_Work_Bytes, Max.Operation_Work_Bytes)
-              and then Within (Profile.Total_Live_Bytes, Max.Total_Live_Bytes)
-              and then Within (Profile.Max_Concurrent_Operations, Max.Max_Concurrent_Operations)
-              and then Within (Profile.Object_Count, Max.Object_Count)
-              and then Within (Profile.Max_Object_Number, Max.Max_Object_Number)
-              and then Within (Profile.Revision_Count, Max.Revision_Count)
-              and then Within (Profile.Object_Nesting, Max.Object_Nesting)
-              and then Within (Profile.Reference_Depth, Max.Reference_Depth)
-              and then Within (Profile.Page_Tree_Depth, Max.Page_Tree_Depth)
-              and then Within (Profile.Page_Count, Max.Page_Count)
-              and then Within (Profile.Container_Entries, Max.Container_Entries)
-              and then Within (Profile.Token_Bytes, Max.Token_Bytes)
-              and then Within (Profile.Numeric_Token_Bytes, Max.Numeric_Token_Bytes)
-              and then Within (Profile.Encoded_Stream_Bytes, Max.Encoded_Stream_Bytes)
-              and then Within (Profile.Decoded_Stream_Bytes, Max.Decoded_Stream_Bytes)
-              and then Within (Profile.Filter_Chain_Length, Max.Filter_Chain_Length)
-              and then Within (Profile.Total_Decoded_Bytes, Max.Total_Decoded_Bytes)
-              and then Within (Profile.Content_Operations, Max.Content_Operations)
-              and then Within (Profile.Content_Operands, Max.Content_Operands)
-              and then Within (Profile.Nested_Forms, Max.Nested_Forms)
-              and then Within (Profile.Graphics_State_Depth, Max.Graphics_State_Depth)
-              and then Within (Profile.Marked_Content_Depth, Max.Marked_Content_Depth)
-              and then Within (Profile.Pattern_Tiles, Max.Pattern_Tiles)
-              and then Within (Profile.Shading_Pieces, Max.Shading_Pieces)
-              and then Within (Profile.Path_Segments, Max.Path_Segments)
-              and then Within (Profile.Curve_Subdivision_Depth, Max.Curve_Subdivision_Depth)
-              and then Within (Profile.Font_Bytes, Max.Font_Bytes)
-              and then Within (Profile.Font_Count, Max.Font_Count)
-              and then Within (Profile.Glyph_Operations, Max.Glyph_Operations)
-              and then Within (Profile.Glyph_Outline_Points, Max.Glyph_Outline_Points)
-              and then Within (Profile.Glyph_Subroutine_Depth, Max.Glyph_Subroutine_Depth)
-              and then Within (Profile.Glyphs_Per_Page, Max.Glyphs_Per_Page)
-              and then Within (Profile.CMap_Entries, Max.CMap_Entries)
-              and then Within (Profile.CMap_Use_Depth, Max.CMap_Use_Depth)
-              and then Within (Profile.Image_Width, Max.Image_Width)
-              and then Within (Profile.Image_Height, Max.Image_Height)
-              and then Within (Profile.Image_Pixels, Max.Image_Pixels)
-              and then Within (Profile.Image_Decoded_Bytes, Max.Image_Decoded_Bytes)
-              and then Within (Profile.Output_Width, Max.Output_Width)
-              and then Within (Profile.Output_Height, Max.Output_Height)
-              and then Within (Profile.Output_Pixels, Max.Output_Pixels)
-              and then Within (Profile.Transparency_Group_Depth, Max.Transparency_Group_Depth)
-              and then Within (Profile.Function_Depth, Max.Function_Depth)
-              and then Within (Profile.Function_Samples, Max.Function_Samples)
-              and then Within (Profile.Page_Coordinate_Magnitude, Max.Page_Coordinate_Magnitude)
-              and then Within (Profile.Outline_Depth, Max.Outline_Depth)
-              and then Within (Profile.Navigation_Entries, Max.Navigation_Entries)
-              and then Within (Profile.Extracted_Characters, Max.Extracted_Characters)
-              and then Within (Profile.Search_Matches, Max.Search_Matches)
-              and then Within (Profile.Diagnostic_Count, Max.Diagnostic_Count)
-              and then Within (Profile.Diagnostic_Bytes, Max.Diagnostic_Bytes)
-              and then Within (Profile.Cache_Bytes, Max.Cache_Bytes)
-              and then Within (Profile.Work_Units, Max.Work_Units))
+      if not (Storage_Within
+              and then Parsing_Within
+              and then Content_Within
+              and then Glyph_Image_Within
+              and then Output_Within
+              and then Results_Within)
       then
          return Invalid_Argument;
       end if;
