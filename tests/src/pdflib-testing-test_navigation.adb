@@ -131,19 +131,23 @@ package body Pdflib.Testing.Test_Navigation is
       Assert (Messages.Contains (Id), Label & ": diagnostic " & Id'Image);
    end Expect_Build;
 
+   --  Whether P has the red, green and blue components Red, Green and Blue.
+   function Is_Colour (P : R.Pixel_Value; Red, Green, Blue : Natural) return Boolean is
+     (Natural (P.R) = Red and then Natural (P.G) = Green and then Natural (P.B) = Blue);
+
    --  Colour of a pixel as "rgb" letters: w white, r red, g green, b blue, k black.
    function Colour_At (Target : R.Surface; X, Y : Natural) return Character is
       P : constant R.Pixel_Value := R.Pixel (Target, X, Y);
    begin
-      if P.R = 255 and then P.G = 255 and then P.B = 255 then
+      if Is_Colour (P, 255, 255, 255) then
          return 'w';
-      elsif P.R = 255 and then P.G = 0 and then P.B = 0 then
+      elsif Is_Colour (P, 255, 0, 0) then
          return 'r';
-      elsif P.R = 0 and then P.G = 255 and then P.B = 0 then
+      elsif Is_Colour (P, 0, 255, 0) then
          return 'g';
-      elsif P.R = 0 and then P.G = 0 and then P.B = 255 then
+      elsif Is_Colour (P, 0, 0, 255) then
          return 'b';
-      elsif P.R = 0 and then P.G = 0 and then P.B = 0 then
+      elsif Is_Colour (P, 0, 0, 0) then
          return 'k';
       end if;
       return '?';
@@ -156,387 +160,10 @@ package body Pdflib.Testing.Test_Navigation is
    ------------------------------------------------------------------
    --  P12-01 destinations, labels, outlines, links
 
-   procedure Navigation_Values (T : in out AUnit.Test_Cases.Test_Case'Class) is
-      pragma Unreferenced (T);
-      Data : constant Byte_Array := File
-        ([1 => O ("<< /Type /Catalog /Pages 2 0 R /Outlines 6 0 R /Dests << /Chap1 [3 0 R /XYZ 10 20 2] >>"
-                  & " /Names << /Dests 13 0 R >> /PageLabels << /Nums [0 << /S /r >> 1 << /S /D /P (A-) /St 5 >>"
-                  & " 2 << /S /A /St 28 >>] >> >>"),
-          2 => O ("<< /Type /Pages /Kids [3 0 R 4 0 R 5 0 R] /Count 3 /MediaBox [0 0 200 100] >>"),
-          3 => O ("<< /Type /Page /Parent 2 0 R >>"),
-          4 => O ("<< /Type /Page /Parent 2 0 R /Rotate 90 /Annots [16 0 R 17 0 R 18 0 R] >>"),
-          5 => O ("<< /Type /Page /Parent 2 0 R >>"),
-          --  Outline: A (Fit, page 1) > [A1 (GoTo alpha), A2 (Next loops to A1)], B (URI), missing 99.
-          6 => O ("<< /Type /Outlines /First 7 0 R /Last 8 0 R /Count 3 >>"),
-          7 => O ("<< /Title (A) /Parent 6 0 R /Next 8 0 R /First 9 0 R /Last 10 0 R /Count 2 /Dest [3 0 R /Fit] >>"),
-          8 => O ("<< /Title <FEFF00420021> /Parent 6 0 R /Prev 7 0 R /Next 11 0 R /F 3 /Count -1"
-                  & " /A << /S /URI /URI (https://example.invalid/x) >> >>"),
-          9 => O ("<< /Title (A1) /Parent 7 0 R /Next 10 0 R /A << /S /GoTo /D (alpha) >> >>"),
-          10 => O ("<< /Title (A2) /Parent 7 0 R /Prev 9 0 R /Next 9 0 R /A << /S /JavaScript /JS (x) >> >>"),
-          11 => O ("<< /Title (C) /Parent 6 0 R /Prev 8 0 R /Next 12 0 R /Dest /Chap1 >>"),
-          12 => Missing,
-          --  Name tree: a root with two kids; the second has wrong Limits.
-          13 => O ("<< /Kids [14 0 R 15 0 R] >>"),
-          14 => O ("<< /Limits [(alpha) (beta)] /Names [(alpha) [4 0 R /FitR 10 10 50 40]"
-                   & " (beta) << /D [5 0 R /FitH 30] >>] >>"),
-          15 => O ("<< /Limits [(a) (b)] /Names [(zeta) [3 0 R /FitBV null] (bad) [99 0 R /Fit]"
-                   & " (badmode) [3 0 R /Zoom]] >>"),
-          --  Links on the rotated page.
-          16 => O ("<< /Type /Annot /Subtype /Link /Rect [10 10 50 30] /QuadPoints [10 10 50 10 50 30 10 30]"
-                   & " /Dest [5 0 R /XYZ null 80 0] >>"),
-          17 => O ("<< /Type /Annot /Subtype /Link /Rect [60 10 90 30] /QuadPoints [1 2 3]"
-                   & " /A << /S /URI /URI <68747470733A2F2F01> >> >>"),
-          18 => O ("<< /Type /Annot /Subtype /Square /Rect [0 0 1 1] >>")]);
-      Doc      : Documents.Document;
-      Messages : Diagnostics.Diagnostic_List;
-      Result   : Status;
-      Target   : Nav.Destination;
-
-      function Bytes (Text : String) return Byte_Array is
-        ([for C of Text => Byte (Character'Pos (C))]);
-   begin
-      Open (Data, Doc);
-      --  Named destinations: legacy /Dests by name, then the name tree.
-      Nav.Find_Destination (Doc, Bytes ("Chap1"), Target, Messages, Result);
-      Assert (Result = Success and then Target.Valid and then Target.Page = 1 and then Target.Mode = Nav.XYZ,
-              "Chap1 via /Dests");
-      Assert (Target.Left.Present and then Near (Target.Left.Value, 10.0) and then Near (Target.Zoom.Value, 2.0)
-              and then Target.Has_Point and then Near (Target.Point.Y, 20.0), "XYZ values");
-      Nav.Find_Destination (Doc, Bytes ("alpha"), Target, Messages, Result);
-      Assert (Target.Valid and then Target.Page = 2 and then Target.Mode = Nav.Fit_R and then Target.Has_Box,
-              "alpha FitR on page 2");
-      --  Page 2 is rotated 90: (x, y) -> (y, 200 - x).
-      Assert (Near (Target.Box.Lower_Left.X, 10.0) and then Near (Target.Box.Lower_Left.Y, 150.0)
-              and then Near (Target.Box.Upper_Right.X, 40.0) and then Near (Target.Box.Upper_Right.Y, 190.0),
-              "FitR in canonical space of a rotated page");
-      Nav.Find_Destination (Doc, Bytes ("beta"), Target, Messages, Result);
-      Assert (Target.Valid and then Target.Page = 3 and then Target.Mode = Nav.Fit_H
-              and then Near (Target.Top.Value, 30.0), "dictionary value with /D");
-      Nav.Find_Destination (Doc, Bytes ("zeta"), Target, Messages, Result);
-      Assert (Target.Valid and then Target.Mode = Nav.Fit_BV and then not Target.Left.Present,
-              "a kid with wrong Limits is still searched; null operand");
-      Nav.Find_Destination (Doc, Bytes ("bad"), Target, Messages, Result);
-      Assert (Result = Success and then not Target.Valid and then Messages.Contains (Diagnostics.Destination_Invalid),
-              "missing page");
-      Nav.Find_Destination (Doc, Bytes ("badmode"), Target, Messages, Result);
-      Assert (not Target.Valid, "unknown fit mode");
-      Nav.Find_Destination (Doc, Bytes ("nothing"), Target, Messages, Result);
-      Assert (Result = Success and then not Target.Valid, "absent name");
-
-      --  Page labels from the number tree.
-      declare
-         Label     : Unbounded_Wide_Wide_String;
-         Has_Label : Boolean;
-      begin
-         Nav.Get_Page_Label (Doc, 1, Label, Has_Label, Messages, Result);
-         Assert (Has_Label and then Text (Label) = "i", "lower roman");
-         Nav.Get_Page_Label (Doc, 2, Label, Has_Label, Messages, Result);
-         Assert (Text (Label) = "A-5", "prefix and start");
-         Nav.Get_Page_Label (Doc, 3, Label, Has_Label, Messages, Result);
-         Assert (Text (Label) = "BB", "letters past Z repeat the letter");
-         Nav.Get_Page_Label (Doc, 4, Label, Has_Label, Messages, Result);
-         Assert (Result = Invalid_Argument, "page out of range");
-      end;
-
-      --  Outline.
-      declare
-         Items : Nav.Outline_List;
-      begin
-         Nav.Get_Outline (Doc, Items, Messages, Result);
-         Assert (Result = Success and then Items.Length = 5, "outline items:" & Items.Length'Image);
-         Assert (Text (Items.Element (1).Title.Text) = "A" and then Items.Element (1).Level = 1
-                 and then Items.Element (1).Children = 2 and then Items.Element (1).Open, "A");
-         Assert (Items.Element (1).Target.Destination.Page = 1
-                 and then Items.Element (1).Target.Destination.Mode = Nav.Fit, "A target");
-         Assert (Text (Items.Element (2).Title.Text) = "A1" and then Items.Element (2).Level = 2
-                 and then Items.Element (2).Target.Destination.Page = 2, "A1 named GoTo");
-         Assert (Items.Element (3).Target.Kind = Nav.Ignored_Action
-                 and then To_String (Items.Element (3).Target.Action) = "JavaScript", "A2 JavaScript ignored");
-         Assert (Text (Items.Element (4).Title.Text) = "B!" and then not Items.Element (4).Open
-                 and then Items.Element (4).Bold and then Items.Element (4).Italic, "B (UTF-16, closed, style)");
-         Assert (Items.Element (4).Target.Kind = Nav.External_URI
-                 and then To_String (Items.Element (4).Target.URI) = "https://example.invalid/x", "inert URI");
-         Assert (Items.Element (5).Target.Destination.Page = 1 and then Items.Element (5).Target.Destination.Named,
-                 "C by name");
-         Assert (Messages.Contains (Diagnostics.Object_Cycle), "Next cycle reported");
-         Assert (Messages.Contains (Diagnostics.Object_Missing), "missing item reported");
-         Assert (Messages.Flags (Diagnostics.Active_Content_Ignored), "JavaScript flagged");
-      end;
-
-      --  Links on the rotated page.
-      declare
-         Links : Nav.Link_List;
-      begin
-         Nav.Get_Links (Doc, 2, Links, Messages, Result);
-         Assert (Result = Success and then Links.Length = 2, "two links");
-         declare
-            L : constant Nav.Link := Links.Element (1);
-            Q : constant Nav.Quad := Links.Element_Quad (1, 1);
-         begin
-            Assert (L.Annotation = 1 and then Near (L.Rect.Lower_Left.X, 10.0)
-                    and then Near (L.Rect.Lower_Left.Y, 150.0) and then Near (L.Rect.Upper_Right.X, 30.0)
-                    and then Near (L.Rect.Upper_Right.Y, 190.0), "rect in canonical space");
-            Assert (L.Quad_Count = 1 and then Near (Q (1).X, 10.0) and then Near (Q (1).Y, 190.0)
-                    and then Near (Q (3).X, 30.0) and then Near (Q (3).Y, 150.0), "quad in canonical space");
-            Assert (L.Target.Destination.Page = 3 and then not L.Target.Destination.Left.Present
-                    and then not L.Target.Destination.Has_Point, "XYZ with null left");
-         end;
-         Assert (Links.Element (2).Quad_Count = 0 and then Messages.Contains (Diagnostics.Object_Malformed),
-                 "malformed QuadPoints ignored");
-         Assert (Links.Element (2).Target.Kind = Nav.External_URI and then not Links.Element (2).Target.URI_Is_ASCII,
-                 "non-ASCII URI bytes kept inert and flagged");
-      end;
-   end Navigation_Values;
+   procedure Navigation_Values (T : in out AUnit.Test_Cases.Test_Case'Class) is separate;
 
    --  Unusual and malformed destinations, labels, outlines and links (object 12 cannot be parsed).
-   procedure Navigation_Edges (T : in out AUnit.Test_Cases.Test_Case'Class) is
-      pragma Unreferenced (T);
-      type Name_List is array (Positive range <>) of Unbounded_String;
-      Broken : constant Item := O ("[1 0");
-      Page   : constant String := "<< /Type /Page /Parent 2 0 R >>";
-      Data   : constant Byte_Array := File
-        ([1 => O ("<< /Type /Catalog /Pages 2 0 R /Outlines 9 0 R /Dests 5 0 R /OpenAction [3 0 R /Fit] /AF [10 0 R]"
-                  & " /PageLabels << /Nums [0 6 0 R 1 << /S /R /St 2147483647 >> 2 << /S /A /St 2147483647 >>"
-                  & " 3 << /S /X /P 5 /St (x) >> 4 << /P (pre) >>] >> >>"),
-          2 => O ("<< /Type /Pages /Kids [3 0 R 4 0 R 7 0 R 8 0 R 11 0 R] /Count 5 /MediaBox [0 0 200 100] >>"),
-          3 => O ("<< /Type /Page /Parent 2 0 R /Annots [13 0 R 14 0 R 15 0 R 16 0 R 17 0 R 18 0 R 19 0 R 20 0 R"
-                  & " 21 0 R] >>"),
-          4 => O ("<< /Type /Page /Parent 2 0 R /Annots 5 >>"),
-          5 => O ("<< /FV [3 0 R /FitV 10] /FB [3 0 R /FitB] /FBH [3 0 R /FitBH 20] /Short [3 0 R] /Num [0 /Fit]"
-                  & " /Extra [3 0 R /Fit 1] /Huge [3 0 R /FitH 1000000000000] /Str [3 0 R /FitH (x)]"
-                  & " /NegZoom [3 0 R /XYZ 0 0 -1] /PartR [3 0 R /FitR 1 2 3] /NA 5 /DB << /D 12 0 R >> /B 12 0 R"
-                  & " /BadMode [3 0 R 12 0 R] /BadArg [3 0 R /XYZ 12 0 R] >>"),
-          6 => O ("5"),
-          7 => O (Page),
-          8 => O (Page),
-          9 => O ("<< /First 22 0 R >>"),
-          10 => O ("<< /Type /Filespec /F (a.txt) >>"),
-          11 => O (Page),
-          12 => Broken,
-          13 => O ("<< /Subtype /Link /Rect [0 0 (x) 1] >>"),
-          14 => O ("<< /Subtype /Link /Rect [0 0 1] >>"),
-          15 => O ("<< /Subtype /Link /Rect [0 0 10 10] /QuadPoints [0 0 1 0 1 1 0 (x)] >>"),
-          16 => O ("<< /Subtype /Link /Rect [0 0 10 10] /Dest << /D [3 0 R /Fit] >> >>"),
-          17 => O ("<< /Subtype /Link /Rect [0 0 10 10] /Dest 5 >>"),
-          18 => O ("<< /Subtype /Link /Rect [0 0 10 10] /A 5 >>"),
-          19 => O ("<< /Subtype /Link /Rect [0 0 10 10] /A << /S (GoTo) >> >>"),
-          20 => O ("<< /Subtype /Link /Rect [0 0 10 10] /A << /S /URI /URI 5 >> >>"),
-          21 => O ("<< /Subtype /Link /Rect [0 0 10 10] /A << /S /GoTo /D << /D [7 0 R /Fit] >> >> >>"),
-          22 => O ("<< /Title <FEFFD800> /Next 5 >>")]);
-      Doc      : Documents.Document;
-      Messages : Diagnostics.Diagnostic_List;
-      Result   : Status;
-      Target   : Nav.Destination;
-
-      function Bytes (Text : String) return Byte_Array is ([for C of Text => Byte (Character'Pos (C))]);
-
-      procedure Find (Name : String) is
-      begin
-         Nav.Find_Destination (Doc, Bytes (Name), Target, Messages, Result);
-      end Find;
-
-      procedure Refused (Name : String) is
-      begin
-         Find (Name);
-         Assert (Result = Success and then not Target.Valid
-                 and then Messages.Contains (Diagnostics.Destination_Invalid),
-                 Name & " is refused with a warning");
-      end Refused;
-
-      procedure Unreadable (Name : String) is
-      begin
-         Find (Name);
-         Assert (Result = Invalid_Document and then not Target.Valid, Name & " cannot be read: " & Result'Image);
-      end Unreadable;
-
-      --  A one-page document with Catalog_Extra in the catalog, Page_Extra in the page and object 12 broken.
-      function Small (Catalog_Extra : String; Page_Extra : String := "") return Byte_Array is
-        (File ([1 => O ("<< /Type /Catalog /Pages 2 0 R " & Catalog_Extra & " >>"),
-                2 => O ("<< /Type /Pages /Kids [3 0 R] /Count 1 /MediaBox [0 0 200 100] >>"),
-                3 => O ("<< /Type /Page /Parent 2 0 R " & Page_Extra & " >>"),
-                4 .. 11 => Missing,
-                12 => Broken]));
-   begin
-      Open (Data, Doc);
-      --  Fit modes and the operands they take.
-      Find ("FV");
-      Assert (Target.Valid and then Target.Mode = Nav.Fit_V and then Near (Target.Left.Value, 10.0), "FitV");
-      Find ("FB");
-      Assert (Target.Valid and then Target.Mode = Nav.Fit_B, "FitB");
-      Find ("FBH");
-      Assert (Target.Valid and then Target.Mode = Nav.Fit_BH and then Near (Target.Top.Value, 20.0), "FitBH");
-      Find ("Num");
-      Assert (Result = Success and then Target.Valid and then Target.Page = 1
-              and then Messages.Contains (Diagnostics.Destination_Invalid), "a page number: index 0, warned");
-      for Name of Name_List'[To_Unbounded_String ("Short"), To_Unbounded_String ("Extra"), To_Unbounded_String ("Huge"),
-                   To_Unbounded_String ("Str"), To_Unbounded_String ("NegZoom"), To_Unbounded_String ("PartR"),
-                   To_Unbounded_String ("NA")]
-      loop
-         Refused (To_String (Name));
-      end loop;
-      for Name of Name_List'[To_Unbounded_String ("DB"), To_Unbounded_String ("B"), To_Unbounded_String ("BadMode"),
-                   To_Unbounded_String ("BadArg")]
-      loop
-         Unreadable (To_String (Name));
-      end loop;
-
-      --  Page labels: not a dictionary, numbers past the label limit, an unknown style, a prefix only.
-      declare
-         Label     : Unbounded_Wide_Wide_String;
-         Has_Label : Boolean;
-      begin
-         Nav.Get_Page_Label (Doc, 1, Label, Has_Label, Messages, Result);
-         Assert (Result = Success and then Messages.Contains (Diagnostics.Object_Malformed),
-                 "a label that is a number");
-         Nav.Get_Page_Label (Doc, 2, Label, Has_Label, Messages, Result);
-         Assert (Result = Resource_Limit_Exceeded and then Length (Label) = 0, "a roman numeral past the limit");
-         Nav.Get_Page_Label (Doc, 3, Label, Has_Label, Messages, Result);
-         Assert (Result = Resource_Limit_Exceeded and then Length (Label) = 0, "a letter label past the limit");
-         Nav.Get_Page_Label (Doc, 4, Label, Has_Label, Messages, Result);
-         Assert (Result = Success and then Has_Label and then Length (Label) = 0
-                 and then Messages.Contains (Diagnostics.Object_Malformed), "unknown style, bad prefix and start");
-         Nav.Get_Page_Label (Doc, 5, Label, Has_Label, Messages, Result);
-         Assert (Result = Success and then Has_Label and then Text (Label) = "pre", "a prefix without a style");
-      end;
-
-      --  Outline: an invalid title and a /Next that is not a reference.
-      declare
-         Items : Nav.Outline_List;
-      begin
-         Nav.Get_Outline (Doc, Items, Messages, Result);
-         Assert (Result = Success and then Items.Length = 1, "one item:" & Items.Length'Image);
-         Assert (Messages.Contains (Diagnostics.Text_Invalid_Unicode)
-                 and then Messages.Contains (Diagnostics.Object_Malformed),
-                 "invalid title and Next reported");
-      end;
-
-      --  Links: unusable rectangles and QuadPoints, dictionary destinations and malformed actions.
-      declare
-         Links : Nav.Link_List;
-      begin
-         Nav.Get_Links (Doc, 1, Links, Messages, Result);
-         Assert (Result = Success and then Links.Length = 7, "links with a usable rectangle:" & Links.Length'Image);
-         Assert (Links.Element (1).Quad_Count = 0 and then Messages.Contains (Diagnostics.Object_Malformed),
-                 "QuadPoints with a string ignored");
-         Assert (Links.Element (2).Target.Destination.Valid and then Links.Element (2).Target.Destination.Page = 1,
-                 "a /Dest dictionary");
-         Assert (not Links.Element (3).Target.Destination.Valid, "a /Dest number");
-         Assert (Messages.Contains (Diagnostics.Destination_Invalid), "malformed actions reported");
-         Assert (Links.Element (7).Target.Destination.Valid and then Links.Element (7).Target.Destination.Page = 3,
-                 "a GoTo with a dictionary /D");
-         Nav.Get_Links (Doc, 2, Links, Messages, Result);
-         Assert (Result = Success and then Links.Length = 0 and then Messages.Contains (Diagnostics.Object_Malformed),
-                 "/Annots that is not an array");
-         Nav.Get_Links (Doc, 6, Links, Messages, Result);
-         Assert (Result = Invalid_Argument, "a page past the end");
-      end;
-
-      --  Features: /OpenAction as a destination, /AF attachments.
-      declare
-         Features : Nav.Document_Features;
-      begin
-         Nav.Get_Features (Doc, Features, Messages, Result);
-         Assert (Result = Success and then Features.Open_Action.Kind = Nav.Internal_Destination
-                 and then Features.Open_Action.Destination.Page = 1 and then Features.Embedded_Files,
-                 "OpenAction destination and AF");
-      end;
-
-      --  Cancelled before the query.
-      declare
-         Token : aliased Pdflib.Cancellation.Token;
-         Probe : constant Pdflib.Cancellation.Token_Access := Token'Unchecked_Access;
-         Label     : Unbounded_Wide_Wide_String;
-         Has_Label : Boolean;
-         Links     : Nav.Link_List;
-         Features  : Nav.Document_Features;
-      begin
-         Pdflib.Cancellation.Request (Token);
-         Nav.Find_Destination (Doc, Bytes ("FV"), Target, Messages, Result, Probe);
-         Assert (Result = Cancelled, "Find_Destination cancelled");
-         Nav.Get_Page_Label (Doc, 1, Label, Has_Label, Messages, Result, Probe);
-         Assert (Result = Cancelled, "Get_Page_Label cancelled");
-         Nav.Get_Links (Doc, 1, Links, Messages, Result, Probe);
-         Assert (Result = Cancelled, "Get_Links cancelled");
-         Nav.Get_Features (Doc, Features, Messages, Result, Probe);
-         Assert (Result = Cancelled, "Get_Features cancelled");
-      end;
-
-      --  Values that cannot be read fail the query.
-      declare
-         Items    : Nav.Outline_List;
-         Links    : Nav.Link_List;
-         Features : Nav.Document_Features;
-         Label     : Unbounded_Wide_Wide_String;
-         Has_Label : Boolean;
-         Other    : Documents.Document;
-         Profile  : Limits.Limit_Profile := Limits.Default_Profile;
-      begin
-         Open (Small ("/Outlines 5"), Other);
-         Nav.Get_Outline (Other, Items, Messages, Result);
-         Assert (Result = Success and then Items.Length = 0 and then Messages.Contains (Diagnostics.Object_Malformed),
-                 "/Outlines that is not a dictionary");
-         for Case_Text of Name_List'[To_Unbounded_String ("/Dest 12 0 R"), To_Unbounded_String ("/A << /S 12 0 R >>"),
-                           To_Unbounded_String ("/Dest << /D 12 0 R >>"),
-                           To_Unbounded_String ("/A << /S /URI /URI 12 0 R >>")]
-         loop
-            Documents.Close (Other);
-            Open (File ([1 => O ("<< /Type /Catalog /Pages 2 0 R >>"),
-                         2 => O ("<< /Type /Pages /Kids [3 0 R] /Count 1 /MediaBox [0 0 200 100] >>"),
-                         3 => O ("<< /Type /Page /Parent 2 0 R /Annots [4 0 R] >>"),
-                         4 => O ("<< /Subtype /Link /Rect [0 0 10 10] " & To_String (Case_Text) & " >>"),
-                         5 .. 11 => Missing,
-                         12 => Broken]), Other);
-            Nav.Get_Links (Other, 1, Links, Messages, Result);
-            Assert (Result = Invalid_Document, To_String (Case_Text) & ": " & Result'Image);
-         end loop;
-         Documents.Close (Other);
-         Open (File
-                 ([1 => O ("<< /Type /Catalog /Pages 2 0 R /Outlines << /First 4 0 R >> >>"),
-                   2 => O ("<< /Type /Pages /Kids [3 0 R] /Count 1 /MediaBox [0 0 200 100] >>"),
-                   3 => O ("<< /Type /Page /Parent 2 0 R >>"),
-                   4 => O ("<< /Title 12 0 R >>"),
-                   5 .. 11 => Missing,
-                   12 => Broken]), Other);
-         Nav.Get_Outline (Other, Items, Messages, Result);
-         Assert (Result = Invalid_Document and then Items.Length = 0, "an unreadable title");
-         Documents.Close (Other);
-         Open (Small ("/PageLabels << /Nums [0 << /S /D /St 12 0 R >>] >>"), Other);
-         Nav.Get_Page_Label (Other, 1, Label, Has_Label, Messages, Result);
-         Assert (Result = Invalid_Document, "an unreadable start");
-         Documents.Close (Other);
-         Open (Small ("/PageLabels << /Nums [0 12 0 R] >>"), Other);
-         Nav.Get_Page_Label (Other, 1, Label, Has_Label, Messages, Result);
-         Assert (Result = Invalid_Document and then not Has_Label, "an unreadable label dictionary");
-         Documents.Close (Other);
-         Open (Small ("/PageLabels << /Nums [1 << /S /D >>] >>"), Other);
-         Nav.Get_Page_Label (Other, 1, Label, Has_Label, Messages, Result);
-         Assert (Result = Success and then not Has_Label, "no range starts at or before the page");
-         Documents.Close (Other);
-         Open (Small ("/Dests 12 0 R"), Other);
-         Nav.Find_Destination (Other, Bytes ("x"), Target, Messages, Result);
-         Assert (Result = Invalid_Document, "an unreadable /Dests");
-         Documents.Close (Other);
-         Open (Small ("/AF 12 0 R"), Other);
-         Nav.Get_Features (Other, Features, Messages, Result);
-         Assert (Result = Invalid_Document, "unreadable /AF");
-         Documents.Close (Other);
-         Open (Small ("/AcroForm << /SigFlags 12 0 R >>"), Other);
-         Nav.Get_Features (Other, Features, Messages, Result);
-         Assert (Result = Invalid_Document, "unreadable /SigFlags");
-         Documents.Close (Other);
-         --  Outline nesting past Outline_Depth.
-         Profile.Outline_Depth := 1;
-         Documents.Open_Memory (Other, File ([1 => O ("<< /Type /Catalog /Pages 2 0 R /Outlines << /First 4 0 R >> >>"),
-                                              2 => O ("<< /Type /Pages /Kids [3 0 R] /Count 1 >>"),
-                                              3 => O ("<< /Type /Page /Parent 2 0 R >>"),
-                                              4 => O ("<< /Title (a) /First 5 0 R >>"),
-                                              5 => O ("<< /Title (b) >>")]), Profile, Result);
-         Assert (Result = Success, "open with a small Outline_Depth");
-         Nav.Get_Outline (Other, Items, Messages, Result);
-         Assert (Result = Resource_Limit_Exceeded and then Items.Length = 0
-                 and then Messages.Contains (Diagnostics.Limit_Exceeded), "an outline deeper than Outline_Depth");
-      end;
-   end Navigation_Edges;
+   procedure Navigation_Edges (T : in out AUnit.Test_Cases.Test_Case'Class) is separate;
 
    ------------------------------------------------------------------
    --  P12-02 annotation appearances
@@ -662,326 +289,10 @@ package body Pdflib.Testing.Test_Navigation is
    --  NoZoom and NoRotate (ISO 32000-2 12.5.3): the appearance keeps its size
    --  at every magnification and its orientation on a rotated page, about the
    --  upper-left corner of its /Rect.
-   procedure Fixed_Appearances (T : in out AUnit.Test_Cases.Test_Case'Class) is
-      pragma Unreferenced (T);
-
-      --  A 100 x 100 page with one annotation of flags F and Rect, whose
-      --  appearance is a red 10 x 10 square mapped onto Rect.
-      function Page (F : String; Rect : String; Rotate : String := "") return Byte_Array is
-        (File ([1 => O ("<< /Type /Catalog /Pages 2 0 R >>"),
-                2 => O ("<< /Type /Pages /Kids [3 0 R] /Count 1 >>"),
-                3 => O ("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100]" & Rotate & " /Annots [4 0 R] >>"),
-                4 => O ("<< /Type /Annot /Subtype /Square /Rect [" & Rect & "] /F " & F & " /AP << /N 5 0 R >> >>"),
-                5 => S (Red_Square, "1 0 0 rg 0 0 10 10 re f")]));
-
-      procedure Render_At (Data : Byte_Array; DPI : Long_Float; Target : in out R.Surface; Label : String) is
-         List     : DL.Display_List;
-         Messages : Diagnostics.Diagnostic_List;
-         Result   : Status;
-      begin
-         Build (Data, List, Messages, Result);
-         Assert (Result = Success, Label & " build: " & Result'Image & " " & Messages.Primary_Failure.Id'Image);
-         R.Render (List, DPI, Target, Messages, Result);
-         Assert (Result = Success, Label & " render: " & Result'Image);
-      end Render_At;
-
-      --  Red pixels of a surface inside the pixel box [X0, X1) x [Y0, Y1), and outside it.
-      procedure Expect_Red_Box (Target : R.Surface; X0, Y0, X1, Y1 : Natural; Label : String) is
-         Inside, Outside : Natural := 0;
-      begin
-         for Y in 0 .. R.Height (Target) - 1 loop
-            for X in 0 .. R.Width (Target) - 1 loop
-               if Colour_At (Target, X, Y) = 'r' then
-                  if X in X0 .. X1 - 1 and then Y in Y0 .. Y1 - 1 then
-                     Inside := Inside + 1;
-                  else
-                     Outside := Outside + 1;
-                  end if;
-               end if;
-            end loop;
-         end loop;
-         Assert (Inside = (X1 - X0) * (Y1 - Y0) and then Outside = 0,
-                 Label & ": red inside" & Inside'Image & " of" & Natural'Image ((X1 - X0) * (Y1 - Y0))
-                 & ", outside" & Outside'Image);
-      end Expect_Red_Box;
-
-      Surface   : R.Surface;
-      No_Zoom   : constant Byte_Array := Page ("12", "10 60 30 80");
-      Zoomed    : constant Byte_Array := Page ("4", "10 60 30 80");
-   begin
-      --  At 72 dpi (magnification 1) NoZoom changes nothing: Rect is 20 x 20 px with its corner at (10, 20).
-      Render_At (No_Zoom, 72.0, Surface, "NoZoom 72 dpi");
-      Expect_Red_Box (Surface, 10, 20, 30, 40, "NoZoom at 72 dpi");
-      --  At 144 dpi the ordinary appearance doubles; NoZoom keeps 20 x 20 px about the corner (20, 40).
-      Render_At (Zoomed, 144.0, Surface, "zoomed 144 dpi");
-      Expect_Red_Box (Surface, 20, 40, 60, 80, "ordinary at 144 dpi");
-      Render_At (No_Zoom, 144.0, Surface, "NoZoom 144 dpi");
-      Expect_Red_Box (Surface, 20, 40, 40, 60, "NoZoom at 144 dpi");
-      --  At 36 dpi it stays 20 x 20 px too, growing from the corner (5, 10).
-      Render_At (No_Zoom, 36.0, Surface, "NoZoom 36 dpi");
-      Expect_Red_Box (Surface, 5, 10, 25, 30, "NoZoom at 36 dpi");
-      --  Tiles equal the whole page with a NoZoom appearance across tile edges.
-      declare
-         List     : DL.Display_List;
-         Messages : Diagnostics.Diagnostic_List;
-         Result   : Status;
-         Whole    : R.Surface;
-         Device   : Geometry.Matrix;
-      begin
-         Build (No_Zoom, List, Messages, Result);
-         R.Render (List, 144.0, Whole, Messages, Result);
-         Device := R.Page_Transform (List, 144.0);
-         for TY in 0 .. 3 loop
-            for TX in 0 .. 3 loop
-               declare
-                  Tile : R.Surface;
-               begin
-                  R.Render_Tile (List, Device, (X => 50 * TX + 7 * (TX mod 2), Y => 50 * TY, Width => 50,
-                                                Height => 50), Tile, Messages, Result);
-                  Assert (Result = Success, "tile render " & Result'Image);
-                  for Y in 0 .. 49 loop
-                     for X in 0 .. 49 loop
-                        declare
-                           GX : constant Natural := 50 * TX + 7 * (TX mod 2) + X;
-                           GY : constant Natural := 50 * TY + Y;
-                        begin
-                           if GX < R.Width (Whole) and then GY < R.Height (Whole) then
-                              Assert (R."=" (R.Pixel (Tile, X, Y), R.Pixel (Whole, GX, GY)), "NoZoom tile differs at"
-                                      & GX'Image & GY'Image);
-                           end if;
-                        end;
-                     end loop;
-                  end loop;
-               end;
-            end loop;
-         end loop;
-      end;
-      --  NoRotate on a page rotated 90 degrees: user Rect [10 10 30 20] has its corner (10, 20) at canonical
-      --  (20, 90); the appearance stays 20 wide and 10 high, hanging from there (pixels x 20 .. 40, y 10 .. 20).
-      Render_At (Page ("4", "10 10 30 20", " /Rotate 90"), 72.0, Surface, "rotated");
-      Expect_Red_Box (Surface, 10, 10, 20, 30, "rotated with the page");
-      Render_At (Page ("20", "10 10 30 20", " /Rotate 90"), 72.0, Surface, "NoRotate");
-      Expect_Red_Box (Surface, 20, 10, 40, 20, "NoRotate on a rotated page");
-      --  NoRotate without a rotation changes nothing.
-      Render_At (Page ("20", "10 60 30 80"), 72.0, Surface, "NoRotate unrotated");
-      Expect_Red_Box (Surface, 10, 20, 30, 40, "NoRotate on an unrotated page");
-      --  Both, at 144 dpi: upright and 20 x 10 px from the corner's pixel (40, 20).
-      Render_At (Page ("28", "10 10 30 20", " /Rotate 90"), 144.0, Surface, "NoZoom NoRotate");
-      Expect_Red_Box (Surface, 40, 20, 60, 30, "NoZoom and NoRotate at 144 dpi");
-      --  Rotate 180: the corner (10, 20) is at canonical (90, 80); upright, the appearance runs off the page's
-      --  right edge, so pixels x 90 .. 100, y 20 .. 30 remain.
-      Render_At (Page ("20", "10 10 30 20", " /Rotate 180"), 72.0, Surface, "NoRotate 180");
-      Expect_Red_Box (Surface, 90, 20, 100, 30, "NoRotate at 180");
-      --  Rotate 270: canonical (100 - y, x), so the corner is at (80, 10); pixels x 80 .. 100, y 90 .. 100.
-      Render_At (Page ("20", "10 10 30 20", " /Rotate 270"), 72.0, Surface, "NoRotate 270");
-      Expect_Red_Box (Surface, 80, 90, 100, 100, "NoRotate at 270");
-      --  A note without an appearance stream, as Acrobat writes them (NoZoom and NoRotate): its drawn icon
-      --  stays inside the 20 x 20 px box at the corner at 144 dpi.
-      declare
-         Note : constant Byte_Array :=
-           File ([1 => O ("<< /Type /Catalog /Pages 2 0 R >>"),
-                  2 => O ("<< /Type /Pages /Kids [3 0 R] /Count 1 >>"),
-                  3 => O ("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /Annots [4 0 R] >>"),
-                  4 => O ("<< /Type /Annot /Subtype /Text /Rect [10 60 30 80] /F 28 /C [1 1 0] /Contents (n) >>")]);
-         Inside, Outside : Natural := 0;
-      begin
-         Render_At (Note, 144.0, Surface, "note");
-         for Y in 0 .. R.Height (Surface) - 1 loop
-            for X in 0 .. R.Width (Surface) - 1 loop
-               if Colour_At (Surface, X, Y) /= 'w' then
-                  if X in 20 .. 39 and then Y in 40 .. 59 then
-                     Inside := Inside + 1;
-                  else
-                     Outside := Outside + 1;
-                  end if;
-               end if;
-            end loop;
-         end loop;
-         Assert (Inside > 100 and then Outside = 0,
-                 "note icon at 144 dpi: inside" & Inside'Image & ", outside" & Outside'Image);
-      end;
-   end Fixed_Appearances;
+   procedure Fixed_Appearances (T : in out AUnit.Test_Cases.Test_Case'Class) is separate;
 
    --  Appearances drawn from the annotations' own entries (SPECIFICATION D18).
-   procedure Synthesized_Appearances (T : in out AUnit.Test_Cases.Test_Case'Class) is
-      pragma Unreferenced (T);
-      Surface : R.Surface;
-
-      --  A 100 x 100 page with the annotation Dict (object 4).
-      function One (Dict : String; Rotate : String := "") return Byte_Array is
-        (File (Item_List'[1 => O ("<< /Type /Catalog /Pages 2 0 R >>"),
-                2 => O ("<< /Type /Pages /Kids [3 0 R] /Count 1 >>"),
-                3 => O ("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] " & Rotate & " /Annots [4 0 R] >>"),
-                4 => O ("<< /Type /Annot /F 4 " & Dict & " >>")]));
-
-      procedure Show (Dict : String; Label : String; Rotate : String := "") is
-      begin
-         Draw (One (Dict, Rotate), Surface, Label);
-      end Show;
-
-      procedure Check (X, Y : Natural; Expected : Character; Label : String) is
-         Got : constant Character := At_Point (Surface, X, Y);
-      begin
-         Assert (Got = Expected, Label & " at" & X'Image & Y'Image & ": " & Got & ", expected " & Expected);
-      end Check;
-
-      --  Pixels of exactly black in the canonical rows Low .. High.
-      function Black_Between (Low, High : Natural) return Natural is
-         Count : Natural := 0;
-      begin
-         for Y in Low .. High loop
-            for X in 0 .. 99 loop
-               if At_Point (Surface, X, Y) = 'k' then
-                  Count := Count + 1;
-               end if;
-            end loop;
-         end loop;
-         return Count;
-      end Black_Between;
-
-      procedure Nothing_Drawn (Dict : String; Label : String) is
-         List     : DL.Display_List;
-         Messages : Diagnostics.Diagnostic_List;
-         Result   : Status;
-      begin
-         Build (One (Dict), List, Messages, Result);
-         Assert (Result = Success, Label & ": " & Result'Image);
-         Show (Dict, Label);
-         for Y in 0 .. 99 loop
-            for X in 0 .. 99 loop
-               Assert (At_Point (Surface, X, Y) = 'w', Label & ": nothing is drawn");
-            end loop;
-         end loop;
-      end Nothing_Drawn;
-   begin
-      --  Square and Circle: IC fills, C strokes inside the rectangle, RD shrinks it.
-      Show ("/Subtype /Square /Rect [10 10 40 40] /C [1 0 0] /IC [0 0 1] /BS << /W 4 >>", "square");
-      Check (25, 25, 'b', "square interior");
-      Check (11, 25, 'r', "square border inside Rect");
-      Check (5, 25, 'w', "square outside");
-      Show ("/Subtype /Square /Rect [10 10 90 90] /IC [0 0 1] /C [] /RD [20 20 20 20]", "square RD");
-      Check (50, 50, 'b', "RD interior");
-      Check (20, 50, 'w', "RD removes the margin");
-      Show ("/Subtype /Circle /Rect [10 10 90 90] /IC [0 1 0] /C []", "circle");
-      Check (50, 50, 'g', "circle centre");
-      Check (12, 12, 'w', "circle leaves the corner");
-      Check (11, 50, 'g', "circle reaches the side");
-      --  Line, with a closed arrow filled by IC, and leader lines.
-      Show ("/Subtype /Line /Rect [0 0 100 100] /L [10 50 90 50] /BS << /W 4 >> /C [0 0 0]"
-            & " /LE [/None /ClosedArrow] /IC [1 0 0]", "line");
-      Check (40, 50, 'k', "line");
-      Check (70, 56, 'r', "arrow filled with IC");
-      Check (95, 50, 'w', "nothing beyond the tip");
-      Show ("/Subtype /Line /Rect [0 0 100 100] /L [10 20 90 20] /LL 40 /LLE 10 /BS << /W 4 >>", "leader");
-      Check (50, 60, 'k', "a positive LL moves a rightward line up");
-      Check (50, 20, 'w', "the original position is empty");
-      Check (10, 66, 'k', "the leader line reaches LL + LLE");
-      Assert (Black_Between (0, 15) = 0 and then Black_Between (73, 99) = 0, "leader lines span 20 to 70");
-      Show ("/Subtype /Line /Rect [0 0 100 100] /L [10 80 90 80] /LL -40 /LLE 10 /BS << /W 4 >>", "leader down");
-      Check (50, 40, 'k', "a negative LL moves it down");
-      Check (50, 80, 'w', "the original position is empty");
-      Check (10, 34, 'k', "the leader line reaches LL - LLE");
-      --  Polygon fills, PolyLine only strokes.
-      Show ("/Subtype /Polygon /Rect [0 0 100 100] /Vertices [10 10 90 10 50 90] /IC [0 1 0] /C []", "polygon");
-      Check (50, 40, 'g', "polygon interior");
-      Check (12, 80, 'w', "polygon outside");
-      Show ("/Subtype /PolyLine /Rect [0 0 100 100] /Vertices [10 10 90 10 50 90] /IC [0 1 0]"
-            & " /BS << /W 4 >>", "polyline");
-      Check (50, 40, 'w', "a polyline is not filled");
-      Check (50, 10, 'k', "polyline stroke, black by default");
-      --  Ink.
-      Show ("/Subtype /Ink /Rect [0 0 100 100] /InkList [[10 50 90 50] [50 50]] /C [0 0 1] /BS << /W 6 >>",
-            "ink");
-      Check (30, 50, 'b', "ink path");
-      Check (30, 60, 'w', "ink width");
-      --  Text markup over QuadPoints (upper left, upper right, lower left, lower right).
-      Show ("/Subtype /Highlight /Rect [0 0 100 100] /QuadPoints [10 80 90 80 10 10 90 10] /C [0 0 1]",
-            "highlight");
-      Check (50, 50, 'b', "highlight fills the quad");
-      Check (50, 90, 'w', "highlight stays in the quad");
-      declare
-         Overlap : constant Byte_Array :=
-           Annotated_Page ("4 0 R 5 0 R",
-                           [4 => O ("<< /Type /Annot /F 4 /Subtype /Highlight /Rect [0 0 100 100]"
-                                    & " /QuadPoints [10 80 90 80 10 10 90 10] /C [1 1 0] >>"),
-                            5 => O ("<< /Type /Annot /F 4 /Subtype /Highlight /Rect [0 0 100 100]"
-                                    & " /QuadPoints [10 80 90 80 10 10 90 10] /C [0 1 1] >>")]);
-      begin
-         Draw (Overlap, Surface, "overlapping highlights");
-         Check (50, 50, 'g', "highlights multiply (yellow over cyan is green)");
-      end;
-      Show ("/Subtype /Underline /Rect [0 0 100 100] /QuadPoints [10 80 90 80 10 10 90 10]", "underline");
-      Check (50, 15, 'k', "underline near the bottom edge");
-      Check (50, 45, 'w', "underline only");
-      Show ("/Subtype /StrikeOut /Rect [0 0 100 100] /QuadPoints [10 80 90 80 10 10 90 10]", "strikeout");
-      Check (50, 45, 'k', "strike-out through the middle");
-      Check (50, 15, 'w', "strike-out only");
-      Show ("/Subtype /Squiggly /Rect [0 0 100 100] /QuadPoints [10 80 90 80 10 10 90 10]", "squiggly");
-      Assert (Black_Between (10, 30) > 0 and then Black_Between (35, 99) = 0, "squiggly along the bottom");
-      --  Link borders: /Border or /BS with a non-empty /C; dashes; the underline style.
-      Show ("/Subtype /Link /Rect [10 10 90 90] /Border [0 0 4] /C [1 0 0]", "link");
-      Check (11, 50, 'r', "link border");
-      Check (50, 50, 'w', "link interior");
-      Show ("/Subtype /Link /Rect [10 10 90 90] /BS << /W 4 /S /U >> /C [0 0 1]", "link underline");
-      Check (50, 11, 'b', "underline style: the bottom edge");
-      Check (11, 50, 'w', "underline style: no sides");
-      Show ("/Subtype /Link /Rect [10 10 90 90] /BS << /W 4 /S /D /D [10 10] >> /C [1 0 0]", "link dashed");
-      Check (17, 12, 'r', "first dash");
-      Check (27, 12, 'w', "first gap");
-      Nothing_Drawn ("/Subtype /Link /Rect [10 10 90 90] /Border [0 0 4]", "link without /C");
-      Nothing_Drawn ("/Subtype /Link /Rect [10 10 90 90] /Border [0 0 0] /C [1 0 0]", "link of width 0");
-      --  Opacity.
-      Show ("/Subtype /Square /Rect [10 10 90 90] /IC [0 0 0] /C [] /CA 0.5", "opacity");
-      declare
-         P : constant R.Pixel_Value := R.Pixel (Surface, 50, 50);
-      begin
-         Assert (Natural (P.R) in 127 .. 128 and then P.G = P.R and then P.B = P.R, "half-opaque black:" & P.R'Image);
-      end;
-      --  The page's rotation applies: the left strip becomes the top strip.
-      Show ("/Subtype /Square /Rect [0 0 20 100] /IC [0 0 1] /C []", "rotated", Rotate => "/Rotate 90");
-      Check (50, 95, 'b', "rotated with the page");
-      Check (5, 50, 'w', "rotated: the left strip is empty");
-      --  Widgets: background and border when the field shows nothing else.
-      Show ("/Subtype /Widget /FT /Tx /T (a) /Rect [10 10 90 90] /MK << /BG [0 1 0] /BC [0 0 1] >>"
-            & " /BS << /W 4 >>", "widget");
-      Check (50, 50, 'g', "widget background");
-      Check (11, 50, 'b', "widget border");
-      Show ("/Subtype /Widget /FT /Btn /T (c) /AS /Off /Rect [10 10 90 90] /MK << /BG [0 1 0] >>", "check box off");
-      Check (50, 50, 'g', "an unchecked box shows its background");
-      Nothing_Drawn ("/Subtype /Widget /FT /Btn /Ff 65537 /T (pbs) /Rect [1 1 4 4]", "ocgx2's empty push button");
-      --  Widgets that show a value and text annotations are drawn with fonts (SPECIFICATION D21): without a
-      --  standard font directory Strict mode reports the font (Test_Annotation_Text draws them).
-      Expect_Build (One ("/Subtype /Widget /FT /Tx /T (a) /V (Ann) /Rect [10 10 90 90]"), Unsupported_Feature,
-                    Diagnostics.Font_Unsupported, "a text value needs a font");
-      Expect_Build (One ("/Subtype /Widget /FT /Btn /T (c) /AS /Yes /Rect [10 10 90 90]"), Unsupported_Feature,
-                    Diagnostics.Font_Unsupported, "a checked box needs ZapfDingbats");
-      Expect_Build (One ("/Subtype /Widget /FT /Btn /Ff 65536 /T (b) /MK << /CA (OK) >> /Rect [10 10 90 90]"),
-                    Unsupported_Feature, Diagnostics.Font_Unsupported, "a caption needs a font");
-      Expect_Build (Annotated_Page ("4 0 R", [4 => O ("<< /Type /Annot /F 4 /Subtype /Widget /Parent 5 0 R"
-                                                      & " /Rect [10 10 90 90] >>"),
-                                              5 => O ("<< /FT /Tx /T (name) /V (Ann) /Kids [4 0 R] >>")]),
-                    Unsupported_Feature, Diagnostics.Font_Unsupported, "an inherited text value");
-      Expect_Build (One ("/Subtype /FreeText /Rect [10 10 90 90] /DA (/Helv 12 Tf) /Contents (x)"), Unsupported_Feature,
-                    Diagnostics.Font_Unsupported, "FreeText needs a font");
-      Expect_Build (One ("/Subtype /Widget /FT /Btn /Ff 65536 /T (b) /MK << /I << /Subtype /Form >> >>"
-                         & " /Rect [10 10 90 90]"),
-                    Unsupported_Feature, Diagnostics.Annotation_Appearance_Missing, "push-button icons are not drawn");
-      --  Malformed entries draw nothing, with a warning; coordinates past the page magnitude are a limit.
-      declare
-         List     : DL.Display_List;
-         Messages : Diagnostics.Diagnostic_List;
-         Result   : Status;
-      begin
-         Build (One ("/Subtype /Line /Rect [0 0 100 100] /L [10 50 90]"), List, Messages, Result);
-         Assert (Result = Success and then Messages.Contains (Diagnostics.Object_Malformed),
-                 "a malformed /L: nothing drawn, warned");
-         Build (One ("/Subtype /Highlight /Rect [0 0 100 100] /QuadPoints [1 2 3 4 5 6 7]"), List, Messages, Result);
-         Assert (Result = Success and then Messages.Contains (Diagnostics.Object_Malformed),
-                 "QuadPoints not in eights: nothing drawn, warned");
-      end;
-      Expect_Build (One ("/Subtype /Line /Rect [0 0 100 100] /L [10 50 1000000000000 50]"), Resource_Limit_Exceeded,
-                    Diagnostics.Limit_Exceeded, "a coordinate beyond Page_Coordinate_Magnitude");
-   end Synthesized_Appearances;
+   procedure Synthesized_Appearances (T : in out AUnit.Test_Cases.Test_Case'Class) is separate;
 
    ------------------------------------------------------------------
    --  P12-03 forms
@@ -1011,6 +322,46 @@ package body Pdflib.Testing.Test_Navigation is
       Fields   : Pdflib.Forms.Field_List;
       Messages : Diagnostics.Diagnostic_List;
       Result   : Status;
+
+      --  Kinds, names, values and widgets of the fields after the first two.
+      procedure Field_Values is
+
+         --  The button, the multi-select choice and the signature field.
+         procedure Button_Choice_Signature is
+         begin
+            Assert (Fields.Element (4).Kind = Pdflib.Forms.Button and then Fields.Element (4).Widgets = 2
+                    and then Fields.Element (4).Value.Kind = Pdflib.Forms.Name_Value
+                    and then Text (Fields.Element (4).Value.Text) = "Yes", "button with two widgets");
+            Assert (Fields.Element (5).Value.Kind = Pdflib.Forms.List_Value and then Fields.Element (5).Value.Items = 2
+                    and then Text (Fields.Value_Item (5, 2)) = "blue" and then Fields.Element (5).Widgets = 1,
+                    "multi-select choice merged with its widget");
+            Assert (Fields.Element (6).Kind = Pdflib.Forms.Signature and then Fields.Element (6).Signed
+                    and then Fields.Element (6).Value.Kind = Pdflib.Forms.Other_Value,
+                    "signature present, not verified");
+         end Button_Choice_Signature;
+      begin
+         Assert (Text (Fields.Element (2).Full_Name) = "person.name" and then Fields.Element (2).Parent = 1
+                 and then Fields.Element (2).Level = 2 and then Fields.Element (2).Required
+                 and then Fields.Element (2).Value.Kind = Pdflib.Forms.Text_Value
+                 and then Text (Fields.Element (2).Value.Text) = "Ann"
+                 and then Text (Fields.Element (2).Default_Value.Text) = "none", "text field value");
+         Assert (Fields.Element (3).Password and then Fields.Element (3).Value.Kind = Pdflib.Forms.Withheld
+                 and then Length (Fields.Element (3).Value.Text) = 0, "password withheld");
+         Assert (Messages.Contains (Diagnostics.Object_Cycle), "kid cycle reported");
+         Button_Choice_Signature;
+      end Field_Values;
+
+      --  In Best_Effort the stored appearance is painted, the missing one is not synthesized.
+      procedure Best_Effort_Widgets is
+         List    : DL.Display_List;
+         Surface : R.Surface;
+      begin
+         Build (Data, List, Messages, Result, Mode => DL.Best_Effort);
+         Assert (Result = Incomplete_Rendering, "best effort widget");
+         R.Render (List, 72.0, Surface, Messages, Result);
+         Assert (At_Point (Surface, 15, 15) = 'r' and then At_Point (Surface, 35, 15) = 'w',
+                 "stored appearance painted, missing one not synthesized");
+      end Best_Effort_Widgets;
    begin
       Open (Data, Doc);
       Pdflib.Forms.Get_Fields (Doc, Form, Fields, Messages, Result);
@@ -1021,35 +372,11 @@ package body Pdflib.Testing.Test_Navigation is
       Assert (Fields.Length = 6, "field count:" & Fields.Length'Image);
       Assert (Text (Fields.Element (1).Full_Name) = "person" and then Fields.Element (1).Kind = Pdflib.Forms.No_Type,
               "container");
-      Assert (Text (Fields.Element (2).Full_Name) = "person.name" and then Fields.Element (2).Parent = 1
-              and then Fields.Element (2).Level = 2 and then Fields.Element (2).Required
-              and then Fields.Element (2).Value.Kind = Pdflib.Forms.Text_Value
-              and then Text (Fields.Element (2).Value.Text) = "Ann"
-              and then Text (Fields.Element (2).Default_Value.Text) = "none", "text field value");
-      Assert (Fields.Element (3).Password and then Fields.Element (3).Value.Kind = Pdflib.Forms.Withheld
-              and then Length (Fields.Element (3).Value.Text) = 0, "password withheld");
-      Assert (Messages.Contains (Diagnostics.Object_Cycle), "kid cycle reported");
-      Assert (Fields.Element (4).Kind = Pdflib.Forms.Button and then Fields.Element (4).Widgets = 2
-              and then Fields.Element (4).Value.Kind = Pdflib.Forms.Name_Value
-              and then Text (Fields.Element (4).Value.Text) = "Yes", "button with two widgets");
-      Assert (Fields.Element (5).Value.Kind = Pdflib.Forms.List_Value and then Fields.Element (5).Value.Items = 2
-              and then Text (Fields.Value_Item (5, 2)) = "blue" and then Fields.Element (5).Widgets = 1,
-              "multi-select choice merged with its widget");
-      Assert (Fields.Element (6).Kind = Pdflib.Forms.Signature and then Fields.Element (6).Signed
-              and then Fields.Element (6).Value.Kind = Pdflib.Forms.Other_Value, "signature present, not verified");
+      Field_Values;
       --  The checked widget without appearance is drawn from its field (SPECIFICATION D21): its mark needs
       --  ZapfDingbats, which this build has no directory for.
       Expect_Build (Data, Unsupported_Feature, Diagnostics.Font_Unsupported, "missing widget appearance");
-      declare
-         List    : DL.Display_List;
-         Surface : R.Surface;
-      begin
-         Build (Data, List, Messages, Result, Mode => DL.Best_Effort);
-         Assert (Result = Incomplete_Rendering, "best effort widget");
-         R.Render (List, 72.0, Surface, Messages, Result);
-         Assert (At_Point (Surface, 15, 15) = 'r' and then At_Point (Surface, 35, 15) = 'w',
-                 "stored appearance painted, missing one not synthesized");
-      end;
+      Best_Effort_Widgets;
    end Form_Fields;
 
    ------------------------------------------------------------------
