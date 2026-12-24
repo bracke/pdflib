@@ -77,4 +77,15 @@ package Pdflib.Testing.ICC_Builder is
 
    function RGB_BtoA return String;
 
+   --  Parameters of a parametric curve, in the order of ICC.1 Table 68 (g, a, b, c, d, e, f).
+   type Parameter_List is array (Positive range <>) of Long_Float;
+
+   --  A gray profile whose kTRC is a para curve of function type Kind (0 .. 4 are defined).
+   --  @param Kind The function type written.
+   --  @param Parameters Its parameters, written as given.
+   function Gray_Parametric (Kind : Natural; Parameters : Parameter_List) return String;
+
+   --  RGB_Matrix without its bTRC tag.
+   function RGB_Without_Blue_TRC return String;
+
 end Pdflib.Testing.ICC_Builder;

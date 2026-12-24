@@ -1721,6 +1721,58 @@ package body Pdflib.Testing.Test_Fonts is
                             Expect => Diag.Glyph_Missing) = Unsupported_Feature, "an unsupported TIFF compression");
    end Sbix_Pictures;
 
+   procedure PNG_Edges (T : in out AUnit.Test_Cases.Test_Case'Class) is
+      pragma Unreferenced (T);
+      package TS renames Pdflib.Internal.Test_Support;
+      package Images renames Pdflib.Internal.Images;
+      use type Images.Image_Access;
+
+      function U16 (V : Natural) return String is [Character'Val (V / 256 mod 256), Character'Val (V mod 256)];
+      function U32 (V : Natural) return String is (U16 (V / 65_536) & U16 (V mod 65_536));
+
+      Image : Images.Image_Access;
+
+      function Decode (File : String) return Status is
+         Env      : TS.Environment;
+         Result   : Status;
+         Reserved : Byte_Count;
+      begin
+         TS.Start (Env);
+         Pdflib.Internal.PNG.Decode (Env.Op, TS.To_Bytes (File), Image, Reserved, Result);
+         Env.Op.Release_Work (Reserved);
+         return Result;
+      end Decode;
+
+      Ramp_8  : constant FB.Sample_Array := [for I in 1 .. 12 => I * 20];
+      Ramp_16 : constant FB.Sample_Array := [for I in 1 .. 12 => I * 5_000];
+      Good    : constant String := FB.PNG (4, 3, 2, 8, [for I in 1 .. 36 => I]);
+   begin
+      --  A grey colour key at 8 and 16 bits makes exactly the matching samples transparent.
+      Assert (Decode (FB.PNG (4, 3, 0, 8, Ramp_8, Transparency => U16 (60))) = Success, "grey key 8");
+      for I in 1 .. 12 loop
+         Assert (Natural (Image.Alpha (I)) = (if Ramp_8 (I) = 60 then 0 else 255), "grey key 8, alpha" & I'Image);
+      end loop;
+      Images.Free (Image);
+      Assert (Decode (FB.PNG (4, 3, 0, 16, Ramp_16, Transparency => U16 (25_000), Interlaced => True)) = Success,
+              "grey key 16");
+      for I in 1 .. 12 loop
+         Assert (Natural (Image.Alpha (I)) = (if Ramp_16 (I) = 25_000 then 0 else 255), "grey key 16, alpha" & I'Image);
+      end loop;
+      Images.Free (Image);
+      --  Malformed transparency and colour types.
+      Assert (Decode (FB.PNG (4, 3, 3, 8, [for I in 1 .. 12 => 0], Palette => "abc", Transparency => "xy"))
+              = Invalid_Document, "tRNS longer than the palette");
+      Assert (Decode (FB.PNG (4, 3, 0, 8, Ramp_8, Transparency => "abcd")) = Invalid_Document, "grey tRNS of 4 bytes");
+      Assert (Decode (FB.PNG (4, 3, 2, 8, [for I in 1 .. 36 => I], Transparency => "abcd")) = Invalid_Document,
+              "RGB tRNS of 4 bytes");
+      for Colour_Type of FB.Sample_Array'[1, 5, 7] loop
+         Assert (Decode (Good (1 .. 8) & FB.PNG_Chunk ("IHDR", U32 (4) & U32 (3) & [Character'Val (8),
+                         Character'Val (Colour_Type), Character'Val (0), Character'Val (0), Character'Val (0)])
+                         & Good (34 .. Good'Last)) = Invalid_Document, "colour type" & Colour_Type'Image);
+      end loop;
+      Assert (Image = null, "no image after a failure");
+   end PNG_Edges;
+
    overriding procedure Register_Tests (T : in out Test) is
       use AUnit.Test_Cases.Registration;
    begin
@@ -1736,6 +1788,7 @@ package body Pdflib.Testing.Test_Fonts is
                         "P08-03 bitmap-only programs: EBDT, CBDT and sbix glyphs as images, ink, missing, damaged");
       Register_Routine (T, PNG_Images'Access,
                         "P08-05 PNG colour glyphs: every colour type and depth, filters, Adam7, malformed, limits");
+      Register_Routine (T, PNG_Edges'Access, "P08-05 PNG grey keys at 8 and 16 bits, malformed tRNS, colour types");
       Register_Routine (T, Text_State'Access,
                         "P08-04 text positioning and show operators, spacing, scale, rise, rotation, modes 0-7");
       Register_Routine (T, Hostile'Access,

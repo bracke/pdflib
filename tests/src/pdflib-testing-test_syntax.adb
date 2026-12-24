@@ -254,6 +254,43 @@ package body Pdflib.Testing.Test_Syntax is
               "stream with non-dictionary accepted");
    end Stream_Framing;
 
+   --  Stream framing with the repair option and a ceiling on encoded bytes.
+   procedure Stream_Framing_Repair (T : in out AUnit.Test_Cases.Test_Case'Class) is
+      pragma Unreferenced (T);
+
+      function Frame (Text : String; Item : out Obj.Object; Repair : Boolean := True;
+                      Encoded : Byte_Count := Limits.Default_Profile.Encoded_Stream_Bytes) return Status
+      is
+         Env     : Environment;
+         R       : Status;
+         Charged : Byte_Count;
+         None    : Parser.No_Indirect_Lengths;
+      begin
+         Setup (Env, Text, (Limits.Default_Profile with delta Encoded_Stream_Bytes => Encoded));
+         Parser.Parse_Indirect (Env.Lex, Env.Op, (1, 0), None, Item, Charged, R, Repair => Repair);
+         return R;
+      end Frame;
+
+      Item : Obj.Object;
+   begin
+      Assert (Frame ("1 0 obj << /Length 2 >> stream" & LF & "AB" & CR & LF & "endstream endobj", Item, False)
+              = Success and then Obj.Stream_Length (Item) = 2, "CR LF before endstream");
+      --  Repair finds endstream and drops the EOL before it: CR LF, LF or CR alone.
+      Assert (Frame ("1 0 obj << /Length 9 >> stream" & LF & "AB" & CR & LF & "endstream endobj", Item) = Success
+              and then Obj.Stream_Length (Item) = 2, "repair: CR LF");
+      Assert (Frame ("1 0 obj << /Length 9 >> stream" & LF & "ABC" & CR & "endstream endobj", Item) = Success
+              and then Obj.Stream_Length (Item) = 3, "repair: CR");
+      Assert (Frame ("1 0 obj << /Length -1 >> stream" & LF & "AB" & LF & "endstream endobj", Item) = Success
+              and then Obj.Stream_Length (Item) = 2, "repair: negative Length");
+      --  Encoded_Stream_Bytes bounds both a declared and a scanned length.
+      Assert (Frame ("1 0 obj << /Length 2 >> stream" & LF & "AB" & LF & "endstream endobj", Item, False, 1)
+              = Resource_Limit_Exceeded, "declared length over the ceiling");
+      Assert (Frame ("1 0 obj << /Length -1 >> stream" & LF & "ABC" & LF & "endstream endobj", Item, True, 2)
+              = Resource_Limit_Exceeded, "scanned length over the ceiling");
+      Assert (Frame ("1 0 obj << /Length -1 >> stream" & LF & [1 .. 40 => 'A'] & LF & "endstream endobj", Item,
+                     True, 2) = Resource_Limit_Exceeded, "no endstream within the ceiling");
+   end Stream_Framing_Repair;
+
    procedure Cleanup_After_Failure (T : in out AUnit.Test_Cases.Test_Case'Class) is
       pragma Unreferenced (T);
       Env     : Environment;
@@ -366,6 +403,8 @@ package body Pdflib.Testing.Test_Syntax is
       Register_Routine (T, Token_And_Depth_Limits'Access, "P02-02 token, depth and entry limits");
       Register_Routine (T, Dictionary_Semantics'Access, "P02-02 dictionary semantics");
       Register_Routine (T, Stream_Framing'Access, "P02-03 stream framing by length");
+      Register_Routine (T, Stream_Framing_Repair'Access,
+                        "P02-03 stream framing: repair scan, EOLs and encoded ceiling");
       Register_Routine (T, Cleanup_After_Failure'Access, "P02-04 cleanup, accounting and file source");
       Register_Routine (T, Malformed_Vectors_Bounded'Access, "P02-05 malformed vectors bounded");
    end Register_Tests;

@@ -1221,6 +1221,23 @@ package body Pdflib.Testing.Test_Navigation is
       Assert (At_Point (Surface, 25, 25) = 'r', "shown with the base state");
    end Optional_Content_Edges;
 
+   --  A visible image XObject with /OC is decoded and drawn like any other (formerly Unsupported_Feature).
+   procedure Visible_Image_OC (T : in out AUnit.Test_Cases.Test_Case'Class) is
+      pragma Unreferenced (T);
+      Surface : R.Surface;
+   begin
+      Draw (OC_Page ("q 100 0 0 100 0 0 cm /Im Do Q", Extra_Res => "/XObject << /Im 14 0 R >>",
+                     More => [14 => S ("/Type /XObject /Subtype /Image /Width 1 /Height 1 /BitsPerComponent 8"
+                                       & " /ColorSpace /DeviceGray /OC 5 0 R", [1 => Character'Val (0)])]),
+            Surface, "visible image");
+      Assert (At_Point (Surface, 50, 50) = 'k', "an image whose optional content is ON is drawn");
+      Draw (OC_Page ("q 100 0 0 100 0 0 cm /Im Do Q", Extra_Res => "/XObject << /Im 14 0 R >>",
+                     More => [14 => S ("/Type /XObject /Subtype /Image /Width 1 /Height 1 /BitsPerComponent 8"
+                                       & " /ColorSpace /DeviceGray /OC 8 0 R", [1 => Character'Val (0)])]),
+            Surface, "visible image, OCMD");
+      Assert (At_Point (Surface, 50, 50) = 'k', "an image whose membership dictionary is visible is drawn");
+   end Visible_Image_OC;
+
    ------------------------------------------------------------------
    --  P12-05 active content stays inert
 
@@ -1310,6 +1327,7 @@ package body Pdflib.Testing.Test_Navigation is
                         "P12-04 BaseState/ON/OFF, usage, four OCMD policies, hidden state, VE/zoom explicit");
       Register_Routine (T, Optional_Content_Edges'Access,
                         "P12-04 unreadable configurations and memberships, OCMD member forms, a direct group");
+      Register_Routine (T, Visible_Image_OC'Access, "P12-04 a visible image XObject with /OC is drawn");
       Register_Routine (T, Active_Content'Access,
                         "P12-05 JavaScript/OpenAction/Launch/URI/GoToR/XFA/attachments inert, static content correct");
    end Register_Tests;

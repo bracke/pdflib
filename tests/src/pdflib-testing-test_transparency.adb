@@ -582,6 +582,71 @@ package body Pdflib.Testing.Test_Transparency is
       end;
    end ICC_Profiles;
 
+   --  Parametric curves of every function type, a missing TRC tag and malformed curves and tables.
+   procedure ICC_Curves (T : in out AUnit.Test_Cases.Test_Case'Class) is
+      pragma Unreferenced (T);
+      package IB renames ICC_Builder;
+      package ICC renames Internal.ICC;
+      use type ICC.Outcome;
+
+      function Parsed (Profile : String; N : Positive; Item : out ICC.Profile) return ICC.Outcome is
+         Data   : Byte_Array (1 .. Profile'Length);
+         Result : ICC.Outcome;
+      begin
+         for K in Data'Range loop
+            Data (K) := Character'Pos (Profile (Profile'First + K - 1));
+         end loop;
+         ICC.Parse (Data, N, 1_000_000, Item, Result);
+         return Result;
+      end Parsed;
+
+      --  The gray profile's Y at Value is Expected (X and Z follow D50).
+      procedure Check (Profile : String; Value : Long_Float; Expected : Long_Float; Label : String) is
+         Item : ICC.Profile;
+      begin
+         Assert (Parsed (Profile, 1, Item) = ICC.Usable, Label & ": usable");
+         declare
+            Got : constant ICC.XYZ := ICC.To_XYZ (Item, [Value, 0.0, 0.0, 0.0]);
+         begin
+            Assert (abs (Got (2) - Expected) < 1.0E-4 and then abs (Got (1) - 0.9642 * Expected) < 1.0E-4,
+                    Label & ":" & Got (1)'Image & Got (2)'Image);
+         end;
+      end Check;
+
+      function Outcome_Of (Profile : String; N : Positive := 1) return ICC.Outcome is
+         Item : ICC.Profile;
+      begin
+         return Parsed (Profile, N, Item);
+      end Outcome_Of;
+
+      Too_Many_Tags : String := IB.Gray;
+   begin
+      Check (IB.Gray_Parametric (0, [2.0]), 0.5, 0.25, "type 0: X ** g");
+      Check (IB.Gray_Parametric (1, [1.0, 1.0, -0.25]), 0.75, 0.5, "type 1 above -b/a");
+      Check (IB.Gray_Parametric (1, [1.0, 1.0, -0.25]), 0.125, 0.0, "type 1 below -b/a");
+      Check (IB.Gray_Parametric (2, [1.0, 1.0, -0.25, 0.25]), 0.75, 0.75, "type 2 above -b/a");
+      Check (IB.Gray_Parametric (2, [1.0, 1.0, -0.25, 0.25]), 0.125, 0.25, "type 2 below -b/a");
+      Check (IB.Gray_Parametric (4, [1.0, 1.0, 0.0, 0.5, 0.5, 0.1, 0.05]), 0.75, 0.85, "type 4 above d");
+      Check (IB.Gray_Parametric (4, [1.0, 1.0, 0.0, 0.5, 0.5, 0.1, 0.05]), 0.25, 0.175, "type 4 below d");
+      Assert (Outcome_Of (IB.Gray_Parametric (5, [1.0])) = ICC.Malformed, "function type 5");
+      Assert (Outcome_Of (IB.Gray_Parametric (1, [1.0, 0.0, 0.5])) = ICC.Malformed, "type 1 with a = 0");
+      Assert (Outcome_Of (IB.RGB_Without_Blue_TRC, 3) = ICC.Unsupported, "a matrix profile without bTRC");
+      Too_Many_Tags (Too_Many_Tags'First + 128 .. Too_Many_Tags'First + 131) :=
+        [Character'Val (0), Character'Val (0), Character'Val (16#10#), Character'Val (0)];
+      Assert (Outcome_Of (Too_Many_Tags) = ICC.Malformed, "more tags than the profile holds");
+      --  Drawn: an unsupported profile falls back to the alternate, flagged.
+      declare
+         List     : DL.Display_List;
+         Messages : Diagnostics.Diagnostic_List;
+         Result   : Status;
+      begin
+         Build (File ("/CS0 cs 1 0 0 sc 0 0 1 1 re f", 1, 1, "/ColorSpace << /CS0 [/ICCBased 5 0 R] >>",
+                      [Str ("/N 3", IB.RGB_Without_Blue_TRC)]), List, Messages, Result);
+         Assert (Result = Success and then Messages.Flags (Diagnostics.ICC_Profile_Not_Applied),
+                 "unsupported profile: alternate, flagged: " & Result'Image);
+      end;
+   end ICC_Curves;
+
    --  P11-01 rendering intents
 
    procedure Rendering_Intents (T : in out AUnit.Test_Cases.Test_Case'Class) is
@@ -2085,6 +2150,8 @@ package body Pdflib.Testing.Test_Transparency is
                         "P11-01 Cal/Lab/Indexed/Default spaces, Decode, ICC flags, malformed spaces");
       Register_Routine (T, ICC_Profiles'Access,
                         "P11-01 ICCBased colour through matrix/TRC and lookup-table profiles, fallbacks, limits");
+      Register_Routine (T, ICC_Curves'Access,
+                        "P11-01 ICC parametric curve types 0-4, missing TRC tag, malformed curves and tag table");
       Register_Routine (T, Rendering_Intents'Access,
                         "P11-01 rendering intents: ri, /RI and image /Intent choose the profile's A2B0/A2B1/A2B2");
       Register_Routine (T, Output_Profiles'Access,
