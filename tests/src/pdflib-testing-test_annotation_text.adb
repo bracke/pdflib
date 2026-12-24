@@ -5,6 +5,7 @@ with AUnit.Assertions;
 with Pdflib.Diagnostics;
 with Pdflib.Display_Lists;
 with Pdflib.Documents;
+with Pdflib.Internal.Appearance_Text;
 with Pdflib.Limits;
 with Pdflib.Rendering;
 with Pdflib.Testing.Font_Files;
@@ -409,9 +410,248 @@ package body Pdflib.Testing.Test_Annotation_Text is
               Fonts => False);
    end Fields;
 
+   ------------------------------------------------------------------
+   --  P12-02 unusual and malformed entries of drawn appearances
+
+   --  Draws Data and checks that the page stays blank without a malformation warning.
+   procedure Blank (Data : Byte_Array; Label : String) is
+   begin
+      Draw (Data, Label);
+      Assert (Ink (0, 0, 199, 99) = 0, Label & ": nothing is drawn");
+      Assert (not Notes.Contains (Diagnostics.Object_Malformed), Label & ": not malformed");
+   end Blank;
+
+   procedure Malformed (Data : Byte_Array; Label : String) is
+   begin
+      Expect (Data, Success, Diagnostics.Object_Malformed, Label);
+   end Malformed;
+
+   procedure Entries (T : in out AUnit.Test_Cases.Test_Case'Class) is
+      pragma Unreferenced (T);
+      Square : constant String := "/Subtype /Square /Rect [10 10 190 90] /IC [0 0 1] ";
+      Link   : constant String := "/Subtype /Link /Rect [10 10 190 90] /C [1 0 0] ";
+      Line   : constant String := "/Subtype /Line /Rect [0 0 200 100] /L [20 50 180 50] /BS << /W 2 >> ";
+      Red_Line : constant String := Line & "/C [1 0 0] ";
+      Free   : constant String := "/Subtype /FreeText /Rect [10 10 190 90] /BS << /W 0 >> ";
+      Callout : constant String := "/Subtype /FreeText /Rect [10 10 190 90] /BS << /W 1 >> ";
+      Solid  : Natural;
+   begin
+      --  Malformed colours, borders, rectangle differences and line endings: nothing drawn, a warning.
+      Malformed (One (Square & "/C 5"), "a colour that is not an array");
+      Malformed (One (Square & "/C [1 0]"), "a colour of two components");
+      Malformed (One (Square & "/BS << /S /D /D [-1 2] >>"), "a negative dash");
+      Malformed (One (Square & "/BS << /S 5 >>"), "a style that is not a name");
+      Malformed (One (Square & "/BS 5"), "a border style that is not a dictionary");
+      Malformed (One (Square & "/Border [0 0]"), "a short /Border");
+      Malformed (One (Square & "/BS << /W -1 >>"), "a negative width");
+      Malformed (One (Square & "/RD [-1 0 0 0]"), "a negative RD");
+      Malformed (One (Red_Line & "/LE [/None 5]"), "an ending that is not a name");
+      Malformed (One (Red_Line & "/LE [/None]"), "one ending");
+      Malformed (One (Red_Line & "/LLE -1"), "a negative leader line extension");
+      Malformed (One ("/Subtype /Ink /Rect [0 0 200 100] /InkList []"), "an empty InkList");
+      Malformed (One ("/Subtype /Text /Rect [10 10 10 90]"), "an icon in an empty rectangle");
+      Malformed (One (Free & "/DA 5 /Contents (x)"), "a DA that is not a string");
+      Malformed (One (Callout & "/IT /FreeTextCallout /CL [1 1 2 2 3 3 4 4] /DA (/Helv 9 Tf) /Contents (x)"),
+                 "a callout of four points");
+      Malformed (One (Callout & "/IT /FreeTextCallout /CL [1 1 20 20] /LE 5 /DA (/Helv 9 Tf) /Contents (x)"),
+                 "a callout ending that is not a name");
+      --  Transparent colours, zero widths and empty shapes draw nothing.
+      Blank (One ("/Subtype /Square /Rect [10 10 190 90] /C []"), "a transparent square");
+      Blank (One (Line & "/C []"), "a transparent line");
+      Blank (One ("/Subtype /Polygon /Rect [0 0 200 100] /Vertices [10 10 90 10 50 90] /C []"),
+             "a transparent polygon");
+      Blank (One ("/Subtype /Ink /Rect [0 0 200 100] /InkList [[10 50 90 50]] /C []"), "a transparent ink");
+      Blank (One ("/Subtype /Highlight /Rect [0 0 200 100] /QuadPoints [10 80 90 80 10 10 90 10] /C []"),
+             "a transparent highlight");
+      Blank (One ("/Subtype /Underline /Rect [0 0 200 100] /QuadPoints [10 10 90 10 10 10 90 10]"),
+             "a quadrilateral without height");
+      Blank (One ("/Subtype /Caret /Rect [10 10 50 50] /C []"), "a transparent caret");
+      Blank (One ("/Subtype /Stamp /Rect [10 10 12 12]"), "a stamp too small for its frame");
+      Blank (One (Free), "a FreeText without text, background or border");
+      --  Line endings: Butt and Slash cross the line, Square and Circle enclose its end.
+      Draw (One (Red_Line), "no endings");
+      Assert (Count (10, 54, 190, 60, Red) = 0, "a plain line");
+      Draw (One (Red_Line & "/LE [/Butt /Square]"), "butt and square");
+      Assert (Count (17, 53, 23, 57, Red) > 0, "the butt crosses the start");
+      Assert (Count (175, 53, 185, 57, Red) > 0 and then Count (60, 53, 140, 60, Red) = 0, "the square at the end");
+      Draw (One (Red_Line & "/LE [/Slash /Circle]"), "slash and circle");
+      Assert (Count (20, 53, 25, 57, Red) > 0 and then Count (14, 53, 18, 57, Red) = 0, "the slash leans forward");
+      Assert (Count (175, 53, 185, 57, Red) > 0, "the circle at the end");
+      --  Dashes: /S /D without /D is [3]; all-zero dashes are solid; /Border's fourth element is a dash.
+      Draw (One (Link & "/BS << /W 2 >>"), "solid link");
+      Solid := Count (20, 11, 180, 11, Red);
+      Assert (Solid > 150, "a solid border:" & Solid'Image);
+      Draw (One (Link & "/BS << /W 2 /S /D >>"), "default dash");
+      Assert (Count (20, 11, 180, 11, Red) in 40 .. 120, "the default dash [3]");
+      Draw (One (Link & "/BS << /W 2 /S /D /D [0 0] >>"), "zero dash");
+      Assert (Count (20, 11, 180, 11, Red) = Solid, "a dash of zeros is solid");
+      Draw (One (Link & "/Border [0 0 2 [4 4]]"), "border dash");
+      Assert (Count (20, 11, 180, 11, Red) in 40 .. 120, "/Border's dash array");
+      --  A widget border in the underline style.
+      Draw (One ("/Subtype /Widget /FT /Tx /T (u) /Rect [10 10 190 90] /MK << /BC [1 0 0] >> /BS << /W 2 /S /U >>"),
+            "underlined widget");
+      Check (100, 11, Red, "the bottom edge");
+      Check (11, 50, White, "no sides");
+      --  Icons: the Mic sound and the Tag attachment.
+      Draw (One ("/Subtype /Sound /Rect [10 10 90 90]"), "speaker");
+      declare
+         Speaker : constant Byte_Array := R.Bytes (Surface);
+      begin
+         Draw (One ("/Subtype /Sound /Rect [10 10 90 90] /Name /Mic"), "microphone");
+         Assert (R.Bytes (Surface) /= Speaker and then Count (10, 70, 30, 90, Black) > 0, "the Mic icon");
+      end;
+      Draw (One ("/Subtype /FileAttachment /Rect [10 10 90 90]"), "push pin");
+      declare
+         Pin : constant Byte_Array := R.Bytes (Surface);
+      begin
+         Draw (One ("/Subtype /FileAttachment /Rect [10 10 90 90] /Name /Tag"), "tag");
+         Assert (R.Bytes (Surface) /= Pin and then Count (10, 70, 30, 90, Black) > 0, "the Tag icon");
+      end;
+      --  FreeText: a DA without Tf is Helvetica 10; control characters show nothing; CR LF breaks the line;
+      --  spaces at a wrapped line's end are dropped.
+      Draw (One (Free & "/DA (1 0 0 rg) /Contents (Hi)"), "no Tf");
+      Assert (Has ("Hi") and then Count (12, 70, 40, 88, Red) > 0, "Helvetica 10 in the DA colour");
+      Blank (One (Free & "/DA (/Helv 12 Tf 1 0 0 rg) /Contents <FEFF00010002>"), "only control characters");
+      Draw (One (Free & "/DA (/Helv 12 Tf 1 0 0 rg) /Contents (up\r\ndown)"), "CR LF");
+      Assert (Has ("up") and then Has ("down"), "both lines");
+      Assert (Count (12, 74, 60, 88, Red) > 0 and then Count (12, 60, 60, 73, Red) > 0, "on two lines");
+      Draw (One ("/Subtype /FreeText /Rect [10 10 110 90] /BS << /W 0 >> /DA (/Helv 20 Tf 1 0 0 rg)"
+                 & " /Contents (Hello    world)"), "trailing spaces");
+      Assert (Has ("Hello") and then Has ("world") and then Count (12, 45, 108, 63, Red) > 0, "wrapped at the spaces");
+      --  A /DR font that cannot be used: the standard font of its name, with a warning.
+      Draw (One (Free & "/DA (/F0 12 Tf 1 0 0 rg) /Contents (AB)", Form => "<< /DR << /Font << /F0 5 0 R >> >> >>",
+                 Extra => [1 => FF.Obj (5, "<< /Type /Font /Subtype /Bogus /BaseFont /Helvetica >>")]),
+            "unusable DR font");
+      Assert (Has ("AB") and then Notes.Contains (Diagnostics.Font_Invalid), "replaced and reported");
+      --  A no-break space in a font whose encoding has none is shown as its space.
+      Draw (One (Free & "/DA (/F0 12 Tf 1 0 0 rg) /Contents <FEFF004100A00042>",
+                 Form => "<< /DR << /Font << /F0 5 0 R >> >> >>",
+                 Extra => FF.TrueType_Objects (Encoding => "/StandardEncoding")), "no-break space");
+      Assert (Has ("A B") and then not Notes.Contains (Diagnostics.Glyph_Missing), "the space code, not '?'");
+      --  An entry that cannot be read fails the page; a point count past Path_Segments is a limit.
+      declare
+         List     : DL.Display_List;
+         Messages : Diagnostics.Diagnostic_List;
+         Result   : Status;
+         Profile  : Limits.Limit_Profile := Limits.Default_Profile;
+      begin
+         Build (One (Square & "/C 20 0 R", Extra => [1 => FF.Obj (20, "[1 0")]), List, Messages, Result);
+         Assert (Result = Invalid_Document, "an unreadable colour: " & Result'Image);
+         Profile.Path_Segments := 20;
+         FF.Build (One ("/Subtype /Ink /Rect [0 0 200 100] /InkList [[1 1 2 2 3 3 4 4 5 5 6 6 7 7 8 8 9 9 10 10"
+                        & " 11 11 12 12 13 13 14 14 15 15 16 16 17 17 18 18 19 19 20 20 21 21 22 22]]"),
+                   List, Messages, Result, Profile => Profile);
+         Assert (Result = Resource_Limit_Exceeded and then Messages.Contains (Diagnostics.Limit_Exceeded),
+                 "more points than Path_Segments: " & Result'Image);
+      end;
+   end Entries;
+
+   ------------------------------------------------------------------
+   --  P12-03 unusual field values
+
+   procedure Field_Values (T : in out AUnit.Test_Cases.Test_Case'Class) is
+      pragma Unreferenced (T);
+      DA     : constant String := " /DA (/Helv 12 Tf 0 0 1 rg)";
+      List   : constant String := "/Subtype /Widget /FT /Ch /T (l) /Rect [10 10 110 90]" & DA;
+      Combo  : constant String := "/Subtype /Widget /FT /Ch /Ff 131072 /T (c) /Rect [10 40 190 60]" & DA;
+      Box    : constant String := "/Subtype /Widget /FT /Btn /T (b) /Rect [10 10 50 50] /DA (/ZaDb 0 Tf 0 0 1 rg)";
+      Chosen : constant Colour := (153, 193, 218);
+   begin
+      --  Text fields: no room inside the padding, a value that is not text, a stream value.
+      Blank (One ("/Subtype /Widget /FT /Tx /T (t) /Rect [10 10 13 13] /V (x)" & DA), "no room for the value");
+      Blank (One ("/Subtype /Widget /FT /Tx /T (t) /Rect [10 40 190 60] /V 5" & DA), "a number value");
+      Blank (One ("/Subtype /Widget /FT /Tx /T (t) /Rect [10 40 190 60] /RV (<p></p>)" & DA), "an empty rich value");
+      Expect (One ("/Subtype /Widget /FT /Tx /T (t) /Rect [10 40 190 60] /V 20 0 R" & DA,
+                   Extra => [1 => FF.Str (20, "", "text")]),
+              Unsupported_Feature, Diagnostics.Annotation_Appearance_Missing, "a text stream value is not read");
+      --  Choice fields: malformed options; several values; /I; no options; values without an option.
+      Malformed (One (List & " /V (x) /Opt 5"), "options that are not an array");
+      Malformed (One (List & " /V (x) /Opt [5]"), "an option that is neither text nor a pair");
+      Draw (One (List & " /V [(Two) (Three)] /Opt [(One) (Two) (Three)]"), "two values");
+      Check (100, 80, White, "One is not selected");
+      Check (100, 67, Chosen, "Two is");
+      Check (100, 53, Chosen, "and Three");
+      Draw (One (List & " /V (One) /I [1] /Opt [(One) (Two) (Three)]"), "indices");
+      Check (100, 80, White, "/I wins over /V");
+      Check (100, 67, Chosen, "index 1 is selected");
+      Blank (One (List & " /V (x)"), "a list box without options");
+      Draw (One (Combo & " /V [(b)] /Opt [[(a) (Apple)] [(b) (Banana)]]"), "a combo box value array");
+      Assert (Has ("Banana"), "the first value's option");
+      Draw (One (Combo & " /V (zz) /Opt [(a)]"), "a value without its option");
+      Assert (Has ("zz"), "the value itself");
+      Blank (One (Combo & " /V [5]"), "a value that is not text");
+      --  Buttons: an empty caption, a state that is not a name, a mark the font cannot show.
+      Blank (One ("/Subtype /Widget /FT /Btn /Ff 65536 /T (p) /Rect [10 10 50 50] /MK << /CA <FEFF> >>" & DA),
+             "an empty caption");
+      Blank (One (Box & " /AS (Yes)"), "a state that is a string");
+      Blank (One (Box & " /AS /Yes /MK << /CA <FEFF2603> >>"), "a mark outside ZapfDingbats' codes");
+      Assert (Notes.Contains (Diagnostics.Glyph_Missing), "the missing mark is reported");
+   end Field_Values;
+
+   ------------------------------------------------------------------
+   --  P12-02 the DA mini-parser, rich text and standard font names
+
+   procedure Text_Rules (T : in out AUnit.Test_Cases.Test_Case'Class) is
+      pragma Unreferenced (T);
+      package Rules renames Pdflib.Internal.Appearance_Text;
+      Value : Rules.Default_Appearance;
+      Valid : Boolean;
+
+      procedure Parse (Text : String) is
+      begin
+         Rules.Parse_DA ([for C of Text => Byte (Character'Pos (C))], Value, Valid);
+      end Parse;
+
+      function Name_Of (Base_Font : String) return String renames Rules.Standard_Name;
+
+      Standard_14 : constant Text_List :=
+        [+"Courier", +"Courier-Bold", +"Courier-Oblique", +"Courier-BoldOblique", +"Helvetica", +"Helvetica-Bold",
+         +"Helvetica-Oblique", +"Helvetica-BoldOblique", +"Times-Roman", +"Times-Bold", +"Times-Italic",
+         +"Times-BoldItalic", +"Symbol", +"ZapfDingbats"];
+      Acrobat : constant Text_List :=
+        [+"Cour", +"CoBo", +"CoOb", +"CoBO", +"Helv", +"HeBo", +"HeOb", +"HeBO", +"TiRo", +"TiBo", +"TiIt", +"TiBI",
+         +"Symb", +"ZaDb"];
+   begin
+      --  Only the last operands count; comments; #xx escapes in names; CMYK; decimals.
+      Parse ("1 2 3 4 5 6 7 8 9 0 0 1 rg");
+      Assert (Valid and then To_String (Value.Fill) = "0.0000 0.0000 1.0000 rg", "the last three operands");
+      Parse ("% a comment" & Character'Val (10) & "/He#6cv 9.5 Tf 0 0 0 1 k");
+      Assert (Valid and then To_String (Value.Font_Name) = "Helv" and then Value.Size = 9.5,
+              "escaped name, decimal size");
+      Assert (To_String (Value.Stroke) = "0.0000 0.0000 0.0000 1.0000 K", "the CMYK stroke colour");
+      Parse ("/A#zz 9 Tf");
+      Assert (Valid and then To_String (Value.Font_Name) = "A#zz", "a # without two hexadecimal digits is kept");
+      Parse ("/F 9 Tf /X g");
+      Assert (Valid and then Length (Value.Fill) = 0, "a colour with a name operand is skipped");
+      --  Refused: components and sizes out of range, signs, long numbers, glued tokens, strings.
+      for Bad of Text_List'[+"2 g", +"-1 g", +"/Helv 20000 Tf", +"1234567890123 g", +"1a g", +"1.2.3 g",
+                             +"/Helv 9 Tf#", +"(x) Tj"]
+      loop
+         Parse (To_String (Bad));
+         Assert (not Valid, "refused: " & To_String (Bad));
+      end loop;
+      --  Standard font names: the Acrobat names, the 14 names, aliases, else Helvetica.
+      for K in Standard_14'Range loop
+         Assert (Name_Of (To_String (Acrobat (K))) = To_String (Standard_14 (K)), To_String (Acrobat (K)));
+         Assert (Name_Of (To_String (Standard_14 (K))) = To_String (Standard_14 (K)), To_String (Standard_14 (K)));
+      end loop;
+      Assert (Name_Of ("Arial,Bold") = "Helvetica-Bold" and then Name_Of ("Bogus") = "Helvetica", "aliases");
+      --  Rich text: the predefined entities, numeric references; anything else is kept.
+      Assert (Rules.Plain_Text ("&lt;&gt;&quot;&apos;&#65;&#x42;&#X63;&#x4a;") = "<>""'ABcJ",
+              "entities and references");
+      Assert (Rules.Plain_Text ("&bogus; &#xZZ; &#0; &#1114112; & x") = "&bogus; &#xZZ; &#0; &#1114112; & x",
+              "unknown entities, bad and out-of-range references");
+   end Text_Rules;
+
    overriding procedure Register_Tests (T : in out Test) is
       use AUnit.Test_Cases.Registration;
    begin
+      Register_Routine (T, Text_Rules'Access,
+                        "P12-02 DA mini-parser limits, entities and references, standard 14 and Acrobat names (D21)");
+      Register_Routine (T, Field_Values'Access,
+                        "P12-03 widgets with unusual values: no room, numbers, streams, value arrays, /I, marks");
+      Register_Routine (T, Entries'Access,
+                        "P12-02 malformed, transparent and oversized entries; endings, dashes, icons, DA defaults");
       Register_Routine (T, Free_Text'Access,
                         "P12-02 FreeText from DA, Contents/RC, Q, RD, border, callout, wrap, clip, auto size (D21)");
       Register_Routine (T, Captions_Icons_Stamps'Access,

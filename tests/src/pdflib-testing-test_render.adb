@@ -505,6 +505,67 @@ package body Pdflib.Testing.Test_Render is
       end;
    end Tiles;
 
+   --  Surface accessors, resolutions and regions that are refused, and surfaces past the context's live bytes.
+   procedure Surface_Edges (T : in out AUnit.Test_Cases.Test_Case'Class) is
+      pragma Unreferenced (T);
+      use type R.Pixel_Format;
+      use type R.Pixel_Rectangle;
+      List     : DL.Display_List;
+      Messages : Diagnostics.Diagnostic_List;
+      Result   : Status;
+      S        : R.Surface;
+      Region   : R.Pixel_Rectangle;
+   begin
+      Compile (List, "0 0 0 rg 0 0 100 100 re f");
+      R.Render (List, 72.0, S, Messages, Result);
+      Assert (Result = Success and then R.Format (S) = R.RGBA8_Premultiplied and then R.Area (S) = (0, 0, 100, 100),
+              "format and area of a page render");
+      R.Render_Tile (List, R.Page_Transform (List, 72.0), (20, 30, 10, 5), S, Messages, Result);
+      Assert (Result = Success and then R.Area (S) = (20, 30, 10, 5), "area of a tile");
+      --  Refused: no resolution, a resolution whose pixel size overflows, a region past Integer'Last.
+      R.Render (List, 0.0, S, Messages, Result);
+      Assert (Result = Invalid_Argument and then R.Is_Empty (S), "0 dpi");
+      R.Render (List, 1.0E300, S, Messages, Result);
+      Assert (Result = Invalid_Argument and then R.Is_Empty (S), "a resolution beyond Natural'Last pixels");
+      R.Page_Region (List, 1.0E300, Region, Result);
+      Assert (Result = Invalid_Argument, "the page region at that resolution");
+      R.Render_Tile (List, R.Page_Transform (List, 72.0), (Integer'Last - 5, 0, 10, 10), S, Messages, Result);
+      Assert (Result = Invalid_Argument and then R.Is_Empty (S), "a region past Integer'Last");
+      --  Surfaces are accounted in the context: once its live bytes are held, a render fails cleanly.
+      declare
+         Ctx      : Contexts.Context;
+         Doc      : Documents.Document;
+         P        : Limits.Limit_Profile := Limits.Default_Profile;
+         Held     : array (1 .. 40) of R.Surface;
+         Rendered : Natural := 0;
+      begin
+         P.Total_Live_Bytes := 1_000_000;
+         P.Document_Live_Bytes := 100_000;
+         P.Memory_Source_Bytes := 100_000;
+         P.Cache_Bytes := 50_000;
+         P.Operation_Work_Bytes := 500_000;
+         Contexts.Create (Ctx, P, Result);
+         Assert (Result = Success, "context: " & Result'Image);
+         Documents.Open_Memory (Doc, Page_File ("0 0 0 rg 0 0 100 100 re f", "[0 0 100 100]", ""), Ctx, Result);
+         Assert (Result = Success, "open: " & Result'Image);
+         DL.Build (List, Doc, 1, Messages, Result);
+         Assert (Result = Success, "build: " & Result'Image);
+         for K in Held'Range loop
+            R.Render (List, 72.0, Held (K), Messages, Result, Options);
+            exit when Result /= Success;
+            Rendered := Rendered + 1;
+         end loop;
+         Assert (Result = Resource_Limit_Exceeded and then Messages.Contains (Diagnostics.Limit_Exceeded)
+                 and then R.Is_Empty (Held (Rendered + 1)), "past the live bytes after" & Rendered'Image);
+         Assert (Rendered > 0, "the first surfaces fit");
+         for K in 1 .. Rendered loop
+            R.Clear (Held (K));
+         end loop;
+         R.Render (List, 72.0, Held (1), Messages, Result, Options);
+         Assert (Result = Success, "released surfaces make room again");
+      end;
+   end Surface_Edges;
+
    overriding procedure Register_Tests (T : in out Test) is
       use AUnit.Test_Cases.Registration;
    begin
@@ -512,6 +573,8 @@ package body Pdflib.Testing.Test_Render is
       Register_Routine (T, Strokes'Access, "P07-02 caps, joins, miter fallback, dashes, transforms, hairlines");
       Register_Routine (T, Clips'Access, "P07-03 clip intersection and restore, antialiased edges, crop, rotation");
       Register_Routine (T, Buffers'Access, "P07-04 caller buffers, canaries, formats, backgrounds, cleanup");
+      Register_Routine (T, Surface_Edges'Access,
+                        "P07-04 surface format and area, refused resolutions and regions, surfaces past live bytes");
       Register_Routine (T, Tiles'Access, "P07-05 tiles equal whole render; subdivision and edge limits");
    end Register_Tests;
 

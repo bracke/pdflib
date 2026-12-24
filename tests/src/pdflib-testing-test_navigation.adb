@@ -2,6 +2,7 @@ with Ada.Strings.Unbounded;
 with Ada.Strings.Wide_Wide_Unbounded;
 with AUnit.Assertions;
 with Interfaces;
+with Pdflib.Cancellation;
 with Pdflib.Geometry;
 with Pdflib.Annotations;
 with Pdflib.Diagnostics;
@@ -285,6 +286,256 @@ package body Pdflib.Testing.Test_Navigation is
                  "non-ASCII URI bytes kept inert and flagged");
       end;
    end Navigation_Values;
+
+   --  Unusual and malformed destinations, labels, outlines and links (object 12 cannot be parsed).
+   procedure Navigation_Edges (T : in out AUnit.Test_Cases.Test_Case'Class) is
+      pragma Unreferenced (T);
+      type Name_List is array (Positive range <>) of Unbounded_String;
+      Broken : constant Item := O ("[1 0");
+      Page   : constant String := "<< /Type /Page /Parent 2 0 R >>";
+      Data   : constant Byte_Array := File
+        ([1 => O ("<< /Type /Catalog /Pages 2 0 R /Outlines 9 0 R /Dests 5 0 R /OpenAction [3 0 R /Fit] /AF [10 0 R]"
+                  & " /PageLabels << /Nums [0 6 0 R 1 << /S /R /St 2147483647 >> 2 << /S /A /St 2147483647 >>"
+                  & " 3 << /S /X /P 5 /St (x) >> 4 << /P (pre) >>] >> >>"),
+          2 => O ("<< /Type /Pages /Kids [3 0 R 4 0 R 7 0 R 8 0 R 11 0 R] /Count 5 /MediaBox [0 0 200 100] >>"),
+          3 => O ("<< /Type /Page /Parent 2 0 R /Annots [13 0 R 14 0 R 15 0 R 16 0 R 17 0 R 18 0 R 19 0 R 20 0 R"
+                  & " 21 0 R] >>"),
+          4 => O ("<< /Type /Page /Parent 2 0 R /Annots 5 >>"),
+          5 => O ("<< /FV [3 0 R /FitV 10] /FB [3 0 R /FitB] /FBH [3 0 R /FitBH 20] /Short [3 0 R] /Num [0 /Fit]"
+                  & " /Extra [3 0 R /Fit 1] /Huge [3 0 R /FitH 1000000000000] /Str [3 0 R /FitH (x)]"
+                  & " /NegZoom [3 0 R /XYZ 0 0 -1] /PartR [3 0 R /FitR 1 2 3] /NA 5 /DB << /D 12 0 R >> /B 12 0 R"
+                  & " /BadMode [3 0 R 12 0 R] /BadArg [3 0 R /XYZ 12 0 R] >>"),
+          6 => O ("5"),
+          7 => O (Page),
+          8 => O (Page),
+          9 => O ("<< /First 22 0 R >>"),
+          10 => O ("<< /Type /Filespec /F (a.txt) >>"),
+          11 => O (Page),
+          12 => Broken,
+          13 => O ("<< /Subtype /Link /Rect [0 0 (x) 1] >>"),
+          14 => O ("<< /Subtype /Link /Rect [0 0 1] >>"),
+          15 => O ("<< /Subtype /Link /Rect [0 0 10 10] /QuadPoints [0 0 1 0 1 1 0 (x)] >>"),
+          16 => O ("<< /Subtype /Link /Rect [0 0 10 10] /Dest << /D [3 0 R /Fit] >> >>"),
+          17 => O ("<< /Subtype /Link /Rect [0 0 10 10] /Dest 5 >>"),
+          18 => O ("<< /Subtype /Link /Rect [0 0 10 10] /A 5 >>"),
+          19 => O ("<< /Subtype /Link /Rect [0 0 10 10] /A << /S (GoTo) >> >>"),
+          20 => O ("<< /Subtype /Link /Rect [0 0 10 10] /A << /S /URI /URI 5 >> >>"),
+          21 => O ("<< /Subtype /Link /Rect [0 0 10 10] /A << /S /GoTo /D << /D [7 0 R /Fit] >> >> >>"),
+          22 => O ("<< /Title <FEFFD800> /Next 5 >>")]);
+      Doc      : Documents.Document;
+      Messages : Diagnostics.Diagnostic_List;
+      Result   : Status;
+      Target   : Nav.Destination;
+
+      function Bytes (Text : String) return Byte_Array is ([for C of Text => Byte (Character'Pos (C))]);
+
+      procedure Find (Name : String) is
+      begin
+         Nav.Find_Destination (Doc, Bytes (Name), Target, Messages, Result);
+      end Find;
+
+      procedure Refused (Name : String) is
+      begin
+         Find (Name);
+         Assert (Result = Success and then not Target.Valid
+                 and then Messages.Contains (Diagnostics.Destination_Invalid),
+                 Name & " is refused with a warning");
+      end Refused;
+
+      procedure Unreadable (Name : String) is
+      begin
+         Find (Name);
+         Assert (Result = Invalid_Document and then not Target.Valid, Name & " cannot be read: " & Result'Image);
+      end Unreadable;
+
+      --  A one-page document with Catalog_Extra in the catalog, Page_Extra in the page and object 12 broken.
+      function Small (Catalog_Extra : String; Page_Extra : String := "") return Byte_Array is
+        (File ([1 => O ("<< /Type /Catalog /Pages 2 0 R " & Catalog_Extra & " >>"),
+                2 => O ("<< /Type /Pages /Kids [3 0 R] /Count 1 /MediaBox [0 0 200 100] >>"),
+                3 => O ("<< /Type /Page /Parent 2 0 R " & Page_Extra & " >>"),
+                4 .. 11 => Missing,
+                12 => Broken]));
+   begin
+      Open (Data, Doc);
+      --  Fit modes and the operands they take.
+      Find ("FV");
+      Assert (Target.Valid and then Target.Mode = Nav.Fit_V and then Near (Target.Left.Value, 10.0), "FitV");
+      Find ("FB");
+      Assert (Target.Valid and then Target.Mode = Nav.Fit_B, "FitB");
+      Find ("FBH");
+      Assert (Target.Valid and then Target.Mode = Nav.Fit_BH and then Near (Target.Top.Value, 20.0), "FitBH");
+      Find ("Num");
+      Assert (Result = Success and then Target.Valid and then Target.Page = 1
+              and then Messages.Contains (Diagnostics.Destination_Invalid), "a page number: index 0, warned");
+      for Name of Name_List'[To_Unbounded_String ("Short"), To_Unbounded_String ("Extra"), To_Unbounded_String ("Huge"),
+                   To_Unbounded_String ("Str"), To_Unbounded_String ("NegZoom"), To_Unbounded_String ("PartR"),
+                   To_Unbounded_String ("NA")]
+      loop
+         Refused (To_String (Name));
+      end loop;
+      for Name of Name_List'[To_Unbounded_String ("DB"), To_Unbounded_String ("B"), To_Unbounded_String ("BadMode"),
+                   To_Unbounded_String ("BadArg")]
+      loop
+         Unreadable (To_String (Name));
+      end loop;
+
+      --  Page labels: not a dictionary, numbers past the label limit, an unknown style, a prefix only.
+      declare
+         Label     : Unbounded_Wide_Wide_String;
+         Has_Label : Boolean;
+      begin
+         Nav.Get_Page_Label (Doc, 1, Label, Has_Label, Messages, Result);
+         Assert (Result = Success and then Messages.Contains (Diagnostics.Object_Malformed),
+                 "a label that is a number");
+         Nav.Get_Page_Label (Doc, 2, Label, Has_Label, Messages, Result);
+         Assert (Result = Resource_Limit_Exceeded and then Length (Label) = 0, "a roman numeral past the limit");
+         Nav.Get_Page_Label (Doc, 3, Label, Has_Label, Messages, Result);
+         Assert (Result = Resource_Limit_Exceeded and then Length (Label) = 0, "a letter label past the limit");
+         Nav.Get_Page_Label (Doc, 4, Label, Has_Label, Messages, Result);
+         Assert (Result = Success and then Has_Label and then Length (Label) = 0
+                 and then Messages.Contains (Diagnostics.Object_Malformed), "unknown style, bad prefix and start");
+         Nav.Get_Page_Label (Doc, 5, Label, Has_Label, Messages, Result);
+         Assert (Result = Success and then Has_Label and then Text (Label) = "pre", "a prefix without a style");
+      end;
+
+      --  Outline: an invalid title and a /Next that is not a reference.
+      declare
+         Items : Nav.Outline_List;
+      begin
+         Nav.Get_Outline (Doc, Items, Messages, Result);
+         Assert (Result = Success and then Items.Length = 1, "one item:" & Items.Length'Image);
+         Assert (Messages.Contains (Diagnostics.Text_Invalid_Unicode)
+                 and then Messages.Contains (Diagnostics.Object_Malformed),
+                 "invalid title and Next reported");
+      end;
+
+      --  Links: unusable rectangles and QuadPoints, dictionary destinations and malformed actions.
+      declare
+         Links : Nav.Link_List;
+      begin
+         Nav.Get_Links (Doc, 1, Links, Messages, Result);
+         Assert (Result = Success and then Links.Length = 7, "links with a usable rectangle:" & Links.Length'Image);
+         Assert (Links.Element (1).Quad_Count = 0 and then Messages.Contains (Diagnostics.Object_Malformed),
+                 "QuadPoints with a string ignored");
+         Assert (Links.Element (2).Target.Destination.Valid and then Links.Element (2).Target.Destination.Page = 1,
+                 "a /Dest dictionary");
+         Assert (not Links.Element (3).Target.Destination.Valid, "a /Dest number");
+         Assert (Messages.Contains (Diagnostics.Destination_Invalid), "malformed actions reported");
+         Assert (Links.Element (7).Target.Destination.Valid and then Links.Element (7).Target.Destination.Page = 3,
+                 "a GoTo with a dictionary /D");
+         Nav.Get_Links (Doc, 2, Links, Messages, Result);
+         Assert (Result = Success and then Links.Length = 0 and then Messages.Contains (Diagnostics.Object_Malformed),
+                 "/Annots that is not an array");
+         Nav.Get_Links (Doc, 6, Links, Messages, Result);
+         Assert (Result = Invalid_Argument, "a page past the end");
+      end;
+
+      --  Features: /OpenAction as a destination, /AF attachments.
+      declare
+         Features : Nav.Document_Features;
+      begin
+         Nav.Get_Features (Doc, Features, Messages, Result);
+         Assert (Result = Success and then Features.Open_Action.Kind = Nav.Internal_Destination
+                 and then Features.Open_Action.Destination.Page = 1 and then Features.Embedded_Files,
+                 "OpenAction destination and AF");
+      end;
+
+      --  Cancelled before the query.
+      declare
+         Token : aliased Pdflib.Cancellation.Token;
+         Probe : constant Pdflib.Cancellation.Token_Access := Token'Unchecked_Access;
+         Label     : Unbounded_Wide_Wide_String;
+         Has_Label : Boolean;
+         Links     : Nav.Link_List;
+         Features  : Nav.Document_Features;
+      begin
+         Pdflib.Cancellation.Request (Token);
+         Nav.Find_Destination (Doc, Bytes ("FV"), Target, Messages, Result, Probe);
+         Assert (Result = Cancelled, "Find_Destination cancelled");
+         Nav.Get_Page_Label (Doc, 1, Label, Has_Label, Messages, Result, Probe);
+         Assert (Result = Cancelled, "Get_Page_Label cancelled");
+         Nav.Get_Links (Doc, 1, Links, Messages, Result, Probe);
+         Assert (Result = Cancelled, "Get_Links cancelled");
+         Nav.Get_Features (Doc, Features, Messages, Result, Probe);
+         Assert (Result = Cancelled, "Get_Features cancelled");
+      end;
+
+      --  Values that cannot be read fail the query.
+      declare
+         Items    : Nav.Outline_List;
+         Links    : Nav.Link_List;
+         Features : Nav.Document_Features;
+         Label     : Unbounded_Wide_Wide_String;
+         Has_Label : Boolean;
+         Other    : Documents.Document;
+         Profile  : Limits.Limit_Profile := Limits.Default_Profile;
+      begin
+         Open (Small ("/Outlines 5"), Other);
+         Nav.Get_Outline (Other, Items, Messages, Result);
+         Assert (Result = Success and then Items.Length = 0 and then Messages.Contains (Diagnostics.Object_Malformed),
+                 "/Outlines that is not a dictionary");
+         for Case_Text of Name_List'[To_Unbounded_String ("/Dest 12 0 R"), To_Unbounded_String ("/A << /S 12 0 R >>"),
+                           To_Unbounded_String ("/Dest << /D 12 0 R >>"),
+                           To_Unbounded_String ("/A << /S /URI /URI 12 0 R >>")]
+         loop
+            Documents.Close (Other);
+            Open (File ([1 => O ("<< /Type /Catalog /Pages 2 0 R >>"),
+                         2 => O ("<< /Type /Pages /Kids [3 0 R] /Count 1 /MediaBox [0 0 200 100] >>"),
+                         3 => O ("<< /Type /Page /Parent 2 0 R /Annots [4 0 R] >>"),
+                         4 => O ("<< /Subtype /Link /Rect [0 0 10 10] " & To_String (Case_Text) & " >>"),
+                         5 .. 11 => Missing,
+                         12 => Broken]), Other);
+            Nav.Get_Links (Other, 1, Links, Messages, Result);
+            Assert (Result = Invalid_Document, To_String (Case_Text) & ": " & Result'Image);
+         end loop;
+         Documents.Close (Other);
+         Open (File
+                 ([1 => O ("<< /Type /Catalog /Pages 2 0 R /Outlines << /First 4 0 R >> >>"),
+                   2 => O ("<< /Type /Pages /Kids [3 0 R] /Count 1 /MediaBox [0 0 200 100] >>"),
+                   3 => O ("<< /Type /Page /Parent 2 0 R >>"),
+                   4 => O ("<< /Title 12 0 R >>"),
+                   5 .. 11 => Missing,
+                   12 => Broken]), Other);
+         Nav.Get_Outline (Other, Items, Messages, Result);
+         Assert (Result = Invalid_Document and then Items.Length = 0, "an unreadable title");
+         Documents.Close (Other);
+         Open (Small ("/PageLabels << /Nums [0 << /S /D /St 12 0 R >>] >>"), Other);
+         Nav.Get_Page_Label (Other, 1, Label, Has_Label, Messages, Result);
+         Assert (Result = Invalid_Document, "an unreadable start");
+         Documents.Close (Other);
+         Open (Small ("/PageLabels << /Nums [0 12 0 R] >>"), Other);
+         Nav.Get_Page_Label (Other, 1, Label, Has_Label, Messages, Result);
+         Assert (Result = Invalid_Document and then not Has_Label, "an unreadable label dictionary");
+         Documents.Close (Other);
+         Open (Small ("/PageLabels << /Nums [1 << /S /D >>] >>"), Other);
+         Nav.Get_Page_Label (Other, 1, Label, Has_Label, Messages, Result);
+         Assert (Result = Success and then not Has_Label, "no range starts at or before the page");
+         Documents.Close (Other);
+         Open (Small ("/Dests 12 0 R"), Other);
+         Nav.Find_Destination (Other, Bytes ("x"), Target, Messages, Result);
+         Assert (Result = Invalid_Document, "an unreadable /Dests");
+         Documents.Close (Other);
+         Open (Small ("/AF 12 0 R"), Other);
+         Nav.Get_Features (Other, Features, Messages, Result);
+         Assert (Result = Invalid_Document, "unreadable /AF");
+         Documents.Close (Other);
+         Open (Small ("/AcroForm << /SigFlags 12 0 R >>"), Other);
+         Nav.Get_Features (Other, Features, Messages, Result);
+         Assert (Result = Invalid_Document, "unreadable /SigFlags");
+         Documents.Close (Other);
+         --  Outline nesting past Outline_Depth.
+         Profile.Outline_Depth := 1;
+         Documents.Open_Memory (Other, File ([1 => O ("<< /Type /Catalog /Pages 2 0 R /Outlines << /First 4 0 R >> >>"),
+                                              2 => O ("<< /Type /Pages /Kids [3 0 R] /Count 1 >>"),
+                                              3 => O ("<< /Type /Page /Parent 2 0 R >>"),
+                                              4 => O ("<< /Title (a) /First 5 0 R >>"),
+                                              5 => O ("<< /Title (b) >>")]), Profile, Result);
+         Assert (Result = Success, "open with a small Outline_Depth");
+         Nav.Get_Outline (Other, Items, Messages, Result);
+         Assert (Result = Resource_Limit_Exceeded and then Items.Length = 0
+                 and then Messages.Contains (Diagnostics.Limit_Exceeded), "an outline deeper than Outline_Depth");
+      end;
+   end Navigation_Edges;
 
    ------------------------------------------------------------------
    --  P12-02 annotation appearances
@@ -910,6 +1161,66 @@ package body Pdflib.Testing.Test_Navigation is
       Expect_Build (OC_Page ("/OC /Nope BDC EMC"), Invalid_Document, Diagnostics.Resource_Missing, "unknown name");
    end Optional_Content;
 
+   --  Optional content whose configuration or membership dictionaries cannot be read or are malformed.
+   procedure Optional_Content_Edges (T : in out AUnit.Test_Cases.Test_Case'Class) is
+      pragma Unreferenced (T);
+      Surface : R.Surface;
+
+      --  /OCProperties Properties; content "/OC /X BDC <red square> EMC" with /X the page's property X; object 5
+      --  an OCG; object 12 cannot be parsed.
+      function Doc (Properties : String; X : String := "5 0 R") return Byte_Array is
+        (File ([1 => O ("<< /Type /Catalog /Pages 2 0 R /OCProperties " & Properties & " >>"),
+                2 => O ("<< /Type /Pages /Kids [3 0 R] /Count 1 >>"),
+                3 => O ("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /Resources << /Properties << /X " & X
+                        & " >> >> /Contents 4 0 R >>"),
+                4 => S ("", "/OC /X BDC 1 0 0 rg 0 0 50 50 re f EMC"),
+                5 => O ("<< /Type /OCG /Name (g) >>"),
+                6 => O ("<< /Type /OCG /Name (u) /Usage << /Print 12 0 R >> >>"),
+                7 => O ("<< /Type /OCG /Name (v) /Usage << /Print << /PrintState 12 0 R >> >> >>"),
+                8 => O ("<< /Type /OCG /Name (w) /Usage 12 0 R >>"),
+                9 .. 11 => Missing,
+                12 => O ("[1 0")]));
+
+      Plain : constant String := "<< /OCGs [5 0 R] /D << >> >>";
+
+      procedure Unreadable (Data : Byte_Array; Label : String; Expected : Status := Invalid_Document) is
+         List     : DL.Display_List;
+         Messages : Diagnostics.Diagnostic_List;
+         Result   : Status;
+      begin
+         Build (Data, List, Messages, Result);
+         Assert (Result = Expected, Label & ": " & Result'Image & " " & Messages.Primary_Failure.Id'Image);
+      end Unreadable;
+   begin
+      --  Unreadable parts of the configuration.
+      Unreadable (Doc ("<< /OCGs 12 0 R /D << >> >>"), "OCGs");
+      Unreadable (Doc ("<< /OCGs [5 0 R] /D 12 0 R >>"), "D");
+      Unreadable (Doc ("<< /OCGs [5 0 R] /D << /BaseState 12 0 R >> >>"), "BaseState");
+      Unreadable (Doc ("<< /OCGs [5 0 R] /D << /AS [12 0 R] >> >>"), "a usage application");
+      Unreadable (Doc ("<< /OCGs [5 0 R] /D << /AS [<< /Event /View /Category 12 0 R /OCGs [5 0 R] >>] >> >>"),
+                  "a usage category");
+      for N in 6 .. 8 loop
+         Unreadable (Doc ("<< /OCGs [5 0 R 6 0 R 7 0 R 8 0 R] /D << /AS [<< /Event /View /Category [/Print] /OCGs ["
+                          & N'Image & " 0 R] >>] >> >>"), "usage of group" & N'Image);
+      end loop;
+      Expect_Build (Doc ("<< /OCGs [5 0 R] /D << /AS [<< /Event /View /Category [5] /OCGs [5 0 R] >>] >> >>"),
+                    Invalid_Document, Diagnostics.Optional_Content_Unsupported, "a category that is not a name");
+      --  Unreadable or malformed membership dictionaries.
+      Unreadable (Doc (Plain, "12 0 R"), "the /OC dictionary");
+      Unreadable (Doc (Plain, "<< /Type /OCMD /OCGs [5 0 R] /P 12 0 R >>"), "the OCMD policy");
+      Unreadable (Doc (Plain, "<< /Type /OCMD /OCGs 12 0 R >>"), "the OCMD groups");
+      Expect_Build (Doc (Plain, "<< /Type /OCMD /OCGs [5] >>"), Invalid_Document,
+                    Diagnostics.Optional_Content_Unsupported, "a member that is not a dictionary");
+      Expect_Build (Doc (Plain, "<< /Type /OCMD /OCGs 5 >>"), Invalid_Document,
+                    Diagnostics.Optional_Content_Unsupported, "OCGs that is a number");
+      --  A group given directly in the OCMD follows the base state.
+      Draw (Doc ("<< /OCGs [5 0 R] /D << /BaseState /OFF >> >>", "<< /Type /OCMD /OCGs << /Type /OCG /Name (d) >> >>"),
+            Surface, "a direct group, base OFF");
+      Assert (At_Point (Surface, 25, 25) = 'w', "hidden with the base state");
+      Draw (Doc (Plain, "<< /Type /OCMD /OCGs << /Type /OCG /Name (d) >> >>"), Surface, "a direct group, base ON");
+      Assert (At_Point (Surface, 25, 25) = 'r', "shown with the base state");
+   end Optional_Content_Edges;
+
    ------------------------------------------------------------------
    --  P12-05 active content stays inert
 
@@ -985,6 +1296,8 @@ package body Pdflib.Testing.Test_Navigation is
    begin
       Register_Routine (T, Navigation_Values'Access,
                         "P12-01 named/explicit destinations, rotated link quads, page labels, outline cycles");
+      Register_Routine (T, Navigation_Edges'Access,
+                        "P12-01 fit modes, refused and unreadable destinations, label limits, link and outline errors");
       Register_Routine (T, Fixed_Appearances'Access,
                         "P12-02 NoZoom keeps its size at every resolution, NoRotate its orientation; tiles agree");
       Register_Routine (T, Appearances'Access,
@@ -995,6 +1308,8 @@ package body Pdflib.Testing.Test_Navigation is
                         "P12-03 field hierarchy and values, password withheld, signatures unverified, nothing filled");
       Register_Routine (T, Optional_Content'Access,
                         "P12-04 BaseState/ON/OFF, usage, four OCMD policies, hidden state, VE/zoom explicit");
+      Register_Routine (T, Optional_Content_Edges'Access,
+                        "P12-04 unreadable configurations and memberships, OCMD member forms, a direct group");
       Register_Routine (T, Active_Content'Access,
                         "P12-05 JavaScript/OpenAction/Launch/URI/GoToR/XFA/attachments inert, static content correct");
    end Register_Tests;

@@ -436,6 +436,76 @@ package body Pdflib.Testing.Test_Pages is
       end;
    end Metadata_Values;
 
+   --  Dates at the edges of their fields, every Trapped form, and info or metadata that cannot be read.
+   procedure Metadata_Edges (T : in out AUnit.Test_Cases.Test_Case'Class) is
+      pragma Unreferenced (T);
+      use Pdflib.Metadata;
+      Pages_Body : constant String := "<< /Type /Pages /Kids [3 0 R] /Count 1 /MediaBox [0 0 1 1] >>";
+      Page_Body  : constant String := "<< /Type /Page /Parent 2 0 R >>";
+      Doc  : Documents.Document;
+      R    : Status;
+      Info : Document_Info;
+      List : Diagnostics.Diagnostic_List;
+
+      --  Opens a document whose catalog has Catalog_Extra, whose /Info is object 5 (Info_Body) and whose
+      --  object 12 cannot be parsed.
+      procedure Open (Info_Body : String; Catalog_Extra : String := "") is
+      begin
+         Documents.Close (Doc);
+         Documents.Open_Memory
+           (Doc, File ([S ("1"), S ("2"), S ("3"), S ("5"), S ("12")],
+                       [S ("<< /Type /Catalog /Pages 2 0 R " & Catalog_Extra & " >>"), S (Pages_Body), S (Page_Body),
+                        S (Info_Body), S ("[1 0")], "/Info 5 0 R"),
+            Limits.Default_Profile, R);
+         Assert (R = Success, "open: " & R'Image);
+      end Open;
+
+      procedure Trapped_Is (Value : String; Expected : Trapped_Value) is
+      begin
+         Open ("<< /Trapped " & Value & " >>");
+         Get_Info (Doc, Info, List, R);
+         Assert (R = Success and then Info.Trapped = Expected, "Trapped " & Value & ": " & Info.Trapped'Image);
+      end Trapped_Is;
+   begin
+      --  Dates: days per month, minutes, seconds and zone fields out of range, text after the zone.
+      Assert (Parse_Date ("D:20230430").Valid and then not Parse_Date ("D:20230431").Valid, "April has 30 days");
+      Assert (not Parse_Date ("D:202301011260").Valid, "minute 60 accepted");
+      Assert (not Parse_Date ("D:20230101125960").Valid, "second 60 accepted");
+      Assert (not Parse_Date ("D:20230101+24").Valid, "zone hour 24 accepted");
+      Assert (not Parse_Date ("D:20230101+05'60").Valid, "zone minute 60 accepted");
+      Assert (not Parse_Date ("D:20230101+05'00'x").Valid, "text after the zone accepted");
+      --  Trapped: names, booleans and anything else.
+      Trapped_Is ("/False", Not_Trapped);
+      Trapped_Is ("/Unknown", Unknown);
+      Trapped_Is ("true", Trapped);
+      Trapped_Is ("false", Not_Trapped);
+      Trapped_Is ("(yes)", Invalid);
+      --  A malformed date is a warning; an entry that cannot be read fails the query.
+      Open ("<< /CreationDate (yesterday) >>");
+      Get_Info (Doc, Info, List, R);
+      Assert (R = Success and then not Info.Creation_Date.Valid and then List.Contains (Diag.Object_Malformed),
+              "a malformed date");
+      Open ("<< /Title 12 0 R >>");
+      Get_Info (Doc, Info, List, R);
+      Assert (R = Invalid_Document, "an unreadable title: " & R'Image);
+      --  Metadata that is not a stream or cannot be read.
+      declare
+         Present : Boolean;
+      begin
+         Open ("<< >>", "/Metadata 5 0 R");
+         Assert (XMP (Doc, Present, R)'Length = 0 and then R = Invalid_Document and then not Present,
+                 "metadata that is not a stream");
+         Open ("<< >>", "/Metadata 12 0 R");
+         Assert (XMP (Doc, Present, R)'Length = 0 and then R = Invalid_Document and then not Present,
+                 "unreadable metadata");
+      end;
+      --  A catalog /Version below the header's, or not a version, leaves the header's.
+      Open ("<< >>", "/Version /1.0");
+      Assert (Effective_Version (Doc) = (1, 7), "an older catalog Version");
+      Open ("<< >>", "/Version /x");
+      Assert (Effective_Version (Doc) = (1, 7), "a name that is not a version");
+   end Metadata_Edges;
+
    overriding procedure Register_Tests (T : in out Test) is
       use AUnit.Test_Cases.Registration;
    begin
@@ -445,6 +515,8 @@ package body Pdflib.Testing.Test_Pages is
       Register_Routine (T, Rotations_And_Coordinates'Access,
                         "P05-03 rotations, box origins, UserUnit, roundtrips and pixel sizes");
       Register_Routine (T, Metadata_Values'Access, "P05-04 P05-05 text strings, dates, raw XMP, no rendering");
+      Register_Routine (T, Metadata_Edges'Access,
+                        "P05-04 P05-05 date field limits, every Trapped form, unreadable info and metadata, Version");
    end Register_Tests;
 
 end Pdflib.Testing.Test_Pages;
