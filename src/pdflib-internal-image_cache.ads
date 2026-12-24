@@ -68,6 +68,8 @@ package Pdflib.Internal.Image_Cache is
    --  @field Want_Height See Want_Width.
    --  @field Intent_Profile The OutputIntent profile stream DeviceCMYK was
    --  converted through ((0, 0): none; SPECIFICATION D30).
+   --  @field Tints Whether it was decoded with its tint plane (Images.Load
+   --  Keep_Tints, SPECIFICATION D33).
    type Key is record
       Number      : Objects.Object_Number := 0;
       Generation  : Natural := 0;
@@ -75,6 +77,7 @@ package Pdflib.Internal.Image_Cache is
       Want_Width  : Natural := 0;
       Want_Height : Natural := 0;
       Intent_Profile : Objects.Reference := (0, 0);
+      Tints       : Boolean := False;
    end record;
 
    function "<" (Left, Right : Key) return Boolean;

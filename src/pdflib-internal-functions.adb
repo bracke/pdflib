@@ -813,6 +813,11 @@ package body Pdflib.Internal.Functions is
 
    function Has_Appearance (Source : Store; Plate : Positive) return Boolean is (Source.Plates (Plate).Known);
 
+   function Spot_Name (Source : Store; Plate : Positive) return String is
+     (Ada.Strings.Unbounded.To_String (Source.Plates (Plate).Name));
+
+   function Appearance (Source : Store; Plate : Positive) return Spot_Appearance is (Source.Plates (Plate).Samples);
+
    procedure Set_Appearance (Target : in out Store; Plate : Positive; Table : Spot_Appearance) is
    begin
       if not Target.Plates (Plate).Known then

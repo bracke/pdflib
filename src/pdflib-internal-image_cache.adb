@@ -59,13 +59,18 @@ package body Pdflib.Internal.Image_Cache is
       end if;
    end Finalize;
 
-   --  The order of the keys' Want_Height, then Intent_Profile.
+   --  The order of the keys' Intent_Profile, then Tints.
+   function Later_Profile (Left, Right : Key) return Boolean is
+     (Left.Intent_Profile.Number < Right.Intent_Profile.Number
+      or else (Left.Intent_Profile.Number = Right.Intent_Profile.Number
+               and then (Left.Intent_Profile.Generation < Right.Intent_Profile.Generation
+                         or else (Left.Intent_Profile.Generation = Right.Intent_Profile.Generation
+                                  and then Left.Tints < Right.Tints))));
+
+   --  The order of the keys' Want_Height, then Later_Profile.
    function Later_Size (Left, Right : Key) return Boolean is
      (Left.Want_Height < Right.Want_Height
-      or else (Left.Want_Height = Right.Want_Height
-               and then (Left.Intent_Profile.Number < Right.Intent_Profile.Number
-                         or else (Left.Intent_Profile.Number = Right.Intent_Profile.Number
-                                  and then Left.Intent_Profile.Generation < Right.Intent_Profile.Generation))));
+      or else (Left.Want_Height = Right.Want_Height and then Later_Profile (Left, Right)));
 
    function "<" (Left, Right : Key) return Boolean is
      (Left.Number < Right.Number

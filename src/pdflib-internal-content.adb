@@ -12,7 +12,7 @@ with Pdflib.Display_Commands;
 with Pdflib.Internal.Appearances;
 with Pdflib.Internal.Budgets;
 with Pdflib.Internal.Byte_Buffers;
-with Pdflib.Internal.Colour_Spaces;
+with Pdflib.Internal.Colour_Spaces.Plates;
 with Pdflib.Internal.Filters;
 with Pdflib.Internal.Fonts;
 with Pdflib.Internal.Functions;
@@ -279,7 +279,8 @@ package body Pdflib.Internal.Content is
       Complete        : out Boolean;
       Result          : out Status;
       Image_Resolution : Long_Float := 0.0;
-      Output_Intent   : access Output_Intents.Cache := null)
+      Output_Intent   : access Output_Intents.Cache := null;
+      Keep_Tints      : Boolean := False)
    is separate;
 
 end Pdflib.Internal.Content;

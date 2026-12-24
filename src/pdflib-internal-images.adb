@@ -4,10 +4,9 @@ with Pdflib.Diagnostics;
 with Pdflib.Display_Commands;
 with Pdflib.Internal.Budgets;
 with Pdflib.Internal.CCITT;
-with Pdflib.Internal.Colour_Spaces;
+with Pdflib.Internal.Colour_Spaces.Plates;
 with Pdflib.Internal.DCT;
 with Pdflib.Internal.Filters;
-with Pdflib.Internal.Functions;
 with Pdflib.Internal.JB2;
 with Pdflib.Internal.JPX;
 with Pdflib.Internal.Sources;
@@ -24,10 +23,12 @@ package body Pdflib.Internal.Images is
    package CS renames Pdflib.Internal.Colour_Spaces;
    use type Pdflib.Internal.Functions.Profile_Id;
    use type CS.Family_Kind;
+   use type CS.Colorant_Code;
    use type JPX.Colour_Source;
 
    procedure Free_Image is new Ada.Unchecked_Deallocation (Image, Image_Access);
    procedure Free_Bytes is new Ada.Unchecked_Deallocation (Byte_Array, Byte_Array_Access);
+   procedure Free_Look is new Ada.Unchecked_Deallocation (Functions.Spot_Appearance, Appearance_Access);
 
    procedure Free (Item : in out Image_Access) is
    begin
@@ -35,14 +36,36 @@ package body Pdflib.Internal.Images is
          Free_Bytes (Item.Colour);
          Free_Bytes (Item.Alpha);
          Free_Bytes (Item.Mask);
+         Free_Bytes (Item.Tints);
+         for C of Item.Colorants loop
+            Free_Look (C.Look);
+         end loop;
          Free_Image (Item);
       end if;
    end Free;
 
+   --  Bytes accounted for a spot appearance.
+   Look_Bytes : constant := 4_096;
+
+   --  The spot appearances Item keeps.
+   function Looks (Item : Image) return Natural is
+      Count : Natural := 0;
+   begin
+      for C of Item.Colorants loop
+         if C.Look /= null then
+            Count := Count + 1;
+         end if;
+      end loop;
+      return Count;
+   end Looks;
+
    function Footprint (Item : Image) return Byte_Count is
      ((if Item.Colour = null then 0 else Byte_Count (Item.Colour'Length))
       + (if Item.Alpha = null then 0 else Byte_Count (Item.Alpha'Length))
-      + (if Item.Mask = null then 0 else Byte_Count (Item.Mask'Length)) + 256);
+      + (if Item.Mask = null then 0 else Byte_Count (Item.Mask'Length))
+      + (if Item.Tints = null then 0 else Byte_Count (Item.Tints'Length))
+      + Byte_Count (Looks (Item)) * Look_Bytes
+      + 256);
 
    --  A dictionary entry by full name or, for inline images, abbreviation.
    function Entry_Of (Dict : Objects.Object; Full, Short : String; Inline : Boolean) return Objects.Object is
@@ -681,7 +704,8 @@ package body Pdflib.Internal.Images is
       Want_Width  : Natural := 0;
       Want_Height : Natural := 0;
       Keep_Partial : Boolean := False;
-      Output_Intent : access constant ICC.Profile := null) is separate;
+      Output_Intent : access constant ICC.Profile := null;
+      Keep_Tints  : Boolean := False) is separate;
 
    procedure Load_Stream
      (Walk      : in out Resolver.Traversal;
@@ -693,7 +717,8 @@ package body Pdflib.Internal.Images is
       Want_Width  : Natural := 0;
       Want_Height : Natural := 0;
       Keep_Partial : Boolean := False;
-      Output_Intent : access constant ICC.Profile := null)
+      Output_Intent : access constant ICC.Profile := null;
+      Keep_Tints  : Boolean := False)
    is
       Encoded : Byte_Buffers.Owned;
       Saved   : constant Budgets.Location := Walk.Op.Here;
@@ -707,7 +732,7 @@ package body Pdflib.Internal.Images is
       Filters.Read_Encoded (Walk.Op.all, Walk.Owner.Source.all, Stream, Encoded, Result);
       if Result = Success then
          Load (Walk, Objects.Stream_Dictionary (Stream), Encoded, Resources, False, Target, Result, Intent,
-               Want_Width, Want_Height, Keep_Partial, Output_Intent);
+               Want_Width, Want_Height, Keep_Partial, Output_Intent, Keep_Tints);
       end if;
       Walk.Op.Set_Location (Saved);
    end Load_Stream;

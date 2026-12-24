@@ -3,6 +3,7 @@ with Ada.Strings.Unbounded;
 with Pdflib.Display_Commands;
 with Pdflib.Geometry;
 with Pdflib.Internal.Budgets;
+with Pdflib.Internal.Colour_Spaces.Plates;
 with Pdflib.Internal.Functions;
 with Pdflib.Internal.Image_Cache;
 with Pdflib.Internal.Shadings;
@@ -77,10 +78,16 @@ package Pdflib.Internal.Display_Data is
    --  @field Tints The tints, spot tints included (0 where not specified).
    --  @field Keep The plates the paint leaves as the backdrop (overprint:
    --  the compatible overprint blend mode, ISO 32000-2 11.7.4.3).
+   --  @field Sampled Whether an image or shading gives the tints per pixel:
+   --  its colour values, component K on plate Channels (K), every other
+   --  plate tint 0 where not kept (Colour_Spaces.Plates).
+   --  @field Channels The plate of each colour component when Sampled.
    type Ink is record
-      Process : Boolean := False;
-      Tints   : Plate_Tints := [others => 0.0];
-      Keep    : Plate_Flags := [others => False];
+      Process  : Boolean := False;
+      Tints    : Plate_Tints := [others => 0.0];
+      Keep     : Plate_Flags := [others => False];
+      Sampled  : Boolean := False;
+      Channels : Colour_Spaces.Plates.Channel_Plates := [others => 0];
    end record;
 
    --  The ink of the fill and of the stroke of a command.
@@ -230,6 +237,7 @@ package Pdflib.Internal.Display_Data is
       Text_Complete : Boolean := True;      --  no shown text was lost (font, annotation)
       Inks        : Ink_Vectors.Vector;     --  plate colours of painting commands (Command.Ink)
       Overprint   : Boolean := False;       --  an ink keeps a plate: the page uses overprint (D33)
+      Wants_Tints : Boolean := False;       --  an image marking plates was drawn without its tint plane (D33)
       Functions   : Pdflib.Internal.Functions.Store;
       Complete    : Boolean := False;
       Page_Index  : Positive := 1;

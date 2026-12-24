@@ -59,6 +59,9 @@ package Pdflib.Internal.Content is
    --  DeviceCMYK is then converted naively (SPECIFICATION D30). The page's
    --  own /OutputIntents, when it has a usable CMYK profile, take precedence
    --  over the catalog's for everything drawn on the page.
+   --  @param Keep_Tints Whether images whose components mark plates keep
+   --  their tint planes for the overprint simulation (SPECIFICATION D33);
+   --  without it, drawing one sets Target.Wants_Tints.
    procedure Compile_Page
      (Walk            : in out Resolver.Traversal;
       Page_Dictionary : Objects.Object;
@@ -75,7 +78,8 @@ package Pdflib.Internal.Content is
       Complete        : out Boolean;
       Result          : out Status;
       Image_Resolution : Long_Float := 0.0;
-      Output_Intent   : access Output_Intents.Cache := null);
+      Output_Intent   : access Output_Intents.Cache := null;
+      Keep_Tints      : Boolean := False);
 
    --  The operator table, in a fixed order; exposed for the operator
    --  inventory tests.

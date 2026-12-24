@@ -156,6 +156,18 @@ package Pdflib.Internal.Functions is
    function Has_Appearance (Source : Store; Plate : Positive) return Boolean
    with Pre => Plate <= Spots (Source);
 
+   --  @param Source The store.
+   --  @param Plate A registered plate.
+   --  @return Its colorant name.
+   function Spot_Name (Source : Store; Plate : Positive) return String
+   with Pre => Plate <= Spots (Source);
+
+   --  @param Source The store.
+   --  @param Plate A registered plate.
+   --  @return Its appearance (white at every tint when not set).
+   function Appearance (Source : Store; Plate : Positive) return Spot_Appearance
+   with Pre => Plate <= Spots (Source);
+
    --  Sets the appearance of a plate (its first definition wins).
    --  @param Target The store.
    --  @param Plate A registered plate.

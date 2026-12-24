@@ -53,25 +53,61 @@ package body Pdflib.Display_Lists is
          return;
       end if;
       Op.Messages.Append (Messages);
-      Snapshot := DD.Create;
-      Snapshot.Pool.Bind (State.Session, State.Settings.Document_Live_Bytes);
       declare
-         Walk  : Internal.Resolver.Traversal (State.Store'Access, Op'Access);
          Entry_Value : constant Internal.Page_Tree.Page_Entry := Internal.Page_Tree.Element (State.Pages, Page);
+
+         --  Compiles the page into a new snapshot Into.
+         procedure Compile (Into : out DD.Snapshot_Access; Keep_Tints : Boolean; Done : out Boolean;
+                            Outcome : out Status) is
+            Walk : Internal.Resolver.Traversal (State.Store'Access, Op'Access);
+         begin
+            Into := DD.Create;
+            Into.Pool.Bind (State.Session, State.Settings.Document_Live_Bytes);
+            Internal.Content.Compile_Page
+              (Walk, Entry_Value.Dictionary, Entry_Value.Resources, Descriptor.To_Canonical,
+               (if Mode = Strict then Internal.Content.Strict else Internal.Content.Best_Effort),
+               State.Catalog,
+               (if Intent = View then Internal.Optional_Content.View else Internal.Optional_Content.Print),
+               Annotations, Descriptor.Rotation /= 0, State.Images'Access, State.Fonts.Get,
+               Into.all, Done, Outcome, Image_Resolution,
+               (if Use_Output_Intent then State.Output_Intent'Access else null), Keep_Tints);
+         end Compile;
+
+         Before : Diagnostics.Diagnostic_List;
       begin
          --  Additional actions are recognized and never run.
          if Internal.Objects.Has_Key (Entry_Value.Dictionary, "AA") then
             Op.Note (Diagnostics.Active_Content_Present, Diagnostics.Warning);
             Op.Messages.Flag (Diagnostics.Active_Content_Ignored);
          end if;
-         Internal.Content.Compile_Page
-           (Walk, Entry_Value.Dictionary, Entry_Value.Resources, Descriptor.To_Canonical,
-            (if Mode = Strict then Internal.Content.Strict else Internal.Content.Best_Effort),
-            State.Catalog,
-            (if Intent = View then Internal.Optional_Content.View else Internal.Optional_Content.Print),
-            Annotations, Descriptor.Rotation /= 0, State.Images'Access, State.Fonts.Get,
-            Snapshot.all, Complete, Result, Image_Resolution,
-            (if Use_Output_Intent then State.Output_Intent'Access else null));
+         Before := Op.Messages.all;
+         Compile (Snapshot, False, Complete, Result);
+         if Result = Success and then Snapshot.Overprint and then Snapshot.Wants_Tints then
+            --  The page overprints and draws images whose components mark plates: compile it
+            --  again with their tint planes (SPECIFICATION D33). Should that fail on a limit,
+            --  the first list, whose images paint process complements, is kept.
+            declare
+               First_Messages : constant Diagnostics.Diagnostic_List := Op.Messages.all;
+               Again          : DD.Snapshot_Access;
+               Again_Complete : Boolean;
+               Again_Result   : Status;
+            begin
+               Op.Messages.all := Before;
+               Compile (Again, True, Again_Complete, Again_Result);
+               if Again_Result = Success then
+                  DD.Free (Snapshot);
+                  Snapshot := Again;
+                  Complete := Again_Complete;
+               else
+                  DD.Free (Again);
+                  if Again_Result = Cancelled then
+                     Result := Cancelled;
+                  else
+                     Op.Messages.all := First_Messages;
+                  end if;
+               end if;
+            end;
+         end if;
       end;
       Messages := Op.Messages.all;
       if Result /= Success then

@@ -4,6 +4,7 @@ procedure Assign_Ink (Item : in out DC.Command) is
    use type Functions.Profile_Id;
    use type CS.Family_Kind;
    use type CS.Colorant_Code;
+   use type Images.Appearance_Access;
 
    function Unit (Value : Long_Float) return Float is (Float (Long_Float'Max (0.0, Long_Float'Min (1.0, Value))));
 
@@ -132,6 +133,76 @@ procedure Assign_Ink (Item : in out DC.Command) is
       end if;
    end Current_Ink;
 
+   --  An image or shading whose colour values mark Channels (Count of them)
+   --  per pixel: when overprinting, the plates no component marks are kept
+   --  (Table 146; for DeviceCMYK the spot plates, nonzero mode not applying).
+   function Sampled_Ink (Channels : CS.Plates.Channel_Plates; Count : Natural; Overprint : Boolean) return DD.Ink is
+      Result_Ink : DD.Ink := (Sampled => True, Channels => Channels, others => <>);
+      Named      : DD.Plate_Flags := [others => False];
+   begin
+      if Overprint then
+         for K in 1 .. Count loop
+            if Channels (K) = CS.Plates.Every_Plate then
+               Named := [others => True];
+            elsif Channels (K) > 0 then
+               Named (Channels (K)) := True;
+            end if;
+         end loop;
+         for P in 1 .. 4 + Functions.Spots (Target.Functions) loop
+            Result_Ink.Keep (P) := not Named (P);
+         end loop;
+      end if;
+      return Result_Ink;
+   end Sampled_Ink;
+
+   --  The plate of the spot colorant of an image named Name, registered (with
+   --  its appearance Look when new to the list) when a plate is free; 0 otherwise.
+   function Image_Spot (Name : String; Look : Images.Appearance_Access) return Natural is
+      Before : constant Byte_Count := Functions.Footprint (Target.Functions);
+      Plate  : Natural;
+   begin
+      Functions.Find_Spot (Target.Functions, Name, Plate);
+      Reserve (Functions.Footprint (Target.Functions) - Before);
+      if Plate > 0 and then Look /= null and then not Functions.Has_Appearance (Target.Functions, Plate) then
+         Functions.Set_Appearance (Target.Functions, Plate, Look.all);
+      end if;
+      return Plate;
+   end Image_Spot;
+
+   --  A sampled image: its tint plane on the plates its components mark;
+   --  without the plane (Wants_Tints: the list is compiled again with it)
+   --  or with a colorant beyond the spot plates, the complements of its RGB
+   --  samples, as a process colour.
+   function Image_Ink (Image : Images.Image; Overprint : Boolean) return DD.Ink is
+      Channels : CS.Plates.Channel_Plates := [others => 0];
+   begin
+      if not Image.Plated then
+         return Process_Ink (Overprint);
+      end if;
+      for K in 1 .. Image.Tint_Count loop
+         if Image.Colorants (K).Code = CS.First_Spot then
+            declare
+               Plate : constant Natural :=
+                 Image_Spot (Ada.Strings.Unbounded.To_String (Image.Colorants (K).Name), Image.Colorants (K).Look);
+            begin
+               if Plate = 0 then
+                  Op.Messages.Flag (Diag.Approximate_Colour);
+                  return Process_Ink (Overprint);
+               end if;
+               Channels (K) := 4 + Plate;
+            end;
+         else
+            Channels (K) := CS.Plates.Plate_Of (Image.Colorants (K).Code);
+         end if;
+      end loop;
+      if Image.Tints = null then
+         --  The plates it keeps, so that the list is known to overprint; its colour as process complements.
+         Target.Wants_Tints := True;
+         return (Keep => Sampled_Ink (Channels, Image.Tint_Count, Overprint).Keep, others => <>);
+      end if;
+      return Sampled_Ink (Channels, Image.Tint_Count, Overprint);
+   end Image_Ink;
+
    function Fill_Ink return DD.Ink is
      (Current_Ink (C.GS.Fill_Space, C.GS.Fill_Source, C.GS.Fill_Colour, C.GS.Fill_Overprint));
 
@@ -139,6 +210,25 @@ procedure Assign_Ink (Item : in out DC.Command) is
      (Current_Ink (C.GS.Stroke_Space, C.GS.Stroke_Source, C.GS.Stroke_Colour, C.GS.Stroke_Overprint));
 
    function Keeps (Paint : DD.Ink) return Boolean is (for some K of Paint.Keep => K);
+
+   --  Gives Item the ink Pair (none for the default), stored once for consecutive equal pairs.
+   procedure Store (Pair : DD.Ink_Pair) is
+   begin
+      if Result /= Success or else Pair = (others => <>) then
+         return;
+      end if;
+      if Target.Inks.Is_Empty or else Target.Inks.Last_Element /= Pair then
+         Reserve (DD.Ink_Bytes);
+         if Result /= Success then
+            return;
+         end if;
+         Target.Inks.Append (Pair);
+      end if;
+      Item.Ink := Natural (Target.Inks.Length);
+      if Keeps (Pair.Fill) or else Keeps (Pair.Stroke) then
+         Target.Overprint := True;
+      end if;
+   end Store;
 begin
    Result := Success;
    case Item.Kind is
@@ -149,29 +239,15 @@ begin
       when DC.Fill_And_Stroke_Path =>
          Pair := (Fill => Fill_Ink, Stroke => Stroke_Ink);
       when DC.Draw_Image =>
-         --  A stencil mask paints the current colour; other images, like
-         --  shadings, their own process colours (nonzero overprint mode
-         --  never applies to them, 8.6.7).
+         --  A stencil mask paints the current colour; other images their
+         --  own colours (nonzero overprint mode never applies to them, 8.6.7).
          Pair.Fill :=
            (if Image_Cache.Get (Target.Images (Item.Image)).Stencil then Fill_Ink
-            else Process_Ink (C.GS.Fill_Overprint));
+            else Image_Ink (Image_Cache.Get (Target.Images (Item.Image)).all, C.GS.Fill_Overprint));
       when DC.Paint_Shading =>
          Pair.Fill := Process_Ink (C.GS.Fill_Overprint);
       when others =>
          return;
    end case;
-   if Pair = (others => <>) then
-      return;
-   end if;
-   if Target.Inks.Is_Empty or else Target.Inks.Last_Element /= Pair then
-      Reserve (DD.Ink_Bytes);
-      if Result /= Success then
-         return;
-      end if;
-      Target.Inks.Append (Pair);
-   end if;
-   Item.Ink := Natural (Target.Inks.Length);
-   if Keeps (Pair.Fill) or else Keeps (Pair.Stroke) then
-      Target.Overprint := True;
-   end if;
+   Store (Pair);
 end Assign_Ink;

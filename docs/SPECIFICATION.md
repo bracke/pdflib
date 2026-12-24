@@ -910,13 +910,32 @@ during implementation that refine it.
     identifier into the list's inks; 0 for the default, so lists without overprint or spots store none):
     the tints it puts on each plate and the plates it keeps. Without overprint every plate is painted,
     unspecified ones with tint 0. With overprint: a process colour space (DeviceGray, DeviceRGB,
-    DeviceCMYK, calibrated, ICCBased, Lab, Indexed, patterns, images, shadings) paints the process
+    DeviceCMYK, calibrated, ICCBased, Lab, Indexed, patterns; images and shadings in such spaces) paints the process
     plates and keeps the spot plates; in nonzero mode DeviceCMYK also keeps the process plates whose tint
     is 0; Separation and DeviceN paint their named plates and keep every other one. Process tints of
     DeviceCMYK and ICCBased CMYK are kept as given, also when an output intent or profile converted the
     colour for the RGB path; DeviceGray is black 1 - g and DeviceRGB the complements without black
     generation (10.4.2 leaves BG and UCR to the device; without it, naive conversion gives back exactly
     the RGB colour, so overprinting one object does not shift the rest of the page).
+  - Images (8.9.5, 11.7.4.3 NOTE 2, Table 146): an image whose space, or the base of its Indexed space, is
+    DeviceCMYK (also ICCBased CMYK and DeviceCMYK under an output intent), or Separation or DeviceN with a
+    plate for every colorant, puts the values of its pixels on the plates (`Command.Ink` with `Sampled` and
+    the plate of each component): C, M, Y and K on the process plates, tints on their colorants' plates
+    (process names on theirs, /All on every plate in use, /None on none), taken after Decode, the Indexed
+    lookup and the SMask /Matte from an 8-bit plane of the components sampled like the RGB plane (nearest,
+    or bilinear under /Interpolate), with the image's Mask, SMask or colour key as on the RGB path. The
+    nonzero overprint mode does not apply (8.6.7; Table 146: DeviceCMYK "not in a sampled image"): with
+    op true an image paints every plate one of its components names and keeps the others (for DeviceCMYK
+    the spot plates), with op false it paints every plate. DCTDecode samples take the same path, so an
+    Adobe-inverted CMYK JPEG comes out as on the RGB path, right when its Decode inverts it. The plane
+    costs N bytes per pixel, so it is kept only where it is needed: the compiler first decodes as before
+    and records the colorants of such an image (spot colorants by name, registering their plates); when
+    the finished list overprints (`Snapshot.Overprint`) and drew such an image (`Snapshot.Wants_Tints`),
+    `Display_Lists.Build` compiles the page once more with `Images.Load` keeping the planes and the
+    appearances of the images' spot colorants (a colorant first seen in an image shows as its space's
+    tint transform gives it). `Image_Cache.Key.Tints` keeps the two decodes of an image apart. Should the
+    second compilation fail on a limit, the first list is kept (its images as below); a cancellation
+    cancels the build.
   - Which pages: a list whose inks keep at least one plate (`Display_Data.Snapshot.Overprint`) is
     rendered on plates when `Render_Options.Simulate_Overprint` is True (the default); every other list,
     and every list with the option False, takes the RGB path, unchanged in pixels and cost. Overprint
@@ -973,10 +992,11 @@ during implementation that refine it.
     `Approximate_Colour`. With an output intent, DeviceRGB and DeviceGray objects on plate pages pass
     through naive CMYK and the profile, as on a press (Ghostscript draws them so too), which changes
     their colour compared with the RGB path.
-  - Approximated (flagged `Approximate_Colour`, never silent): images, decoded to RGB at build time,
-    paint the complements of their RGB samples as process colour (the K of a CMYK image is not kept
-    apart, a Separation or DeviceN image paints its alternate as process; a stencil mask paints the
-    current colour's ink exactly); shadings paint their colour as process colour (exact for DeviceCMYK
+  - Approximated (flagged `Approximate_Colour`, never silent): images in the other spaces (DeviceGray,
+    DeviceRGB, calibrated, Lab, ICCBased gray and RGB, a JPX image's own space) paint the complements of
+    their RGB samples as process colour (a gray image on C, M and Y rather than K), as do images of a
+    Separation or DeviceN space with a colorant beyond the spot plates and those of a first list kept
+    after the second compilation failed (a stencil mask paints the current colour's ink exactly); shadings paint their colour as process colour (exact for DeviceCMYK
     without an output intent, the alternate for Separation and DeviceN shadings); a ninth spot colorant;
     the group /CS rule above.
   - Reference comparison (10 x 10 pt test pages of D33-01..05 at 72 dpi; pdflib naive, Ghostscript
@@ -1003,6 +1023,19 @@ during implementation that refine it.
     magenta keeps the backdrop cyan in pdflib and Ghostscript (MuPDF loses the overprint inside groups:
     255 127 255); an isolated group knocks the cyan out in all three. Other values differ only by the
     CMYK conversion (MuPDF's c + k rule, Ghostscript's profile).
+  - Reference comparison of images (the 10 x 10 pt pages of D33-09 at 72 dpi): Ghostscript 10.02.1
+    `-sDEVICE=tiffsep` (its separations, read directly) has pdflib's plate tints within 1/255 in all 12
+    cells: a CMYK image C 0 M 0.502 Y 0 K 0.502 under magenta 0.2 in nonzero mode keeps its K (K 0.502, M
+    0.2; pdflib naive 127 102 127, Ghostscript `-dOverprint=/simulate` 146 125 137 through its profile,
+    before this change pdflib 127 204 127); the same image over gold 0.6 keeps the gold plate; a CMYK image
+    with op in nonzero mode erases the cyan backdrop (C 0, M 0.502); the same samples inverted by Decode,
+    through Indexed DeviceCMYK and as an inverted CMYK JPEG give K 0.502, M 0.2 alike; a Separation Gold
+    image 0.6 over cyan 0.4 keeps the cyan (C 0.4, Gold 0.6; pdflib 153 209 102), without overprint erases
+    it; DeviceN [Magenta Gold] 0.4 0.702 over C 0.5 K 0.2 gives C 0.498, M 0.4, K 0.2, Gold 0.702; /All
+    0.302 marks C, M, Y and K with 0.302 (pdflib 124 124 124); a CMYK image with a half SMask over cyan,
+    then the magenta: C 0.2, M 0.2, K 0.251. MuPDF 1.23.10 keeps no image plates (the later magenta
+    erases the image: 255 204 255) and does not draw the Separation and DeviceN images at all (it exits
+    with status 1 after rendering).
   - Tests D33-01 to D33-08 (`Pdflib.Testing.Test_Overprint`, exact pixels unless noted): DeviceCMYK in
     OPM 0 and 1 over a CMYK backdrop, all-zero CMYK, K, DeviceGray, DeviceRGB, Indexed CMYK, the option
     off (knockout, no Unsupported report), the flag (01); Separation of a process name, spot over
@@ -1013,4 +1046,8 @@ during implementation that refine it.
     CMYK and transparency but no overprint and for overprint without effect, a ninth spot without a
     plate, an eighth with one, and a CMYK output intent where paint that does not overprint looks the
     same within one level (06); Luminosity and Hue on plates, K from the source and from the backdrop
-    (07); an inverting transfer function on a plate page, with the option on and off (08).
+    (07); an inverting transfer function on a plate page, with the option on and off (08); CMYK images
+    keeping their K under a later overprint, the option off, nonzero mode not applying to images, a CMYK
+    image over a spot, Decode, Indexed CMYK, Separation images with and without overprint, a DeviceN
+    image, /All, an SMask, /Interpolate, an inverted CMYK JPEG, two pages sharing an image through the
+    cache, and a page of CMYK and spot images without overprint byte-identical with the option off (09).

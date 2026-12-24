@@ -143,7 +143,7 @@ procedure Inline_Image (Lex : in out Lexer.Lexer) is
          return;
       end if;
       Images.Load (Walk, Dict, Data, C.Resources, True, Image, Result, C.GS.Intent,
-                   Output_Intent => (if OI.Found then OI.Profile'Access else null));
+                   Output_Intent => (if OI.Found then OI.Profile'Access else null), Keep_Tints => Keep_Tints);
       if Result /= Success then
          Image_Failed (Before);
          if Result = Success then
@@ -175,7 +175,8 @@ procedure Inline_Image (Lex : in out Lexer.Lexer) is
                   return;
                end if;
                Images.Load (Walk, Dict, Data, C.Resources, True, Image, Result, C.GS.Intent,
-                            Output_Intent => (if OI.Found then OI.Profile'Access else null));
+                            Output_Intent => (if OI.Found then OI.Profile'Access else null),
+                            Keep_Tints => Keep_Tints);
                if Result = Success then
                   Op.Messages.all := Saved;   --  failed candidates are not errors
                   Finish_With (Image, Pos + 3);

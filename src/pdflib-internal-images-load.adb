@@ -11,7 +11,8 @@ procedure Load
    Want_Width  : Natural := 0;
    Want_Height : Natural := 0;
    Keep_Partial : Boolean := False;
-   Output_Intent : access constant ICC.Profile := null)
+   Output_Intent : access constant ICC.Profile := null;
+   Keep_Tints  : Boolean := False)
 is
    Op   : constant not null access Budgets.Operation := Walk.Op;
    Truncated : Boolean := False;
@@ -258,11 +259,60 @@ is
       end if;
    end Read_Masks;
 
+   --  Whether the image's components mark known plates (SPECIFICATION D33).
+   function Marks_Plates return Boolean is
+      Plates : CS.Plates.Channel_Plates;
+      Known  : Boolean;
+   begin
+      if H.Stencil or else H.Space.No_Marks then
+         return False;
+      end if;
+      CS.Plates.Find_Plates (H.Space, Plates, Known);
+      return Known;
+   end Marks_Plates;
+
+   Plated : Boolean := False;   --  Marks_Plates, once the space is final
+
+   --  The plate each component of Item marks: spots by name, with their appearances when the tint plane is kept.
+   procedure Record_Colorants is
+   begin
+      Item.Plated := True;
+      Item.Tint_Count := CS.Value_Components (H.Space);
+      for K in 1 .. Item.Tint_Count loop
+         declare
+            Code     : constant CS.Colorant_Code :=
+              (if H.Space.Tinted > 0 then H.Space.Colorants (K) else CS.Colorant_Code (K));
+            Colorant : Image_Colorant renames Item.Colorants (K);
+         begin
+            if Code in CS.First_Spot .. CS.Last_Spot then
+               declare
+                  Plate : constant Positive := Natural (Code - CS.First_Spot) + 1;   --  in the image's own store
+               begin
+                  Colorant.Code := CS.First_Spot;
+                  Colorant.Name := Ada.Strings.Unbounded.To_Unbounded_String (Functions.Spot_Name (Tints, Plate));
+                  if Keep_Tints and then Functions.Has_Appearance (Tints, Plate) then
+                     Colorant.Look := new Functions.Spot_Appearance'(Functions.Appearance (Tints, Plate));
+                  end if;
+               end;
+            else
+               Colorant.Code := Code;
+            end if;
+         end;
+      end loop;
+      if Keep_Tints then
+         Item.Tints := new Byte_Array (1 .. H.Width * H.Height * Item.Tint_Count);
+      end if;
+   end Record_Colorants;
+
    --  Planes.
    procedure Convert is
       Pixels  : constant Long_Long_Integer := Long_Long_Integer (H.Width) * Long_Long_Integer (H.Height);
+      Tint_Planes : constant Byte_Count :=
+        (if Plated and then Keep_Tints
+         then Byte_Count (Pixels) * Byte_Count (CS.Value_Components (H.Space)) + CS.Max_Components * Look_Bytes
+         else 0);
       Planes  : constant Byte_Count :=
-        Byte_Count (Pixels) * (if H.Stencil then 1 else 3 + (if Has_Key_Mask then 1 else 0));
+        Byte_Count (Pixels) * (if H.Stencil then 1 else 3 + (if Has_Key_Mask then 1 else 0)) + Tint_Planes;
       Src     : constant Byte_Array_Access := Byte_Buffers.Data (Data);
       RB      : constant Natural := Natural (Row_Bytes (H));
       Max     : constant Long_Float := Long_Float (2 ** H.BPC - 1);
@@ -331,6 +381,18 @@ is
          return CS.To_Colour (H.Space, Tints, Values);
       end Colour_Of;
 
+      --  Stores the component values of pixel P (after Decode, the Indexed lookup and Matte) as tints.
+      procedure Store_Tints (P : Natural) is
+         V : constant CS.Value_Array :=
+           (if H.Space.Indexed
+            then CS.Index_Values (H.Space, Natural (Long_Float'Max (0.0, Long_Float'Rounding (Values (1)))))
+            else Values);
+      begin
+         for K in 1 .. Item.Tint_Count loop
+            Item.Tints (P * Item.Tint_Count + K) := To_Byte (V (K));
+         end loop;
+      end Store_Tints;
+
       --  Converts pixel X of row Y (whose samples start at Row_Start).
       procedure Convert_Pixel (Row_Start, Y, X : Natural) is
          P : constant Natural := Y * H.Width + X;
@@ -348,6 +410,9 @@ is
                Item.Alpha (P + 1) := Key_Alpha;
             end if;
             Store_RGB (P, Colour_Of (P));
+            if Item.Tints /= null then
+               Store_Tints (P);
+            end if;
          end if;
       end Convert_Pixel;
    begin
@@ -366,6 +431,9 @@ is
          Item.Colour := new Byte_Array (1 .. Natural (Pixels) * 3);
          if Has_Key_Mask then
             Item.Alpha := new Byte_Array (1 .. Natural (Pixels));
+         end if;
+         if Plated then
+            Record_Colorants;
          end if;
       end if;
       for Y in 0 .. H.Height - 1 loop
@@ -415,6 +483,7 @@ begin
       return;
    end if;
    Apply_Output_Intent;
+   Plated := Marks_Plates;
    if not Byte_Buffers.Is_Empty (Opacity) then
       Opacity_Mask;
       if Result /= Success then

@@ -6,6 +6,9 @@ procedure Draw_Image (Item : DC.Command; Override : Boolean; Override_Colour : R
    Image : constant Images.Image_Access := Image_Cache.Get (Data.Images (Item.Image));
    Fill  : constant RGB := (if Override then Override_Colour else Paint_Rgb (Item.Fill_Colour));
    Mask  : Float_Access;
+   View  : constant CP.Plate_View := Sampled_View;
+   --  On the plates, an image whose components mark plates paints its tint plane (SPECIFICATION D33).
+   Tinted : constant Boolean := View.First > 0 and then not Image.Stencil and then Image.Tints /= null;
 
    --  Sample of a plane with Channels bytes per pixel at (U, V).
    function Sample
@@ -38,6 +41,41 @@ procedure Draw_Image (Item : DC.Command; Override : Boolean; Override_Colour : R
          return Top * (1.0 - TY) + Bottom * TY;
       end;
    end Sample;
+
+   --  The tints of the image at (U, V) as the plates of View.
+   function Tint_Values (U, V : Long_Float; Smooth : Boolean) return RGB is
+      Values : Colour_Spaces.Value_Array := [others => 0.0];
+   begin
+      for K in 1 .. Image.Tint_Count loop
+         Values (K) := Long_Float (Sample (Image.Tints, Image.Width, Image.Height, Image.Tint_Count, K, U, V, Smooth));
+      end loop;
+      return View_Rgb (CP.Plate_Colour (View, Values, Image.Tint_Count), View);
+   end Tint_Values;
+
+   --  The colour C and alpha A of the image at (U, V).
+   procedure Sample_Pixel (U, V : Long_Float; C : out RGB; A : out Float) is
+      Smooth : constant Boolean := Image.Interpolate;
+   begin
+      A := 1.0;
+      if Image.Stencil then
+         C := Fill;
+         A := Sample (Image.Alpha, Image.Width, Image.Height, 1, 1, U, V, Smooth);
+      else
+         if Tinted then
+            C := Tint_Values (U, V, Smooth);
+         else
+            C := Sample_Rgb ((Sample (Image.Colour, Image.Width, Image.Height, 3, 1, U, V, Smooth),
+                              Sample (Image.Colour, Image.Width, Image.Height, 3, 2, U, V, Smooth),
+                              Sample (Image.Colour, Image.Width, Image.Height, 3, 3, U, V, Smooth)));
+         end if;
+         if Image.Alpha /= null then
+            A := Sample (Image.Alpha, Image.Width, Image.Height, 1, 1, U, V, Smooth);
+         end if;
+      end if;
+      if Image.Mask /= null then
+         A := A * Sample (Image.Mask, Image.Mask_Width, Image.Mask_Height, 1, 1, U, V, Image.Mask_Interpolate);
+      end if;
+   end Sample_Pixel;
 begin
    if not Finite (M) then
       Limit;
@@ -72,28 +110,11 @@ begin
                   declare
                      Center : constant Geometry.Point :=
                        Geometry.Apply (Inv, (Long_Float (Area.X0 + X) + 0.5, Long_Float (Area.Y0 + Y) + 0.5));
-                     U      : constant Long_Float := Center.X;
-                     V      : constant Long_Float := Center.Y;
-                     Smooth : constant Boolean := Image.Interpolate;
                      C      : RGB;
-                     A      : Float := 1.0;
+                     A      : Float;
                      Shape, Opacity : Float;
                   begin
-                     if Image.Stencil then
-                        C := Fill;
-                        A := Sample (Image.Alpha, Image.Width, Image.Height, 1, 1, U, V, Smooth);
-                     else
-                        C := Sample_Rgb ((Sample (Image.Colour, Image.Width, Image.Height, 3, 1, U, V, Smooth),
-                                          Sample (Image.Colour, Image.Width, Image.Height, 3, 2, U, V, Smooth),
-                                          Sample (Image.Colour, Image.Width, Image.Height, 3, 3, U, V, Smooth)));
-                        if Image.Alpha /= null then
-                           A := Sample (Image.Alpha, Image.Width, Image.Height, 1, 1, U, V, Smooth);
-                        end if;
-                     end if;
-                     if Image.Mask /= null then
-                        A := A * Sample (Image.Mask, Image.Mask_Width, Image.Mask_Height, 1, 1, U, V,
-                                         Image.Mask_Interpolate);
-                     end if;
+                     Sample_Pixel (Center.X, Center.Y, C, A);
                      if A > 0.0 then
                         Split (Float (Scan.Population (Bits)) / Samples, Float (Item.Fill_Alpha),
                                Mask_Value (Mask, Index), Item.Alpha_Is_Shape, Shape, Opacity);

@@ -178,3 +178,7 @@
   giving the knockout result; `Display_Commands.Command` gains `Ink`. The non-separable modes of D32 follow the CMYK rule of
   ISO 32000-2 11.3.5.3 on plates (spots Normal), and transfer functions apply to the RGB result of plate
   pages as on other pages (SPECIFICATION D33, D33-01..08).
+- Overprint simulation follow-ups (SPECIFICATION D33): DeviceCMYK, ICCBased CMYK, Separation and DeviceN
+  images put their own samples on the ink plates (their black and spot colorants kept apart, nonzero mode not
+  applying to images); a page that overprints and draws such an image is compiled a second time with an extra
+  plane per image, which the image cache keys apart (`Image_Cache.Key.Tints`) (D33-09).

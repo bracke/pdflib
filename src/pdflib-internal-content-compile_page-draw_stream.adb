@@ -51,7 +51,8 @@ procedure Draw_Stream (Raw : Objects.Object; Stream : Objects.Object; Appearance
                      + 4 * Boolean'Pos (OI.Found) + ICC.Intent'Pos (C.GS.Intent),
        Want_Width  => Want_W,
        Want_Height => Want_H,
-       Intent_Profile => (if OI.Found then OI.Reference else (0, 0))));
+       Intent_Profile => (if OI.Found then OI.Reference else (0, 0)),
+       Tints       => Keep_Tints));
 
    --  Finds the image Name in the cache or decodes it. Obtained is False
    --  when decoding failed (Result tells whether the build goes on).

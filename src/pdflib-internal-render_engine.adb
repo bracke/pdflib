@@ -5,6 +5,7 @@ with Ada.Unchecked_Deallocation;
 with Interfaces;
 with Pdflib.Diagnostics;
 with Pdflib.Display_Commands;
+with Pdflib.Internal.Colour_Spaces.Plates;
 with Pdflib.Internal.Functions;
 with Pdflib.Internal.Image_Cache;
 with Pdflib.Internal.Images;
@@ -25,6 +26,7 @@ package body Pdflib.Internal.Render_Engine is
 
    package DC renames Pdflib.Display_Commands;
    package DD renames Pdflib.Internal.Display_Data;
+   package CP renames Pdflib.Internal.Colour_Spaces.Plates;
    package Math renames Ada.Numerics.Elementary_Functions;
 
    procedure Free_Floats is new Ada.Unchecked_Deallocation (Float_Array, Float_Access);

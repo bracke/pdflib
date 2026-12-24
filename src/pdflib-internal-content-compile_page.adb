@@ -15,7 +15,8 @@ procedure Compile_Page
    Complete        : out Boolean;
    Result          : out Status;
    Image_Resolution : Long_Float := 0.0;
-   Output_Intent   : access Output_Intents.Cache := null)
+   Output_Intent   : access Output_Intents.Cache := null;
+   Keep_Tints      : Boolean := False)
 is
    Op : constant not null access Budgets.Operation := Walk.Op;
    C  : Compiler;
@@ -423,7 +424,8 @@ is
       Op.Messages.Clear;
       Images.Load_Stream (Walk, Stream, C.Resources, Decoded, Result, C.GS.Intent, Want_Width, Want_Height,
                           Keep_Partial => C.Mode = Best_Effort,
-                          Output_Intent => (if OI.Found then OI.Profile'Access else null));
+                          Output_Intent => (if OI.Found then OI.Profile'Access else null),
+                          Keep_Tints => Keep_Tints);
       Delta_Messages := Op.Messages.all;
       Op.Messages.all := Before;
       Op.Messages.Append (Delta_Messages);

@@ -182,6 +182,18 @@ is
    function Sample_Rgb (C : RGB) return RGB is
      (if Plate_Pass <= 1 then C else (1.0, 1.0, 1.0));
 
+   --  The plates of the current pass for an image or shading whose ink
+   --  gives its colour values per pixel (Paint.Sampled); else No_Plates.
+   function Sampled_View return CP.Plate_View is
+     (if Plate_Pass > 0 and then Paint.Sampled
+      then (First => 3 * (Plate_Pass - 1) + 1, Last => 4 + Functions.Spots (Data.Functions), Plates => Paint.Channels)
+      else CP.No_Plates);
+
+   --  The RGB triple of colour C as seen in View: the plate values themselves, else To_Rgb.
+   function View_Rgb (C : DC.Colour; View : CP.Plate_View) return RGB is
+     (if View.First > 0 then (Float (C.Components (1)), Float (C.Components (2)), Float (C.Components (3)))
+      else To_Rgb (C));
+
    --  Selects the fill or stroke ink of Item for the next paint.
    procedure Select_Ink (Item : DC.Command; Stroking : Boolean) is
    begin
