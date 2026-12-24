@@ -110,47 +110,43 @@ package body Pdflib.Forms is
             end if;
          end Convert;
 
-         procedure Field
-           (Ref : Objects.Object; Parent : Natural; Level : Positive; Prefix : Unbounded_Wide_Wide_String;
-            Above : Inherited)
-         is
-            Dict     : Objects.Object;
-            Name     : Objects.Object;
-            Kids     : Objects.Object;
-            Info     : Field_Info;
-            Here     : Inherited;
-            Kind     : Objects.Object;
-            Flags    : Objects.Object;
-            Position : Positive;
+         --  The field type named by Kind.
+         function Type_Of (Kind : Objects.Object) return Field_Kind is
+           (if Objects.Is_Name (Kind, "Btn") then Button elsif Objects.Is_Name (Kind, "Tx") then Text
+            elsif Objects.Is_Name (Kind, "Ch") then Choice
+            elsif Objects.Is_Name (Kind, "Sig") then Signature else No_Type);
+
+         --  Sets Info's flags and the flag booleans from the resolved /Ff value.
+         procedure Set_Flags (Info : in out Field_Info; Flags : Objects.Object) is
          begin
-            if Level > Natural (Op.Profile.Outline_Depth) then
-               Op.Fail (Diag.Limit_Exceeded, Resource_Limit_Exceeded, Result);
-               return;
+            if Objects.Kind (Flags) = Objects.Integer_Object and then Objects.Integer_Value (Flags) >= 0 then
+               Info.Flags := Objects.Integer_Value (Flags) mod 2 ** 32;
             end if;
+            Info.Read_Only := Info.Flags mod 2 = 1;
+            Info.Required := (Info.Flags / 2) mod 2 = 1;
+            Info.No_Export := (Info.Flags / 4) mod 2 = 1;
+            Info.Password := Info.Kind = Text and then (Info.Flags / Password_Flag) mod 2 = 1;
+         end Set_Flags;
+
+         --  Marks the indirect object Ref as visited; False (with a warning, Result Success) when it already was.
+         function Enter (Ref : Objects.Object) return Boolean is
+         begin
             if Objects.Kind (Ref) = Objects.Reference_Object then
                if Visited.Contains (Objects.Reference_Value (Ref).Number) then
                   Op.Messages.Add
                     (Diag.Object_Cycle, Diag.Warning, Long_Long_Integer (Objects.Reference_Value (Ref).Number));
                   Result := Success;
-                  return;
+                  return False;
                end if;
                Visited.Insert (Objects.Reference_Value (Ref).Number);
             end if;
-            Internal.Name_Trees.Count_Entry (Walk, Budget, Result);
-            if Result = Success then
-               Walk.Direct (Ref, Dict, Result);
-            end if;
-            if Result /= Success then
-               return;
-            end if;
-            if Objects.Kind (Dict) /= Objects.Dictionary_Object then
-               Op.Note (Diag.Object_Malformed, Diag.Warning);
-               return;
-            end if;
-            Here := (Kind    => Own (Dict, "FT", Above.Kind),
-                     Flags   => Own (Dict, "Ff", Above.Flags),
-                     Value   => Own (Dict, "V", Above.Value),
-                     Default => Own (Dict, "DV", Above.Default));
+            return True;
+         end Enter;
+
+         --  Resolves the field dictionary's /T, field type, flags and /Kids into Name, Kind, Flags and Kids.
+         procedure Resolve_Entries
+           (Dict : Objects.Object; Here : Inherited; Name, Kind, Flags, Kids : out Objects.Object) is
+         begin
             Walk.Direct (Objects.Get (Dict, "T"), Name, Result);
             if Result = Success then
                Walk.Direct (Here.Kind, Kind, Result);
@@ -161,30 +157,11 @@ package body Pdflib.Forms is
             if Result = Success then
                Walk.Direct (Objects.Get (Dict, "Kids"), Kids, Result);
             end if;
-            if Result /= Success then
-               return;
-            end if;
-            Info.Parent := Parent;
-            Info.Level := Level;
-            Info.Full_Name := Prefix;
-            if Objects.Kind (Name) = Objects.String_Object then
-               Info.Partial_Name := Metadata.Decode_Text (Objects.Bytes (Name)).Text;
-               if Length (Prefix) > 0 then
-                  Append (Info.Full_Name, '.');
-               end if;
-               Append (Info.Full_Name, Info.Partial_Name);
-            end if;
-            Info.Kind := (if Objects.Is_Name (Kind, "Btn") then Button elsif Objects.Is_Name (Kind, "Tx") then Text
-                          elsif Objects.Is_Name (Kind, "Ch") then Choice
-                          elsif Objects.Is_Name (Kind, "Sig") then Signature else No_Type);
-            if Objects.Kind (Flags) = Objects.Integer_Object and then Objects.Integer_Value (Flags) >= 0 then
-               Info.Flags := Objects.Integer_Value (Flags) mod 2 ** 32;
-            end if;
-            Info.Read_Only := Info.Flags mod 2 = 1;
-            Info.Required := (Info.Flags / 2) mod 2 = 1;
-            Info.No_Export := (Info.Flags / 4) mod 2 = 1;
-            Info.Password := Info.Kind = Text and then (Info.Flags / Password_Flag) mod 2 = 1;
-            Fields.First.Append (Natural (Fields.Items.Length) + 1);
+         end Resolve_Entries;
+
+         --  Sets Info's value, signed state and default value from the inherited attributes Here.
+         procedure Set_Values (Info : in out Field_Info; Here : Inherited) is
+         begin
             Convert (Here.Value, Info.Password, Info.Value);
             if Result /= Success then
                return;
@@ -213,17 +190,24 @@ package body Pdflib.Forms is
                Default.Items := 0;
                Info.Default_Value := Default;
             end;
-            if Objects.Has_Key (Dict, "AA") then
-               Op.Note (Diag.Active_Content_Present, Diag.Warning);
-               Op.Messages.Flag (Diag.Active_Content_Ignored);
-            end if;
-            --  A field without kids is merged with its widget.
-            if Objects.Kind (Kids) /= Objects.Array_Object then
-               Info.Widgets := (if Objects.Is_Name (Objects.Get (Dict, "Subtype"), "Widget") then 1 else 0);
-            end if;
-            Fields.Fields.Append (Info);
-            Position := Natural (Fields.Fields.Length);
-            if Objects.Kind (Kids) = Objects.Array_Object then
+         end Set_Values;
+
+         procedure Field
+           (Ref : Objects.Object; Parent : Natural; Level : Positive; Prefix : Unbounded_Wide_Wide_String;
+            Above : Inherited)
+         is
+            Dict     : Objects.Object;
+            Name     : Objects.Object;
+            Kids     : Objects.Object;
+            Info     : Field_Info;
+            Here     : Inherited;
+            Kind     : Objects.Object;
+            Flags    : Objects.Object;
+            Position : Positive;
+
+            --  Walks the /Kids array: widget annotations count to this field, the rest are child fields.
+            procedure Walk_Kids is
+            begin
                for K in 1 .. Objects.Length (Kids) loop
                   declare
                      Kid : Objects.Object;
@@ -245,12 +229,89 @@ package body Pdflib.Forms is
                      end if;
                   end;
                end loop;
+            end Walk_Kids;
+         begin
+            if Level > Natural (Op.Profile.Outline_Depth) then
+               Op.Fail (Diag.Limit_Exceeded, Resource_Limit_Exceeded, Result);
+               return;
+            end if;
+            if not Enter (Ref) then
+               return;
+            end if;
+            Internal.Name_Trees.Count_Entry (Walk, Budget, Result);
+            if Result = Success then
+               Walk.Direct (Ref, Dict, Result);
+            end if;
+            if Result /= Success then
+               return;
+            end if;
+            if Objects.Kind (Dict) /= Objects.Dictionary_Object then
+               Op.Note (Diag.Object_Malformed, Diag.Warning);
+               return;
+            end if;
+            Here := (Kind    => Own (Dict, "FT", Above.Kind),
+                     Flags   => Own (Dict, "Ff", Above.Flags),
+                     Value   => Own (Dict, "V", Above.Value),
+                     Default => Own (Dict, "DV", Above.Default));
+            Resolve_Entries (Dict, Here, Name, Kind, Flags, Kids);
+            if Result /= Success then
+               return;
+            end if;
+            Info.Parent := Parent;
+            Info.Level := Level;
+            Info.Full_Name := Prefix;
+            if Objects.Kind (Name) = Objects.String_Object then
+               Info.Partial_Name := Metadata.Decode_Text (Objects.Bytes (Name)).Text;
+               if Length (Prefix) > 0 then
+                  Append (Info.Full_Name, '.');
+               end if;
+               Append (Info.Full_Name, Info.Partial_Name);
+            end if;
+            Info.Kind := Type_Of (Kind);
+            Set_Flags (Info, Flags);
+            Fields.First.Append (Natural (Fields.Items.Length) + 1);
+            Set_Values (Info, Here);
+            if Result /= Success then
+               return;
+            end if;
+            if Objects.Has_Key (Dict, "AA") then
+               Op.Note (Diag.Active_Content_Present, Diag.Warning);
+               Op.Messages.Flag (Diag.Active_Content_Ignored);
+            end if;
+            --  A field without kids is merged with its widget.
+            if Objects.Kind (Kids) /= Objects.Array_Object then
+               Info.Widgets := (if Objects.Is_Name (Objects.Get (Dict, "Subtype"), "Widget") then 1 else 0);
+            end if;
+            Fields.Fields.Append (Info);
+            Position := Natural (Fields.Fields.Length);
+            if Objects.Kind (Kids) = Objects.Array_Object then
+               Walk_Kids;
+               if Result /= Success then
+                  return;
+               end if;
             end if;
             Result := Success;
          end Field;
 
+         --  Reads /NeedAppearances, /SigFlags and the /Fields array of the form dictionary Root into Form and List.
+         procedure Read_Form_Entries (List : out Objects.Object) is
+            Flag : Objects.Object;
+         begin
+            Walk.Direct (Objects.Get (Root, "NeedAppearances"), Flag, Result);
+            if Result = Success then
+               Form.Need_Appearances := Objects.Kind (Flag) = Objects.Boolean_Object
+                 and then Objects.Boolean_Value (Flag);
+               Walk.Direct (Objects.Get (Root, "SigFlags"), Flag, Result);
+            end if;
+            if Result = Success then
+               if Objects.Kind (Flag) = Objects.Integer_Object and then Objects.Integer_Value (Flag) in 0 .. 3 then
+                  Form.Signature_Flags := Natural (Objects.Integer_Value (Flag));
+               end if;
+               Walk.Direct (Objects.Get (Root, "Fields"), List, Result);
+            end if;
+         end Read_Form_Entries;
+
          List : Objects.Object;
-         Flag : Objects.Object;
       begin
          Walk.Direct (Objects.Get (State.Catalog, "AcroForm"), Root, Result);
          if Result /= Success or else Objects.Kind (Root) /= Objects.Dictionary_Object then
@@ -267,17 +328,7 @@ package body Pdflib.Forms is
             Op.Note (Diag.Active_Content_Present, Diag.Warning);
             Op.Messages.Flag (Diag.Active_Content_Ignored);
          end if;
-         Walk.Direct (Objects.Get (Root, "NeedAppearances"), Flag, Result);
-         if Result = Success then
-            Form.Need_Appearances := Objects.Kind (Flag) = Objects.Boolean_Object and then Objects.Boolean_Value (Flag);
-            Walk.Direct (Objects.Get (Root, "SigFlags"), Flag, Result);
-         end if;
-         if Result = Success then
-            if Objects.Kind (Flag) = Objects.Integer_Object and then Objects.Integer_Value (Flag) in 0 .. 3 then
-               Form.Signature_Flags := Natural (Objects.Integer_Value (Flag));
-            end if;
-            Walk.Direct (Objects.Get (Root, "Fields"), List, Result);
-         end if;
+         Read_Form_Entries (List);
          if Result = Success and then Objects.Kind (List) = Objects.Array_Object then
             for K in 1 .. Objects.Length (List) loop
                Field (Objects.Element (List, K), 0, 1, Null_Unbounded_Wide_Wide_String,
