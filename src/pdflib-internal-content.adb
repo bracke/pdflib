@@ -2105,16 +2105,21 @@ package body Pdflib.Internal.Content is
       end Compile_Program;
 
       procedure Store_Shading (Value : Objects.Object; Id : out Natural) is
-         Item   : Shadings.Shading;
-         Before : constant Byte_Count := Functions.Footprint (Target.Functions);
+         Item    : Shadings.Shading;
+         Before  : constant Byte_Count := Functions.Footprint (Target.Functions);
+         Partial : Boolean;
       begin
          Id := 0;
-         Shadings.Parse (Walk, Value, C.Resources, Target.Functions, Item, Result, C.GS.Intent);
+         Shadings.Parse (Walk, Value, C.Resources, Target.Functions, Item, Partial, Result, C.GS.Intent,
+                         Keep_Partial => C.Mode = Best_Effort);
          if Result /= Success then
             return;
          end if;
+         if Partial then
+            C.Complete := False;   --  damaged mesh data: the complete pieces are drawn (SPECIFICATION D29)
+         end if;
          Flag_Space (Item.Space);
-         Reserve (1_024 + Functions.Footprint (Target.Functions) - Before);
+         Reserve (1_024 + Functions.Footprint (Target.Functions) - Before + Shadings.Mesh_Bytes (Item));
          if Result /= Success then
             return;
          end if;

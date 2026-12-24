@@ -18,7 +18,9 @@ with Pdflib.Internal.Scan;
 --  from the backdrop, which is removed again when the group is composited;
 --  knockout groups composite each object against the group's initial
 --  backdrop. Soft masks are rendered lazily, once per mask and transform,
---  into an isolated layer. Shadings are evaluated at pixel centres; tiling
+--  into an isolated layer. Shadings are evaluated at pixel centres (mesh
+--  shadings are drawn into a colour buffer first, later pieces over earlier
+--  ones, counted against Shading_Pieces); tiling
 --  pattern cells are replayed for every cell touching the painted area,
 --  counted against Pattern_Tiles. Colours arrive in RGB (conversion is
 --  done by the compiler). The initial clip is the page rectangle.

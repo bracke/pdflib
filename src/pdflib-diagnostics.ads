@@ -199,7 +199,8 @@ is
       --  A function is malformed (Invalid_Document) or of an unsupported type, including
       --  PostScript calculator functions, which are never run (Unsupported_Feature).
       Function_Invalid,
-      --  A pattern or shading is malformed or used where it is not allowed (Invalid_Document).
+      --  A pattern or shading is malformed or used where it is not allowed (Invalid_Document); in
+      --  Best_Effort mode damaged mesh-shading data is a warning and the complete pieces are drawn.
       Pattern_Invalid,
       --  Reserved: never emitted.
       Transparency_Unsupported,

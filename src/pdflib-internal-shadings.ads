@@ -1,5 +1,7 @@
+with Ada.Containers.Vectors;
 with Pdflib.Display_Commands;
 with Pdflib.Geometry;
+with Pdflib.Internal.Budgets;
 with Pdflib.Internal.Colour_Spaces;
 with Pdflib.Internal.Functions;
 with Pdflib.Internal.ICC;
@@ -7,32 +9,85 @@ with Pdflib.Internal.Objects;
 with Pdflib.Internal.Resolver;
 
 --  @summary
---  Axial (type 2) and radial (type 3) shadings.
+--  Shadings of all seven types (ISO 32000-2 8.7.4.5).
 --
 --  @description
 --  Parse validates ShadingType, ColorSpace (any supported space except
---  Pattern and Indexed), Coords, Domain, Extend, Function (one function of
---  one input with as many outputs as the space has components, or an array of
---  that many one-output functions), BBox and Background. Function-based
---  (type 1) and mesh shadings (types 4 .. 7) are Unsupported_Feature.
+--  Pattern; Indexed only for a mesh without Function), BBox, Background and
+--  the entries of each type:
+--  type 1 Domain (default [0 1 0 1]), Matrix and a Function of two inputs;
+--  types 2 and 3 Coords, Domain, Extend and a Function of one input;
+--  types 4 .. 7 (a stream) BitsPerCoordinate (1, 2, 4, 8, 12, 16, 24, 32),
+--  BitsPerComponent (1, 2, 4, 8, 12, 16), BitsPerFlag (2, 4, 8; types 4, 6
+--  and 7), VerticesPerRow (type 5, at least 2), Decode and an optional
+--  Function of one input. A Function is one function with as many outputs as
+--  the space has components, or an array of that many one-output functions.
 --
---  Colour_At evaluates the shading at a point of shading space. Axial: the
---  parameter is the projection on the axis, clamped by Extend. Radial: the
---  largest s with |P - C(s)| = r(s) and r(s) >= 0, where C and r interpolate
---  the two circles and s is limited to [0, 1] unless extended; a point no
---  circle covers is not painted.
+--  Mesh data is read bit-packed, high-order bits first; each vertex (types 4
+--  and 5) and each patch (types 6 and 7) starts at a byte boundary, as
+--  Poppler reads it (SPECIFICATION D29). The decoded triangles and patches
+--  are kept with the shading in Mesh: a free-form triangle (type 4, edge
+--  flags 0, 1 and 2) or a lattice cell half (type 5) as three vertices; a
+--  patch as the sixteen points of a tensor-product patch (a Coons patch,
+--  type 6, gets its interior points from ISO 32000-2's formula; flags 1 .. 3
+--  share the edge named by the flag with the previous patch) and its four
+--  corner colours. Indexed vertex colours are looked up when read, so a mesh
+--  always stores values of the base space (or the parametric t when a
+--  Function is present).
+--
+--  Damaged mesh data (truncated, an incomplete triangle or lattice row, an
+--  invalid flag, the first vertex or patch not starting fresh) is
+--  Invalid_Document, unless Keep_Partial is set (a Best_Effort build): the
+--  complete pieces before the damage are kept, Pattern_Invalid is noted as a
+--  warning and Partial is True.
+--
+--  Colour_At evaluates types 1 .. 3 at a point of shading space. Function
+--  based: the point mapped by the inverse of Matrix, nothing outside Domain.
+--  Axial: the parameter is the projection on the axis, clamped by Extend.
+--  Radial: the largest s with |P - C(s)| = r(s) and r(s) >= 0, where C and r
+--  interpolate the two circles and s is limited to [0, 1] unless extended; a
+--  point no circle covers is not painted.
+--
+--  Rasterize paints a mesh in device space at pixel centres: triangles in
+--  stream order, later ones over earlier ones, colours (or t, then the
+--  Function) interpolated barycentrically; patches are subdivided adaptively
+--  until each piece is within Flatness device pixels of the two triangles
+--  drawn for it and its bilinear colour within 1/255 of each component's
+--  Decode range of the linear one (or the piece is at most a pixel across),
+--  each triangle or patch piece counted against Shading_Pieces.
 package Pdflib.Internal.Shadings is
 
    package DC renames Pdflib.Display_Commands;
 
-   type Shading_Kind is (Axial, Radial);
+   --  Function_Based is type 1, Triangles types 4 and 5, Patches types 6 and 7.
+   type Shading_Kind is (Function_Based, Axial, Radial, Triangles, Patches);
+
+   package Float_Vectors is new Ada.Containers.Vectors (Positive, Long_Float);
+
+   --  Values per mesh vertex beyond its coordinates: at most one per component.
+   Max_Values : constant := Colour_Spaces.Max_Components;
+   type Tolerance_Array is array (1 .. Max_Values) of Long_Float;
 
    type Coordinate_Array is array (1 .. 6) of Long_Float;
    type Function_List is array (1 .. Functions.Max_Outputs) of Functions.Function_Id;
 
+   --  A parsed shading.
+   --  Coords: Coords of types 2 and 3, Domain (x0 x1 y0 y1) of type 1.
+   --  Inverse: shading space to the Domain space of type 1.
+   --  Parametric: a mesh with a Function (its vertices carry t).
+   --  Values: values per mesh vertex (1 when Parametric).
+   --  Tolerance: the colour error allowed per value when subdividing patches.
+   --  Mesh: Triangles: 3 * (2 + Values) per triangle (x, y, values per vertex);
+   --  Patches: 32 + 4 * Values per patch (points p(i, j) at 2 * (4 * i + j)
+   --  + 1, then the values of corners (0, 0), (0, 3), (3, 0), (3, 3)).
    type Shading is record
       Kind           : Shading_Kind := Axial;
       Coords         : Coordinate_Array := [others => 0.0];
+      Inverse        : Geometry.Matrix := Geometry.Identity;
+      Parametric     : Boolean := False;
+      Values         : Positive := 1;
+      Tolerance      : Tolerance_Array := [others => 0.0];
+      Mesh           : Float_Vectors.Vector;
       T0, T1         : Long_Float := 0.0;
       Extend_Start   : Boolean := False;
       Extend_End     : Boolean := False;
@@ -45,29 +100,83 @@ package Pdflib.Internal.Shadings is
       Background     : DC.Colour := DC.Black;
    end record;
 
+   --  Floats in a mesh triangle and in a mesh patch of Item.
+   function Triangle_Stride (Item : Shading) return Positive is (3 * (2 + Item.Values));
+   function Patch_Stride (Item : Shading) return Positive is (32 + 4 * Item.Values);
+
+   --  Whether Item is painted by Rasterize rather than Colour_At.
+   function Is_Mesh (Item : Shading) return Boolean is (Item.Kind in Triangles | Patches);
+
+   --  Bytes the mesh data of Item holds (for accounting).
+   function Mesh_Bytes (Item : Shading) return Byte_Count is (Byte_Count (Item.Mesh.Length) * 8);
+
    --  Parses a shading dictionary (or the dictionary of a shading stream).
    --  @param Walk Traversal.
    --  @param Value The shading object.
    --  @param Resources Resources for named colour spaces.
    --  @param Store Function store receiving its functions.
    --  @param Item The shading.
+   --  @param Partial Whether damaged mesh data was cut (Keep_Partial only).
    --  @param Result Success, Invalid_Document, Unsupported_Feature or a limit.
+   --  @param Intent Rendering intent its colours are converted under.
+   --  @param Keep_Partial Whether damaged mesh data keeps its complete pieces.
    procedure Parse
-     (Walk      : in out Resolver.Traversal;
-      Value     : Objects.Object;
-      Resources : Objects.Object;
-      Store     : in out Functions.Store;
-      Item      : out Shading;
-      Result    : out Status;
-      Intent    : ICC.Intent := ICC.Relative_Colorimetric);
+     (Walk         : in out Resolver.Traversal;
+      Value        : Objects.Object;
+      Resources    : Objects.Object;
+      Store        : in out Functions.Store;
+      Item         : out Shading;
+      Partial      : out Boolean;
+      Result       : out Status;
+      Intent       : ICC.Intent := ICC.Relative_Colorimetric;
+      Keep_Partial : Boolean := False);
 
-   --  The colour at Point (shading space); Defined is False where the
-   --  shading paints nothing.
+   --  The colour at Point (shading space) of a shading of type 1 .. 3;
+   --  Defined is False where the shading paints nothing.
    procedure Colour_At
      (Item    : Shading;
       Store   : Functions.Store;
       Point   : Geometry.Point;
       Colour  : out DC.Colour;
-      Defined : out Boolean);
+      Defined : out Boolean)
+   with Pre => not Is_Mesh (Item);
+
+   --  Device bounds of every mesh point of Item under M (the control points
+   --  of a patch bound it); X0 > X1 when the mesh is empty.
+   procedure Bounds (Item : Shading; M : Geometry.Matrix; X0, Y0, X1, Y1 : out Long_Float)
+   with Pre => Is_Mesh (Item);
+
+   --  Paints a mesh shading into a block of device pixels.
+   --  Paint receives each pixel (Column, Row of the block) whose centre
+   --  (X0 + Column + 0.5, Y0 + Row + 0.5) the mesh covers, inside BBox, in
+   --  painting order; a pixel may be painted more than once, the last colour
+   --  being the one shown.
+   --  @param Item A mesh shading.
+   --  @param Store Its functions.
+   --  @param M Shading space to device space.
+   --  @param X0 Device column of the block's first column.
+   --  @param Y0 Device row of the block's first row.
+   --  @param Columns Columns of the block.
+   --  @param Rows Rows of the block.
+   --  @param Flatness Geometric tolerance of patch pieces, device pixels.
+   --  @param Max_Depth Subdivisions of a patch along each parameter at most.
+   --  @param Pieces Triangles and patch pieces of the render so far.
+   --  @param Op Accounting: Shading_Pieces bounds Pieces; work is charged.
+   --  @param Result Success, Resource_Limit_Exceeded or Cancelled.
+   generic
+      with procedure Paint (Column, Row : Natural; Colour : DC.Colour);
+   procedure Rasterize
+     (Item      : Shading;
+      Store     : Functions.Store;
+      M         : Geometry.Matrix;
+      X0, Y0    : Integer;
+      Columns   : Positive;
+      Rows      : Positive;
+      Flatness  : Long_Float;
+      Max_Depth : Natural;
+      Pieces    : in out Long_Long_Integer;
+      Op        : in out Budgets.Operation;
+      Result    : out Status)
+   with Pre => Is_Mesh (Item);
 
 end Pdflib.Internal.Shadings;

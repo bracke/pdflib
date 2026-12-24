@@ -25,8 +25,9 @@ is
    --  A byte limit. Every byte limit is at least 1.
    subtype Byte_Limit is Byte_Count range 1 .. Byte_Count'Last;
 
-   --  The named limits of §8.1 of the specification. Field documentation
-   --  gives unit and scope; see Default_Profile for the default values.
+   --  The named limits of §8.1 of the specification, and Shading_Pieces
+   --  (SPECIFICATION D29). Field documentation gives unit and scope; see
+   --  Default_Profile for the default values.
    type Limit_Profile is record
       Input_File_Bytes          : Byte_Limit;   --  per document, bytes
       Memory_Source_Bytes       : Byte_Limit;   --  owned memory input, bytes
@@ -54,6 +55,7 @@ is
       Graphics_State_Depth      : Count_Limit;  --  q/Q stack
       Marked_Content_Depth      : Count_Limit;  --  BMC/BDC stack
       Pattern_Tiles             : Count_Limit;  --  tile visits per operation
+      Shading_Pieces            : Count_Limit;  --  mesh triangles and patch pieces per render
       Path_Segments             : Count_Limit;  --  cumulative per page, incl. flattened
       Curve_Subdivision_Depth   : Count_Limit;  --  per curve
       Font_Bytes                : Byte_Limit;   --  decoded font program

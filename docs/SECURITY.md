@@ -40,6 +40,7 @@ deadline are polled at least every 4,096 units and at each stream block and majo
 | Font cmap inversion (text of fonts without ToUnicode) | 1 per glyph, plus 1 per code read (codes bounded by `CMap_Entries`) |
 | Text extraction | 1 per shown glyph; 1 per output character and per text scalar; reading order: 3·n·⌈log₂ n⌉ for its sorts (n glyphs and spans) and 1 per segment–block comparison; 1 per character for words |
 | Function evaluation | 1 per evaluation, plus 1 per sample touched |
+| Mesh shading (SPECIFICATION D29) | build: 1 per value stored (coordinates, colours), mesh and lattice rows reserved as work while read; render: 1 per pixel centre tested in a triangle's bounds, 64 per patch subdivision, 4 per pixel composited; triangles and patch pieces bounded by `Shading_Pieces` |
 | Text normalization / search | per page: 1 per 16 scalars of its text normalized, 1 per 16 normalized scalars matched and 1 per 16 at the end (plus its build and extraction); normalization storage (48 bytes per scalar) reserved as work; results (64 bytes per match, 80 per quad, 4 per character) charged to the session |
 
 Memory owned by an open document is charged to its document pool (`Document_Live_Bytes`): the memory

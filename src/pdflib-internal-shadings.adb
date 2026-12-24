@@ -1,37 +1,98 @@
 with Ada.Numerics.Long_Elementary_Functions;
+with Interfaces;
 with Pdflib.Diagnostics;
-with Pdflib.Internal.Budgets;
+with Pdflib.Internal.Byte_Buffers;
+with Pdflib.Internal.Filters;
 
 package body Pdflib.Internal.Shadings is
 
    use type Objects.Object_Kind;
+   use type Interfaces.Unsigned_8;
+   use type Interfaces.Unsigned_64;
 
    package CS renames Pdflib.Internal.Colour_Spaces;
    package Math renames Ada.Numerics.Long_Elementary_Functions;
 
    Ceiling : constant := 1.0E7;
 
+   --  The numbers of a Decode array: 4 for the coordinates, 2 per value.
+   type Number_List is array (1 .. 4 + 2 * Max_Values) of Long_Float;
+
+   type Vertex is record
+      X, Y : Long_Float := 0.0;
+      V    : CS.Value_Array := [others => 0.0];
+   end record;
+
+   --  Boundary points of a patch in stream order (ISO 32000-2 8.7.4.5.7),
+   --  as (i, j) of p(i, j), then the interior points of a tensor patch.
+   type Index_Pair is record
+      I, J : Natural range 0 .. 3;
+   end record;
+
+   Boundary : constant array (0 .. 11) of Index_Pair :=
+     [(0, 0), (0, 1), (0, 2), (0, 3), (1, 3), (2, 3), (3, 3), (3, 2), (3, 1), (3, 0), (2, 0), (1, 0)];
+   Interior : constant array (0 .. 3) of Index_Pair := [(1, 1), (1, 2), (2, 2), (2, 1)];
+
+   type Vertex_List is array (1 .. 3) of Vertex;
+   type Position_List is array (1 .. 4) of Natural range 0 .. 3;
+   type Value_Quad is array (0 .. 3) of CS.Value_Array;
+
+   type Patch_Points is array (0 .. 3, 0 .. 3) of Geometry.Point;
+   type Corner_Values is array (0 .. 1, 0 .. 1) of CS.Value_Array;   --  at (3 i, 3 j)
+
+   --  The colour values of Item's function(s) at Input.
+   function Function_Values (Item : Shading; Store : Functions.Store; Input : Functions.Value_Array)
+                             return CS.Value_Array
+   is
+      N      : constant Positive := CS.Value_Components (Item.Space);
+      Values : CS.Value_Array := [others => 0.0];
+   begin
+      if Item.Function_Count = 1 then
+         declare
+            Out_Values : Functions.Value_Array (1 .. N);
+         begin
+            Functions.Evaluate (Store, Item.Funcs (1), Input, Out_Values);
+            for K in 1 .. N loop
+               Values (K) := Out_Values (K);
+            end loop;
+         end;
+      else
+         for K in 1 .. N loop
+            declare
+               One : Functions.Value_Array (1 .. 1);
+            begin
+               Functions.Evaluate (Store, Item.Funcs (K), Input, One);
+               Values (K) := One (1);
+            end;
+         end loop;
+      end if;
+      return Values;
+   end Function_Values;
+
    procedure Parse
-     (Walk      : in out Resolver.Traversal;
-      Value     : Objects.Object;
-      Resources : Objects.Object;
-      Store     : in out Functions.Store;
-      Item      : out Shading;
-      Result    : out Status;
-      Intent    : ICC.Intent := ICC.Relative_Colorimetric)
+     (Walk         : in out Resolver.Traversal;
+      Value        : Objects.Object;
+      Resources    : Objects.Object;
+      Store        : in out Functions.Store;
+      Item         : out Shading;
+      Partial      : out Boolean;
+      Result       : out Status;
+      Intent       : ICC.Intent := ICC.Relative_Colorimetric;
+      Keep_Partial : Boolean := False)
    is
       Op     : constant not null access Budgets.Operation := Walk.Op;
       Object : Objects.Object;
       Dict   : Objects.Object;
       V      : Objects.Object;
+      Kind   : Integer;
 
       procedure Bad is
       begin
          Op.Fail (Diagnostics.Pattern_Invalid, Invalid_Document, Result);
       end Bad;
 
-      function Number_Array (Key : String; Length : Positive; Into : out CS.Value_Array) return Boolean
-      with Pre => Length <= CS.Max_Components
+      function Number_Array (Key : String; Length : Positive; Into : out Number_List) return Boolean
+      with Pre => Length <= Number_List'Length
       is
       begin
          Into := [others => 0.0];
@@ -55,10 +116,466 @@ package body Pdflib.Internal.Shadings is
          return True;
       end Number_Array;
 
-      Values : CS.Value_Array;
+      type Integer_List is array (Positive range <>) of Natural;
+
+      --  An integer entry that must be one of Allowed (or, when Allowed is
+      --  empty, at least Minimum).
+      function Integer_Entry (Key : String; Allowed : Integer_List; Minimum : Natural; Into : out Natural)
+                              return Boolean
+      is
+      begin
+         Into := 0;
+         Walk.Direct (Objects.Get (Dict, Key), V, Result);
+         if Result /= Success then
+            return False;
+         end if;
+         if Objects.Kind (V) /= Objects.Integer_Object
+           or else Objects.Integer_Value (V) not in Long_Long_Integer (Minimum) .. Long_Long_Integer (Natural'Last)
+         then
+            Bad;
+            return False;
+         end if;
+         Into := Natural (Objects.Integer_Value (V));
+         if Allowed'Length > 0 and then (for all A of Allowed => A /= Into) then
+            Bad;
+            return False;
+         end if;
+         return True;
+      end Integer_Entry;
+
+      --  Function: one N-output function or N one-output functions of Inputs inputs.
+      procedure Parse_Function (Inputs : Positive; N : Positive) is
+      begin
+         Walk.Direct (Objects.Get (Dict, "Function"), V, Result);
+         if Result /= Success then
+            return;
+         end if;
+         if Objects.Kind (V) = Objects.Array_Object then
+            if Objects.Length (V) /= N then
+               Bad;
+               return;
+            end if;
+            Item.Function_Count := N;
+            for K in 1 .. N loop
+               Functions.Parse (Walk, Objects.Element (V, K), Store, Inputs, 1, Item.Funcs (K), Result);
+               if Result /= Success then
+                  return;
+               end if;
+            end loop;
+         elsif Objects.Kind (V) in Objects.Dictionary_Object | Objects.Stream_Object then
+            Item.Function_Count := 1;
+            Functions.Parse (Walk, Objects.Get (Dict, "Function"), Store, Inputs, N, Item.Funcs (1), Result);
+         else
+            Bad;
+         end if;
+      end Parse_Function;
+
+      --  Reads the mesh data of a type 4 .. 7 shading into Item.Mesh.
+      procedure Read_Mesh (Decode : Number_List; Components : Positive) is
+         Data       : Byte_Buffers.Owned;
+         Truncated  : Boolean := False;
+         Coord_Bits : Natural := 0;
+         Comp_Bits  : Natural := 0;
+         Flag_Bits  : Natural := 0;
+         Per_Row    : Natural := 0;
+         Held       : Byte_Count := 0;   --  work bytes reserved for the mesh and the lattice rows
+         Base       : CS.Space := Item.Space;
+         Stop       : Boolean := False;
+
+         procedure Damaged is
+         begin
+            if Keep_Partial then
+               Partial := True;
+               Op.Note (Diagnostics.Pattern_Invalid, Diagnostics.Warning);
+               Result := Success;
+            else
+               Bad;
+            end if;
+            Stop := True;
+         end Damaged;
+
+         --  Keeps Used bytes reserved; charges Units of work.
+         procedure Ensure (Used : Byte_Count; Units : Byte_Count) is
+         begin
+            if Used > Held then
+               declare
+                  Chunk : constant Byte_Count := Byte_Count'Max (Used - Held, 512 * 1_024);
+               begin
+                  Op.Reserve_Work (Chunk, Result);
+                  if Result /= Success then
+                     Op.Fail (Diagnostics.Limit_Exceeded, Resource_Limit_Exceeded, Result);
+                     Stop := True;
+                     return;
+                  end if;
+                  Held := Held + Chunk;
+               end;
+            end if;
+            Op.Charge (Units, Result);
+            if Result /= Success then
+               Stop := True;
+            end if;
+         end Ensure;
+
+         Bytes : Byte_Array_Access;
+         Total : Long_Long_Integer := 0;   --  bits of data
+         Pos   : Long_Long_Integer := 0;   --  bit position
+
+         function Read (Count : Positive; Into : out Interfaces.Unsigned_64) return Boolean
+         with Pre => Count <= 32
+         is
+         begin
+            Into := 0;
+            if Total - Pos < Long_Long_Integer (Count) then
+               return False;
+            end if;
+            for B in 1 .. Count loop
+               declare
+                  Current : constant Byte := Bytes (Bytes'First + Natural (Pos / 8));
+                  Bit     : constant Natural := 7 - Natural (Pos mod 8);
+               begin
+                  Into := Interfaces.Shift_Left (Into, 1)
+                    or Interfaces.Unsigned_64 (Interfaces.Shift_Right (Current, Bit) and 1);
+               end;
+               Pos := Pos + 1;
+            end loop;
+            return True;
+         end Read;
+
+         --  Each vertex (types 4, 5) and patch (types 6, 7) starts at a byte boundary.
+         procedure Align is
+         begin
+            Pos := (Pos + 7) / 8 * 8;
+         end Align;
+
+         function Sample (Raw : Interfaces.Unsigned_64; Bits : Positive; Low, High : Long_Float) return Long_Float is
+           (Low + Long_Float (Raw) * (High - Low) / (2.0 ** Bits - 1.0));
+
+         function Read_Flag (Flag : out Natural) return Boolean is
+            Raw : Interfaces.Unsigned_64;
+         begin
+            Flag := 0;
+            if not Read (Flag_Bits, Raw) then
+               return False;
+            end if;
+            Flag := Natural (Raw and 3);   --  only the two low-order bits are used
+            return True;
+         end Read_Flag;
+
+         function Read_Point (Into : out Geometry.Point) return Boolean is
+            RX, RY : Interfaces.Unsigned_64;
+         begin
+            Into := (0.0, 0.0);
+            if not Read (Coord_Bits, RX) or else not Read (Coord_Bits, RY) then
+               return False;
+            end if;
+            Into := (Sample (RX, Coord_Bits, Decode (1), Decode (2)), Sample (RY, Coord_Bits, Decode (3), Decode (4)));
+            return True;
+         end Read_Point;
+
+         --  One colour (or t) as stored: Indexed entries looked up in the base space.
+         function Read_Values (Into : out CS.Value_Array) return Boolean is
+            Raw : Interfaces.Unsigned_64;
+         begin
+            Into := [others => 0.0];
+            for K in 1 .. Components loop
+               if not Read (Comp_Bits, Raw) then
+                  return False;
+               end if;
+               Into (K) := Sample (Raw, Comp_Bits, Decode (3 + 2 * K), Decode (4 + 2 * K));
+            end loop;
+            if Item.Space.Indexed then
+               declare
+                  N     : constant Positive := CS.Value_Components (Base);
+                  Index : constant Natural :=
+                    Natural (Long_Float'Max (0.0, Long_Float'Min (Long_Float (Item.Space.Hival),
+                                                                  Long_Float'Rounding (Into (1)))));
+               begin
+                  for K in 1 .. N loop
+                     declare
+                        Low, High : Long_Float;
+                     begin
+                        CS.Default_Decode (Base, K, Low, High);
+                        Into (K) := Low + Long_Float (Item.Space.Lookup (Index * N + K)) * (High - Low) / 255.0;
+                     end;
+                  end loop;
+               end;
+            end if;
+            return True;
+         end Read_Values;
+
+         function Read_Vertex (Into : out Vertex) return Boolean is
+            P : Geometry.Point;
+         begin
+            Into := (others => <>);
+            if not Read_Point (P) or else not Read_Values (Into.V) then
+               return False;
+            end if;
+            Into.X := P.X;
+            Into.Y := P.Y;
+            return True;
+         end Read_Vertex;
+
+         procedure Add_Triangle (A, B, C : Vertex) is
+            Stride : constant Positive := Triangle_Stride (Item);
+         begin
+            Ensure (Byte_Count (Natural (Item.Mesh.Length) + Stride) * 8, Byte_Count (Stride));
+            if Stop then
+               return;
+            end if;
+            for P of Vertex_List'[A, B, C] loop
+               Item.Mesh.Append (P.X);
+               Item.Mesh.Append (P.Y);
+               for K in 1 .. Item.Values loop
+                  Item.Mesh.Append (P.V (K));
+               end loop;
+            end loop;
+         end Add_Triangle;
+
+         --  Type 4: edge flag 0 starts a triangle (the next two flags are not
+         --  used), 1 continues with (vb, vc, new), 2 with (va, vc, new).
+         procedure Free_Form is
+            A, B, C, Next : Vertex;
+            Pending       : Natural := 0;       --  vertices of a fresh triangle read so far
+            Have          : Boolean := False;   --  a previous triangle exists
+            Flag          : Natural;
+         begin
+            while not Stop and then Pos < Total loop
+               if not Read_Flag (Flag) or else not Read_Vertex (Next) then
+                  Damaged;
+                  return;
+               end if;
+               Align;
+               if Pending > 0 then
+                  if Pending = 1 then
+                     B := Next;
+                     Pending := 2;
+                  else
+                     C := Next;
+                     Pending := 0;
+                     Have := True;
+                     Add_Triangle (A, B, C);
+                  end if;
+               elsif Flag = 0 then
+                  A := Next;
+                  Pending := 1;
+               elsif not Have or else Flag = 3 then
+                  Damaged;
+                  return;
+               else
+                  if Flag = 1 then
+                     A := B;
+                  end if;
+                  B := C;
+                  C := Next;
+                  Add_Triangle (A, B, C);
+               end if;
+            end loop;
+            if not Stop and then Pending > 0 then
+               Damaged;
+            end if;
+         end Free_Form;
+
+         --  Type 5: rows of Per_Row vertices; each cell of two adjacent rows is two triangles.
+         procedure Lattice is
+            Width : constant Positive := 2 + Item.Values;
+            Rows  : array (0 .. 1) of Float_Vectors.Vector;   --  x, y, values per vertex
+            Last  : Natural := 0;       --  the row being read
+            Count : Natural := 0;       --  vertices read into it
+            Full  : Boolean := False;   --  the other row is complete
+            Next  : Vertex;
+
+            function Get (Row : Natural; Index : Natural) return Vertex is
+               R : Vertex;
+               B : constant Positive := Index * Width + 1;
+            begin
+               R.X := Rows (Row) (B);
+               R.Y := Rows (Row) (B + 1);
+               for K in 1 .. Item.Values loop
+                  R.V (K) := Rows (Row) (B + 1 + K);
+               end loop;
+               return R;
+            end Get;
+         begin
+            while not Stop and then Pos < Total loop
+               if not Read_Vertex (Next) then
+                  Damaged;
+                  exit;
+               end if;
+               Align;
+               Ensure ((Byte_Count (Item.Mesh.Length) + Byte_Count (Rows (0).Length) + Byte_Count (Rows (1).Length)
+                        + Byte_Count (Width)) * 8, Byte_Count (Width));
+               exit when Stop;
+               Rows (Last).Append (Next.X);
+               Rows (Last).Append (Next.Y);
+               for K in 1 .. Item.Values loop
+                  Rows (Last).Append (Next.V (K));
+               end loop;
+               Count := Count + 1;
+               if Count = Per_Row then
+                  if Full then
+                     for K in 0 .. Per_Row - 2 loop
+                        Add_Triangle (Get (1 - Last, K), Get (1 - Last, K + 1), Get (Last, K));
+                        exit when Stop;
+                        Add_Triangle (Get (1 - Last, K + 1), Get (Last, K + 1), Get (Last, K));
+                        exit when Stop;
+                     end loop;
+                  end if;
+                  Full := True;
+                  Last := 1 - Last;
+                  Rows (Last).Clear;
+                  Count := 0;
+               end if;
+            end loop;
+            if not Stop and then Count > 0 then
+               Damaged;
+            end if;
+         end Lattice;
+
+         --  Types 6 and 7: flag 0 starts afresh; 1, 2 and 3 take the previous
+         --  patch's edge D2, D3 or D4 (and its colours) as the new edge D1.
+         procedure Patch_Mesh (Tensor : Boolean) is
+            P, Prev   : Patch_Points := [others => [others => (0.0, 0.0)]];
+            C, Prev_C : Value_Quad := [others => [others => 0.0]];   --  corners in stream order c00, c03, c33, c30
+            Have      : Boolean := False;
+            Flag      : Natural;
+            Stride    : constant Positive := Patch_Stride (Item);
+
+            procedure Interior_From_Coons is
+               Ninth : constant Long_Float := 1.0 / 9.0;
+
+               function Combine (Q00, Q01, Q10, Q03, Q30, Q31, Q13, Q33 : Geometry.Point) return Geometry.Point is
+                 ((X => Ninth * (-4.0 * Q00.X + 6.0 * (Q01.X + Q10.X) - 2.0 * (Q03.X + Q30.X)
+                                 + 3.0 * (Q31.X + Q13.X) - Q33.X),
+                   Y => Ninth * (-4.0 * Q00.Y + 6.0 * (Q01.Y + Q10.Y) - 2.0 * (Q03.Y + Q30.Y)
+                                 + 3.0 * (Q31.Y + Q13.Y) - Q33.Y)));
+            begin
+               --  ISO 32000-2 8.7.4.5.8: the Coons patch as a tensor-product patch.
+               P (1, 1) := Combine (P (0, 0), P (0, 1), P (1, 0), P (0, 3), P (3, 0), P (3, 1), P (1, 3), P (3, 3));
+               P (1, 2) := Combine (P (0, 3), P (0, 2), P (1, 3), P (0, 0), P (3, 3), P (3, 2), P (1, 0), P (3, 0));
+               P (2, 1) := Combine (P (3, 0), P (3, 1), P (2, 0), P (3, 3), P (0, 0), P (0, 1), P (2, 3), P (0, 3));
+               P (2, 2) := Combine (P (3, 3), P (3, 2), P (2, 3), P (3, 0), P (0, 3), P (0, 2), P (2, 0), P (0, 0));
+            end Interior_From_Coons;
+         begin
+            while not Stop and then Pos < Total loop
+               if not Read_Flag (Flag) or else (Flag /= 0 and then not Have) then
+                  Damaged;
+                  return;
+               end if;
+               declare
+                  First_New  : constant Natural := (if Flag = 0 then 0 else 4);
+                  Colour_New : constant Natural := (if Flag = 0 then 0 else 2);
+                  Point      : Geometry.Point;
+               begin
+                  if Flag /= 0 then
+                     for K in 0 .. 3 loop
+                        P (Boundary (K).I, Boundary (K).J) :=
+                          Prev (Boundary ((3 * Flag + K) mod 12).I, Boundary ((3 * Flag + K) mod 12).J);
+                     end loop;
+                     C (0) := Prev_C (Flag mod 4);
+                     C (1) := Prev_C ((Flag + 1) mod 4);
+                  end if;
+                  for K in First_New .. 11 loop
+                     if not Read_Point (Point) then
+                        Damaged;
+                        return;
+                     end if;
+                     P (Boundary (K).I, Boundary (K).J) := Point;
+                  end loop;
+                  if Tensor then
+                     for K in Interior'Range loop
+                        if not Read_Point (Point) then
+                           Damaged;
+                           return;
+                        end if;
+                        P (Interior (K).I, Interior (K).J) := Point;
+                     end loop;
+                  end if;
+                  for K in Colour_New .. 3 loop
+                     if not Read_Values (C (K)) then
+                        Damaged;
+                        return;
+                     end if;
+                  end loop;
+               end;
+               Align;
+               if not Tensor then
+                  Interior_From_Coons;
+               end if;
+               Ensure (Byte_Count (Natural (Item.Mesh.Length) + Stride) * 8, Byte_Count (Stride));
+               exit when Stop;
+               for I in 0 .. 3 loop
+                  for J in 0 .. 3 loop
+                     Item.Mesh.Append (P (I, J).X);
+                     Item.Mesh.Append (P (I, J).Y);
+                  end loop;
+               end loop;
+               --  Corners (0, 0), (0, 3), (3, 0), (3, 3): stream positions 0, 1, 3, 2.
+               for S of Position_List'[0, 1, 3, 2] loop
+                  for K in 1 .. Item.Values loop
+                     Item.Mesh.Append (C (S) (K));
+                  end loop;
+               end loop;
+               Prev := P;
+               Prev_C := C;
+               Have := True;
+            end loop;
+         end Patch_Mesh;
+      begin
+         Base.Indexed := False;
+         if Objects.Kind (Object) /= Objects.Stream_Object then
+            Bad;
+            return;
+         end if;
+         if not Integer_Entry ("BitsPerCoordinate", [1, 2, 4, 8, 12, 16, 24, 32], 0, Coord_Bits)
+           or else not Integer_Entry ("BitsPerComponent", [1, 2, 4, 8, 12, 16], 0, Comp_Bits)
+         then
+            return;
+         end if;
+         if Kind = 5 then
+            if not Integer_Entry ("VerticesPerRow", [], 2, Per_Row) then
+               return;
+            end if;
+         elsif not Integer_Entry ("BitsPerFlag", [2, 4, 8], 0, Flag_Bits) then
+            return;
+         end if;
+         if Keep_Partial then
+            Filters.Decode_Stream_Partial (Op.all, Walk.Owner.Source.all, Object, Data, Truncated, Result);
+         else
+            Filters.Decode_Stream (Op.all, Walk.Owner.Source.all, Object, Data, Result);
+         end if;
+         if Result /= Success then
+            return;
+         end if;
+         if Truncated then
+            Partial := True;   --  Stream_Truncated_Kept was noted
+         end if;
+         if not Data.Is_Empty then
+            Bytes := Data.Data;
+            Total := Long_Long_Integer (Data.Length) * 8;
+         end if;
+         case Kind is
+            when 4 => Free_Form;
+            when 5 => Lattice;
+            when 6 => Patch_Mesh (Tensor => False);
+            when others => Patch_Mesh (Tensor => True);
+         end case;
+         if not Stop then
+            Result := Success;
+         end if;
+         if Held > 0 then
+            Op.Release_Work (Held);
+         end if;
+         Data.Free;
+         if Result = Success then
+            Item.Space := Base;   --  stored values are of the base space
+         end if;
+      end Read_Mesh;
+
+      Values : Number_List;
       N      : Positive;
    begin
       Item := (others => <>);
+      Partial := False;
       Walk.Direct (Value, Object, Result);
       if Result /= Success then
          return;
@@ -79,11 +596,14 @@ package body Pdflib.Internal.Shadings is
          Bad;
          return;
       end if;
-      if Objects.Integer_Value (V) not in 2 | 3 then
-         Op.Fail (Diagnostics.Feature_Unsupported, Unsupported_Feature, Result);   --  types 1, 4 .. 7: deferred
-         return;
-      end if;
-      Item.Kind := (if Objects.Integer_Value (V) = 2 then Axial else Radial);
+      Kind := Integer (Objects.Integer_Value (V));
+      Item.Kind :=
+        (case Kind is
+            when 1 => Function_Based,
+            when 2 => Axial,
+            when 3 => Radial,
+            when 4 | 5 => Triangles,
+            when others => Patches);
       if not Objects.Has_Key (Dict, "ColorSpace") then
          Bad;
          return;
@@ -93,45 +613,78 @@ package body Pdflib.Internal.Shadings is
          return;
       end if;
       Item.Space.Intent := Intent;   --  its colours are converted, now and when rendered, under it
-      if Item.Space.Indexed then
+      Item.Parametric := Is_Mesh (Item) and then Objects.Has_Key (Dict, "Function");
+      if Item.Space.Indexed and then (not Is_Mesh (Item) or else Item.Parametric) then
          Bad;   --  an Indexed space cannot be used with a shading function
          return;
       end if;
       N := CS.Value_Components (Item.Space);
-      if not Number_Array ("Coords", (if Item.Kind = Axial then 4 else 6), Values) then
-         return;
-      end if;
-      for K in Item.Coords'Range loop
-         Item.Coords (K) := Values (K);
-      end loop;
-      if Item.Kind = Radial and then (Item.Coords (3) < 0.0 or else Item.Coords (6) < 0.0) then
-         Bad;
-         return;
-      end if;
-      Item.T0 := 0.0;
-      Item.T1 := 1.0;
-      if Objects.Has_Key (Dict, "Domain") then
-         if not Number_Array ("Domain", 2, Values) then
-            return;
-         end if;
-         Item.T0 := Values (1);
-         Item.T1 := Values (2);
-      end if;
-      if Objects.Has_Key (Dict, "Extend") then
-         Walk.Direct (Objects.Get (Dict, "Extend"), V, Result);
-         if Result /= Success then
-            return;
-         end if;
-         if Objects.Kind (V) /= Objects.Array_Object or else Objects.Length (V) /= 2
-           or else Objects.Kind (Objects.Element (V, 1)) /= Objects.Boolean_Object
-           or else Objects.Kind (Objects.Element (V, 2)) /= Objects.Boolean_Object
-         then
-            Bad;
-            return;
-         end if;
-         Item.Extend_Start := Objects.Boolean_Value (Objects.Element (V, 1));
-         Item.Extend_End := Objects.Boolean_Value (Objects.Element (V, 2));
-      end if;
+      case Item.Kind is
+         when Axial | Radial =>
+            if not Number_Array ("Coords", (if Item.Kind = Axial then 4 else 6), Values) then
+               return;
+            end if;
+            for K in Item.Coords'Range loop
+               Item.Coords (K) := Values (K);
+            end loop;
+            if Item.Kind = Radial and then (Item.Coords (3) < 0.0 or else Item.Coords (6) < 0.0) then
+               Bad;
+               return;
+            end if;
+            Item.T0 := 0.0;
+            Item.T1 := 1.0;
+            if Objects.Has_Key (Dict, "Domain") then
+               if not Number_Array ("Domain", 2, Values) then
+                  return;
+               end if;
+               Item.T0 := Values (1);
+               Item.T1 := Values (2);
+            end if;
+            if Objects.Has_Key (Dict, "Extend") then
+               Walk.Direct (Objects.Get (Dict, "Extend"), V, Result);
+               if Result /= Success then
+                  return;
+               end if;
+               if Objects.Kind (V) /= Objects.Array_Object or else Objects.Length (V) /= 2
+                 or else Objects.Kind (Objects.Element (V, 1)) /= Objects.Boolean_Object
+                 or else Objects.Kind (Objects.Element (V, 2)) /= Objects.Boolean_Object
+               then
+                  Bad;
+                  return;
+               end if;
+               Item.Extend_Start := Objects.Boolean_Value (Objects.Element (V, 1));
+               Item.Extend_End := Objects.Boolean_Value (Objects.Element (V, 2));
+            end if;
+         when Function_Based =>
+            Item.Coords (1 .. 4) := [0.0, 1.0, 0.0, 1.0];
+            if Objects.Has_Key (Dict, "Domain") then
+               if not Number_Array ("Domain", 4, Values) then
+                  return;
+               end if;
+               if Values (1) > Values (2) or else Values (3) > Values (4) then
+                  Bad;
+                  return;
+               end if;
+               Item.Coords (1 .. 4) := [Values (1), Values (2), Values (3), Values (4)];
+            end if;
+            if Objects.Has_Key (Dict, "Matrix") then
+               declare
+                  Valid : Boolean;
+               begin
+                  if not Number_Array ("Matrix", 6, Values) then
+                     return;
+                  end if;
+                  Geometry.Invert ((Values (1), Values (2), Values (3), Values (4), Values (5), Values (6)),
+                                   Item.Inverse, Valid);
+                  if not Valid then
+                     Bad;   --  a singular Matrix maps the domain onto nothing
+                     return;
+                  end if;
+               end;
+            end if;
+         when Triangles | Patches =>
+            null;   --  read below, after the Function
+      end case;
       if Objects.Has_Key (Dict, "BBox") then
          if not Number_Array ("BBox", 4, Values) then
             return;
@@ -140,38 +693,66 @@ package body Pdflib.Internal.Shadings is
          Item.BBox := Geometry.Normalize (Values (1), Values (2), Values (3), Values (4));
       end if;
       if Objects.Has_Key (Dict, "Background") then
-         if not Number_Array ("Background", N, Values) then
-            return;
-         end if;
-         Item.Has_Background := not Item.Space.No_Marks;
-         Item.Background := CS.To_Colour (Item.Space, Store, Values);
-      end if;
-      --  Function: one N-output function or N one-output functions of one input.
-      Walk.Direct (Objects.Get (Dict, "Function"), V, Result);
-      if Result /= Success then
-         return;
-      end if;
-      if Objects.Kind (V) = Objects.Array_Object then
-         if Objects.Length (V) /= N then
-            Bad;
-            return;
-         end if;
-         Item.Function_Count := N;
-         for K in 1 .. N loop
-            Functions.Parse (Walk, Objects.Element (V, K), Store, 1, 1, Item.Funcs (K), Result);
-            if Result /= Success then
+         if Item.Space.Indexed then
+            if not Number_Array ("Background", 1, Values) then
                return;
             end if;
-         end loop;
-      elsif Objects.Kind (V) in Objects.Dictionary_Object | Objects.Stream_Object then
-         Item.Function_Count := 1;
-         Functions.Parse (Walk, Objects.Get (Dict, "Function"), Store, 1, N, Item.Funcs (1), Result);
+            Item.Background := CS.Lookup_Colour
+              (Item.Space, Store,
+               Natural (Long_Float'Max (0.0, Long_Float'Min (255.0, Long_Float'Rounding (Values (1))))));
+         else
+            if not Number_Array ("Background", N, Values) then
+               return;
+            end if;
+            declare
+               Colour_Values : CS.Value_Array := [others => 0.0];
+            begin
+               for K in 1 .. N loop
+                  Colour_Values (K) := Values (K);
+               end loop;
+               Item.Background := CS.To_Colour (Item.Space, Store, Colour_Values);
+            end;
+         end if;
+         Item.Has_Background := not Item.Space.No_Marks;
+      end if;
+      if not Is_Mesh (Item) or else Item.Parametric then
+         Parse_Function ((if Item.Kind = Function_Based then 2 else 1), N);
          if Result /= Success then
             return;
          end if;
-      else
-         Bad;
-         return;
+      end if;
+      if Is_Mesh (Item) then
+         declare
+            Components : constant Positive := (if Item.Parametric then 1 else CS.Components (Item.Space));
+            Decode     : Number_List;
+         begin
+            if not Number_Array ("Decode", 4 + 2 * Components, Decode) then
+               return;
+            end if;
+            if Item.Space.Indexed then
+               Item.Values := N;
+               for K in 1 .. N loop
+                  declare
+                     Low, High : Long_Float;
+                     Base      : CS.Space := Item.Space;
+                  begin
+                     Base.Indexed := False;
+                     CS.Default_Decode (Base, K, Low, High);
+                     Item.Tolerance (K) := abs (High - Low) / 255.0;
+                  end;
+               end loop;
+            else
+               Item.Values := Components;
+               for K in 1 .. Components loop
+                  Item.Tolerance (K) := abs (Decode (4 + 2 * K) - Decode (3 + 2 * K)) / 255.0;
+               end loop;
+            end if;
+            Read_Mesh (Decode, Components);
+            if Result /= Success then
+               Item.Mesh.Clear;
+               return;
+            end if;
+         end;
       end if;
       Result := Success;
    end Parse;
@@ -193,7 +774,23 @@ package body Pdflib.Internal.Shadings is
       then
          return;
       end if;
+      if Item.Space.No_Marks then
+         return;   --  a /None colorant never marks the page
+      end if;
       case Item.Kind is
+         when Function_Based =>
+            declare
+               P : constant Geometry.Point := Geometry.Apply (Item.Inverse, Point);
+            begin
+               if P.X < Item.Coords (1) or else P.X > Item.Coords (2)
+                 or else P.Y < Item.Coords (3) or else P.Y > Item.Coords (4)
+               then
+                  return;   --  nothing is painted outside the Domain
+               end if;
+               Colour := CS.To_Colour (Item.Space, Store, Function_Values (Item, Store, [P.X, P.Y]));
+               Defined := True;
+               return;
+            end;
          when Axial =>
             declare
                DX : constant Long_Float := Item.Coords (3) - Item.Coords (1);
@@ -276,38 +873,376 @@ package body Pdflib.Internal.Shadings is
                end if;
                S := Long_Float'Max (0.0, Long_Float'Min (1.0, S));
             end;
+         when Triangles | Patches =>
+            return;   --  excluded by the precondition
       end case;
-      declare
-         T      : constant Long_Float := Item.T0 + S * (Item.T1 - Item.T0);
-         Values : CS.Value_Array := [others => 0.0];
-         N      : constant Positive := CS.Value_Components (Item.Space);
+      Colour := CS.To_Colour
+        (Item.Space, Store, Function_Values (Item, Store, [1 => Item.T0 + S * (Item.T1 - Item.T0)]));
+      Defined := True;
+   end Colour_At;
+
+   procedure Bounds (Item : Shading; M : Geometry.Matrix; X0, Y0, X1, Y1 : out Long_Float) is
+      Stride : constant Positive := (if Item.Kind = Triangles then 2 + Item.Values else Patch_Stride (Item));
+      Points : constant Positive := (if Item.Kind = Triangles then 1 else 16);
+      K      : Positive := 1;
+   begin
+      X0 := Long_Float'Last;
+      Y0 := Long_Float'Last;
+      X1 := Long_Float'First;
+      Y1 := Long_Float'First;
+      while K + Stride - 1 <= Natural (Item.Mesh.Length) loop
+         for P in 0 .. Points - 1 loop
+            declare
+               D : constant Geometry.Point :=
+                 Geometry.Apply (M, (Item.Mesh (K + 2 * P), Item.Mesh (K + 2 * P + 1)));
+            begin
+               X0 := Long_Float'Min (X0, D.X);
+               Y0 := Long_Float'Min (Y0, D.Y);
+               X1 := Long_Float'Max (X1, D.X);
+               Y1 := Long_Float'Max (Y1, D.Y);
+            end;
+         end loop;
+         K := K + Stride;
+      end loop;
+   end Bounds;
+
+   procedure Rasterize
+     (Item      : Shading;
+      Store     : Functions.Store;
+      M         : Geometry.Matrix;
+      X0, Y0    : Integer;
+      Columns   : Positive;
+      Rows      : Positive;
+      Flatness  : Long_Float;
+      Max_Depth : Natural;
+      Pieces    : in out Long_Long_Integer;
+      Op        : in out Budgets.Operation;
+      Result    : out Status)
+   is
+      Max_Pieces : constant Long_Long_Integer := Long_Long_Integer (Op.Profile.Shading_Pieces);
+      Count      : constant Positive := Item.Values;
+      Inv        : Geometry.Matrix := Geometry.Identity;
+      Invertible : Boolean := True;
+
+      type Device_Vertex is record
+         X, Y : Long_Float := 0.0;
+         V    : CS.Value_Array := [others => 0.0];
+      end record;
+
+      procedure Count_Piece is
       begin
-         if Item.Space.No_Marks then
-            Defined := False;   --  a /None colorant never marks the page
+         if Pieces >= Max_Pieces then
+            Op.Fail (Diagnostics.Limit_Exceeded, Resource_Limit_Exceeded, Result);
             return;
          end if;
-         if Item.Function_Count = 1 then
+         Pieces := Pieces + 1;
+      end Count_Piece;
+
+      function Colour_Of (Values : CS.Value_Array) return DC.Colour is
+        (CS.To_Colour (Item.Space, Store,
+                       (if Item.Parametric then Function_Values (Item, Store, [1 => Values (1)]) else Values)));
+
+      --  Paints the pixels whose centres lie in triangle A B C (edges included).
+      procedure Triangle (A, B, C : Device_Vertex) is
+         Area : constant Long_Float := (B.X - A.X) * (C.Y - A.Y) - (C.X - A.X) * (B.Y - A.Y);
+         Eps  : constant := 1.0E-9;
+
+         --  First and last block index whose centre lies in [Low, High] along
+         --  an axis of Size cells starting at device pixel Origin.
+         procedure Span (Low, High : Long_Float; Origin : Integer; Size : Positive; First, Last : out Integer) is
+            F : constant Long_Float := Long_Float'Ceiling (Low - Long_Float (Origin) - 0.5);
+            L : constant Long_Float := Long_Float'Floor (High - Long_Float (Origin) - 0.5);
+         begin
+            First := Integer (Long_Float'Max (0.0, Long_Float'Min (Long_Float (Size), F)));
+            Last := Integer (Long_Float'Max (-1.0, Long_Float'Min (Long_Float (Size - 1), L)));
+         end Span;
+
+         C0, C1, R0, R1 : Integer;
+      begin
+         if not Geometry.Is_Finite (Area) or else abs Area < 1.0E-12 then
+            return;   --  a degenerate triangle covers no pixel centre
+         end if;
+         Span (Long_Float'Min (A.X, Long_Float'Min (B.X, C.X)), Long_Float'Max (A.X, Long_Float'Max (B.X, C.X)),
+               X0, Columns, C0, C1);
+         Span (Long_Float'Min (A.Y, Long_Float'Min (B.Y, C.Y)), Long_Float'Max (A.Y, Long_Float'Max (B.Y, C.Y)),
+               Y0, Rows, R0, R1);
+         if C0 > C1 then
+            return;
+         end if;
+         for Row in R0 .. R1 loop
+            Op.Charge (Byte_Count (C1 - C0 + 1), Result);
+            exit when Result /= Success;
             declare
-               Out_Values : Functions.Value_Array (1 .. N);
+               PY : constant Long_Float := Long_Float (Y0 + Row) + 0.5;
             begin
-               Functions.Evaluate (Store, Item.Funcs (1), [1 => T], Out_Values);
-               for K in 1 .. N loop
-                  Values (K) := Out_Values (K);
+               for Column in C0 .. C1 loop
+                  declare
+                     PX : constant Long_Float := Long_Float (X0 + Column) + 0.5;
+                     WA : constant Long_Float := ((B.X - PX) * (C.Y - PY) - (C.X - PX) * (B.Y - PY)) / Area;
+                     WB : constant Long_Float := ((C.X - PX) * (A.Y - PY) - (A.X - PX) * (C.Y - PY)) / Area;
+                     WC : constant Long_Float := 1.0 - WA - WB;
+                     Inside : Boolean := WA >= -Eps and then WB >= -Eps and then WC >= -Eps;
+                  begin
+                     if Inside and then Item.Has_BBox then
+                        declare
+                           P : constant Geometry.Point := Geometry.Apply (Inv, (PX, PY));
+                        begin
+                           Inside := P.X >= Item.BBox.Lower_Left.X and then P.X <= Item.BBox.Upper_Right.X
+                             and then P.Y >= Item.BBox.Lower_Left.Y and then P.Y <= Item.BBox.Upper_Right.Y;
+                        end;
+                     end if;
+                     if Inside then
+                        declare
+                           Values : CS.Value_Array := [others => 0.0];
+                        begin
+                           for K in 1 .. Count loop
+                              Values (K) := WA * A.V (K) + WB * B.V (K) + WC * C.V (K);
+                           end loop;
+                           Paint (Column, Row, Colour_Of (Values));
+                        end;
+                     end if;
+                  end;
                end loop;
             end;
-         else
-            for K in 1 .. N loop
-               declare
-                  One : Functions.Value_Array (1 .. 1);
-               begin
-                  Functions.Evaluate (Store, Item.Funcs (K), [1 => T], One);
-                  Values (K) := One (1);
-               end;
-            end loop;
+         end loop;
+      end Triangle;
+
+      --  A piece of a tensor-product patch in device space.
+      type Piece is record
+         P       : Patch_Points;
+         C       : Corner_Values;
+         Depth_U : Natural := 0;
+         Depth_V : Natural := 0;
+      end record;
+
+      package Piece_Vectors is new Ada.Containers.Vectors (Positive, Piece);
+
+      function Lerp (A, B : Geometry.Point; T : Long_Float) return Geometry.Point is
+        ((A.X + (B.X - A.X) * T, A.Y + (B.Y - A.Y) * T));
+
+      function Mid (A, B : Geometry.Point) return Geometry.Point is (((A.X + B.X) * 0.5, (A.Y + B.Y) * 0.5));
+
+      function Distance (A, B : Geometry.Point) return Long_Float is
+        (Math.Sqrt ((A.X - B.X) ** 2 + (A.Y - B.Y) ** 2));
+
+      function Average (A, B : CS.Value_Array) return CS.Value_Array is
+         R : CS.Value_Array := [others => 0.0];
+      begin
+         for K in 1 .. Count loop
+            R (K) := (A (K) + B (K)) * 0.5;
+         end loop;
+         return R;
+      end Average;
+
+      type Cubic is array (0 .. 3) of Geometry.Point;
+
+      --  De Casteljau halves of the cubic Q.
+      procedure Halve (Q : Cubic; Low, High : out Cubic) is
+         Q01   : constant Geometry.Point := Mid (Q (0), Q (1));
+         Q12   : constant Geometry.Point := Mid (Q (1), Q (2));
+         Q23   : constant Geometry.Point := Mid (Q (2), Q (3));
+         Q012  : constant Geometry.Point := Mid (Q01, Q12);
+         Q123  : constant Geometry.Point := Mid (Q12, Q23);
+         Q0123 : constant Geometry.Point := Mid (Q012, Q123);
+      begin
+         Low := [Q (0), Q01, Q012, Q0123];
+         High := [Q0123, Q123, Q23, Q (3)];
+      end Halve;
+
+      --  Draws a piece as the two triangles of its corners.
+      procedure Emit (Item_Piece : Piece) is
+         function Corner (I, J : Natural) return Device_Vertex is
+           ((Item_Piece.P (3 * I, 3 * J).X, Item_Piece.P (3 * I, 3 * J).Y, Item_Piece.C (I, J)));
+      begin
+         Count_Piece;
+         if Result /= Success then
+            return;
          end if;
-         Colour := CS.To_Colour (Item.Space, Store, Values);
-         Defined := True;
-      end;
-   end Colour_At;
+         Triangle (Corner (0, 0), Corner (1, 0), Corner (1, 1));
+         if Result = Success then
+            Triangle (Corner (0, 0), Corner (1, 1), Corner (0, 1));
+         end if;
+      end Emit;
+
+      --  Subdivides a patch (on the heap, depth first, lower parameters
+      --  first) until each piece is flat and colour-linear enough.
+      procedure Patch (First : Piece) is
+         Stack : Piece_Vectors.Vector;
+      begin
+         Stack.Append (First);
+         while Result = Success and then not Stack.Is_Empty loop
+            declare
+               W            : constant Piece := Stack.Last_Element;
+               Dev_U, Dev_V : Long_Float := 0.0;   --  rows (columns) away from straight, even lines
+               Len_U, Len_V : Long_Float := 0.0;
+               Lo_X, Lo_Y   : Long_Float := Long_Float'Last;
+               Hi_X, Hi_Y   : Long_Float := Long_Float'First;
+               Need_U       : Boolean;
+               Need_V       : Boolean;
+               Twist        : Long_Float;
+               Colour_Twist : Boolean := False;
+            begin
+               Stack.Delete_Last;
+               for A in 0 .. 3 loop
+                  for B in 1 .. 2 loop
+                     Dev_U := Long_Float'Max
+                       (Dev_U, Distance (W.P (B, A), Lerp (W.P (0, A), W.P (3, A), Long_Float (B) / 3.0)));
+                     Dev_V := Long_Float'Max
+                       (Dev_V, Distance (W.P (A, B), Lerp (W.P (A, 0), W.P (A, 3), Long_Float (B) / 3.0)));
+                  end loop;
+                  Len_U := Long_Float'Max (Len_U, Distance (W.P (0, A), W.P (3, A)));
+                  Len_V := Long_Float'Max (Len_V, Distance (W.P (A, 0), W.P (A, 3)));
+                  for B in 0 .. 3 loop
+                     Lo_X := Long_Float'Min (Lo_X, W.P (A, B).X);
+                     Lo_Y := Long_Float'Min (Lo_Y, W.P (A, B).Y);
+                     Hi_X := Long_Float'Max (Hi_X, W.P (A, B).X);
+                     Hi_Y := Long_Float'Max (Hi_Y, W.P (A, B).Y);
+                  end loop;
+               end loop;
+               --  The bilinear surface of the corners against the two triangles drawn for it.
+               Twist := 0.25 * Math.Sqrt ((W.P (0, 0).X - W.P (3, 0).X - W.P (0, 3).X + W.P (3, 3).X) ** 2
+                                          + (W.P (0, 0).Y - W.P (3, 0).Y - W.P (0, 3).Y + W.P (3, 3).Y) ** 2);
+               for K in 1 .. Count loop
+                  if 0.25 * abs (W.C (0, 0) (K) - W.C (1, 0) (K) - W.C (0, 1) (K) + W.C (1, 1) (K))
+                    > Item.Tolerance (K)
+                  then
+                     Colour_Twist := True;
+                  end if;
+               end loop;
+               if not (Geometry.Is_Finite (Lo_X) and then Geometry.Is_Finite (Lo_Y)
+                       and then Geometry.Is_Finite (Hi_X) and then Geometry.Is_Finite (Hi_Y)
+                       and then Geometry.Is_Finite (Twist))
+                 or else Hi_X < Long_Float (X0) or else Lo_X > Long_Float (X0 + Columns)
+                 or else Hi_Y < Long_Float (Y0) or else Lo_Y > Long_Float (Y0 + Rows)
+               then
+                  Count_Piece;   --  outside the block (the control points bound the piece)
+               elsif Hi_X - Lo_X <= 1.0 and then Hi_Y - Lo_Y <= 1.0 then
+                  Emit (W);      --  at most a pixel across
+               else
+                  Need_U := Dev_U > Flatness and then W.Depth_U < Max_Depth;
+                  Need_V := Dev_V > Flatness and then W.Depth_V < Max_Depth;
+                  if not Need_U and then not Need_V and then (Twist > Flatness or else Colour_Twist) then
+                     if Len_U >= Len_V and then W.Depth_U < Max_Depth then
+                        Need_U := True;
+                     elsif W.Depth_V < Max_Depth then
+                        Need_V := True;
+                     elsif W.Depth_U < Max_Depth then
+                        Need_U := True;
+                     end if;
+                  end if;
+                  if Need_U or else Need_V then
+                     declare
+                        Low, High : Piece := W;
+                        L, H      : Cubic;
+                     begin
+                        if Need_U and then (not Need_V or else Dev_U >= Dev_V) then
+                           for J in 0 .. 3 loop
+                              Halve ([W.P (0, J), W.P (1, J), W.P (2, J), W.P (3, J)], L, H);
+                              for I in 0 .. 3 loop
+                                 Low.P (I, J) := L (I);
+                                 High.P (I, J) := H (I);
+                              end loop;
+                           end loop;
+                           for J in 0 .. 1 loop
+                              Low.C (1, J) := Average (W.C (0, J), W.C (1, J));
+                              High.C (0, J) := Low.C (1, J);
+                           end loop;
+                           Low.Depth_U := W.Depth_U + 1;
+                           High.Depth_U := W.Depth_U + 1;
+                        else
+                           for I in 0 .. 3 loop
+                              Halve ([W.P (I, 0), W.P (I, 1), W.P (I, 2), W.P (I, 3)], L, H);
+                              for J in 0 .. 3 loop
+                                 Low.P (I, J) := L (J);
+                                 High.P (I, J) := H (J);
+                              end loop;
+                           end loop;
+                           for I in 0 .. 1 loop
+                              Low.C (I, 1) := Average (W.C (I, 0), W.C (I, 1));
+                              High.C (I, 0) := Low.C (I, 1);
+                           end loop;
+                           Low.Depth_V := W.Depth_V + 1;
+                           High.Depth_V := W.Depth_V + 1;
+                        end if;
+                        Op.Charge (64, Result);
+                        exit when Result /= Success;
+                        Stack.Append (High);   --  painted after Low
+                        Stack.Append (Low);
+                     end;
+                  else
+                     Emit (W);
+                  end if;
+               end if;
+            end;
+         end loop;
+      end Patch;
+
+      K : Positive := 1;
+   begin
+      Result := Success;
+      if Item.Space.No_Marks then
+         return;   --  a /None colorant never marks the page
+      end if;
+      if Item.Has_BBox then
+         Geometry.Invert (M, Inv, Invertible);
+         if not Invertible then
+            return;
+         end if;
+      end if;
+      case Item.Kind is
+         when Triangles =>
+            declare
+               Stride : constant Positive := Triangle_Stride (Item);
+               Width  : constant Positive := 2 + Count;
+
+               function Corner (Base : Positive) return Device_Vertex is
+                  R : Device_Vertex;
+                  P : constant Geometry.Point := Geometry.Apply (M, (Item.Mesh (Base), Item.Mesh (Base + 1)));
+               begin
+                  R.X := P.X;
+                  R.Y := P.Y;
+                  for V in 1 .. Count loop
+                     R.V (V) := Item.Mesh (Base + 1 + V);
+                  end loop;
+                  return R;
+               end Corner;
+            begin
+               while Result = Success and then K + Stride - 1 <= Natural (Item.Mesh.Length) loop
+                  Count_Piece;
+                  exit when Result /= Success;
+                  Triangle (Corner (K), Corner (K + Width), Corner (K + 2 * Width));
+                  K := K + Stride;
+               end loop;
+            end;
+         when Patches =>
+            declare
+               Stride : constant Positive := Patch_Stride (Item);
+               First  : Piece;
+            begin
+               while Result = Success and then K + Stride - 1 <= Natural (Item.Mesh.Length) loop
+                  for I in 0 .. 3 loop
+                     for J in 0 .. 3 loop
+                        First.P (I, J) := Geometry.Apply
+                          (M, (Item.Mesh (K + 2 * (4 * I + J)), Item.Mesh (K + 2 * (4 * I + J) + 1)));
+                     end loop;
+                  end loop;
+                  for S in 0 .. 3 loop
+                     declare
+                        Values : CS.Value_Array := [others => 0.0];
+                     begin
+                        for V in 1 .. Count loop
+                           Values (V) := Item.Mesh (K + 32 + S * Count + V - 1);
+                        end loop;
+                        First.C (S / 2, S mod 2) := Values;
+                     end;
+                  end loop;
+                  Patch (First);
+                  K := K + Stride;
+               end loop;
+            end;
+         when Function_Based | Axial | Radial =>
+            null;   --  excluded by the precondition
+      end case;
+   end Rasterize;
 
 end Pdflib.Internal.Shadings;
