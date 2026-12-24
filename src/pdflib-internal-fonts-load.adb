@@ -490,6 +490,70 @@ is
          end if;
          Count_Entry;
       end Add;
+      --  c [w ...]: consecutive CIDs from c.
+      procedure Consecutive (First_Obj, Next_Obj : Objects.Object) is
+         N : DC.Component_Array := [others => 0.0];
+      begin
+         if Objects.Length (Next_Obj) mod Group /= 0 then
+            Fail (Diag.Font_Invalid);
+            return;
+         end if;
+         for J in 0 .. Objects.Length (Next_Obj) / Group - 1 loop
+            for P in 1 .. Group loop
+               declare
+                  E : Objects.Object;
+               begin
+                  Walk.Direct (Objects.Element (Next_Obj, J * Group + P), E, Result);
+                  if Result /= Success then
+                     return;
+                  end if;
+                  if not Objects.Is_Number (E) then
+                     Fail (Diag.Font_Invalid);
+                     return;
+                  end if;
+                  N (P) := Objects.Number_Value (E);
+               end;
+            end loop;
+            declare
+               CID : constant Natural := Natural (Objects.Integer_Value (First_Obj)) + J;
+            begin
+               Add (CID, CID, N);
+               if Result /= Success then
+                  return;
+               end if;
+            end;
+         end loop;
+         K := K + 2;
+      end Consecutive;
+
+      --  c_first c_last w ...
+      procedure Ranged (First_Obj, Next_Obj : Objects.Object) is
+         N : DC.Component_Array := [others => 0.0];
+      begin
+         for P in 1 .. Group loop
+            declare
+               E : constant Objects.Object := Element (K + 1 + P);
+            begin
+               if Result /= Success then
+                  return;
+               end if;
+               if not Objects.Is_Number (E) then
+                  Fail (Diag.Font_Invalid);
+                  return;
+               end if;
+               N (P) := Objects.Number_Value (E);
+            end;
+         end loop;
+         if Objects.Integer_Value (Next_Obj) < Objects.Integer_Value (First_Obj) then
+            Fail (Diag.Font_Invalid);
+            return;
+         end if;
+         Add (Natural (Objects.Integer_Value (First_Obj)), Natural (Objects.Integer_Value (Next_Obj)), N);
+         if Result /= Success then
+            return;
+         end if;
+         K := K + 2 + Group;
+      end Ranged;
    begin
       if Result /= Success or else Objects.Is_Null (Value) then
          return;   --  after a failure Value is null: the failure to read it stands
@@ -501,7 +565,6 @@ is
          declare
             First_Obj : constant Objects.Object := Element (K);
             Next_Obj  : Objects.Object;
-            N         : DC.Component_Array := [others => 0.0];
          begin
             exit when Result /= Success;
             if not Valid_CID (First_Obj) or else K + 1 > Objects.Length (Value) then
@@ -511,66 +574,14 @@ is
             Next_Obj := Element (K + 1);
             exit when Result /= Success;
             if Objects.Kind (Next_Obj) = Objects.Array_Object then
-               --  c [w ...]: consecutive CIDs from c.
-               if Objects.Length (Next_Obj) mod Group /= 0 then
-                  Fail (Diag.Font_Invalid);
-                  return;
-               end if;
-               for J in 0 .. Objects.Length (Next_Obj) / Group - 1 loop
-                  for P in 1 .. Group loop
-                     declare
-                        E : Objects.Object;
-                     begin
-                        Walk.Direct (Objects.Element (Next_Obj, J * Group + P), E, Result);
-                        if Result /= Success then
-                           return;
-                        end if;
-                        if not Objects.Is_Number (E) then
-                           Fail (Diag.Font_Invalid);
-                           return;
-                        end if;
-                        N (P) := Objects.Number_Value (E);
-                     end;
-                  end loop;
-                  declare
-                     CID : constant Natural := Natural (Objects.Integer_Value (First_Obj)) + J;
-                  begin
-                     Add (CID, CID, N);
-                     if Result /= Success then
-                        return;
-                     end if;
-                  end;
-               end loop;
-               K := K + 2;
+               Consecutive (First_Obj, Next_Obj);
             elsif Valid_CID (Next_Obj) and then K + 1 + Group <= Objects.Length (Value) then
-               --  c_first c_last w ...
-               for P in 1 .. Group loop
-                  declare
-                     E : constant Objects.Object := Element (K + 1 + P);
-                  begin
-                     if Result /= Success then
-                        return;
-                     end if;
-                     if not Objects.Is_Number (E) then
-                        Fail (Diag.Font_Invalid);
-                        return;
-                     end if;
-                     N (P) := Objects.Number_Value (E);
-                  end;
-               end loop;
-               if Objects.Integer_Value (Next_Obj) < Objects.Integer_Value (First_Obj) then
-                  Fail (Diag.Font_Invalid);
-                  return;
-               end if;
-               Add (Natural (Objects.Integer_Value (First_Obj)), Natural (Objects.Integer_Value (Next_Obj)), N);
-               if Result /= Success then
-                  return;
-               end if;
-               K := K + 2 + Group;
+               Ranged (First_Obj, Next_Obj);
             else
                Fail (Diag.Font_Invalid);
                return;
             end if;
+            exit when Result /= Success;
          end;
       end loop;
    end Load_Metrics;
@@ -669,38 +680,38 @@ is
             Try (C);
          end loop;
       end Choose_Collection;
-   begin
-      if Result /= Success then
-         return;
-      end if;
-      case Item.Ordering_Name is
-         when Japan1 => Chosen := FS.Japan1;
-         when GB1 => Chosen := FS.GB1;
-         when CNS1 => Chosen := FS.CNS1;
-         when Korea1 => Chosen := FS.Korea1;
-         when No_Ordering =>
-            Found := False;
-            if Item.Has_To_Unicode then
-               Choose_Collection (Chosen, Found);
-               if Result /= Success then
-                  return;
+      --  The collection of the font's ordering; Found False when none decides.
+      procedure Choose is
+      begin
+         case Item.Ordering_Name is
+            when Japan1 => Chosen := FS.Japan1;
+            when GB1 => Chosen := FS.GB1;
+            when CNS1 => Chosen := FS.CNS1;
+            when Korea1 => Chosen := FS.Korea1;
+            when No_Ordering =>
+               Found := False;
+               if Item.Has_To_Unicode then
+                  Choose_Collection (Chosen, Found);
                end if;
-            end if;
-      end case;
+         end case;
+      end Choose;
+
       --  What another language could change (SPECIFICATION D31): the
       --  collection, else for CNS1 in vertical writing the language
       --  system of the vertical forms (ZHT or ZHH).
-      Item.Language_Use :=
-        (if Language_Decides then By_Language
-         elsif Found and then Chosen = FS.CNS1 and then Vertical (Item) then By_Region
-         else Independent);
-      Item.Vertical_Language := FS.OpenType_Language
-        (Chosen, Substitutes.Language.Found and then Substitutes.Language.Item = FS.CNS1
-                 and then Substitutes.Language.Hong_Kong);
-      if not Found or else not Has (Chosen) then
-         return;
-      end if;
-      declare
+      procedure Set_Language_Use is
+      begin
+         Item.Language_Use :=
+           (if Language_Decides then By_Language
+            elsif Found and then Chosen = FS.CNS1 and then Vertical (Item) then By_Region
+            else Independent);
+         Item.Vertical_Language := FS.OpenType_Language
+           (Chosen, Substitutes.Language.Found and then Substitutes.Language.Item = FS.CNS1
+                    and then Substitutes.Language.Hong_Kong);
+      end Set_Language_Use;
+
+      --  Reads and loads the chosen collection's font of the font's style.
+      procedure Load_Role is
          Role : constant FS.Role :=
            (if Serif and then Substitutes.CJK (Chosen, FS.Serif).Path /= Ada.Strings.Unbounded.Null_Unbounded_String
             then Substitutes.CJK (Chosen, FS.Serif) else Substitutes.CJK (Chosen, FS.Sans));
@@ -712,7 +723,39 @@ is
          if Result = Success then
             Load_Program (Data.Data.all, Bare_CFF => False, Face => Role.Face);
          end if;
-      end;
+      end Load_Role;
+
+      --  The loaded substitute's collection glyphs and vertical forms, and the notes.
+      procedure Finish is
+      begin
+         if Item.Ordering_Name /= No_Ordering and then not Item.Has_Collection then
+            CMaps.Load_Collection (Op.all, Ordering_Text (Item.Ordering_Name), Item.Collection, Result);
+            if Result /= Success then
+               return;
+            end if;
+            Item.Collection_Glyphs := True;
+         end if;
+         if Vertical (Item) then
+            TF.Prepare_Vertical_Forms (Item.Program.Face, Item.Vertical_Language);
+         end if;
+         Item.CJK_Substitute := True;
+         Item.Substitute := True;
+         Op.Note (Diag.Font_Substituted_Note, Diag.Warning);
+         Op.Messages.Flag (Diag.Font_Substituted);
+      end Finish;
+   begin
+      if Result /= Success then
+         return;
+      end if;
+      Choose;
+      if Result /= Success then
+         return;
+      end if;
+      Set_Language_Use;
+      if not Found or else not Has (Chosen) then
+         return;
+      end if;
+      Load_Role;
       Data.Free;
       if Result in Invalid_Document | Unsupported_Feature then
          --  Not a usable font: drawn as without a substitute.
@@ -726,192 +769,10 @@ is
       elsif Result /= Success then
          return;
       end if;
-      if Item.Ordering_Name /= No_Ordering and then not Item.Has_Collection then
-         CMaps.Load_Collection (Op.all, Ordering_Text (Item.Ordering_Name), Item.Collection, Result);
-         if Result /= Success then
-            return;
-         end if;
-         Item.Collection_Glyphs := True;
-      end if;
-      if Vertical (Item) then
-         TF.Prepare_Vertical_Forms (Item.Program.Face, Item.Vertical_Language);
-      end if;
-      Item.CJK_Substitute := True;
-      Item.Substitute := True;
-      Op.Note (Diag.Font_Substituted_Note, Diag.Warning);
-      Op.Messages.Flag (Diag.Font_Substituted);
+      Finish;
    end Load_CJK_Substitute;
 
-   procedure Load_Composite is
-      Descendants : constant Objects.Object := Get (Dictionary, "DescendantFonts");
-      CID_Font    : Objects.Object;
-      Descriptor  : Objects.Object;
-      Embedded    : Boolean := True;
-   begin
-      if Result /= Success then
-         return;
-      end if;
-      Item.Composite := True;
-      if Objects.Kind (Descendants) /= Objects.Array_Object or else Objects.Length (Descendants) /= 1 then
-         Fail (Diag.Font_Invalid);
-         return;
-      end if;
-      Walk.Direct (Objects.Element (Descendants, 1), CID_Font, Result);
-      if Result /= Success then
-         return;
-      end if;
-      if Objects.Kind (CID_Font) /= Objects.Dictionary_Object then
-         Fail (Diag.Font_Invalid);
-         return;
-      end if;
-      Load_Encoding (Get (Dictionary, "Encoding"));
-      if Result /= Success then
-         return;
-      end if;
-      declare
-         Sub : constant Objects.Object := Get (CID_Font, "Subtype");
-      begin
-         if Result /= Success then
-            return;
-         elsif not Objects.Is_Name (Sub, "CIDFontType0") and then not Objects.Is_Name (Sub, "CIDFontType2") then
-            Fail (Diag.Font_Invalid);
-            return;
-         end if;
-         Descriptor := Get (CID_Font, "FontDescriptor");
-         if Result /= Success then
-            return;
-         end if;
-         Load_Extent (Descriptor);
-         if Result /= Success then
-            return;
-         end if;
-         declare
-            Before : constant Diag.Diagnostic_List := Op.Messages.all;
-         begin
-            Load_Descriptor_Program (Descriptor, Composite => True, Embedded => Embedded);
-            if Result = Unsupported_Feature then
-               Without_Program (Before);
-            elsif Result /= Success then
-               return;
-            elsif not Embedded then
-               --  Perhaps the caller's CJK font, once the text maps are loaded.
-               Item.Kind := No_Program;
-               Item.Reason := Diag.Font_Unsupported;
-            end if;
-         end;
-         --  The collection, for text without /ToUnicode.
-         declare
-            Info : constant Objects.Object := Get (CID_Font, "CIDSystemInfo");
-            Registry, Ordering : Objects.Object;
-            function Text (Value : Objects.Object) return String is
-              (if Objects.Kind (Value) = Objects.String_Object and then Objects.Bytes (Value)'Length <= 32
-               then [for B of Objects.Bytes (Value) => Character'Val (B)] else "");
-         begin
-            if Result /= Success then
-               return;
-            end if;
-            if Objects.Kind (Info) = Objects.Dictionary_Object then
-               Registry := Get (Info, "Registry");
-               Ordering := Get (Info, "Ordering");
-               if Result /= Success then
-                  return;
-               end if;
-               Item.Ordering_Name := To_Ordering (Text (Registry), Text (Ordering));
-            end if;
-         end;
-         Item.CID_Keyed := Item.Kind = CFF_Program and then TF.Is_CID_Keyed (Item.Program.Face);
-         if Objects.Is_Name (Sub, "CIDFontType2") then
-            declare
-               Map : constant Objects.Object := Get (CID_Font, "CIDToGIDMap");
-            begin
-               if Result /= Success then
-                  return;
-               elsif Objects.Kind (Map) = Objects.Stream_Object then
-                  declare
-                     Data : Byte_Buffers.Owned;
-                  begin
-                     Filters.Decode_Stream (Op.all, Walk.Owner.Source.all, Map, Data, Result);
-                     if Result /= Success then
-                        return;
-                     end if;
-                     if Data.Length mod 2 /= 0 then
-                        Fail (Diag.Font_Invalid);
-                        return;
-                     end if;
-                     if not Data.Is_Empty then
-                        declare
-                           Bytes : Byte_Array renames Data.Data.all;
-                        begin
-                           for K in 0 .. Bytes'Length / 2 - 1 loop
-                              Item.CID_To_GID.Append (Natural (Bytes (Bytes'First + 2 * K)) * 256
-                                                      + Natural (Bytes (Bytes'First + 2 * K + 1)));
-                           end loop;
-                        end;
-                     end if;
-                     Item.Identity_GID := False;
-                  end;
-               elsif not Objects.Is_Null (Map) and then not Objects.Is_Name (Map, "Identity") then
-                  Fail (Diag.Font_Invalid);
-                  return;
-               end if;
-            end;
-         end if;
-      end;
-      Item.Default_Width := Number (Get (CID_Font, "DW"), 1000.0);
-      if Result /= Success then
-         return;
-      end if;
-      Load_Metrics (Get (CID_Font, "W"), Vertical_Metrics => False);
-      if Result /= Success then
-         return;
-      end if;
-      declare
-         DW2 : constant Objects.Object := Get (CID_Font, "DW2");
-      begin
-         if Result /= Success then
-            return;
-         end if;
-         if Objects.Kind (DW2) = Objects.Array_Object then
-            if Objects.Length (DW2) /= 2 or else not Objects.Is_Number (Objects.Element (DW2, 1))
-              or else not Objects.Is_Number (Objects.Element (DW2, 2))
-            then
-               Fail (Diag.Font_Invalid);
-               return;
-            end if;
-            Item.DW2_Vy := Objects.Number_Value (Objects.Element (DW2, 1));
-            Item.DW2_W1 := Objects.Number_Value (Objects.Element (DW2, 2));
-         end if;
-      end;
-      Load_Metrics (Get (CID_Font, "W2"), Vertical_Metrics => True);
-      if Result /= Success then
-         return;
-      end if;
-      Load_To_Unicode;
-      if Result /= Success then
-         return;
-      end if;
-      if not Item.Has_To_Unicode and then not CMaps.Unicode_Codes (Item.Encoding) then
-         if Item.Ordering_Name /= No_Ordering then
-            CMaps.Load_Collection (Op.all, Ordering_Text (Item.Ordering_Name), Item.Collection, Result);
-            if Result /= Success then
-               return;
-            end if;
-            Item.Has_Collection := True;
-         else
-            Load_Inverse;
-            if Result /= Success then
-               return;
-            end if;
-         end if;
-      end if;
-      if not Embedded then
-         Load_CJK_Substitute (CID_Font, Descriptor);
-         if Result /= Success then
-            return;
-         end if;
-      end if;
-      Item.Loaded := True;
-   end Load_Composite;
+   procedure Load_Composite is separate;
 
    Sub : Objects.Object;
 begin
