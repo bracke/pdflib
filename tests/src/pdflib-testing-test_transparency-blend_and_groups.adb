@@ -50,7 +50,7 @@ begin
    end loop;
    --  An array BM uses its first supported mode.
    Draw (File ("0.8 0.4 0.2 rg 0 0 1 1 re f /B gs 0.3 0.6 0.9 rg 0 0 1 1 re f", 1, 1,
-               "/ExtGState << /B << /BM [/Hue /Multiply] >> >>"), S, "array");
+               "/ExtGState << /B << /BM [/Bogus /Multiply] >> >>"), S, "array");
    Check_Pixel (S, 0, 0, 61, 61, 46, 1, "BM array falls back to Multiply");
 
    --  Groups on a 10 x 10 page over an opaque red backdrop.

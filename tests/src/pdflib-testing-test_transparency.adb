@@ -584,10 +584,7 @@ package body Pdflib.Testing.Test_Transparency is
       --  and make Best_Effort lists incomplete.
       Expect_Failure (State ("/OP true"), Unsupported_Feature, Diagnostics.Feature_Unsupported, "overprint");
       Expect_Failure (State ("/op true"), Unsupported_Feature, Diagnostics.Feature_Unsupported, "fill overprint");
-      Expect_Failure (State ("/BM /Hue"), Unsupported_Feature, Diagnostics.Feature_Unsupported, "nonseparable");
       Expect_Failure (State ("/BM /Unknown"), Unsupported_Feature, Diagnostics.Feature_Unsupported, "unknown mode");
-      Expect_Failure (State ("/TR << /FunctionType 2 /Domain [0 1] /C0 [0] /C1 [1] /N 2 >>"), Unsupported_Feature,
-                      Diagnostics.Function_Invalid, "transfer function");
       Expect_Failure (State ("/HT << /HalftoneType 1 >>"), Unsupported_Feature, Diagnostics.Feature_Unsupported,
                       "halftone");
       declare
@@ -785,6 +782,14 @@ package body Pdflib.Testing.Test_Transparency is
       Check_Pixel (S, 25, 5, 0, 255, 0, 0, "backdrop elsewhere");
    end Blend_Extremes;
 
+   --  D32 the non-separable blend modes Hue, Saturation, Color and
+   --  Luminosity: hand-computed vectors, ClipColor, groups, the BM array.
+   procedure Nonseparable_Blend (T : in out AUnit.Test_Cases.Test_Case'Class) is separate;
+
+   --  D32 transfer functions TR and TR2: single, array, precedence, names,
+   --  images, shadings, transparency, output profiles, invalid functions.
+   procedure Transfer_Functions (T : in out AUnit.Test_Cases.Test_Case'Class) is separate;
+
    --  P11-02 tiling patterns at their edges: negative steps, a singular
    --  pattern matrix, cells that never meet the painted area.
    procedure Tiling_Edges (T : in out AUnit.Test_Cases.Test_Case'Class) is
@@ -832,8 +837,13 @@ package body Pdflib.Testing.Test_Transparency is
                         & "groups");
       Register_Routine (T, Tiling_Edges'Access,
                         "P11-02 tiling patterns with negative steps, a singular matrix and cells outside the area");
+      Register_Routine (T, Nonseparable_Blend'Access,
+                        "D32 Hue/Saturation/Color/Luminosity: vectors, ClipColor, groups, knockout, BM array");
+      Register_Routine (T, Transfer_Functions'Access,
+                        "D32 TR/TR2: functions 0/2/3, arrays, TR2 precedence, Identity/Default, images, shadings, "
+                        & "opacity rule, output profile, tiles, invalid and Type 4 functions");
       Register_Routine (T, Policies_And_Bounds'Access,
-                        "P11-04 overprint/transfer/nonseparable policy, cycles, tile and group bounds");
+                        "P11-04 overprint/halftone policy, cycles, tile and group bounds");
       Register_Routine (T, Combined'Access,
                         "P11-05 masks, image mask, groups, patterns and clips combined; tiles equal whole");
    end Register_Tests;
