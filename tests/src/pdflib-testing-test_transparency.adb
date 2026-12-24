@@ -1284,6 +1284,124 @@ package body Pdflib.Testing.Test_Transparency is
          Check_Pixel (S, 20, 180, 0, 0, 255, 0, "the later triangle on top");
          Check_Pixel (S, 60, 120, 255, 0, 0, 0, "the earlier triangle elsewhere");
       end;
+      --  Antialiased mesh edges: a red rectangle of two triangles from x = 20 to 50.3
+      --  and device y = 20.3 to 180. Pixel 50 holds the right edge at 0.3 of its
+      --  width, row 20 the top edge at 0.3 of its height: the coverage is the share
+      --  of the grid's samples left of (below) the edge; the shared diagonal leaves
+      --  no seam at any grid.
+      declare
+         W : Bit_Writer;
+         type Grid_Case is record
+            Samples          : R.Antialiasing;
+            Right, Top, Both : Natural;   --  green and blue at (50, 100), (30, 20), (50, 20)
+         end record;
+         Cases : constant array (1 .. 4) of Grid_Case :=
+           [(R.Aliased_1x1, 255, 0, 255), (R.Grid_2x2, 128, 128, 191), (R.Grid_4x4, 191, 64, 207),
+            (R.Grid_8x8, 191, 64, 207)];
+         Seam  : Boolean;
+      begin
+         Vertex (W, 0, 20.0, 20.0, [1.0, 0.0, 0.0]);
+         Vertex (W, 0, 50.3, 20.0, [1.0, 0.0, 0.0]);
+         Vertex (W, 0, 50.3, 179.7, [1.0, 0.0, 0.0]);
+         Vertex (W, 0, 20.0, 20.0, [1.0, 0.0, 0.0]);
+         Vertex (W, 0, 50.3, 179.7, [1.0, 0.0, 0.0]);
+         Vertex (W, 0, 20.0, 179.7, [1.0, 0.0, 0.0]);
+         for G of Cases loop
+            Draw (Mesh_Page ("/ShadingType 4 /BitsPerFlag 8" & RGB_Mesh, Data (W)), S, "mesh edges " & G.Samples'Image,
+                  Options => (R.Default_Options with delta Samples => G.Samples));
+            Check_Pixel (S, 50, 100, 255, G.Right, G.Right, 1, "mesh right edge " & G.Samples'Image);
+            Check_Pixel (S, 30, 20, 255, G.Top, G.Top, 1, "mesh top edge " & G.Samples'Image);
+            Check_Pixel (S, 50, 20, 255, G.Both, G.Both, 1, "mesh corner " & G.Samples'Image);
+            Check_Pixel (S, 51, 100, 255, 255, 255, 0, "outside the mesh " & G.Samples'Image);
+            Seam := False;
+            for Y in 21 .. 179 loop
+               for X in 20 .. 49 loop
+                  if R.Pixel (S, X, Y) /= (255, 0, 0, 255) then
+                     Seam := True;
+                  end if;
+               end loop;
+            end loop;
+            Assert (not Seam, "no seam along the shared diagonal " & G.Samples'Image);
+         end loop;
+         --  A shading pattern blends the edge with its Background (0.25 red over blue).
+         Draw (Mesh_Page ("/ShadingType 4 /BitsPerFlag 8 /Background [0 0 1]" & RGB_Mesh, Data (W),
+                          "/Pattern cs /P scn 0 0 200 200 re f",
+                          "/Pattern << /P << /PatternType 2 /Shading 5 0 R >> >>"),
+               S, "mesh edge over Background");
+         Check_Pixel (S, 50, 100, 64, 0, 191, 1, "mesh edge over Background");
+         Check_Pixel (S, 51, 100, 0, 0, 255, 0, "Background beyond the edge");
+         Check_Pixel (S, 35, 100, 255, 0, 0, 0, "mesh inside");
+      end;
+      --  Type 1: the Domain's parallelogram is antialiased the same way.
+      declare
+         Red : constant String :=
+           Character'Val (255) & Character'Val (0) & Character'Val (0) & Character'Val (255) & Character'Val (0)
+           & Character'Val (0) & Character'Val (255) & Character'Val (0) & Character'Val (0) & Character'Val (255)
+           & Character'Val (0) & Character'Val (0);
+      begin
+         Draw (File ("/Sh sh", 200, 200, "/Shading << /Sh << /ShadingType 1 /ColorSpace /DeviceRGB"
+                     & " /Matrix [30.3 0 0 159.7 20 20] /Function 5 0 R >> >>",
+                     [Str ("/FunctionType 0 /Domain [0 1 0 1] /Range [0 1 0 1 0 1] /Size [2 2] /BitsPerSample 8",
+                           Red)]), S, "type 1 edges");
+         Check_Pixel (S, 50, 100, 255, 191, 191, 1, "type 1 right edge");
+         Check_Pixel (S, 30, 20, 255, 64, 64, 1, "type 1 top edge");
+         Check_Pixel (S, 35, 100, 255, 0, 0, 0, "type 1 inside");
+         Check_Pixel (S, 51, 100, 255, 255, 255, 0, "type 1 outside");
+         Draw (File ("/Pattern cs /P scn 0 0 200 200 re f", 200, 200, "/Pattern << /P << /PatternType 2 /Shading"
+                     & " << /ShadingType 1 /ColorSpace /DeviceRGB /Background [0 0 1] /Matrix [30.3 0 0 159.7 20 20]"
+                     & " /Function 5 0 R >> >> >>",
+                     [Str ("/FunctionType 0 /Domain [0 1 0 1] /Range [0 1 0 1 0 1] /Size [2 2] /BitsPerSample 8",
+                           Red)]), S, "type 1 edges over Background");
+         Check_Pixel (S, 50, 100, 64, 0, 191, 1, "type 1 edge over Background");
+         Check_Pixel (S, 51, 100, 0, 0, 255, 0, "type 1 Background beyond the edge");
+         Check_Pixel (S, 35, 100, 255, 0, 0, 0, "type 1 inside over Background");
+      end;
+      --  Adjacent patch pieces subdivided to different depths leave no holes or
+      --  light seams: every pixel mostly surrounded by black is black.
+      declare
+         W : Bit_Writer;
+         type Pair is array (1 .. 2) of Long_Float;
+         type Pairs is array (Positive range <>) of Pair;
+         Holes : Natural := 0;
+
+         procedure Patch (Flag : Natural; Points : Pairs; Colours : Natural) is
+         begin
+            Put (W, Flag, 8);
+            for P of Points loop
+               Vertex (W, No_Flag, P (1), P (2), []);
+            end loop;
+            for K in 1 .. Colours loop
+               Put (W, 0, 8);
+            end loop;
+         end Patch;
+      begin
+         Patch (0, [[20.3, 20.6], [10.0, 50.0], [30.0, 80.0], [20.2, 100.7], [50.0, 110.0], [70.0, 90.0],
+                    [100.4, 100.1], [110.0, 70.0], [90.0, 40.0], [100.6, 20.3], [70.0, 30.0], [50.0, 10.0]], 12);
+         Patch (2, [[130.0, 90.0], [150.0, 100.0], [180.0, 100.0], [190.5, 70.5], [170.0, 40.0], [190.0, 20.0],
+                    [160.0, 10.0], [130.0, 25.0]], 6);
+         Draw (Mesh_Page (Coons_Dict, Data (W)), S, "black patches");
+         for Y in 2 .. 197 loop
+            for X in 2 .. 197 loop
+               if R.Pixel (S, X, Y).R /= 0 then
+                  declare
+                     Black : Natural := 0;
+                  begin
+                     for DY in -2 .. 2 loop
+                        for DX in -2 .. 2 loop
+                           if R.Pixel (S, X + DX, Y + DY).R = 0 then
+                              Black := Black + 1;
+                           end if;
+                        end loop;
+                     end loop;
+                     if Black >= 20 then
+                        Holes := Holes + 1;
+                     end if;
+                  end;
+               end if;
+            end loop;
+         end loop;
+         Assert (Holes = 0, "patch cracks:" & Holes'Image);
+      end;
       --  Malformed and damaged data.
       declare
          Good   : constant String := Gouraud;

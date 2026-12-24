@@ -1,8 +1,8 @@
 with Ada.Numerics.Long_Elementary_Functions;
-with Interfaces;
 with Pdflib.Diagnostics;
 with Pdflib.Internal.Byte_Buffers;
 with Pdflib.Internal.Filters;
+with Pdflib.Internal.Scan;
 
 package body Pdflib.Internal.Shadings is
 
@@ -762,7 +762,8 @@ package body Pdflib.Internal.Shadings is
       Store   : Functions.Store;
       Point   : Geometry.Point;
       Colour  : out DC.Colour;
-      Defined : out Boolean)
+      Defined : out Boolean;
+      Clamp   : Boolean := False)
    is
       S : Long_Float := 0.0;   --  parameter in [0, 1] (or beyond when extended)
    begin
@@ -780,12 +781,16 @@ package body Pdflib.Internal.Shadings is
       case Item.Kind is
          when Function_Based =>
             declare
-               P : constant Geometry.Point := Geometry.Apply (Item.Inverse, Point);
+               P : Geometry.Point := Geometry.Apply (Item.Inverse, Point);
             begin
                if P.X < Item.Coords (1) or else P.X > Item.Coords (2)
                  or else P.Y < Item.Coords (3) or else P.Y > Item.Coords (4)
                then
-                  return;   --  nothing is painted outside the Domain
+                  if not Clamp or else not (Geometry.Is_Finite (P.X) and then Geometry.Is_Finite (P.Y)) then
+                     return;   --  nothing is painted outside the Domain
+                  end if;
+                  P := (Long_Float'Max (Item.Coords (1), Long_Float'Min (Item.Coords (2), P.X)),
+                        Long_Float'Max (Item.Coords (3), Long_Float'Min (Item.Coords (4), P.Y)));
                end if;
                Colour := CS.To_Colour (Item.Space, Store, Function_Values (Item, Store, [P.X, P.Y]));
                Defined := True;
@@ -913,6 +918,7 @@ package body Pdflib.Internal.Shadings is
       X0, Y0    : Integer;
       Columns   : Positive;
       Rows      : Positive;
+      Grid      : Positive;
       Flatness  : Long_Float;
       Max_Depth : Natural;
       Pieces    : in out Long_Long_Integer;
@@ -942,68 +948,156 @@ package body Pdflib.Internal.Shadings is
         (CS.To_Colour (Item.Space, Store,
                        (if Item.Parametric then Function_Values (Item, Store, [1 => Values (1)]) else Values)));
 
-      --  Paints the pixels whose centres lie in triangle A B C (edges included).
+      --  Paints the pixels whose centres lie in triangle A B C (edges included)
+      --  and reports the samples it covers.
       procedure Triangle (A, B, C : Device_Vertex) is
-         Area : constant Long_Float := (B.X - A.X) * (C.Y - A.Y) - (C.X - A.X) * (B.Y - A.Y);
-         Eps  : constant := 1.0E-9;
+         Area      : constant Long_Float := (B.X - A.X) * (C.Y - A.Y) - (C.X - A.X) * (B.Y - A.Y);
+         Eps       : constant := 1.0E-9;
+         G         : constant Long_Float := Long_Float (Grid);
+         Full_Bits : constant Interfaces.Unsigned_64 := Scan.Full (Grid);
 
-         --  First and last block index whose centre lies in [Low, High] along
+         --  First and last block index of the pixels meeting [Low, High] along
          --  an axis of Size cells starting at device pixel Origin.
          procedure Span (Low, High : Long_Float; Origin : Integer; Size : Positive; First, Last : out Integer) is
-            F : constant Long_Float := Long_Float'Ceiling (Low - Long_Float (Origin) - 0.5);
-            L : constant Long_Float := Long_Float'Floor (High - Long_Float (Origin) - 0.5);
+            F : constant Long_Float := Long_Float'Floor (Low - Long_Float (Origin));
+            L : constant Long_Float := Long_Float'Floor (High - Long_Float (Origin));
          begin
             First := Integer (Long_Float'Max (0.0, Long_Float'Min (Long_Float (Size), F)));
             Last := Integer (Long_Float'Max (-1.0, Long_Float'Min (Long_Float (Size - 1), L)));
          end Span;
 
+         --  Barycentric weights of (PX, PY).
+         procedure Weights (PX, PY : Long_Float; WA, WB, WC : out Long_Float) is
+         begin
+            WA := ((B.X - PX) * (C.Y - PY) - (C.X - PX) * (B.Y - PY)) / Area;
+            WB := ((C.X - PX) * (A.Y - PY) - (A.X - PX) * (C.Y - PY)) / Area;
+            WC := 1.0 - WA - WB;
+         end Weights;
+
+         --  Whether (PX, PY) lies in the triangle (edges included) and in BBox.
+         function Inside (PX, PY : Long_Float) return Boolean is
+            WA, WB, WC : Long_Float;
+         begin
+            Weights (PX, PY, WA, WB, WC);
+            if not (WA >= -Eps and then WB >= -Eps and then WC >= -Eps) then
+               return False;
+            elsif Item.Has_BBox then
+               declare
+                  P : constant Geometry.Point := Geometry.Apply (Inv, (PX, PY));
+               begin
+                  return P.X >= Item.BBox.Lower_Left.X and then P.X <= Item.BBox.Upper_Right.X
+                    and then P.Y >= Item.BBox.Lower_Left.Y and then P.Y <= Item.BBox.Upper_Right.Y;
+               end;
+            else
+               return True;
+            end if;
+         end Inside;
+
+         Low_X  : constant Long_Float := Long_Float'Min (A.X, Long_Float'Min (B.X, C.X));
+         High_X : constant Long_Float := Long_Float'Max (A.X, Long_Float'Max (B.X, C.X));
+         Low_Y  : constant Long_Float := Long_Float'Min (A.Y, Long_Float'Min (B.Y, C.Y));
+         High_Y : constant Long_Float := Long_Float'Max (A.Y, Long_Float'Max (B.Y, C.Y));
+
+         --  The sample indices 0 .. Grid - 1 of a pixel starting at Origin whose
+         --  positions lie in [Low, High].
+         procedure Sample_Span (Low, High, Origin : Long_Float; First, Last : out Integer) is
+            F : constant Long_Float := Long_Float'Ceiling ((Low - Origin) * G - 0.5);
+            L : constant Long_Float := Long_Float'Floor ((High - Origin) * G - 0.5);
+         begin
+            First := Integer (Long_Float'Max (0.0, Long_Float'Min (G, F)));
+            Last := Integer (Long_Float'Max (-1.0, Long_Float'Min (G - 1.0, L)));
+         end Sample_Span;
+
          C0, C1, R0, R1 : Integer;
+         Sampled        : Natural;   --  pixels of the row whose samples were tested
       begin
          if not Geometry.Is_Finite (Area) or else abs Area < 1.0E-12 then
-            return;   --  a degenerate triangle covers no pixel centre
+            return;   --  a degenerate triangle covers no pixel centre or sample
          end if;
-         Span (Long_Float'Min (A.X, Long_Float'Min (B.X, C.X)), Long_Float'Max (A.X, Long_Float'Max (B.X, C.X)),
-               X0, Columns, C0, C1);
-         Span (Long_Float'Min (A.Y, Long_Float'Min (B.Y, C.Y)), Long_Float'Max (A.Y, Long_Float'Max (B.Y, C.Y)),
-               Y0, Rows, R0, R1);
+         Span (Low_X, High_X, X0, Columns, C0, C1);
+         Span (Low_Y, High_Y, Y0, Rows, R0, R1);
          if C0 > C1 then
             return;
          end if;
          for Row in R0 .. R1 loop
             Op.Charge (Byte_Count (C1 - C0 + 1), Result);
             exit when Result /= Success;
+            Sampled := 0;
             declare
-               PY : constant Long_Float := Long_Float (Y0 + Row) + 0.5;
+               Top : constant Long_Float := Long_Float (Y0 + Row);
+               PY  : constant Long_Float := Top + 0.5;
             begin
                for Column in C0 .. C1 loop
                   declare
-                     PX : constant Long_Float := Long_Float (X0 + Column) + 0.5;
-                     WA : constant Long_Float := ((B.X - PX) * (C.Y - PY) - (C.X - PX) * (B.Y - PY)) / Area;
-                     WB : constant Long_Float := ((C.X - PX) * (A.Y - PY) - (A.X - PX) * (C.Y - PY)) / Area;
-                     WC : constant Long_Float := 1.0 - WA - WB;
-                     Inside : Boolean := WA >= -Eps and then WB >= -Eps and then WC >= -Eps;
+                     Left       : constant Long_Float := Long_Float (X0 + Column);
+                     PX         : constant Long_Float := Left + 0.5;
+                     WA, WB, WC : Long_Float;
+                     Centre     : Boolean;
+                     Samples    : Interfaces.Unsigned_64 := 0;
+                     Settled    : Boolean := False;   --  all samples covered, centre painted
                   begin
-                     if Inside and then Item.Has_BBox then
+                     Weights (PX, PY, WA, WB, WC);
+                     Centre := Inside (PX, PY);
+                     if Grid = 1 then
+                        Samples := (if Centre then 1 else 0);   --  the only sample is the centre
+                     elsif Covered (Column, Row) = Full_Bits and then Centre_Painted (Column, Row) then
+                        Settled := True;
+                     elsif Low_X <= Left and then High_X >= Left + 1.0 and then Low_Y <= Top
+                       and then High_Y >= Top + 1.0 and then Inside (Left, Top) and then Inside (Left + 1.0, Top)
+                       and then Inside (Left, Top + 1.0) and then Inside (Left + 1.0, Top + 1.0)
+                     then
+                        Samples := Full_Bits;   --  the triangle and BBox are convex
+                     else
+                        --  Only the samples inside the triangle's bounds can be covered.
                         declare
-                           P : constant Geometry.Point := Geometry.Apply (Inv, (PX, PY));
+                           I0, I1, J0, J1 : Integer;
                         begin
-                           Inside := P.X >= Item.BBox.Lower_Left.X and then P.X <= Item.BBox.Upper_Right.X
-                             and then P.Y >= Item.BBox.Lower_Left.Y and then P.Y <= Item.BBox.Upper_Right.Y;
+                           Sample_Span (Low_X, High_X, Left, I0, I1);
+                           Sample_Span (Low_Y, High_Y, Top, J0, J1);
+                           Sampled := Sampled + 1;
+                           for J in J0 .. J1 loop
+                              for I in I0 .. I1 loop
+                                 if Inside (Left + (Long_Float (I) + 0.5) / G, Top + (Long_Float (J) + 0.5) / G) then
+                                    Samples := Samples or Interfaces.Shift_Left (1, J * Grid + I);
+                                 end if;
+                              end loop;
+                           end loop;
                         end;
                      end if;
-                     if Inside then
+                     if Samples /= 0 then
+                        Cover (Column, Row, Samples);
+                     end if;
+                     if Centre then
                         declare
                            Values : CS.Value_Array := [others => 0.0];
                         begin
                            for K in 1 .. Count loop
                               Values (K) := WA * A.V (K) + WB * B.V (K) + WC * C.V (K);
                            end loop;
-                           Paint (Column, Row, Colour_Of (Values));
+                           Paint (Column, Row, Colour_Of (Values), Centre => True);
+                        end;
+                     elsif Samples /= 0 and then not Settled and then not Centre_Painted (Column, Row) then
+                        --  The centre clamped into the triangle: negative weights dropped.
+                        declare
+                           CA     : constant Long_Float := Long_Float'Max (0.0, WA);
+                           CB     : constant Long_Float := Long_Float'Max (0.0, WB);
+                           CC     : constant Long_Float := Long_Float'Max (0.0, WC);
+                           Sum    : constant Long_Float := CA + CB + CC;
+                           Values : CS.Value_Array := [others => 0.0];
+                        begin
+                           for K in 1 .. Count loop
+                              Values (K) := (CA * A.V (K) + CB * B.V (K) + CC * C.V (K)) / Sum;
+                           end loop;
+                           Paint (Column, Row, Colour_Of (Values), Centre => False);
                         end;
                      end if;
                   end;
                end loop;
             end;
+            if Sampled > 0 then
+               Op.Charge (Byte_Count (Sampled) * Byte_Count (Grid * Grid) / 4 + 1, Result);
+               exit when Result /= Success;
+            end if;
          end loop;
       end Triangle;
 
