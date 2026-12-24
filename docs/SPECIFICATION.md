@@ -590,10 +590,35 @@ during implementation that refine it.
   larger file is `Resource_Limit_Exceeded`) and reserved as operation work (the file's bytes while it is
   loaded and textrender's copy for the font's lifetime). A file that cannot be opened or read as a font
   then is a `font_unsupported` warning and the font is treated as without a substitute.
-  - Collection: CIDSystemInfo Registry (Adobe) with Ordering Japan1, GB1, CNS1 or Korea1. A font of another
-    registry or ordering (Adobe-Identity) is substituted only when it has a /ToUnicode map, with the first
-    collection in the order Japan1, GB1, CNS1, Korea1 for which a font of either style is set (the font
-    names no language: a simple documented rule, since such fonts are rarely left unembedded).
+  - Collection: CIDSystemInfo Registry (Adobe) with Ordering Japan1, GB1, CNS1 or Korea1, which nothing
+    else overrides. A font of another registry or ordering (Adobe-Identity, or Adobe with another
+    ordering) is substituted only when it has a /ToUnicode map, with the collection the first of these
+    rules names for which a font of either style is set (a rule whose collection has no font set does
+    not decide, and the next one is asked):
+    1. Its names: the CIDFont's /BaseFont, the descriptor's /FontName, the Type0 font's /BaseFont, each
+       without a subset prefix, against a fixed table of well-known family names
+       (`Font_Substitutes.Name_Collection`). Most entries match as substrings of the name lowercased
+       with spaces, hyphens and underscores removed: Japan1 msmincho, mspmincho, msgothic, mspgothic,
+       msuigothic, meiryo, yugothic, yumincho, hiragino, kozuka, heiseimin, heiseikakugo, osaka, ryumin,
+       gothicbbb, japan; GB1 simsun (also NSimSun), simhei, kaiti (also STKaiti), fangsong, yahei,
+       stsong, stheiti, stxihei, dengxian; CNS1 mingliu (also PMingLiU), dfkai, jhenghei, big5; Korea1
+       batang, gulim, dotum, gungsuh, malgun, myungjo, myeongjo, nanum. Short ones are case-sensitive
+       prefixes (Koz and IPA Japan1, MSung and MHei CNS1, HY Korea1) or words, not preceded by a capital
+       letter nor followed by a lowercase one (GB GB1, KS Korea1), so RGB, Samsung or Books match
+       nothing. The table is in that order and the first match decides (SimHei is GB1 before MHei).
+    2. The script of its text: the /ToUnicode values (one code unit each; every code of a bfrange
+       counted; the first 4,096 entries and listed destinations read): more Hangul (Jamo, compatibility
+       Jamo, syllables, halfwidth) than kana is Korea1; else any kana (Hiragana, Katakana without the
+       middle dot and prolonged sound mark, the phonetic extensions, halfwidth Katakana) is Japan1. Han
+       alone decides nothing.
+    3. The document's language: the catalog's /Lang (a text string; PDFDocEncoding, UTF-16BE or UTF-8),
+       read once per page build when a CJK font is set, as a BCP 47 tag ignoring case, subtags separated
+       by '-' or '_' (`Font_Substitutes.Language_Collection`): ja/jpn Japan1; ko/kor Korea1; zh/zho/chi
+       by a script subtag (Hans GB1, Hant CNS1), else a region (CN, SG GB1; TW, HK, MO CNS1), else GB1;
+       subtags after x, u or t are not read. pdflib does not track marked-content /Lang, so the nearest
+       /Lang of the text itself is not used. A /Lang that is no string or names another language does
+       not decide.
+    4. The first collection with a font in the order Japan1, GB1, CNS1, Korea1.
   - Style: Serif when the FontDescriptor's /Flags has the Serif bit (2), or the CIDFont's /BaseFont
     (without a subset prefix) contains, ignoring case, Mincho, Ming, Song, Sung, Batang, Myungjo, Myeongjo,
     Serif, SimSun or Ryumin, or contains "Min" (HeiseiMin, KozMin); else Sans. A missing Serif font falls
@@ -610,16 +635,25 @@ during implementation that refine it.
   - Metrics: glyphs are placed by the PDF's W/DW and W2/DW2 as for every font, and each glyph's outline is
     stretched horizontally by the PDF width over the substitute's advance (when both are positive), so a
     substitute with other proportions keeps the PDF's layout (MuPDF does the same). Vertical writing
-    places upright horizontal glyphs at the position vectors: textrender reads no GSUB, so vertical
-    alternates (`vert`) are not applied and punctuation such as 、 and 。 stays in its horizontal form and
-    position. Bold (ForceBold, /FontWeight, ",Bold" names) and italic are drawn in the substitute's own
-    weight and design: no synthetic emboldening or slant (the standard-14 path chooses bold files instead,
-    and a CJK role has one file per style).
+    (a CMap of WMode 1) draws the substitute's vertical form of each glyph, as MuPDF and Poppler do:
+    textrender's `Vertical_Glyph`, the GSUB single substitutions of the `vrt2` feature, else `vert` (the
+    DFLT script's default language system, else every script's default language system; lookup type 1
+    also behind Extension lookups; nothing else of GSUB), so brackets, 、 and 。, small kana and ー take
+    their vertical shapes; the glyph is placed upright at the W2/DW2 position vector as before and
+    stretched by the PDF width over the vertical form's advance. A substitute without such
+    substitutions draws the horizontal form. Bold (ForceBold, /FontWeight, ",Bold" names) and italic
+    are drawn in the substitute's own weight and design: no synthetic emboldening or slant (the
+    standard-14 path chooses bold files instead, and a CJK role has one file per style).
   - Each substitution is reported with `font_substituted_note` and the `Font_Substituted` quality flag.
     An embedded program is never replaced. pdflib ships no CJK font; tests build a small TrueType font
-    and a two-face collection in memory and write them as test artifacts (D31-01 to D31-04). Verified
+    and a two-face collection in memory and write them as test artifacts (D31-01 to D31-06; D31-05
+    vertical forms through a GSUB `vert` substitution, D31-06 the collection rules of other orderings).
+    Verified
     locally (not a committed test) with the Noto Sans/Serif CJK collections against MuPDF 1.23.10 and
     Poppler 24.02 on a page of non-embedded Japan1, GB1, CNS1 and Korea1 fonts (UniJIS/UniGB/UniCNS/UniKS
     -UCS2-H and UniJIS-UCS2-V): glyph positions agree; pdflib chooses Serif for HeiseiMin, STSong and
-    MSung where Poppler draws every line in its fontconfig default (Sans) and MuPDF in its built-in Serif;
-    in vertical text the two use vertical alternates for punctuation, pdflib does not.
+    MSung where Poppler draws every line in its fontconfig default (Sans) and MuPDF in its built-in Serif.
+    Vertical forms verified the same way (Noto Sans CJK JP, UniJIS-UCS2-V, 「日本語、テスト。（あ）ー」 at
+    24 pt, 144 dpi): brackets, 、, 。 and ー take the same vertical shapes and places as in MuPDF 1.23.10
+    and Poppler 24.02 (920 pixels differ from Poppler's render at 25 % fuzz, antialiasing at glyph
+    edges; 2,454 before vertical forms).

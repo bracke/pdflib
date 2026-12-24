@@ -263,6 +263,7 @@ package body Pdflib.Internal.Content is
       Op : constant not null access Budgets.Operation := Walk.Op;
       C  : Compiler;
       OI : aliased Output_Intents.Selection;   --  DeviceCMYK's profile, when Found (SPECIFICATION D30)
+      Font_Settings : Font_Substitutes.Settings := Substitutes;   --  with the document's language (D31)
 
       ------------------------------------------------------------------
       --  Failures and accounting
@@ -1260,7 +1261,7 @@ package body Pdflib.Internal.Content is
                   Outcome : Status;
                begin
                   E.Font := new Fonts.Font;
-                  Fonts.Load (Walk, E.Dictionary, Substitutes, E.Font.all, Outcome);
+                  Fonts.Load (Walk, E.Dictionary, Font_Settings, E.Font.all, Outcome);
                   if Outcome /= Success then
                      Free (E.Font);
                      E.Outcome := Outcome;
@@ -4186,6 +4187,54 @@ package body Pdflib.Internal.Content is
          end loop;
       end Compile_Annotations;
 
+      --  The catalog's /Lang, when a CJK substitute is set: the collection it
+      --  names for fonts of other orderings (SPECIFICATION D31). A value that
+      --  is no text string, or names no CJK language, is ignored.
+      procedure Read_Language is
+         use type Ada.Strings.Unbounded.Unbounded_String;
+         Lang : Objects.Object;
+         Any  : Boolean := False;
+      begin
+         for Role of Substitutes.CJK loop
+            Any := Any or else Role.Path /= Ada.Strings.Unbounded.Null_Unbounded_String;
+         end loop;
+         if not Any or else Objects.Kind (Catalog) /= Objects.Dictionary_Object
+           or else not Objects.Has_Key (Catalog, "Lang")
+         then
+            return;
+         end if;
+         Walk.Direct (Objects.Get (Catalog, "Lang"), Lang, Result);
+         if Result /= Success or else Objects.Kind (Lang) /= Objects.String_Object then
+            return;
+         end if;
+         declare
+            Raw   : constant Byte_Array := Objects.Bytes (Lang);
+            Tag   : String (1 .. 64);
+            Last  : Natural := 0;
+            First : Natural := Raw'First;
+            Step  : Positive := 1;
+         begin
+            if Raw'Length >= 2 and then Raw (Raw'First) = 16#FE# and then Raw (Raw'First + 1) = 16#FF# then
+               First := Raw'First + 3;   --  UTF-16BE: the low byte of each unit (the tag is ASCII)
+               Step := 2;
+            elsif Raw'Length >= 3 and then Raw (Raw'First) = 16#EF# and then Raw (Raw'First + 1) = 16#BB#
+              and then Raw (Raw'First + 2) = 16#BF#
+            then
+               First := Raw'First + 3;   --  UTF-8
+            end if;
+            while First <= Raw'Last and then Last < Tag'Last loop
+               if Step = 2 and then Raw (First - 1) /= 0 then
+                  return;   --  not an ASCII tag
+               end if;
+               Last := Last + 1;
+               Tag (Last) := Character'Val (Raw (First));
+               First := First + Step;
+            end loop;
+            Font_Substitutes.Language_Collection (Tag (1 .. Last), Font_Settings.Has_Language,
+                                                  Font_Settings.Language);
+         end;
+      end Read_Language;
+
       Data   : Byte_Buffers.Owned;
       Source : Sources.Source;
       Page_Resources : Objects.Object;
@@ -4193,6 +4242,10 @@ package body Pdflib.Internal.Content is
       Complete := False;
       C.Mode := Mode;
       Optional_Content.Load (Walk, Catalog, Intent, C.Visibility, Result);
+      if Result /= Success then
+         return;
+      end if;
+      Read_Language;
       if Result /= Success then
          return;
       end if;

@@ -12,6 +12,10 @@ with Pdflib.Internal.Standard_Font_Data;
 
 package body Pdflib.Internal.Fonts is
 
+   --  How many /ToUnicode entries the script of a font of another ordering
+   --  is judged from (SPECIFICATION D31).
+   Script_Entries : constant := 4_096;
+
    package Diag renames Pdflib.Diagnostics;
    package DC renames Pdflib.Display_Commands;
    package SFD renames Pdflib.Internal.Standard_Font_Data;
@@ -1473,7 +1477,7 @@ package body Pdflib.Internal.Fonts is
 
       --  Draws a CID font without a program with the caller's CJK font
       --  (SPECIFICATION D31): its collection's (an Adobe ordering; for other
-      --  orderings with /ToUnicode, the first collection with a font) font
+      --  orderings with /ToUnicode, Choose_Collection's) font
       --  of its style (Serif by flag 2 or name, falling back to Sans). Without
       --  such a font, or when the file cannot be read as a font, the font
       --  stays without a program (a warning names an unreadable file).
@@ -1500,6 +1504,70 @@ package body Pdflib.Internal.Fonts is
          function Has (C : FS.Collection) return Boolean is
            (Substitutes.CJK (C, FS.Sans).Path /= Ada.Strings.Unbounded.Null_Unbounded_String
             or else Substitutes.CJK (C, FS.Serif).Path /= Ada.Strings.Unbounded.Null_Unbounded_String);
+         --  The collection of a font of another ordering, by the first of
+         --  these that names one with a font set (SPECIFICATION D31): its
+         --  names' family hints; the script of its /ToUnicode values (more
+         --  Hangul than kana: Korea1; kana: Japan1); the document's /Lang;
+         --  else the first collection with a font in the order Japan1, GB1,
+         --  CNS1, Korea1.
+         procedure Choose_Collection (Choice : out FS.Collection; Decided : out Boolean) is
+            Hint : FS.Collection;
+            Hit  : Boolean;
+
+            procedure Try (Candidate : FS.Collection) is
+            begin
+               if not Decided and then Has (Candidate) then
+                  Choice := Candidate;
+                  Decided := True;
+               end if;
+            end Try;
+
+            procedure Try_Name (Value : Objects.Object) is
+            begin
+               if not Decided and then Objects.Kind (Value) = Objects.Name_Object then
+                  FS.Name_Collection (Without_Subset (Objects.Name_Text (Value)), Hit, Hint);
+                  if Hit then
+                     Try (Hint);
+                  end if;
+               end if;
+            end Try_Name;
+
+         begin
+            Choice := FS.Japan1;
+            Decided := False;
+            Try_Name (Base_Font);
+            Try_Name (Get (Descriptor, "FontName"));
+            if Result /= Success then
+               return;
+            end if;
+            Try_Name (Get (Dictionary, "BaseFont"));
+            if Result /= Success then
+               return;
+            end if;
+            if not Decided then
+               declare
+                  Hangul : constant Natural := CMaps.Count_Values
+                    (Item.To_Unicode, [(16#1100#, 16#11FF#), (16#3130#, 16#318F#), (16#A960#, 16#A97F#),
+                                       (16#AC00#, 16#D7AF#), (16#FFA0#, 16#FFDC#)], Script_Entries);
+                  Kana   : constant Natural := CMaps.Count_Values
+                    (Item.To_Unicode, [(16#3041#, 16#3096#), (16#309D#, 16#309F#), (16#30A1#, 16#30FA#),
+                                       (16#30FD#, 16#30FF#), (16#31F0#, 16#31FF#), (16#FF66#, 16#FF6F#),
+                                       (16#FF71#, 16#FF9D#)], Script_Entries);
+               begin
+                  if Hangul > 0 and then Hangul > Kana then
+                     Try (FS.Korea1);
+                  elsif Kana > 0 then
+                     Try (FS.Japan1);
+                  end if;
+               end;
+            end if;
+            if not Decided and then Substitutes.Has_Language then
+               Try (Substitutes.Language);
+            end if;
+            for C in FS.Collection loop
+               Try (C);
+            end loop;
+         end Choose_Collection;
       begin
          if Result /= Success then
             return;
@@ -1512,13 +1580,10 @@ package body Pdflib.Internal.Fonts is
             when No_Ordering =>
                Found := False;
                if Item.Has_To_Unicode then
-                  for C in FS.Collection loop
-                     if Has (C) then
-                        Chosen := C;
-                        Found := True;
-                        exit;
-                     end if;
-                  end loop;
+                  Choose_Collection (Chosen, Found);
+                  if Result /= Success then
+                     return;
+                  end if;
                end if;
          end case;
          if not Found or else not Has (Chosen) then
@@ -1875,6 +1940,10 @@ package body Pdflib.Internal.Fonts is
             G := 0;
          elsif Item.CJK_Substitute then
             G := (if Matched then CJK_Glyph (Item, Glyph.Code, Glyph.Length, CID) else 0);
+            --  Vertical writing: the substitute's vertical form (GSUB vrt2 or vert).
+            if G /= 0 and then Vertical (Item) then
+               G := TF.Vertical_Glyph (Item.Program.Face, G);
+            end if;
          elsif Item.CID_Keyed then
             if not TF.Glyph_Of_CID (Item.Program.Face, CID, G) then
                G := 0;

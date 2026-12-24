@@ -68,6 +68,55 @@ package body Pdflib.Internal.CMaps is
 
    function Code_Space_Count (Item : CMap) return Natural is (Natural (Item.Spaces.Length));
 
+   function Count_Values (Item : CMap; Ranges : Unit_Range_Array; Limit : Positive) return Natural is
+      Total : Natural := 0;
+      Read  : Natural := 0;
+
+      --  Codes of an entry whose one unit runs from Low to Low + Span.
+      procedure Add (Low : Natural; Span : Natural) is
+         High : constant Natural := Natural'Min (Low + Span, 16#FFFF#);
+      begin
+         for R of Ranges loop
+            declare
+               First : constant Natural := Natural'Max (Low, Natural (R.First));
+               Last  : constant Natural := Natural'Min (High, Natural (R.Last));
+            begin
+               if First <= Last then
+                  Total := Total + (Last - First + 1);
+               end if;
+            end;
+         end loop;
+      end Add;
+   begin
+      for L of Item.Levels loop
+         for E of L.BF loop
+            exit when Read >= Limit;
+            Read := Read + 1;
+            if E.Listed then
+               declare
+                  Codes : constant Natural := Natural (Interfaces.Unsigned_32'Min (E.High - E.Low, 16#FFFF#));
+               begin
+                  for K in 0 .. Codes loop
+                     exit when Read >= Limit or else E.Value + K > Natural (Item.Destinations.Length);
+                     Read := Read + 1;
+                     declare
+                        D : constant Destination := Item.Destinations (E.Value + K);
+                     begin
+                        if D.Count = 1 then
+                           Add (Natural (Item.Units.Element (D.First)), 0);
+                        end if;
+                     end;
+                  end loop;
+               end;
+            elsif E.Units = 1 and then E.High >= E.Low then
+               Add (Natural (Item.Units.Element (E.Value)),
+                    Natural (Interfaces.Unsigned_32'Min (E.High - E.Low, 16#FFFF#)));
+            end if;
+         end loop;
+      end loop;
+      return Total;
+   end Count_Values;
+
    function Entry_Count (Item : CMap) return Natural is
       N : Ada.Containers.Count_Type := 0;
    begin

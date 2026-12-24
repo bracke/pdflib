@@ -115,3 +115,9 @@
   the Adobe-*-UCS2 map or /ToUnicode and the substitute's cmap, stretched to the PDF's widths, reported with
   Font_Substituted (SPECIFICATION D31). The `pdf_render` example reads `PDF_FONT_DIR` and
   `PDF_CJK_<COLLECTION>_<STYLE>`.
+- CJK substitutes in vertical writing draw the substitute's vertical forms (GSUB `vrt2`, else `vert`,
+  through textrender's new `Vertical_Glyph`), as MuPDF and Poppler do: brackets, 、。, small kana and ー
+  take their vertical shapes. A CID font of another ordering (Adobe-Identity with /ToUnicode) now takes
+  its collection from well-known family names in its names, then the script of its /ToUnicode values
+  (Hangul, kana), then the catalog's /Lang, before the fixed order Japan1, GB1, CNS1, Korea1, so Chinese
+  text is no longer drawn with a Japanese font merely because one is set (SPECIFICATION D31).
