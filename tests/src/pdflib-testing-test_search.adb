@@ -95,49 +95,42 @@ package body Pdflib.Testing.Test_Search is
           (Internal.Test_Support.Read_File (Internal.Test_Support.Fixture_Dir & "/unicode/NormalizationTest.txt"));
       Start : Positive := Data'First;
       Count : Natural := 0;
-   begin
-      Assert (U.Version = "17.0.0", "pinned Unicode version");
-      for K in Data'Range loop
-         if Data (K) = ASCII.LF then
+
+      --  Checks one NormalizationTest line, skipping comments and part headers, and counts it.
+      procedure Check_Line (Line : String) is
+      begin
+         if Line'Length > 0 and then Line (Line'First) not in '#' | '@' then
             declare
-               Line : constant String := Data (Start .. K - 1);
+               Fields : array (1 .. 5) of Natural;   --  ';' positions
+               F      : Natural := 0;
             begin
-               if Line'Length > 0 and then Line (Line'First) not in '#' | '@' then
-                  declare
-                     Fields : array (1 .. 5) of Natural;   --  ';' positions
-                     F      : Natural := 0;
-                  begin
-                     for J in Line'Range loop
-                        if Line (J) = ';' and then F < 5 then
-                           F := F + 1;
-                           Fields (F) := J;
-                        end if;
-                     end loop;
-                     declare
-                        C1 : constant Wide_Wide_String := Parse (Line (Line'First .. Fields (1) - 1));
-                        C2 : constant Wide_Wide_String := Parse (Line (Fields (1) + 1 .. Fields (2) - 1));
-                        C3 : constant Wide_Wide_String := Parse (Line (Fields (2) + 1 .. Fields (3) - 1));
-                        C4 : constant Wide_Wide_String := Parse (Line (Fields (3) + 1 .. Fields (4) - 1));
-                        C5 : constant Wide_Wide_String := Parse (Line (Fields (4) + 1 .. Fields (5) - 1));
-                     begin
-                        if Normalized (C1, NFC) /= C2 or else Normalized (C2, NFC) /= C2
-                          or else Normalized (C3, NFC) /= C2 or else Normalized (C4, NFC) /= C4
-                          or else Normalized (C5, NFC) /= C4
-                        then
-                           Assert (False, "NFC conformance: " & Line);
-                        end if;
-                        Count := Count + 1;
-                     end;
-                  end;
-               end if;
+               for J in Line'Range loop
+                  if Line (J) = ';' and then F < 5 then
+                     F := F + 1;
+                     Fields (F) := J;
+                  end if;
+               end loop;
+               declare
+                  C1 : constant Wide_Wide_String := Parse (Line (Line'First .. Fields (1) - 1));
+                  C2 : constant Wide_Wide_String := Parse (Line (Fields (1) + 1 .. Fields (2) - 1));
+                  C3 : constant Wide_Wide_String := Parse (Line (Fields (2) + 1 .. Fields (3) - 1));
+                  C4 : constant Wide_Wide_String := Parse (Line (Fields (3) + 1 .. Fields (4) - 1));
+                  C5 : constant Wide_Wide_String := Parse (Line (Fields (4) + 1 .. Fields (5) - 1));
+               begin
+                  if Normalized (C1, NFC) /= C2 or else Normalized (C2, NFC) /= C2
+                    or else Normalized (C3, NFC) /= C2 or else Normalized (C4, NFC) /= C4
+                    or else Normalized (C5, NFC) /= C4
+                  then
+                     Assert (False, "NFC conformance: " & Line);
+                  end if;
+                  Count := Count + 1;
+               end;
             end;
-            Start := K + 1;
          end if;
-      end loop;
-      Assert (Count > 19_000, "the whole conformance file was read:" & Count'Image);
+      end Check_Line;
 
       --  Full case folding, with expansions and origins.
-      declare
+      procedure Case_Folding is
          Fold  : constant U.Transform := (Fold => True, others => False);
          Items : U.Unit_Vectors.Vector;
       begin
@@ -149,20 +142,35 @@ package body Pdflib.Testing.Test_Search is
          U.Normalize ("a" & W (16#DF#), Fold, Items);
          Assert (Natural (Items.Length) = 3 and then Items (2).First = 2 and then Items (3).First = 2,
                  "both s keep the origin of the sharp s");
-      end;
+      end Case_Folding;
+
+      --  White space runs, including inserted line breaks.
+      procedure Whitespace_Runs is
+         Items : U.Unit_Vectors.Vector;
+      begin
+         U.Normalize ("a " & W (10) & W (16#3000#) & "b", (Whitespace => True, others => False), Items);
+         Assert (Values (Items) = "a b" and then Items (2).First = 2 and then Items (2).Last = 4,
+                 "one space for the run, covering it");
+      end Whitespace_Runs;
+   begin
+      Assert (U.Version = "17.0.0", "pinned Unicode version");
+      for K in Data'Range loop
+         if Data (K) = ASCII.LF then
+            Check_Line (Data (Start .. K - 1));
+            Start := K + 1;
+         end if;
+      end loop;
+      Assert (Count > 19_000, "the whole conformance file was read:" & Count'Image);
+
+      --  Full case folding, with expansions and origins.
+      Case_Folding;
       --  Caseless canonical matching: folding then NFC.
       Assert (Normalized ("A" & W (16#30A#), (Fold => True, NFC => True, others => False)) = W (16#E5#),
               "A + ring folds and composes to a-ring");
       Assert (Normalized (W (16#212B#), (Fold => True, NFC => True, others => False)) = W (16#E5#),
               "the Angstrom sign normalizes to a-ring");
       --  White space runs, including inserted line breaks.
-      declare
-         Items : U.Unit_Vectors.Vector;
-      begin
-         U.Normalize ("a " & W (10) & W (16#3000#) & "b", (Whitespace => True, others => False), Items);
-         Assert (Values (Items) = "a b" and then Items (2).First = 2 and then Items (2).Last = 4,
-                 "one space for the run, covering it");
-      end;
+      Whitespace_Runs;
       Assert (U.Is_Word (Character'Pos ('a')) and then U.Is_Word (16#4E00#) and then U.Is_Word (16#301#)
               and then not U.Is_Word (Character'Pos ('-')) and then not U.Is_Word (16#20#), "word characters");
    end Test_Unicode;
@@ -340,9 +348,9 @@ package body Pdflib.Testing.Test_Search is
          TX.Extract (List, Target, Messages, Result);
          Assert (Result = Success, "extract: " & Result'Image);
       end Extract;
-   begin
-      --  Hit-testing: inside, sides, distance bound.
-      declare
+
+      --  Hit-testing: inside, sides and the distance bound; range text and quads.
+      procedure Hit_Testing is
          Item : TX.Extracted_Text;
          H    : Sel.Hit;
       begin
@@ -359,11 +367,10 @@ package body Pdflib.Testing.Test_Search is
          Assert (Sel.Range_Text (Item, 2, 4) = "BC" and then Sel.Range_Text (Item, 4, 2) = "BC", "range either way");
          Assert (Sel.Range_Quads (Item, 1, 4)'Length = 3, "a quad per glyph");
          Assert (Sel.Range_Text (Item, 3, 3) = "", "an empty range");
-      end;
+      end Hit_Testing;
 
-      --  Two columns: a range from the first into the second follows
-      --  reading order (the rest of the first column, then the second).
-      declare
+      --  A range across two columns follows reading order.
+      procedure Two_Columns is
          Item : TX.Extracted_Text;
          From, To : Sel.Hit;
       begin
@@ -376,10 +383,10 @@ package body Pdflib.Testing.Test_Search is
          Assert (Sel.Range_Text (Item, From.Position, To.Position) = "B" & LF & "CD" & LF & "D",
                  "selection across columns: " & TX.UTF_8 (Item));
          Assert (Sel.Range_Quads (Item, From.Position, To.Position)'Length = 4, "four glyphs, no break quads");
-      end;
+      end Two_Columns;
 
-      --  Right to left: the leading half of an RTL glyph is its right half.
-      declare
+      --  The leading half of a right-to-left glyph is its right half.
+      procedure Right_To_Left is
          Map  : constant String := "1 beginbfrange <41> <43> <05D0> endbfrange";
          Item : TX.Extracted_Text;
          H    : Sel.Hit;
@@ -403,10 +410,10 @@ package body Pdflib.Testing.Test_Search is
             H := Sel.Hit_Test (Item, (X0 + 0.5, 52.0));
             Assert (H.Side = Sel.Trailing and then H.Position = 2, "left half trails");
          end;
-      end;
+      end Right_To_Left;
 
-      --  Vertical: a range follows the columns, read right to left.
-      declare
+      --  A vertical range follows the columns, read right to left.
+      procedure Vertical_Ranges is
          Map  : constant String := "2 beginbfchar <0001> <4E00> <0002> <4E8C> endbfchar";
          Objects : constant Extra_List :=
            [Obj (5, "<< /Type /Font /Subtype /Type0 /BaseFont /NoProgram /Encoding /Identity-V"
@@ -432,10 +439,10 @@ package body Pdflib.Testing.Test_Search is
                     and then Sel.Range_Quads (Item, From.Position, To.Position)'Length = 3,
                     "a range from the right column into the left");
          end;
-      end;
+      end Vertical_Ranges;
 
-      --  Rotated page: hit-testing in canonical coordinates.
-      declare
+      --  Hit-testing a rotated page in canonical coordinates.
+      procedure Rotated_Hits is
          Item : TX.Extracted_Text;
       begin
          Extract (File ("BT /F1 10 Tf 20 30 Td (AB) Tj ET", "/F1 5 0 R", TT, Page_Extra => "/Rotate 90"), Item);
@@ -447,10 +454,10 @@ package body Pdflib.Testing.Test_Search is
          begin
             Assert (H.Inside and then H.Cluster = 2, "rotated glyph hit at its canonical center");
          end;
-      end;
+      end Rotated_Hits;
 
-      --  Inclusion: hidden optional content never, invisible text by default.
-      declare
+      --  Hidden optional content is never searched, invisible text by default.
+      procedure Inclusion is
          Data : constant Byte_Array :=
            File ("BT /F1 10 Tf 20 50 Td (AB) Tj ET BT 3 Tr /F1 10 Tf 60 50 Td (CD) Tj ET /OC /L1 BDC BT /F1 10 Tf"
                  & " 100 50 Td (DA) Tj ET EMC", "/F1 5 0 R",
@@ -461,10 +468,10 @@ package body Pdflib.Testing.Test_Search is
          Assert (Count_Of (Data, "CD") = 1, "an invisible (OCR) layer is searched");
          Assert (Count_Of (Data, "CD", (Include_Invisible => False, others => <>)) = 0, "unless excluded");
          Assert (Count_Of (Data, "DA") = 0, "hidden optional content is not searched");
-      end;
+      end Inclusion;
 
       --  Search quads under page rotation are the clusters' canonical quads.
-      declare
+      procedure Rotated_Quads is
          Data   : constant Byte_Array := File ("BT /F1 10 Tf 20 30 Td (AB) Tj ET", "/F1 5 0 R", TT,
                                               Page_Extra => "/Rotate 270");
          Item   : TX.Extracted_Text;
@@ -475,7 +482,29 @@ package body Pdflib.Testing.Test_Search is
          Find (Data, "B", Target, Result);
          Assert (S.Match_Count (Target) = 1 and then Same (S.Quad (Target, 1, 1), TX.Cluster (Item, 2).Box),
                  "match quad equals the cluster quad");
-      end;
+      end Rotated_Quads;
+   begin
+      --  Hit-testing: inside, sides, distance bound.
+      Hit_Testing;
+
+      --  Two columns: a range from the first into the second follows
+      --  reading order (the rest of the first column, then the second).
+      Two_Columns;
+
+      --  Right to left: the leading half of an RTL glyph is its right half.
+      Right_To_Left;
+
+      --  Vertical: a range follows the columns, read right to left.
+      Vertical_Ranges;
+
+      --  Rotated page: hit-testing in canonical coordinates.
+      Rotated_Hits;
+
+      --  Inclusion: hidden optional content never, invisible text by default.
+      Inclusion;
+
+      --  Search quads under page rotation are the clusters' canonical quads.
+      Rotated_Quads;
    end Test_Selection;
 
    ---------------------------------------------------------------------------
@@ -526,24 +555,9 @@ package body Pdflib.Testing.Test_Search is
          end loop;
          return To_String (Sig);
       end Signature;
-   begin
-      Assert (Pages.Count (Doc) = 3, "three pages");
-      --  Arguments.
-      S.Find (Doc, "", 1, 3, Target, Messages, Result);
-      Assert (Result = Invalid_Argument and then Diag.Contains (Messages, Diag.Invalid_Argument_Value), "empty query");
-      S.Find (Doc, [1 .. S.Max_Query_Length + 1 => 'A'], 1, 3, Target, Messages, Result);
-      Assert (Result = Invalid_Argument, "query too long");
-      S.Find (Doc, "AB", 2, 1, Target, Messages, Result);
-      Assert (Result = Invalid_Argument, "reversed range");
-      S.Find (Doc, "AB", 1, 4, Target, Messages, Result);
-      Assert (Result = Invalid_Argument, "range past the last page");
-      S.Find (Doc, "AB", 2, 3, Target, Messages, Result, From => (Page => 1, After => 0));
-      Assert (Result = Invalid_Argument and then S.Match_Count (Target) = 0, "cursor outside the range");
 
-      --  All matches, then the same in batches through continuation.
-      S.Find (Doc, "AB", 1, 3, Target, Messages, Result);
-      Assert (Result = Success and then S.Match_Count (Target) = 9 and then not S.Truncated (Target), "nine matches");
-      declare
+      --  The same matches in batches of 4 through continuation.
+      procedure Continuation is
          Full    : constant String := Signature (Target);
          Batches : Ada.Strings.Unbounded.Unbounded_String;
          Cursor  : S.Search_Cursor := S.From_Start;
@@ -559,13 +573,10 @@ package body Pdflib.Testing.Test_Search is
          end loop;
          Assert (Ada.Strings.Unbounded.To_String (Batches) = Full and then Rounds = 3,
                  "batches of 4 continue exactly:" & Rounds'Image);
-      end;
-      S.Find (Doc, "AB", 1, 3, Target, Messages, Result, (Max_Matches => 3, others => <>));
-      Assert (S.Truncated (Target) and then S.Next (Target) = (Page => 2, After => 0),
-              "a bound reached at a page end continues on the next page");
-      S.Find (Doc, "AB", 3, 3, Target, Messages, Result, (Max_Matches => 3, others => <>));
-      Assert (not S.Truncated (Target) and then S.Match_Count (Target) = 3, "exactly the bound, nothing left");
-      declare
+      end Continuation;
+
+      --  The profile's Search_Matches caps a search.
+      procedure Profile_Cap is
          Few  : constant Limits.Limit_Profile := (Limits.Default_Profile with delta Search_Matches => 2);
          Data : constant Byte_Array := Book (1);
          Small : Documents.Document;
@@ -573,20 +584,18 @@ package body Pdflib.Testing.Test_Search is
          Documents.Open_Memory (Small, Data, Few, Result);
          S.Find (Small, "AB", 1, 1, Target, Messages, Result, (Max_Matches => 100, others => <>));
          Assert (S.Match_Count (Target) = 2 and then S.Truncated (Target), "the profile's Search_Matches caps");
-      end;
+      end Profile_Cap;
 
-      --  Determinism.
-      S.Find (Doc, "b a", 1, 3, Target, Messages, Result, Fold);
-      declare
+      --  A repeated query gives the same result.
+      procedure Determinism is
          First : constant String := Signature (Target);
       begin
          S.Find (Doc, "b a", 1, 3, Target, Messages, Result, Fold);
          Assert (Signature (Target) = First and then S.Match_Count (Target) = 6, "repeated query, same result");
-      end;
+      end Determinism;
 
       --  Concurrent searches of one shared document give the serial result.
-      S.Find (Doc, "a b", 1, 3, Target, Messages, Result, Fold);
-      declare
+      procedure Concurrent is
          Serial : constant String := Signature (Target);
          type Outcome is record
             Sig  : Ada.Strings.Unbounded.Unbounded_String;
@@ -629,10 +638,10 @@ package body Pdflib.Testing.Test_Search is
             Assert (O.Code = Success and then Ada.Strings.Unbounded.To_String (O.Sig) = Serial,
                     "concurrent search matches the serial one: " & O.Code'Image);
          end loop;
-      end;
+      end Concurrent;
 
-      --  Cancellation at every poll: no partial result.
-      declare
+      --  Cancellation at every poll leaves no partial result.
+      procedure Cancel_Every_Poll is
          Token : aliased Cancellation.Token;
          Probe : constant Cancellation.Token_Access := Token'Unchecked_Access;
          Polls : Natural;
@@ -649,10 +658,10 @@ package body Pdflib.Testing.Test_Search is
                     "cancelled at poll" & Point'Image & ": " & Result'Image);
          end loop;
          Internal.Cancellation_Hooks.Disarm (Probe);
-      end;
+      end Cancel_Every_Poll;
 
-      --  Unmapped text: incomplete, matches still returned.
-      declare
+      --  Unmapped text is incomplete, its matches still returned.
+      procedure Unmapped_Text is
          Data : constant Byte_Array :=
            File ("BT /F1 10 Tf 20 50 Td (AB) Tj ET", "/F1 5 0 R",
                  TrueType_Objects (Font_Builder.Symbol_Only, Flags => 4, Encoding => ""));
@@ -660,10 +669,10 @@ package body Pdflib.Testing.Test_Search is
          Find (Data, W (16#FFFD#), Target, Result);
          Assert (Result = Incomplete_Text and then S.Match_Count (Target) = 2 and then not S.Is_Complete (Target),
                  "unmapped text is reported, its U+FFFD searchable");
-      end;
+      end Unmapped_Text;
 
       --  A display list can be searched on its own.
-      declare
+      procedure List_Search is
          List : DL.Display_List;
       begin
          Build (Book (1), List, Messages, Result);
@@ -671,7 +680,48 @@ package body Pdflib.Testing.Test_Search is
          Assert (Result = Success and then S.Match_Count (Target) = 3, "list search");
          S.Find (List, "AB", Target, Messages, Result, From => (Page => 2, After => 0));
          Assert (Result = Invalid_Argument, "a cursor of another page");
-      end;
+      end List_Search;
+   begin
+      Assert (Pages.Count (Doc) = 3, "three pages");
+      --  Arguments.
+      S.Find (Doc, "", 1, 3, Target, Messages, Result);
+      Assert (Result = Invalid_Argument and then Diag.Contains (Messages, Diag.Invalid_Argument_Value), "empty query");
+      S.Find (Doc, [1 .. S.Max_Query_Length + 1 => 'A'], 1, 3, Target, Messages, Result);
+      Assert (Result = Invalid_Argument, "query too long");
+      S.Find (Doc, "AB", 2, 1, Target, Messages, Result);
+      Assert (Result = Invalid_Argument, "reversed range");
+      S.Find (Doc, "AB", 1, 4, Target, Messages, Result);
+      Assert (Result = Invalid_Argument, "range past the last page");
+      S.Find (Doc, "AB", 2, 3, Target, Messages, Result, From => (Page => 1, After => 0));
+      Assert (Result = Invalid_Argument and then S.Match_Count (Target) = 0, "cursor outside the range");
+
+      --  All matches, then the same in batches through continuation.
+      S.Find (Doc, "AB", 1, 3, Target, Messages, Result);
+      Assert (Result = Success and then S.Match_Count (Target) = 9 and then not S.Truncated (Target), "nine matches");
+      Continuation;
+      S.Find (Doc, "AB", 1, 3, Target, Messages, Result, (Max_Matches => 3, others => <>));
+      Assert (S.Truncated (Target) and then S.Next (Target) = (Page => 2, After => 0),
+              "a bound reached at a page end continues on the next page");
+      S.Find (Doc, "AB", 3, 3, Target, Messages, Result, (Max_Matches => 3, others => <>));
+      Assert (not S.Truncated (Target) and then S.Match_Count (Target) = 3, "exactly the bound, nothing left");
+      Profile_Cap;
+
+      --  Determinism.
+      S.Find (Doc, "b a", 1, 3, Target, Messages, Result, Fold);
+      Determinism;
+
+      --  Concurrent searches of one shared document give the serial result.
+      S.Find (Doc, "a b", 1, 3, Target, Messages, Result, Fold);
+      Concurrent;
+
+      --  Cancellation at every poll: no partial result.
+      Cancel_Every_Poll;
+
+      --  Unmapped text: incomplete, matches still returned.
+      Unmapped_Text;
+
+      --  A display list can be searched on its own.
+      List_Search;
    end Test_Bounds;
 
    --  P13-03 on one built page: argument checks, the bound, cancellation, a long page, a match in a
@@ -682,6 +732,28 @@ package body Pdflib.Testing.Test_Search is
       Target   : S.Search_Result;
       Messages : Diag.Diagnostic_List;
       Result   : Status;
+
+      --  Cancelled before extraction: no partial result.
+      procedure Cancelled_List is
+         Token : aliased Cancellation.Token;
+      begin
+         Cancellation.Request (Token);
+         S.Find (List, "AB", Target, Messages, Result, Cancel => Token'Unchecked_Access);
+         Assert (Result = Cancelled and then S.Match_Count (Target) = 0, "cancelled list search: " & Result'Image);
+      end Cancelled_List;
+
+      --  Builds a page of over 4096 characters in 50 lines into List.
+      procedure Long_Page is
+         Line    : constant String := "(" & [1 .. 100 => 'A'] & ") Tj T* ";
+         Content : Ada.Strings.Unbounded.Unbounded_String :=
+           Ada.Strings.Unbounded.To_Unbounded_String ("BT /F1 1 Tf 1.5 TL 10 90 Td ");
+      begin
+         for K in 1 .. 49 loop
+            Ada.Strings.Unbounded.Append (Content, Line);
+         end loop;
+         Build (File (Ada.Strings.Unbounded.To_String (Content) & "(" & [1 .. 99 => 'A'] & "B) Tj ET", "/F1 5 0 R",
+                      TrueType_Objects), List, Messages, Result);
+      end Long_Page;
    begin
       Build (File ("BT /F1 10 Tf 20 50 Td (AB AB AB) Tj ET", "/F1 5 0 R", TrueType_Objects), List, Messages, Result);
       Assert (Result = Success, "build: " & Result'Image);
@@ -700,25 +772,9 @@ package body Pdflib.Testing.Test_Search is
       Assert (Result = Success and then S.Match_Count (Target) = 1 and then not S.Truncated (Target)
               and then S.Get (Target, 1).Text_First = 7, "the third after continuation");
       --  Cancelled before extraction: no partial result.
-      declare
-         Token : aliased Cancellation.Token;
-      begin
-         Cancellation.Request (Token);
-         S.Find (List, "AB", Target, Messages, Result, Cancel => Token'Unchecked_Access);
-         Assert (Result = Cancelled and then S.Match_Count (Target) = 0, "cancelled list search: " & Result'Image);
-      end;
+      Cancelled_List;
       --  A page of over 4096 characters in 50 lines (matching charges as it goes): the one match at its end is found.
-      declare
-         Line    : constant String := "(" & [1 .. 100 => 'A'] & ") Tj T* ";
-         Content : Ada.Strings.Unbounded.Unbounded_String :=
-           Ada.Strings.Unbounded.To_Unbounded_String ("BT /F1 1 Tf 1.5 TL 10 90 Td ");
-      begin
-         for K in 1 .. 49 loop
-            Ada.Strings.Unbounded.Append (Content, Line);
-         end loop;
-         Build (File (Ada.Strings.Unbounded.To_String (Content) & "(" & [1 .. 99 => 'A'] & "B) Tj ET", "/F1 5 0 R",
-                      TrueType_Objects), List, Messages, Result);
-      end;
+      Long_Page;
       Assert (Result = Success, "long page build: " & Result'Image);
       S.Find (List, "AB", Target, Messages, Result);
       Assert (Result = Success and then S.Match_Count (Target) = 1

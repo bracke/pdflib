@@ -353,6 +353,36 @@ package body Pdflib.Testing.Test_Pages is
       R   : Status;
       Info : Document_Info;
       List : Diagnostics.Diagnostic_List;
+
+      --  The document information strings in each text encoding.
+      procedure Info_Texts is
+      begin
+         Assert (Info.Texts (Title).Text = WW ("Caf" & Chr (16#E9#) & " " & Chr (16#2022#) & Chr (16#0141#)
+                                               & Chr (16#20AC#))
+                 and then Info.Texts (Title).Encoding = PDF_Doc and then Info.Texts (Title).Valid, "PDFDocEncoding");
+         Assert (Info.Texts (Author).Text = WW (Chr (16#E9#) & Chr (16#1F600#))
+                 and then Info.Texts (Author).Encoding = UTF_16BE, "UTF-16BE with surrogate pair");
+         Assert (Info.Texts (Subject).Text = WW (Chr (16#E9#) & Chr (16#20AC#))
+                 and then Info.Texts (Subject).Encoding = UTF_8, "UTF-8 with BOM");
+         Assert (not Info.Texts (Keywords).Valid and then Info.Texts (Keywords).Text = WW ([1 => Chr (16#FFFD#)]),
+                 "lone surrogate replaced");
+         Assert (Info.Texts (Creator).Text = WW ("A"), "language escape removed");
+         Assert (not Info.Texts (Producer).Present and then List.Contains (Diag.Object_Malformed),
+                 "non-string entry absent with warning");
+      end Info_Texts;
+
+      --  The information dates and Trapped.
+      procedure Info_Dates is
+      begin
+         Assert (Info.Creation_Date.Valid and then Info.Creation_Date.Year = 2024 and then Info.Creation_Date.Month = 2
+                 and then Info.Creation_Date.Day = 29 and then Info.Creation_Date.Hour = 13
+                 and then Info.Creation_Date.Second = 5 and then Info.Creation_Date.Precision = Seconds
+                 and then Info.Creation_Date.Zone = Offset and then Info.Creation_Date.Offset_Minutes = 90,
+                 "full date with offset");
+         Assert (Info.Modification_Date.Valid and then Info.Modification_Date.Precision = Years
+                 and then Info.Modification_Date.Zone = Unspecified, "year-only date, no zone invented");
+         Assert (Info.Trapped = Trapped, "Trapped");
+      end Info_Dates;
    begin
       W.Header ("1.4");
       W.Object (1, "<< /Type /Catalog /Pages 2 0 R /Metadata 4 0 R /Version /1.7 >>");
@@ -372,26 +402,8 @@ package body Pdflib.Testing.Test_Pages is
       Assert (R = Success, "open: " & R'Image);
       Metadata.Get_Info (Doc, Info, List, R);
       Assert (R = Success, "info: " & R'Image);
-      Assert (Info.Texts (Title).Text = WW ("Caf" & Chr (16#E9#) & " " & Chr (16#2022#) & Chr (16#0141#)
-                                            & Chr (16#20AC#))
-              and then Info.Texts (Title).Encoding = PDF_Doc and then Info.Texts (Title).Valid, "PDFDocEncoding");
-      Assert (Info.Texts (Author).Text = WW (Chr (16#E9#) & Chr (16#1F600#))
-              and then Info.Texts (Author).Encoding = UTF_16BE, "UTF-16BE with surrogate pair");
-      Assert (Info.Texts (Subject).Text = WW (Chr (16#E9#) & Chr (16#20AC#))
-              and then Info.Texts (Subject).Encoding = UTF_8, "UTF-8 with BOM");
-      Assert (not Info.Texts (Keywords).Valid and then Info.Texts (Keywords).Text = WW ([1 => Chr (16#FFFD#)]),
-              "lone surrogate replaced");
-      Assert (Info.Texts (Creator).Text = WW ("A"), "language escape removed");
-      Assert (not Info.Texts (Producer).Present and then List.Contains (Diag.Object_Malformed),
-              "non-string entry absent with warning");
-      Assert (Info.Creation_Date.Valid and then Info.Creation_Date.Year = 2024 and then Info.Creation_Date.Month = 2
-              and then Info.Creation_Date.Day = 29 and then Info.Creation_Date.Hour = 13
-              and then Info.Creation_Date.Second = 5 and then Info.Creation_Date.Precision = Seconds
-              and then Info.Creation_Date.Zone = Offset and then Info.Creation_Date.Offset_Minutes = 90,
-              "full date with offset");
-      Assert (Info.Modification_Date.Valid and then Info.Modification_Date.Precision = Years
-              and then Info.Modification_Date.Zone = Unspecified, "year-only date, no zone invented");
-      Assert (Info.Trapped = Trapped, "Trapped");
+      Info_Texts;
+      Info_Dates;
       --  Dates.
       Assert (Parse_Date ("D:19991231235959Z").Zone = Universal, "Z");
       Assert (Parse_Date ("D:20200101-05'00").Offset_Minutes = -300, "negative offset without final quote");
