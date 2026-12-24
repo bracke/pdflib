@@ -52,11 +52,14 @@ with Pdflib.Internal.Resolver;
 --  Rasterize paints a mesh in device space: triangles in stream order, later
 --  ones over earlier ones, colours (or t, then the Function) interpolated
 --  barycentrically at pixel centres, and the samples of the antialiasing grid
---  each triangle covers reported per pixel; patches are subdivided adaptively
---  until each piece is within Flatness device pixels of the two triangles
---  drawn for it and its bilinear colour within 1/255 of each component's
---  Decode range of the linear one (or the piece is at most a pixel across),
---  each triangle or patch piece counted against Shading_Pieces.
+--  each triangle covers reported per pixel; a patch is drawn as a uniform
+--  grid of cells in (u, v), its grid points evaluated once and shared, so the
+--  cells tile it without T-junctions (folds included), painted in order of v,
+--  then u (where a patch folds, larger v, then larger u, is on top), with
+--  counts that keep the surface within Flatness device pixels of the
+--  triangles and the colour within 1/255 of each component's Decode range
+--  of its bilinear interpolation (cells at most a pixel long), each triangle
+--  or grid cell counted against Shading_Pieces.
 package Pdflib.Internal.Shadings is
 
    package DC renames Pdflib.Display_Commands;
@@ -173,8 +176,8 @@ package Pdflib.Internal.Shadings is
    --  @param Rows Rows of the block.
    --  @param Grid Samples per pixel axis (as Scan.Grid_Size).
    --  @param Flatness Geometric tolerance of patch pieces, device pixels.
-   --  @param Max_Depth Subdivisions of a patch along each parameter at most.
-   --  @param Pieces Triangles and patch pieces of the render so far.
+   --  @param Max_Depth A patch has at most 2 ** Max_Depth cells along each parameter.
+   --  @param Pieces Triangles and patch cells of the render so far.
    --  @param Op Accounting: Shading_Pieces bounds Pieces; work is charged.
    --  @param Result Success, Resource_Limit_Exceeded or Cancelled.
    generic

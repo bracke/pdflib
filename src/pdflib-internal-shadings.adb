@@ -1,3 +1,4 @@
+with Ada.Unchecked_Deallocation;
 with Ada.Numerics.Long_Elementary_Functions;
 with Pdflib.Diagnostics;
 with Pdflib.Internal.Byte_Buffers;
@@ -1127,174 +1128,222 @@ package body Pdflib.Internal.Shadings is
          end loop;
       end Triangle;
 
-      --  A piece of a tensor-product patch in device space.
-      type Piece is record
-         P       : Patch_Points;
-         C       : Corner_Values;
-         Depth_U : Natural := 0;
-         Depth_V : Natural := 0;
-      end record;
+      type Point_Row is array (Natural range <>) of Geometry.Point;
+      type Row_Access is access Point_Row;
+      procedure Free is new Ada.Unchecked_Deallocation (Point_Row, Row_Access);
 
-      package Piece_Vectors is new Ada.Containers.Vectors (Positive, Piece);
+      type Weights is array (0 .. 3) of Long_Float;
 
-      function Lerp (A, B : Geometry.Point; T : Long_Float) return Geometry.Point is
-        ((A.X + (B.X - A.X) * T, A.Y + (B.Y - A.Y) * T));
-
-      function Mid (A, B : Geometry.Point) return Geometry.Point is (((A.X + B.X) * 0.5, (A.Y + B.Y) * 0.5));
+      --  The cubic Bernstein weights at K / N, both T and 1 - T from integers.
+      function Bernstein (K, N : Natural) return Weights is
+         T : constant Long_Float := Long_Float (K) / Long_Float (N);
+         S : constant Long_Float := Long_Float (N - K) / Long_Float (N);
+      begin
+         return [S * S * S, 3.0 * (S * S) * T, 3.0 * (T * T) * S, T * T * T];
+      end Bernstein;
 
       function Distance (A, B : Geometry.Point) return Long_Float is
         (Math.Sqrt ((A.X - B.X) ** 2 + (A.Y - B.Y) ** 2));
 
-      function Average (A, B : CS.Value_Array) return CS.Value_Array is
-         R : CS.Value_Array := [others => 0.0];
-      begin
-         for K in 1 .. Count loop
-            R (K) := (A (K) + B (K)) * 0.5;
-         end loop;
-         return R;
-      end Average;
+      --  Draws a patch (device space) as a uniform grid of N_U x N_V cells
+      --  in (u, v), each grid point evaluated once and shared by the cells
+      --  around it, so the cells tile the patch without T-junctions (folds
+      --  included); cells in order of v, then u, both ascending (later over
+      --  earlier: where the patch folds, larger v, then larger u, is on top).
+      --  N_U and N_V keep the surface within Flatness of the triangles and
+      --  the colour within Tolerance of its bilinear interpolation:
+      --  0.75 D_U / N_U ** 2 + 0.75 D_V / N_V ** 2 + 2.25 D_UV / (N_U N_V)
+      --  bounds the geometric error (D_U, D_V the largest second differences
+      --  of the control net along u and v, D_UV its largest mixed difference),
+      --  each term held to a third of Flatness, and the colour twist of a cell
+      --  is that of the patch divided by N_U N_V; neither count exceeds the
+      --  patch's control polygon length along it (cells at most a pixel long)
+      --  or 2 ** Max_Depth.
+      procedure Patch (P : Patch_Points; C : Corner_Values) is
+         Huge                 : constant := 1.0E18;
+         Third                : constant Long_Float := Flatness / 3.0;
+         Second_U, Second_V   : Long_Float := 0.0;
+         Twist                : Long_Float := 0.0;
+         Length_U, Length_V   : Long_Float := 0.0;
+         Colour_Need          : Long_Float := 0.0;
+         Lo_X, Lo_Y           : Long_Float := Long_Float'Last;
+         Hi_X, Hi_Y           : Long_Float := Long_Float'First;
 
-      type Cubic is array (0 .. 3) of Geometry.Point;
-
-      --  De Casteljau halves of the cubic Q.
-      procedure Halve (Q : Cubic; Low, High : out Cubic) is
-         Q01   : constant Geometry.Point := Mid (Q (0), Q (1));
-         Q12   : constant Geometry.Point := Mid (Q (1), Q (2));
-         Q23   : constant Geometry.Point := Mid (Q (2), Q (3));
-         Q012  : constant Geometry.Point := Mid (Q01, Q12);
-         Q123  : constant Geometry.Point := Mid (Q12, Q23);
-         Q0123 : constant Geometry.Point := Mid (Q012, Q123);
+         function Norm (X, Y : Long_Float) return Long_Float is (Math.Sqrt (X * X + Y * Y));
       begin
-         Low := [Q (0), Q01, Q012, Q0123];
-         High := [Q0123, Q123, Q23, Q (3)];
-      end Halve;
-
-      --  Draws a piece as the two triangles of its corners.
-      procedure Emit (Item_Piece : Piece) is
-         function Corner (I, J : Natural) return Device_Vertex is
-           ((Item_Piece.P (3 * I, 3 * J).X, Item_Piece.P (3 * I, 3 * J).Y, Item_Piece.C (I, J)));
-      begin
-         Count_Piece;
-         if Result /= Success then
-            return;
-         end if;
-         Triangle (Corner (0, 0), Corner (1, 0), Corner (1, 1));
-         if Result = Success then
-            Triangle (Corner (0, 0), Corner (1, 1), Corner (0, 1));
-         end if;
-      end Emit;
-
-      --  Subdivides a patch (on the heap, depth first, lower parameters
-      --  first) until each piece is flat and colour-linear enough.
-      procedure Patch (First : Piece) is
-         Stack : Piece_Vectors.Vector;
-      begin
-         Stack.Append (First);
-         while Result = Success and then not Stack.Is_Empty loop
+         for A in 0 .. 3 loop
             declare
-               W            : constant Piece := Stack.Last_Element;
-               Dev_U, Dev_V : Long_Float := 0.0;   --  rows (columns) away from straight, even lines
-               Len_U, Len_V : Long_Float := 0.0;
-               Lo_X, Lo_Y   : Long_Float := Long_Float'Last;
-               Hi_X, Hi_Y   : Long_Float := Long_Float'First;
-               Need_U       : Boolean;
-               Need_V       : Boolean;
-               Twist        : Long_Float;
-               Colour_Twist : Boolean := False;
+               Along_U, Along_V : Long_Float := 0.0;
             begin
-               Stack.Delete_Last;
-               for A in 0 .. 3 loop
-                  for B in 1 .. 2 loop
-                     Dev_U := Long_Float'Max
-                       (Dev_U, Distance (W.P (B, A), Lerp (W.P (0, A), W.P (3, A), Long_Float (B) / 3.0)));
-                     Dev_V := Long_Float'Max
-                       (Dev_V, Distance (W.P (A, B), Lerp (W.P (A, 0), W.P (A, 3), Long_Float (B) / 3.0)));
-                  end loop;
-                  Len_U := Long_Float'Max (Len_U, Distance (W.P (0, A), W.P (3, A)));
-                  Len_V := Long_Float'Max (Len_V, Distance (W.P (A, 0), W.P (A, 3)));
-                  for B in 0 .. 3 loop
-                     Lo_X := Long_Float'Min (Lo_X, W.P (A, B).X);
-                     Lo_Y := Long_Float'Min (Lo_Y, W.P (A, B).Y);
-                     Hi_X := Long_Float'Max (Hi_X, W.P (A, B).X);
-                     Hi_Y := Long_Float'Max (Hi_Y, W.P (A, B).Y);
-                  end loop;
+               for B in 0 .. 3 loop
+                  Lo_X := Long_Float'Min (Lo_X, P (A, B).X);
+                  Lo_Y := Long_Float'Min (Lo_Y, P (A, B).Y);
+                  Hi_X := Long_Float'Max (Hi_X, P (A, B).X);
+                  Hi_Y := Long_Float'Max (Hi_Y, P (A, B).Y);
                end loop;
-               --  The bilinear surface of the corners against the two triangles drawn for it.
-               Twist := 0.25 * Math.Sqrt ((W.P (0, 0).X - W.P (3, 0).X - W.P (0, 3).X + W.P (3, 3).X) ** 2
-                                          + (W.P (0, 0).Y - W.P (3, 0).Y - W.P (0, 3).Y + W.P (3, 3).Y) ** 2);
-               for K in 1 .. Count loop
-                  if 0.25 * abs (W.C (0, 0) (K) - W.C (1, 0) (K) - W.C (0, 1) (K) + W.C (1, 1) (K))
-                    > Item.Tolerance (K)
-                  then
-                     Colour_Twist := True;
-                  end if;
+               for B in 0 .. 1 loop
+                  Second_U := Long_Float'Max
+                    (Second_U, Norm (P (B, A).X - 2.0 * P (B + 1, A).X + P (B + 2, A).X,
+                                     P (B, A).Y - 2.0 * P (B + 1, A).Y + P (B + 2, A).Y));
+                  Second_V := Long_Float'Max
+                    (Second_V, Norm (P (A, B).X - 2.0 * P (A, B + 1).X + P (A, B + 2).X,
+                                     P (A, B).Y - 2.0 * P (A, B + 1).Y + P (A, B + 2).Y));
                end loop;
-               if not (Geometry.Is_Finite (Lo_X) and then Geometry.Is_Finite (Lo_Y)
-                       and then Geometry.Is_Finite (Hi_X) and then Geometry.Is_Finite (Hi_Y)
-                       and then Geometry.Is_Finite (Twist))
-                 or else Hi_X < Long_Float (X0) or else Lo_X > Long_Float (X0 + Columns)
-                 or else Hi_Y < Long_Float (Y0) or else Lo_Y > Long_Float (Y0 + Rows)
-               then
-                  Count_Piece;   --  outside the block (the control points bound the piece)
-               elsif Hi_X - Lo_X <= 1.0 and then Hi_Y - Lo_Y <= 1.0 then
-                  Emit (W);      --  at most a pixel across
-               else
-                  Need_U := Dev_U > Flatness and then W.Depth_U < Max_Depth;
-                  Need_V := Dev_V > Flatness and then W.Depth_V < Max_Depth;
-                  if not Need_U and then not Need_V and then (Twist > Flatness or else Colour_Twist) then
-                     if Len_U >= Len_V and then W.Depth_U < Max_Depth then
-                        Need_U := True;
-                     elsif W.Depth_V < Max_Depth then
-                        Need_V := True;
-                     elsif W.Depth_U < Max_Depth then
-                        Need_U := True;
-                     end if;
-                  end if;
-                  if Need_U or else Need_V then
-                     declare
-                        Low, High : Piece := W;
-                        L, H      : Cubic;
-                     begin
-                        if Need_U and then (not Need_V or else Dev_U >= Dev_V) then
-                           for J in 0 .. 3 loop
-                              Halve ([W.P (0, J), W.P (1, J), W.P (2, J), W.P (3, J)], L, H);
-                              for I in 0 .. 3 loop
-                                 Low.P (I, J) := L (I);
-                                 High.P (I, J) := H (I);
-                              end loop;
-                           end loop;
-                           for J in 0 .. 1 loop
-                              Low.C (1, J) := Average (W.C (0, J), W.C (1, J));
-                              High.C (0, J) := Low.C (1, J);
-                           end loop;
-                           Low.Depth_U := W.Depth_U + 1;
-                           High.Depth_U := W.Depth_U + 1;
-                        else
-                           for I in 0 .. 3 loop
-                              Halve ([W.P (I, 0), W.P (I, 1), W.P (I, 2), W.P (I, 3)], L, H);
-                              for J in 0 .. 3 loop
-                                 Low.P (I, J) := L (J);
-                                 High.P (I, J) := H (J);
-                              end loop;
-                           end loop;
-                           for I in 0 .. 1 loop
-                              Low.C (I, 1) := Average (W.C (I, 0), W.C (I, 1));
-                              High.C (I, 0) := Low.C (I, 1);
-                           end loop;
-                           Low.Depth_V := W.Depth_V + 1;
-                           High.Depth_V := W.Depth_V + 1;
-                        end if;
-                        Op.Charge (64, Result);
-                        exit when Result /= Success;
-                        Stack.Append (High);   --  painted after Low
-                        Stack.Append (Low);
-                     end;
-                  else
-                     Emit (W);
-                  end if;
+               for B in 0 .. 2 loop
+                  Along_U := Along_U + Distance (P (B, A), P (B + 1, A));
+                  Along_V := Along_V + Distance (P (A, B), P (A, B + 1));
+               end loop;
+               Length_U := Long_Float'Max (Length_U, Along_U);
+               Length_V := Long_Float'Max (Length_V, Along_V);
+            end;
+         end loop;
+         for A in 0 .. 2 loop
+            for B in 0 .. 2 loop
+               Twist := Long_Float'Max
+                 (Twist, Norm (P (A, B).X - P (A + 1, B).X - P (A, B + 1).X + P (A + 1, B + 1).X,
+                               P (A, B).Y - P (A + 1, B).Y - P (A, B + 1).Y + P (A + 1, B + 1).Y));
+            end loop;
+         end loop;
+         for K in 1 .. Count loop
+            declare
+               D : constant Long_Float := 0.25 * abs (C (0, 0) (K) - C (1, 0) (K) - C (0, 1) (K) + C (1, 1) (K));
+            begin
+               if D > Item.Tolerance (K) then
+                  Colour_Need := Long_Float'Max
+                    (Colour_Need, (if Item.Tolerance (K) > 0.0 then Long_Float'Min (Huge, D / Item.Tolerance (K))
+                                   else Huge));
                end if;
             end;
          end loop;
+         if not (Geometry.Is_Finite (Lo_X) and then Geometry.Is_Finite (Lo_Y)
+                 and then Geometry.Is_Finite (Hi_X) and then Geometry.Is_Finite (Hi_Y)
+                 and then Geometry.Is_Finite (Second_U) and then Geometry.Is_Finite (Second_V)
+                 and then Geometry.Is_Finite (Twist)
+                 and then Geometry.Is_Finite (Length_U) and then Geometry.Is_Finite (Length_V))
+           or else Hi_X < Long_Float (X0) or else Lo_X > Long_Float (X0 + Columns)
+           or else Hi_Y < Long_Float (Y0) or else Lo_Y > Long_Float (Y0 + Rows)
+         then
+            Count_Piece;   --  outside the block (the control points bound the patch)
+            return;
+         end if;
+         declare
+            Cap     : constant Long_Float := 2.0 ** Natural'Min (Max_Depth, 60);
+            Small   : constant Boolean := Hi_X - Lo_X <= 1.0 and then Hi_Y - Lo_Y <= 1.0;
+            Cap_U   : constant Long_Float :=
+              (if Small then 1.0 else Long_Float'Min (Cap, Long_Float'Max (1.0, Long_Float'Ceiling (Length_U))));
+            Cap_V   : constant Long_Float :=
+              (if Small then 1.0 else Long_Float'Min (Cap, Long_Float'Max (1.0, Long_Float'Ceiling (Length_V))));
+            Product : constant Long_Float := Long_Float'Max (2.25 * Twist / Third, Colour_Need);
+            N_U     : Long_Float := Long_Float'Max (1.0, Long_Float'Ceiling (Math.Sqrt (0.75 * Second_U / Third)));
+            N_V     : Long_Float := Long_Float'Max (1.0, Long_Float'Ceiling (Math.Sqrt (0.75 * Second_V / Third)));
+         begin
+            if N_U * N_V < Product then
+               --  More cells for the twists, shared in proportion to the lengths.
+               N_U := Long_Float'Max (N_U, Long_Float'Ceiling (Math.Sqrt
+                 (Product * Long_Float'Max (1.0, Length_U) / Long_Float'Max (1.0, Length_V))));
+               N_V := Long_Float'Max (N_V, Long_Float'Ceiling (Product / N_U));
+            end if;
+            N_U := Long_Float'Min (N_U, Cap_U);
+            N_V := Long_Float'Min (N_V, Cap_V);
+            if Long_Float (Pieces) + N_U * N_V > Long_Float (Max_Pieces) then
+               Op.Fail (Diagnostics.Limit_Exceeded, Resource_Limit_Exceeded, Result);
+               return;
+            end if;
+            Pieces := Pieces + Long_Long_Integer (N_U * N_V);
+            declare
+               Steps_U  : constant Positive := Positive (N_U);
+               Steps_V  : constant Positive := Positive (N_V);
+               Bytes    : constant Byte_Count := 2 * Byte_Count (Steps_U + 1) * 16;
+               Low_Row  : Row_Access;
+               High_Row : Row_Access;
+
+               --  The grid points of row K (v = K / Steps_V).
+               procedure Evaluate (K : Natural; Into : out Point_Row) is
+                  W : constant Weights := Bernstein (K, Steps_V);
+                  Q : array (0 .. 3) of Geometry.Point;
+               begin
+                  for I in 0 .. 3 loop
+                     Q (I) := ((W (0) * P (I, 0).X + W (3) * P (I, 3).X) + (W (1) * P (I, 1).X + W (2) * P (I, 2).X),
+                               (W (0) * P (I, 0).Y + W (3) * P (I, 3).Y) + (W (1) * P (I, 1).Y + W (2) * P (I, 2).Y));
+                  end loop;
+                  for Column in 0 .. Steps_U loop
+                     declare
+                        WU : constant Weights := Bernstein (Column, Steps_U);
+                     begin
+                        Into (Column) :=
+                          ((WU (0) * Q (0).X + WU (3) * Q (3).X) + (WU (1) * Q (1).X + WU (2) * Q (2).X),
+                           (WU (0) * Q (0).Y + WU (3) * Q (3).Y) + (WU (1) * Q (1).Y + WU (2) * Q (2).Y));
+                     end;
+                  end loop;
+               end Evaluate;
+
+               --  The grid point (Column, K) of Row with its bilinear colour.
+               function Grid_Vertex (Row : Point_Row; Column, K : Natural) return Device_Vertex is
+                  U  : constant Long_Float := Long_Float (Column) / Long_Float (Steps_U);
+                  V  : constant Long_Float := Long_Float (K) / Long_Float (Steps_V);
+                  R  : Device_Vertex;
+               begin
+                  R.X := Row (Column).X;
+                  R.Y := Row (Column).Y;
+                  for N in 1 .. Count loop
+                     R.V (N) := (C (0, 0) (N) * (1.0 - U) + C (1, 0) (N) * U) * (1.0 - V)
+                       + (C (0, 1) (N) * (1.0 - U) + C (1, 1) (N) * U) * V;
+                  end loop;
+                  return R;
+               end Grid_Vertex;
+
+               Swap : Row_Access;
+            begin
+               Op.Reserve_Work (Bytes, Result);
+               if Result /= Success then
+                  Op.Fail (Diagnostics.Limit_Exceeded, Resource_Limit_Exceeded, Result);
+                  return;
+               end if;
+               Low_Row := new Point_Row (0 .. Steps_U);
+               High_Row := new Point_Row (0 .. Steps_U);
+               Evaluate (0, Low_Row.all);
+               for K in 0 .. Steps_V - 1 loop
+                  Op.Charge (Byte_Count (Steps_U + 1) * 4, Result);
+                  exit when Result /= Success;
+                  Evaluate (K + 1, High_Row.all);
+                  for Column in 0 .. Steps_U - 1 loop
+                     declare
+                        A : Geometry.Point renames Low_Row (Column);
+                        B : Geometry.Point renames Low_Row (Column + 1);
+                        E : Geometry.Point renames High_Row (Column + 1);
+                        F : Geometry.Point renames High_Row (Column);
+                     begin
+                        --  Cells outside the block cover none of its pixels.
+                        if Long_Float'Max (Long_Float'Max (A.X, B.X), Long_Float'Max (E.X, F.X)) >= Long_Float (X0)
+                          and then Long_Float'Min (Long_Float'Min (A.X, B.X), Long_Float'Min (E.X, F.X))
+                                   <= Long_Float (X0 + Columns)
+                          and then Long_Float'Max (Long_Float'Max (A.Y, B.Y), Long_Float'Max (E.Y, F.Y))
+                                   >= Long_Float (Y0)
+                          and then Long_Float'Min (Long_Float'Min (A.Y, B.Y), Long_Float'Min (E.Y, F.Y))
+                                   <= Long_Float (Y0 + Rows)
+                        then
+                           declare
+                              VA : constant Device_Vertex := Grid_Vertex (Low_Row.all, Column, K);
+                              VC : constant Device_Vertex := Grid_Vertex (High_Row.all, Column + 1, K + 1);
+                           begin
+                              Triangle (VA, Grid_Vertex (Low_Row.all, Column + 1, K), VC);
+                              exit when Result /= Success;
+                              Triangle (VA, VC, Grid_Vertex (High_Row.all, Column, K + 1));
+                              exit when Result /= Success;
+                           end;
+                        end if;
+                     end;
+                  end loop;
+                  exit when Result /= Success;
+                  Swap := Low_Row;
+                  Low_Row := High_Row;
+                  High_Row := Swap;
+               end loop;
+               Free (Low_Row);
+               Free (High_Row);
+               Op.Release_Work (Bytes);
+            end;
+         end;
       end Patch;
 
       K : Positive := 1;
@@ -1336,13 +1385,14 @@ package body Pdflib.Internal.Shadings is
             end;
          when Patches =>
             declare
-               Stride : constant Positive := Patch_Stride (Item);
-               First  : Piece;
+               Stride    : constant Positive := Patch_Stride (Item);
+               Points    : Patch_Points;
+               Values_At : Corner_Values;
             begin
                while Result = Success and then K + Stride - 1 <= Natural (Item.Mesh.Length) loop
                   for I in 0 .. 3 loop
                      for J in 0 .. 3 loop
-                        First.P (I, J) := Geometry.Apply
+                        Points (I, J) := Geometry.Apply
                           (M, (Item.Mesh (K + 2 * (4 * I + J)), Item.Mesh (K + 2 * (4 * I + J) + 1)));
                      end loop;
                   end loop;
@@ -1353,10 +1403,10 @@ package body Pdflib.Internal.Shadings is
                         for V in 1 .. Count loop
                            Values (V) := Item.Mesh (K + 32 + S * Count + V - 1);
                         end loop;
-                        First.C (S / 2, S mod 2) := Values;
+                        Values_At (S / 2, S mod 2) := Values;
                      end;
                   end loop;
-                  Patch (First);
+                  Patch (Points, Values_At);
                   K := K + Stride;
                end loop;
             end;

@@ -1402,6 +1402,274 @@ package body Pdflib.Testing.Test_Transparency is
          end loop;
          Assert (Holes = 0, "patch cracks:" & Holes'Image);
       end;
+      --  Folded patches (SPECIFICATION D29): each patch is drawn as a uniform grid
+      --  whose cells share their grid points, so a fold leaves no pinholes or crack
+      --  lines, at any resolution and sample grid. Coordinates are decoded over
+      --  [-400 600] so control points can lie far outside the page.
+      declare
+         type Pair is array (1 .. 2) of Long_Float;
+         type Net is array (0 .. 3, 0 .. 3) of Pair;   --  p (i, j): i along u, j along v
+         type Setting is record
+            Resolution : Long_Float;
+            Samples    : R.Antialiasing;
+         end record;
+         Wide : constant String :=
+           " /ColorSpace /DeviceRGB /BitsPerCoordinate 16 /BitsPerComponent 8"
+           & " /Decode [-400 600 -400 600 0 1 0 1 0 1]";
+         Settings : constant array (1 .. 7) of Setting :=
+           [(72.0, R.Aliased_1x1), (72.0, R.Grid_2x2), (72.0, R.Grid_4x4), (72.0, R.Grid_8x8),
+            (150.0, R.Grid_2x2), (150.0, R.Grid_8x8), (300.0, R.Grid_4x4)];
+         type Index_Pair is array (1 .. 2) of Natural;
+         Boundary_Order : constant array (1 .. 12) of Index_Pair :=
+           [[0, 0], [0, 1], [0, 2], [0, 3], [1, 3], [2, 3], [3, 3], [3, 2], [3, 1], [3, 0], [2, 0], [1, 0]];
+         Interior_Order : constant array (1 .. 4) of Index_Pair := [[1, 1], [1, 2], [2, 2], [2, 1]];
+         type Mesh_Fold is record
+            Points : Net;
+            Tensor : Boolean;
+         end record;
+
+         procedure Point (W : in out Bit_Writer; P : Pair) is
+         begin
+            Put (W, Natural (Long_Float'Rounding ((P (1) + 400.0) / 1000.0 * 65_535.0)), 16);
+            Put (W, Natural (Long_Float'Rounding ((P (2) + 400.0) / 1000.0 * 65_535.0)), 16);
+         end Point;
+
+         --  Flag 0, the twelve boundary points in stream order, with Tensor the
+         --  four interior ones, then the corner colours (RGB, 0 or 1 each).
+         function Patch_Data (P : Net; Tensor : Boolean; Colours : Real_List) return String is
+            W : Bit_Writer;
+         begin
+            Put (W, 0, 8);
+            for Index of Boundary_Order loop
+               Point (W, P (Index (1), Index (2)));
+            end loop;
+            if Tensor then
+               for Index of Interior_Order loop
+                  Point (W, P (Index (1), Index (2)));
+               end loop;
+            end if;
+            for C of Colours loop
+               Put (W, Natural (C * 255.0), 8);
+            end loop;
+            return Data (W);
+         end Patch_Data;
+
+         --  Non-black pixels mostly surrounded by black (pinholes, crack lines);
+         --  Where names the first.
+         function Cracks (S : R.Surface; Where : out Unbounded_String) return Natural is
+            Count : Natural := 0;
+         begin
+            Where := Null_Unbounded_String;
+            for Y in 2 .. R.Height (S) - 3 loop
+               for X in 2 .. R.Width (S) - 3 loop
+                  if R.Pixel (S, X, Y) /= (0, 0, 0, 255) then
+                     declare
+                        Black : Natural := 0;
+                     begin
+                        for DY in -2 .. 2 loop
+                           for DX in -2 .. 2 loop
+                              if R.Pixel (S, X + DX, Y + DY).R = 0 then
+                                 Black := Black + 1;
+                              end if;
+                           end loop;
+                        end loop;
+                        if Black >= 20 then
+                           if Count = 0 then
+                              Where := To_Unbounded_String (X'Image & Y'Image & R.Pixel (S, X, Y).R'Image);
+                           end if;
+                           Count := Count + 1;
+                        end if;
+                     end;
+                  end if;
+               end loop;
+            end loop;
+            return Count;
+         end Cracks;
+
+         --  A Coons patch whose left and right edges rise above the top edge and
+         --  come back (a flap covered twice, outside the outline's nonzero region),
+         --  its top edge curved more than its bottom one, and a tensor patch whose
+         --  interior points pull the surface far beyond its boundary.
+         Flap : constant Net :=
+           [[[20.0, 20.0], [10.0, 60.0], [30.0, 300.0], [20.0, 160.0]],
+            [[73.0, 20.0], [0.0, 0.0], [0.0, 0.0], [260.0, 185.0]],
+            [[126.0, 20.0], [0.0, 0.0], [0.0, 0.0], [-60.0, 135.0]],
+            [[180.0, 20.0], [190.0, 60.0], [170.0, 280.0], [180.0, 160.0]]];
+         Pulled : constant Net :=
+           [[[20.0, 20.0], [20.0, 70.0], [20.0, 130.0], [20.0, 180.0]],
+            [[70.0, 20.0], [420.0, -150.0], [380.0, 330.0], [70.0, 180.0]],
+            [[130.0, 20.0], [-250.0, 60.0], [500.0, 190.0], [130.0, 180.0]],
+            [[180.0, 20.0], [180.0, 70.0], [180.0, 130.0], [180.0, 180.0]]];
+         Black : constant Real_List (1 .. 12) := [others => 0.0];
+         Folds : constant array (1 .. 2) of Mesh_Fold := [(Flap, False), (Pulled, True)];
+         S     : R.Surface;
+      begin
+         for Folded of Folds loop
+            for Run of Settings loop
+               declare
+                  Label    : constant String :=
+                    (if Folded.Tensor then "folded tensor" else "folded coons") & Run.Resolution'Image
+                    & Run.Samples'Image;
+                  List     : DL.Display_List;
+                  Messages : Diagnostics.Diagnostic_List;
+                  Result   : Status;
+               begin
+                  Build (File ("/Sh sh", 240, 240, "/Shading << /Sh 5 0 R >>",
+                               [Str ("/ShadingType" & (if Folded.Tensor then " 7" else " 6") & " /BitsPerFlag 8"
+                                     & Wide, Patch_Data (Folded.Points, Folded.Tensor, Black))]),
+                         List, Messages, Result);
+                  Assert (Result = Success, Label & " build");
+                  R.Render (List, Run.Resolution, S, Messages, Result,
+                            (R.Default_Options with delta Samples => Run.Samples));
+                  Assert (Result = Success, Label & " render");
+                  declare
+                     Where : Unbounded_String;
+                     Found : constant Natural := Cracks (S, Where);
+                  begin
+                     Assert (Found = 0, Label & " cracks:" & Found'Image & " first at" & To_String (Where));
+                  end;
+               end;
+            end loop;
+         end loop;
+         --  Where a patch folds, the point with the larger v is painted over the
+         --  others, and for equal v the one with the larger u (ISO 32000-2
+         --  8.7.4.5.7). First a patch folded in v and sheared (its sheets meet at
+         --  different u), red at v = 0 and blue at v = 1; then one folded in u, red
+         --  at u = 0 and blue at u = 1. The expected parameter at a pixel centre is
+         --  the largest root of the folding cubic (whose curve is the other
+         --  coordinate's, solved by bisection), checked where it is stable within
+         --  a pixel.
+         declare
+            type Control is array (0 .. 3) of Long_Float;
+            Fold  : constant Control := [20.0, 260.0, -60.0, 180.0];
+            Along : constant Control := [20.0, 370.0, 30.0, 380.0];   --  monotone, strongly curved
+            Line  : constant Control := [20.0, 73.0 + 1.0 / 3.0, 126.0 + 2.0 / 3.0, 180.0];
+
+            type Root_List is record
+               Count : Natural := 0;
+               T     : Real_List (1 .. 6) := [others => 0.0];
+            end record;
+            type Root_Table is array (Integer range <>) of Root_List;
+
+            function Cubic (T : Long_Float) return Long_Float is
+              ((1.0 - T) ** 3 * Fold (0) + 3.0 * T * (1.0 - T) ** 2 * Fold (1)
+               + 3.0 * T ** 2 * (1.0 - T) * Fold (2) + T ** 3 * Fold (3));
+
+            --  The parameters T in [0, 1] with Cubic (T) = Value, by bisection.
+            function Roots (Value : Long_Float) return Root_List is
+               Steps : constant := 2_000;
+               List  : Root_List;
+            begin
+               for K in 0 .. Steps - 1 loop
+                  declare
+                     Low  : Long_Float := Long_Float (K) / Long_Float (Steps);
+                     High : Long_Float := Long_Float (K + 1) / Long_Float (Steps);
+                  begin
+                     if (Cubic (Low) - Value) * (Cubic (High) - Value) <= 0.0 and then List.Count < 6 then
+                        for Unused in 1 .. 40 loop
+                           declare
+                              Middle : constant Long_Float := (Low + High) / 2.0;
+                           begin
+                              if (Cubic (Low) - Value) * (Cubic (Middle) - Value) <= 0.0 then
+                                 High := Middle;
+                              else
+                                 Low := Middle;
+                              end if;
+                           end;
+                        end loop;
+                        List.Count := List.Count + 1;
+                        List.T (List.Count) := Low;
+                     end if;
+                  end;
+               end loop;
+               return List;
+            end Roots;
+
+            --  Folded in v: x = Along (u) + 40 v, y = Fold (v); folded in u:
+            --  x = Fold (u), y = Line (v). Pixel centres along the folding axis
+            --  are Index + 0.5; the largest root whose other coordinate Other
+            --  lies on the patch (Along and Line are monotone), or -1.0.
+            procedure Check_Order (Points : Net; Folded_V : Boolean; Label : String) is
+               Colours  : constant Real_List :=
+                 (if Folded_V then [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0]
+                  else [1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0]);
+               Wrong    : Natural := 0;
+               Checked  : Natural := 0;
+            begin
+               Draw (File ("/Sh sh", 440, 220, "/Shading << /Sh 5 0 R >>",
+                           [Str ("/ShadingType 6 /BitsPerFlag 8" & Wide, Patch_Data (Points, False, Colours))]),
+                     S, Label);
+               declare
+                  Last  : constant Natural := (if Folded_V then R.Height (S) else R.Width (S));
+                  Table : Root_Table (-1 .. Last);
+
+                  function Expected (Index : Integer; Other : Long_Float) return Long_Float is
+                     Best : Long_Float := -1.0;
+                  begin
+                     for K in 1 .. Table (Index).Count loop
+                        declare
+                           T : constant Long_Float := Table (Index).T (K);
+                        begin
+                           if (if Folded_V then Other - 40.0 * T in Along (0) .. Along (3)
+                               else Other in Line (0) .. Line (3))
+                           then
+                              Best := Long_Float'Max (Best, T);
+                           end if;
+                        end;
+                     end loop;
+                     return Best;
+                  end Expected;
+               begin
+                  for Index in Table'Range loop
+                     Table (Index) := Roots (if Folded_V then 220.0 - (Long_Float (Index) + 0.5)
+                                             else Long_Float (Index) + 0.5);
+                  end loop;
+                  for Y in 0 .. R.Height (S) - 1 loop
+                     for X in 0 .. R.Width (S) - 1 loop
+                        declare
+                           CX     : constant Long_Float := Long_Float (X) + 0.5;
+                           CY     : constant Long_Float := 220.0 - (Long_Float (Y) + 0.5);
+                           Axis   : constant Integer := (if Folded_V then Y else X);
+                           Other  : constant Long_Float := (if Folded_V then CX else CY);
+                           T      : constant Long_Float := Expected (Axis, Other);
+                           Stable : Boolean := T >= 0.0;
+                        begin
+                           for Offset in -1 .. 1 loop
+                              Stable := Stable and then abs (Expected (Axis + Offset, Other) - T) < 0.02
+                                and then abs (Expected (Axis, Other + Long_Float (Offset)) - T) < 0.02;
+                           end loop;
+                           if Stable then
+                              Checked := Checked + 1;
+                              if abs (Integer (R.Pixel (S, X, Y).R) - Integer (Long_Float'Rounding (255.0 * (1.0 - T))))
+                                > 6
+                                or else abs (Integer (R.Pixel (S, X, Y).B) - Integer (Long_Float'Rounding (255.0 * T)))
+                                > 6
+                              then
+                                 Wrong := Wrong + 1;
+                              end if;
+                           end if;
+                        end;
+                     end loop;
+                  end loop;
+               end;
+               Assert (Checked > 5_000, Label & " pixels checked:" & Checked'Image);
+               Assert (Wrong = 0, Label & " pixels not showing the largest parameter:" & Wrong'Image);
+            end Check_Order;
+
+            Folded_In_V : Net;
+            Folded_In_U : Net;
+         begin
+            for I in 0 .. 3 loop
+               for J in 0 .. 3 loop
+                  --  A Coons patch with these boundaries is exactly that surface.
+                  Folded_In_V (I, J) := [Along (I) + 40.0 * Long_Float (J) / 3.0, Fold (J)];
+                  Folded_In_U (I, J) := [Fold (I), Line (J)];
+               end loop;
+            end loop;
+            Check_Order (Folded_In_V, True, "fold in v");
+            Check_Order (Folded_In_U, False, "fold in u");
+         end;
+      end;
       --  Malformed and damaged data.
       declare
          Good   : constant String := Gouraud;
@@ -1449,7 +1717,7 @@ package body Pdflib.Testing.Test_Transparency is
                                & " /Matrix [0 0 0 0 0 0] /Function " & Linear & " >> >>"), Invalid_Document,
                          Diagnostics.Pattern_Invalid, "type 1 singular Matrix");
       end;
-      --  Tiles equal the whole render (adaptive subdivision does not depend on the tile).
+      --  Tiles equal the whole render (the patch grids do not depend on the tile).
       declare
          List     : DL.Display_List;
          Messages : Diagnostics.Diagnostic_List;
