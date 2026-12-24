@@ -340,62 +340,7 @@ is
    end Push_Layer;
 
    --  Pops the top layer and composites it onto the layer below.
-   procedure Pop_Layer (Paint : Boolean := True) is
-      L     : Layer := Layers.Last_Element;
-      Saved : constant DD.Ink := Execute.Paint;
-   begin
-      Layers.Delete_Last;
-      Execute.Paint := DD.Default_Ink;   --  a group paints every plate (ISO 32000-2 Table 146)
-      if Paint then
-         for Y in 0 .. Area.Height - 1 loop
-            Op.Charge (Byte_Count (Area.Width), Result);
-            exit when Result /= Success;
-            for X in 0 .. Area.Width - 1 loop
-               declare
-                  I    : constant Natural := Y * Area.Width + X;
-                  Base : constant Natural := I * 4;
-                  P    : Float_Array renames L.Pixels.all;
-                  As   : Float;
-                  C    : RGB;
-               begin
-                  if L.Group_Alpha = null then
-                     As := P (Base + 3);
-                     if As > 0.0 then
-                        C := (Clip_Unit (P (Base) / As), Clip_Unit (P (Base + 1) / As),
-                              Clip_Unit (P (Base + 2) / As));
-                     end if;
-                  else
-                     --  Non-isolated: remove the backdrop contribution.
-                     As := L.Group_Alpha (I);
-                     if As > 0.0 then
-                        declare
-                           An : constant Float := P (Base + 3);
-                           A0 : constant Float := L.Initial (Base + 3);
-                           F  : constant Float := A0 / As - A0;
-
-                           function Channel (K : Natural) return Float is
-                              Cn : constant Float := (if An > 0.0 then P (Base + K) / An else 0.0);
-                              C0 : constant Float := (if A0 > 0.0 then L.Initial (Base + K) / A0 else 0.0);
-                           begin
-                              return Clip_Unit (Cn + (Cn - C0) * F);
-                           end Channel;
-                        begin
-                           C := (Channel (0), Channel (1), Channel (2));
-                        end;
-                     end if;
-                  end if;
-                  if As > 0.0 then
-                     Composite (I, 1.0, As * L.Alpha * (if L.Mask = null then 1.0 else L.Mask (I)), C, L.Mode);
-                  end if;
-               end;
-            end loop;
-         end loop;
-      end if;
-      Execute.Paint := Saved;
-      Dispose (L.Pixels);
-      Dispose (L.Initial);
-      Dispose (L.Group_Alpha);
-   end Pop_Layer;
+   procedure Pop_Layer (Paint : Boolean := True) is separate;
 
    ------------------------------------------------------------------
    --  Geometry
@@ -525,77 +470,7 @@ is
       Paint := Saved_Paint;
    end Mask_In_RGB;
 
-   procedure Compute_Mask (Id : Positive; Values : out Float_Access) is
-   begin
-      Values := null;
-      declare
-         M     : constant DD.Soft_Mask := Data.Masks (Id);
-         Full  : Scan.Mask_Access;
-         Saved : constant Geometry.Matrix := Current;
-         Back  : constant RGB := To_Rgb (M.Backdrop);
-         Was_Marking : constant Boolean := Marking;
-      begin
-         New_Floats (Cells, Values);
-         if Result /= Success then
-            return;
-         end if;
-         New_Mask (Full);
-         if Result /= Success then
-            Dispose (Values);
-            return;
-         end if;
-         Full.all := [others => All_Samples];
-         Clips.Append (Full);
-         Push_Layer (True, False, 1.0, DC.Normal, null);
-         if Result /= Success then
-            Drop_Mask;
-            Dispose (Values);
-            return;
-         end if;
-         Current := Geometry.Multiply (M.Matrix, Saved);
-         Marking := False;   --  the mask group is not painted on the page
-         Run (False, M.Program.First, M.Program.Count, False, (0.0, 0.0, 0.0));
-         Marking := Was_Marking;
-         Current := Saved;
-         if Result /= Success then
-            Pop_Layer (Paint => False);
-            Drop_Mask;
-            Dispose (Values);
-            return;
-         end if;
-         declare
-            P : Float_Array renames Layers.Last_Element.Pixels.all;
-         begin
-            for I in 0 .. Cells - 1 loop
-               declare
-                  A : constant Float := P (4 * I + 3);
-                  V : Float;
-               begin
-                  if M.Kind = DD.Alpha_Mask then
-                     V := A;
-                  else
-                     --  The group over an opaque backdrop of BC, then its luminosity.
-                     V := 0.30 * (P (4 * I) + (1.0 - A) * Back.R) + 0.59 * (P (4 * I + 1) + (1.0 - A) * Back.G)
-                       + 0.11 * (P (4 * I + 2) + (1.0 - A) * Back.B);
-                  end if;
-                  V := Clip_Unit (V);
-                  if M.Transfer /= Functions.No_Function then
-                     declare
-                        Output : Functions.Value_Array (1 .. 1);
-                     begin
-                        Functions.Evaluate (Data.Functions, M.Transfer, [1 => Long_Float (V)], Output);
-                        V := Clip_Unit (Float (Output (1)));
-                     end;
-                  end if;
-                  Values (I) := V;
-               end;
-            end loop;
-         end;
-         Pop_Layer (Paint => False);
-         Drop_Mask;
-         Mask_Cache.Append (Cached_Mask'(Id => Id, Device => Current, Values => Values));
-      end;
-   end Compute_Mask;
+   procedure Compute_Mask (Id : Positive; Values : out Float_Access) is separate;
 
    function Mask_Value (Mask : Float_Access; Index : Natural) return Float is
      (if Mask = null then 1.0 else Mask (Index));
@@ -645,74 +520,7 @@ is
    --  Paints Scratch AND clip with shading S under M (shading space to device).
    procedure Paint_Shaded
      (S : Shadings.Shading; M : Geometry.Matrix; Alpha : Float; Mask : Float_Access; Mode : DC.Blend_Mode;
-      AIS : Boolean; Use_Background : Boolean; Whole_Clip : Boolean)
-   is
-      Clip  : constant Scan.Mask_Access := Clips.Last_Element;
-      Inv   : Geometry.Matrix;
-      Valid : Boolean;
-      Y0, Y1, X0, X1 : Integer;
-
-      --  Paints pixel (X, Y) in the shading's colour at its centre.
-      procedure Shade_Pixel (X, Y : Integer) is
-         Index : constant Natural := Y * Area.Width + X;
-         Bits  : constant Unsigned_64 :=
-           (if Whole_Clip then Clip (Index) else Scratch (Index) and Clip (Index));
-      begin
-         if Bits /= 0 then
-            declare
-               P       : constant Geometry.Point :=
-                 Geometry.Apply (Inv, (Long_Float (Area.X0 + X) + 0.5, Long_Float (Area.Y0 + Y) + 0.5));
-               C       : DC.Colour;
-               Defined : Boolean;
-               Shape, Opacity : Float;
-            begin
-               Shadings.Colour_At (S, Data.Functions, P, C, Defined);
-               if not Defined and then Use_Background and then S.Has_Background then
-                  C := S.Background;
-                  Defined := True;
-               end if;
-               if Defined then
-                  Split (Float (Scan.Population (Bits)) / Samples, Alpha, Mask_Value (Mask, Index), AIS,
-                         Shape, Opacity);
-                  Composite (Index, Shape, Opacity, To_Rgb (C), Mode);
-               end if;
-            end;
-         end if;
-      end Shade_Pixel;
-   begin
-      Geometry.Invert (M, Inv, Valid);
-      if not Valid then
-         return;   --  a singular space paints nothing
-      end if;
-      if Whole_Clip then
-         Y0 := 0;
-         Y1 := Area.Height - 1;
-         X0 := 0;
-         X1 := Area.Width - 1;
-      elsif Touched.Empty then
-         return;
-      else
-         Y0 := Touched.Y0;
-         Y1 := Touched.Y1;
-         X0 := Touched.X0;
-         X1 := Touched.X1;
-      end if;
-      if Shadings.Is_Mesh (S) then
-         Paint_Mesh (S, M, Alpha, Mask, Mode, AIS, Use_Background, Whole_Clip, X0, Y0, X1, Y1);
-         return;
-      end if;
-      if S.Kind in Shadings.Function_Based and then Grid > 1 then
-         Paint_Function_Based (S, M, Alpha, Mask, Mode, AIS, Use_Background, Whole_Clip, X0, Y0, X1, Y1);
-         return;
-      end if;
-      for Y in Y0 .. Y1 loop
-         Op.Charge (Byte_Count (X1 - X0 + 1) * 4, Result);
-         exit when Result /= Success;
-         for X in X0 .. X1 loop
-            Shade_Pixel (X, Y);
-         end loop;
-      end loop;
-   end Paint_Shaded;
+      AIS : Boolean; Use_Background : Boolean; Whole_Clip : Boolean) is separate;
 
    --  Fills or strokes Item in its colour or pattern.
    procedure Paint_Path (Item : DC.Command; Stroking : Boolean; Override : Boolean; Override_Colour : RGB) is separate;
@@ -790,26 +598,7 @@ is
    --  and stroke at alpha 1 in a non-isolated, non-knockout group composited
    --  with the alpha, blend mode and soft mask of Item.
    procedure Paint_Overprint_Group
-     (Item : DC.Command; From_Main : Boolean; Override : Boolean; Override_Colour : RGB) is
-      Mask  : Float_Access;
-      Inner : DC.Command := Item;
-   begin
-      Mask_For (Item.Soft_Mask, Mask);
-      if Result /= Success then
-         return;
-      end if;
-      Push_Layer (False, False, Float (Item.Fill_Alpha), Item.Blend, Mask);
-      if Result /= Success then
-         return;
-      end if;
-      Inner.Fill_Alpha := 1.0;
-      Inner.Stroke_Alpha := 1.0;
-      Inner.Blend := DC.Normal;
-      Inner.Soft_Mask := 0;
-      Inner.Alpha_Is_Shape := False;
-      Fill_Then_Stroke (Inner, From_Main, Override, Override_Colour);
-      Pop_Layer (Paint => Result = Success);
-   end Paint_Overprint_Group;
+     (Item : DC.Command; From_Main : Boolean; Override : Boolean; Override_Colour : RGB) is separate;
 
    --  Fill_Path, Stroke_Path and Fill_And_Stroke_Path.
    procedure Path_Command (Item : DC.Command; From_Main : Boolean; Override : Boolean; Override_Colour : RGB) is
@@ -855,29 +644,7 @@ is
    --  Begin_Annotation. NoZoom (ISO 32000-2 12.5.3): the appearance keeps the size it has at
    --  magnification 1 (72 dpi per canonical unit), about its /Rect's
    --  upper-left corner. The magnification is the device transform's.
-   procedure Begin_Annotation (Item : DC.Command; From_Main : Boolean) is
-   begin
-      if Item.Fixed_Size and then From_Main and then not In_Fixed then
-         declare
-            Zoom : constant Long_Float :=
-              Ada.Numerics.Long_Elementary_Functions.Sqrt
-                (abs (Device.A * Device.D - Device.B * Device.C));
-         begin
-            if Zoom > 0.0 then
-               declare
-                  F : constant Long_Float := 1.0 / Zoom;
-                  S : constant Geometry.Matrix :=
-                    (A => F, B => 0.0, C => 0.0, D => F,
-                     E => Item.Anchor.X * (1.0 - F), F => Item.Anchor.Y * (1.0 - F));
-               begin
-                  Unzoomed := Current;
-                  Current := Geometry.Multiply (S, Current);
-                  In_Fixed := True;
-               end;
-            end if;
-         end;
-      end if;
-   end Begin_Annotation;
+   procedure Begin_Annotation (Item : DC.Command; From_Main : Boolean) is separate;
 
    --  End_Annotation: leaves a NoZoom appearance.
    procedure End_Annotation (From_Main : Boolean) is
