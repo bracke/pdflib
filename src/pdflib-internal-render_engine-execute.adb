@@ -7,7 +7,8 @@ procedure Execute
    Background : Colour;
    Pixels     : in out Float_Array;
    Op         : in out Budgets.Operation;
-   Result     : out Status)
+   Result     : out Status;
+   Pass       : Natural := 0)
 is
    Cells       : constant Natural := Area.Width * Area.Height;
    Mask_Bytes  : constant Byte_Count := Byte_Count (Cells) * 8;
@@ -28,6 +29,8 @@ is
    Current     : Geometry.Matrix := Device;   --  space of the running program to device
    Unzoomed    : Geometry.Matrix := Device;   --  Current outside a NoZoom appearance
    In_Fixed    : Boolean := False;            --  inside a NoZoom appearance
+   Plate_Pass  : Natural := Pass;             --  0: RGB; else the plates rendered (D33), 0 inside soft masks
+   Paint       : DD.Ink := DD.Default_Ink;    --  the ink of the paint being composited
 
    ------------------------------------------------------------------
    --  Accounted buffers
@@ -120,8 +123,29 @@ is
        X1 => Long_Float (Area.X0) + Long_Float (Area.Width) + Margin,
        Y1 => Long_Float (Area.Y0) + Long_Float (Area.Height) + Margin));
 
+   --  The subtractive process tints a colour stands for on the plates (SPECIFICATION D33).
+   function Process_Tints (C : DC.Colour) return DD.Plate_Tints is
+     (case C.Space is
+         when DC.Device_Gray => [4 => 1.0 - Float (C.Components (1)), others => 0.0],
+         when DC.Device_RGB  =>
+           [1.0 - Float (C.Components (1)), 1.0 - Float (C.Components (2)), 1.0 - Float (C.Components (3)),
+            others => 0.0],
+         when DC.Device_CMYK =>
+           [Float (C.Components (1)), Float (C.Components (2)), Float (C.Components (3)),
+            Float (C.Components (4)), others => 0.0]);
+
+   --  The additive values of the plates of the current pass.
+   function Pass_Values (Tints : DD.Plate_Tints) return RGB is
+      First : constant DD.Plate := 3 * (Plate_Pass - 1) + 1;
+   begin
+      return (1.0 - Tints (First), 1.0 - Tints (First + 1), 1.0 - Tints (First + 2));
+   end Pass_Values;
+
    function To_Rgb (C : DC.Colour) return RGB is
    begin
+      if Plate_Pass > 0 then
+         return Pass_Values (Process_Tints (C));
+      end if;
       case C.Space is
          when DC.Device_Gray =>
             return (Float (C.Components (1)), Float (C.Components (1)), Float (C.Components (1)));
@@ -135,8 +159,54 @@ is
       end case;
    end To_Rgb;
 
+   --  The colour of the current paint in C: on the plates, its ink.
+   function Paint_Rgb (C : DC.Colour) return RGB is
+   begin
+      if Plate_Pass = 0 then
+         return To_Rgb (C);
+      end if;
+      declare
+         Tints : DD.Plate_Tints := Paint.Tints;
+      begin
+         if not Paint.Process then
+            Tints (1 .. 4) := Process_Tints (C) (1 .. 4);
+         end if;
+         return Pass_Values (Tints);
+      end;
+   end Paint_Rgb;
+
+   --  An image sample of RGB colour C: on the plates, its complements (no black, no spots).
+   function Sample_Rgb (C : RGB) return RGB is
+     (if Plate_Pass <= 1 then C else (1.0, 1.0, 1.0));
+
+   --  Selects the fill or stroke ink of Item for the next paint.
+   procedure Select_Ink (Item : DC.Command; Stroking : Boolean) is
+   begin
+      if Item.Ink = 0 then
+         Paint := DD.Default_Ink;
+      elsif Stroking then
+         Paint := Data.Inks (Item.Ink).Stroke;
+      else
+         Paint := Data.Inks (Item.Ink).Fill;
+      end if;
+   end Select_Ink;
+
    ------------------------------------------------------------------
    --  Compositing
+
+   --  Composite on the plates (Plate_Pass > 0): as Composite's Into, with the
+   --  compatible overprint blend mode for the plates Paint keeps (ISO 32000-2
+   --  11.7.4.3) and Normal for spot plates under a mode that is not white-preserving (11.7.4.2).
+   procedure Into_Plates
+     (T      : in out Float_Array;
+      Index  : Natural;
+      Init   : Float_Access;
+      Group  : Float_Access;
+      Knock  : Boolean;
+      Shape  : Float;
+      Opacity : Float;
+      Source : RGB;
+      Mode   : DC.Blend_Mode) is separate;
 
    --  Composites a source of colour Source, shape Shape (coverage) and
    --  opacity Opacity at pixel Index of the top layer with Mode.
@@ -146,7 +216,9 @@ is
          Base : constant Natural := Index * 4;
          S    : constant array (0 .. 2) of Float := [Source.R, Source.G, Source.B];
       begin
-         if not Knock then
+         if Plate_Pass > 0 then
+            Into_Plates (T, Index, Init, Group, Knock, Shape, Opacity, Source, Mode);
+         elsif not Knock then
             declare
                As : constant Float := Shape * Opacity;
                Ab : constant Float := T (Base + 3);
@@ -257,9 +329,11 @@ is
 
    --  Pops the top layer and composites it onto the layer below.
    procedure Pop_Layer (Paint : Boolean := True) is
-      L : Layer := Layers.Last_Element;
+      L     : Layer := Layers.Last_Element;
+      Saved : constant DD.Ink := Execute.Paint;
    begin
       Layers.Delete_Last;
+      Execute.Paint := DD.Default_Ink;   --  a group paints every plate (ISO 32000-2 Table 146)
       if Paint then
          for Y in 0 .. Area.Height - 1 loop
             Op.Charge (Byte_Count (Area.Width), Result);
@@ -305,6 +379,7 @@ is
             end loop;
          end loop;
       end if;
+      Execute.Paint := Saved;
       Dispose (L.Pixels);
       Dispose (L.Initial);
       Dispose (L.Group_Alpha);
@@ -402,6 +477,12 @@ is
 
    procedure Run (From_Main : Boolean; First, Count : Natural; Override : Boolean; Override_Colour : RGB);
 
+   --  Evaluates soft mask Id (not cached yet) in RGB.
+   procedure Mask_In_RGB (Id : Positive; Values : out Float_Access);
+
+   --  Evaluates soft mask Id and caches it.
+   procedure Compute_Mask (Id : Positive; Values : out Float_Access);
+
    --  The soft mask Id evaluated over the area for the current program
    --  space (cached per Id and space); null for Id 0.
    procedure Mask_For (Id : Natural; Values : out Float_Access) is
@@ -417,6 +498,24 @@ is
             return;
          end if;
       end loop;
+      --  A soft mask is computed in RGB, also on the plates (ISO 32000-2 11.7.3).
+      Mask_In_RGB (Id, Values);
+   end Mask_For;
+
+   procedure Mask_In_RGB (Id : Positive; Values : out Float_Access) is
+      Saved_Pass  : constant Natural := Plate_Pass;
+      Saved_Paint : constant DD.Ink := Paint;
+   begin
+      Plate_Pass := 0;
+      Paint := DD.Default_Ink;
+      Compute_Mask (Id, Values);
+      Plate_Pass := Saved_Pass;
+      Paint := Saved_Paint;
+   end Mask_In_RGB;
+
+   procedure Compute_Mask (Id : Positive; Values : out Float_Access) is
+   begin
+      Values := null;
       declare
          M     : constant DD.Soft_Mask := Data.Masks (Id);
          Full  : Scan.Mask_Access;
@@ -481,7 +580,7 @@ is
          Drop_Mask;
          Mask_Cache.Append (Cached_Mask'(Id => Id, Device => Current, Values => Values));
       end;
-   end Mask_For;
+   end Compute_Mask;
 
    function Mask_Value (Mask : Float_Access; Index : Natural) return Float is
      (if Mask = null then 1.0 else Mask (Index));
@@ -627,18 +726,66 @@ is
       end loop;
    end Pop_Clips;
 
+   --  Fills then strokes Item, each with its ink.
+   procedure Fill_Then_Stroke (Item : DC.Command; Override : Boolean; Override_Colour : RGB) is
+   begin
+      Select_Ink (Item, False);
+      Paint_Path (Item, False, Override, Override_Colour);
+      if Result = Success then
+         Select_Ink (Item, True);
+         Paint_Path (Item, True, Override, Override_Colour);
+      end if;
+   end Fill_Then_Stroke;
+
+   --  Whether Item, filled and stroked on the plates, is one overprinting
+   --  object of ISO 32000-2 11.7.4.4 that differs from a fill then a stroke:
+   --  both inks keep plates, equal alphas, and an alpha, blend mode or soft mask.
+   function Overprint_Group (Item : DC.Command) return Boolean is
+     (Plate_Pass > 0 and then Item.Ink /= 0
+      and then (for some K of Data.Inks (Item.Ink).Fill.Keep => K)
+      and then (for some K of Data.Inks (Item.Ink).Stroke.Keep => K)
+      and then Item.Fill_Alpha = Item.Stroke_Alpha
+      and then (Item.Fill_Alpha < 1.0 or else Item.Blend /= DC.Normal or else Item.Soft_Mask /= 0));
+
+   --  B, B*, b, b* and text modes 2 and 6 that overprint (11.7.4.4): fill
+   --  and stroke at alpha 1 in a non-isolated, non-knockout group composited
+   --  with the alpha, blend mode and soft mask of Item.
+   procedure Paint_Overprint_Group (Item : DC.Command; Override : Boolean; Override_Colour : RGB) is
+      Mask  : Float_Access;
+      Inner : DC.Command := Item;
+   begin
+      Mask_For (Item.Soft_Mask, Mask);
+      if Result /= Success then
+         return;
+      end if;
+      Push_Layer (False, False, Float (Item.Fill_Alpha), Item.Blend, Mask);
+      if Result /= Success then
+         return;
+      end if;
+      Inner.Fill_Alpha := 1.0;
+      Inner.Stroke_Alpha := 1.0;
+      Inner.Blend := DC.Normal;
+      Inner.Soft_Mask := 0;
+      Inner.Alpha_Is_Shape := False;
+      Fill_Then_Stroke (Inner, Override, Override_Colour);
+      Pop_Layer (Paint => Result = Success);
+   end Paint_Overprint_Group;
+
    --  Fill_Path, Stroke_Path and Fill_And_Stroke_Path.
    procedure Path_Command (Item : DC.Command; Override : Boolean; Override_Colour : RGB) is
    begin
       case Item.Kind is
          when DC.Fill_Path =>
+            Select_Ink (Item, False);
             Paint_Path (Item, False, Override, Override_Colour);
          when DC.Stroke_Path =>
+            Select_Ink (Item, True);
             Paint_Path (Item, True, Override, Override_Colour);
          when others =>   --  DC.Fill_And_Stroke_Path
-            Paint_Path (Item, False, Override, Override_Colour);
-            if Result = Success then
-               Paint_Path (Item, True, Override, Override_Colour);
+            if Overprint_Group (Item) then
+               Paint_Overprint_Group (Item, Override, Override_Colour);
+            else
+               Fill_Then_Stroke (Item, Override, Override_Colour);
             end if;
       end case;
    end Path_Command;
@@ -713,8 +860,10 @@ is
          when DC.Pop_Clip =>
             Pop_Clips (Item.Count, Clip_Depth);
          when DC.Draw_Image =>
+            Select_Ink (Item, False);
             Draw_Image (Item, Override, Override_Colour);
          when DC.Paint_Shading =>
+            Select_Ink (Item, False);
             Shading_Command (Item);
          when DC.Begin_Group =>
             Group_Command (Item);

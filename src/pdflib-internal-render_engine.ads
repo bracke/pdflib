@@ -46,7 +46,38 @@ package Pdflib.Internal.Render_Engine is
    --  @param Pixels 4 * Width * Height values.
    --  @param Op Accounting, cancellation and diagnostics.
    --  @param Result Success, Cancelled, Resource_Limit_Exceeded or Invalid_Argument.
+   --  @param Pass 0 renders RGB; 1 .. 4 render the plates 3 * Pass - 2 ..
+   --  3 * Pass of the overprint simulation (Display_Data.Plate) as additive
+   --  values in place of red, green and blue (Execute_Plates).
    procedure Execute
+     (Data       : Display_Data.Snapshot;
+      Device     : Geometry.Matrix;
+      Area       : Scan.Region;
+      Grid       : Scan.Grid_Size;
+      Background : Colour;
+      Pixels     : in out Float_Array;
+      Op         : in out Budgets.Operation;
+      Result     : out Status;
+      Pass       : Natural := 0)
+   with Pre => Pass <= 4;
+
+   --  Renders Data as Execute does, but composited on ink plates: the
+   --  process colorants and the spot plates of its store (SPECIFICATION
+   --  D33), with the overprint parameters of its inks, three plates per
+   --  pass in accounted buffers; the plates are then shown in sRGB: the
+   --  process plates through the store's DeviceCMYK profile (or naively),
+   --  multiplied in linear light with the appearance of every spot plate
+   --  and of the background (ISO 32000-2 10.8.3). Approximate_Colour is
+   --  flagged. Parameters as Execute.
+   --  @param Data The snapshot.
+   --  @param Device Canonical-to-device transform.
+   --  @param Area The device region rendered.
+   --  @param Grid Samples per pixel axis.
+   --  @param Background Initial premultiplied pixel value.
+   --  @param Pixels 4 * Width * Height values.
+   --  @param Op Accounting, cancellation and diagnostics.
+   --  @param Result Success, Cancelled, Resource_Limit_Exceeded or Invalid_Argument.
+   procedure Execute_Plates
      (Data       : Display_Data.Snapshot;
       Device     : Geometry.Matrix;
       Area       : Scan.Region;

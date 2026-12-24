@@ -4,7 +4,7 @@ procedure Draw_Image (Item : DC.Command; Override : Boolean; Override_Colour : R
    Inv   : Geometry.Matrix;
    Valid : Boolean;
    Image : constant Images.Image_Access := Image_Cache.Get (Data.Images (Item.Image));
-   Fill  : constant RGB := (if Override then Override_Colour else To_Rgb (Item.Fill_Colour));
+   Fill  : constant RGB := (if Override then Override_Colour else Paint_Rgb (Item.Fill_Colour));
    Mask  : Float_Access;
 
    --  Sample of a plane with Channels bytes per pixel at (U, V).
@@ -83,9 +83,9 @@ begin
                         C := Fill;
                         A := Sample (Image.Alpha, Image.Width, Image.Height, 1, 1, U, V, Smooth);
                      else
-                        C := (Sample (Image.Colour, Image.Width, Image.Height, 3, 1, U, V, Smooth),
-                              Sample (Image.Colour, Image.Width, Image.Height, 3, 2, U, V, Smooth),
-                              Sample (Image.Colour, Image.Width, Image.Height, 3, 3, U, V, Smooth));
+                        C := Sample_Rgb ((Sample (Image.Colour, Image.Width, Image.Height, 3, 1, U, V, Smooth),
+                                          Sample (Image.Colour, Image.Width, Image.Height, 3, 2, U, V, Smooth),
+                                          Sample (Image.Colour, Image.Width, Image.Height, 3, 3, U, V, Smooth)));
                         if Image.Alpha /= null then
                            A := Sample (Image.Alpha, Image.Width, Image.Height, 1, 1, U, V, Smooth);
                         end if;

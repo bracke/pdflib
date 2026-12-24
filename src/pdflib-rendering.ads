@@ -73,6 +73,12 @@ package Pdflib.Rendering is
    --  @field Samples Antialiasing grid.
    --  @field Output The device RGB the pixels are converted to; No_Profile
    --  (the default) leaves them in sRGB. The background is given in sRGB.
+   --  @field Simulate_Overprint Whether a page that overprints (graphics
+   --  state OP or op true, ISO 32000-2 8.6.7) is composited on simulated ink
+   --  plates, CMYK and up to eight spot colorants, then shown in RGB
+   --  (SPECIFICATION D33; flags Approximate_Colour). False paints every
+   --  object as if overprint were off (knockout). Pages that do not
+   --  overprint render alike either way.
    type Render_Options is record
       Format           : Pixel_Format := RGBA8_Premultiplied;
       Background       : Background_Kind := Opaque_White;
@@ -81,6 +87,7 @@ package Pdflib.Rendering is
       Background_Blue  : Unit_Interval := 1.0;
       Samples          : Antialiasing := Grid_4x4;
       Output           : Colour_Profiles.Output_Profile := Colour_Profiles.No_Profile;
+      Simulate_Overprint : Boolean := True;
    end record;
 
    --  RGBA8_Premultiplied sRGB on opaque white with Grid_4x4 antialiasing.

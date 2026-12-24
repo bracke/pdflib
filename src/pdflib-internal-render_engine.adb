@@ -156,6 +156,17 @@ package body Pdflib.Internal.Render_Engine is
       Background : Colour;
       Pixels     : in out Float_Array;
       Op         : in out Budgets.Operation;
+      Result     : out Status;
+      Pass       : Natural := 0) is separate;
+
+   procedure Execute_Plates
+     (Data       : Display_Data.Snapshot;
+      Device     : Geometry.Matrix;
+      Area       : Scan.Region;
+      Grid       : Scan.Grid_Size;
+      Background : Colour;
+      Pixels     : in out Float_Array;
+      Op         : in out Budgets.Operation;
       Result     : out Status) is separate;
 
 end Pdflib.Internal.Render_Engine;

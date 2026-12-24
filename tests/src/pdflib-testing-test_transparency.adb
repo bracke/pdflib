@@ -582,8 +582,6 @@ package body Pdflib.Testing.Test_Transparency is
    begin
       --  Visible-output features that are not simulated fail in Strict
       --  and make Best_Effort lists incomplete.
-      Expect_Failure (State ("/OP true"), Unsupported_Feature, Diagnostics.Feature_Unsupported, "overprint");
-      Expect_Failure (State ("/op true"), Unsupported_Feature, Diagnostics.Feature_Unsupported, "fill overprint");
       Expect_Failure (State ("/BM /Hue"), Unsupported_Feature, Diagnostics.Feature_Unsupported, "nonseparable");
       Expect_Failure (State ("/BM /Unknown"), Unsupported_Feature, Diagnostics.Feature_Unsupported, "unknown mode");
       Expect_Failure (State ("/TR << /FunctionType 2 /Domain [0 1] /C0 [0] /C1 [1] /N 2 >>"), Unsupported_Feature,
@@ -595,9 +593,10 @@ package body Pdflib.Testing.Test_Transparency is
          Messages : Diagnostics.Diagnostic_List;
          Result   : Status;
       begin
-         Build (State ("/OP true"), List, Messages, Result, DL.Best_Effort);
-         Assert (Result = Incomplete_Rendering and then not DL.Is_Complete (List), "overprint best effort");
-         Assert (Messages.Flags (Diagnostics.Unsupported_Visible_Content), "overprint flag");
+         --  Overprint is simulated (SPECIFICATION D33).
+         Build (State ("/OP true /op true /OPM 1"), List, Messages, Result);
+         Assert (Result = Success and then DL.Is_Complete (List), "overprint is simulated");
+         Assert (not Messages.Flags (Diagnostics.Unsupported_Visible_Content), "overprint is not reported");
       end;
       --  Neutral defaults are accepted.
       declare

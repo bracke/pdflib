@@ -13,7 +13,7 @@ procedure Paint_Path (Item : DC.Command; Stroking : Boolean; Override : Boolean;
       Valid     : Boolean;
       Lo_X, Hi_X, Lo_Y, Hi_Y : Long_Float;
       Box       : constant Scan.Pixel_Box := Touched;
-      Cell_Colour : constant RGB := To_Rgb (Colour);
+      Cell_Colour : constant RGB := Paint_Rgb (Colour);
 
       --  Pattern-space bounds of the painted device box.
       procedure Pattern_Bounds is
@@ -121,7 +121,7 @@ begin
       return;
    end if;
    if Pattern_Id = 0 then
-      Paint_Solid ((if Override then Override_Colour else To_Rgb (Colour)), Alpha, Mask, Item.Blend,
+      Paint_Solid ((if Override then Override_Colour else Paint_Rgb (Colour)), Alpha, Mask, Item.Blend,
                    Item.Alpha_Is_Shape);
       return;
    end if;

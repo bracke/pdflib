@@ -164,6 +164,24 @@ package body Pdflib.Rendering is
       and then Device.E'Valid and then Device.F'Valid);
 
    --  The background the page is composed over.
+   --  Renders one band, on ink plates when the page overprints and the options simulate it (SPECIFICATION D33).
+   procedure Execute_Band
+     (Data    : DD.Snapshot;
+      Device  : Geometry.Matrix;
+      Area    : Internal.Scan.Region;
+      Options : Render_Options;
+      Back    : Engine.Colour;
+      Band    : in out Engine.Float_Array;
+      Op      : in out Internal.Budgets.Operation;
+      Result  : out Status) is
+   begin
+      if Options.Simulate_Overprint and then Data.Overprint then
+         Engine.Execute_Plates (Data, Device, Area, Grid_Of (Options.Samples), Back, Band, Op, Result);
+      else
+         Engine.Execute (Data, Device, Area, Grid_Of (Options.Samples), Back, Band, Op, Result);
+      end if;
+   end Execute_Band;
+
    function Background_Of (Options : Render_Options) return Engine.Colour is
      (case Options.Background is
          when Opaque_White => (1.0, 1.0, 1.0, 1.0),
@@ -240,10 +258,9 @@ package body Pdflib.Rendering is
                Rows : constant Positive := Natural'Min (Band_Rows, Region.Height - Row);
                Band : Engine.Float_Array renames Floats (0 .. Region.Width * Rows * 4 - 1);
             begin
-               Engine.Execute
-                 (Data, Device,
-                  (X0 => Region.X, Y0 => Region.Y + Row, Width => Region.Width, Height => Rows),
-                  Grid_Of (Options.Samples), Back, Band, Op, Result);
+               Execute_Band
+                 (Data, Device, (X0 => Region.X, Y0 => Region.Y + Row, Width => Region.Width, Height => Rows),
+                  Options, Back, Band, Op, Result);
                exit when Result /= Success;
                if Colour_Profiles.Is_Set (Options.Output) then
                   To_Device (Band, Options.Output);
