@@ -87,6 +87,79 @@ package body Pdflib.Internal.Appearance_Text is
             when 'A' .. 'F' => Natural (C) - Character'Pos ('A') + 10,
             when 'a' .. 'f' => Natural (C) - Character'Pos ('a') + 10,
             when others => -1);
+      --  A name token at I ('/' and the name, #xx escapes decoded), pushed.
+      procedure Read_Name is
+         Name : Unbounded_String;
+      begin
+         I := I + 1;
+         while I <= Bytes'Last and then not Is_White (Bytes (I)) and then not Is_Delimiter (Bytes (I)) loop
+            if Character'Val (Bytes (I)) = '#' and then I + 2 <= Bytes'Last
+              and then Hex_Value (Bytes (I + 1)) >= 0 and then Hex_Value (Bytes (I + 2)) >= 0
+            then
+               Append (Name, Character'Val (16 * Hex_Value (Bytes (I + 1)) + Hex_Value (Bytes (I + 2))));
+               I := I + 3;
+            else
+               Append (Name, Character'Val (Bytes (I)));
+               I := I + 1;
+            end if;
+         end loop;
+         Push ((Kind => Name_Operand, Number => 0.0, Name => Name));
+      end Read_Name;
+
+      --  Whether the token ends at I: the end of the bytes, white space or a delimiter.
+      function Token_Ends return Boolean is
+        (I > Bytes'Last or else Is_White (Bytes (I)) or else Is_Delimiter (Bytes (I)));
+
+      --  A number token at I, whose first character is C, pushed.
+      procedure Read_Number (C : Byte) is
+         Start    : constant Positive := I;
+         Digit_Count   : Natural := 0;
+         Points   : Natural := 0;
+         Whole    : Long_Float := 0.0;
+         Scale    : Long_Float := 1.0;
+         Negative : constant Boolean := Character'Val (C) = '-';
+      begin
+         if Character'Val (C) in '+' | '-' then
+            I := I + 1;
+         end if;
+         while I <= Bytes'Last and then Character'Val (Bytes (I)) in '0' .. '9' | '.' loop
+            if Character'Val (Bytes (I)) = '.' then
+               Points := Points + 1;
+            elsif Digit_Count < 12 then
+               Digit_Count := Digit_Count + 1;
+               Whole := Whole * 10.0 + Long_Float (Natural (Bytes (I)) - Character'Pos ('0'));
+               if Points > 0 then
+                  Scale := Scale * 10.0;
+               end if;
+            else
+               Valid := False;   --  more digits than any sensible DA needs
+            end if;
+            I := I + 1;
+         end loop;
+         if Digit_Count = 0 or else Points > 1 or else not Token_Ends then
+            Valid := False;
+         end if;
+         pragma Assert (I > Start);
+         Push ((Kind => Number_Operand, Number => (if Negative then -Whole else Whole) / Scale,
+                Name => Null_Unbounded_String));
+      end Read_Number;
+
+      --  An operator token at I, run.
+      procedure Read_Operator is
+         Name : Unbounded_String;
+      begin
+         while I <= Bytes'Last and then Character'Val (Bytes (I)) in 'A' .. 'Z' | 'a' .. 'z' | '0' .. '9' | '*'
+           | ''' | '"'
+         loop
+            Append (Name, Character'Val (Bytes (I)));
+            I := I + 1;
+         end loop;
+         if not Token_Ends then
+            Valid := False;
+         else
+            Run_Operator (To_String (Name));
+         end if;
+      end Read_Operator;
    begin
       Value := (others => <>);
       Valid := True;
@@ -101,74 +174,11 @@ package body Pdflib.Internal.Appearance_Text is
                   I := I + 1;
                end loop;
             elsif Character'Val (C) = '/' then
-               declare
-                  Name : Unbounded_String;
-               begin
-                  I := I + 1;
-                  while I <= Bytes'Last and then not Is_White (Bytes (I)) and then not Is_Delimiter (Bytes (I)) loop
-                     if Character'Val (Bytes (I)) = '#' and then I + 2 <= Bytes'Last
-                       and then Hex_Value (Bytes (I + 1)) >= 0 and then Hex_Value (Bytes (I + 2)) >= 0
-                     then
-                        Append (Name, Character'Val (16 * Hex_Value (Bytes (I + 1)) + Hex_Value (Bytes (I + 2))));
-                        I := I + 3;
-                     else
-                        Append (Name, Character'Val (Bytes (I)));
-                        I := I + 1;
-                     end if;
-                  end loop;
-                  Push ((Kind => Name_Operand, Number => 0.0, Name => Name));
-               end;
+               Read_Name;
             elsif Character'Val (C) in '0' .. '9' | '+' | '-' | '.' then
-               declare
-                  Start    : constant Positive := I;
-                  Digit_Count   : Natural := 0;
-                  Points   : Natural := 0;
-                  Whole    : Long_Float := 0.0;
-                  Scale    : Long_Float := 1.0;
-                  Negative : constant Boolean := Character'Val (C) = '-';
-               begin
-                  if Character'Val (C) in '+' | '-' then
-                     I := I + 1;
-                  end if;
-                  while I <= Bytes'Last and then Character'Val (Bytes (I)) in '0' .. '9' | '.' loop
-                     if Character'Val (Bytes (I)) = '.' then
-                        Points := Points + 1;
-                     elsif Digit_Count < 12 then
-                        Digit_Count := Digit_Count + 1;
-                        Whole := Whole * 10.0 + Long_Float (Natural (Bytes (I)) - Character'Pos ('0'));
-                        if Points > 0 then
-                           Scale := Scale * 10.0;
-                        end if;
-                     else
-                        Valid := False;   --  more digits than any sensible DA needs
-                     end if;
-                     I := I + 1;
-                  end loop;
-                  if Digit_Count = 0 or else Points > 1 or else (I <= Bytes'Last and then not Is_White (Bytes (I))
-                                                            and then not Is_Delimiter (Bytes (I)))
-                  then
-                     Valid := False;
-                  end if;
-                  pragma Assert (I > Start);
-                  Push ((Kind => Number_Operand, Number => (if Negative then -Whole else Whole) / Scale,
-                         Name => Null_Unbounded_String));
-               end;
+               Read_Number (C);
             elsif Character'Val (C) in 'A' .. 'Z' | 'a' .. 'z' | '*' | ''' | '"' then
-               declare
-                  Name : Unbounded_String;
-               begin
-                  while I <= Bytes'Last and then Character'Val (Bytes (I)) in 'A' .. 'Z' | 'a' .. 'z' | '0' .. '9' | '*'
-                    | ''' | '"'
-                  loop
-                     Append (Name, Character'Val (Bytes (I)));
-                     I := I + 1;
-                  end loop;
-                  if I <= Bytes'Last and then not Is_White (Bytes (I)) and then not Is_Delimiter (Bytes (I)) then
-                     Valid := False;
-                  else
-                     Run_Operator (To_String (Name));
-                  end if;
-               end;
+               Read_Operator;
             else
                Valid := False;   --  strings, arrays, dictionaries and other tokens
             end if;
@@ -176,54 +186,77 @@ package body Pdflib.Internal.Appearance_Text is
       end loop;
    end Parse_DA;
 
+   --  The standard 14 font names, by Fonts.Standard_Index: Courier and Helvetica.
+   function Courier_Or_Helvetica (Index : Positive) return String is
+     (case Index is
+         when 1 => "Courier", when 2 => "Courier-Bold", when 3 => "Courier-Oblique",
+         when 4 => "Courier-BoldOblique", when 6 => "Helvetica-Bold", when 7 => "Helvetica-Oblique",
+         when 8 => "Helvetica-BoldOblique", when others => "Helvetica");
+
+   --  The standard 14 font name of a Fonts.Standard_Index; Helvetica for 0.
+   function Font_Name (Index : Natural) return String is
+     (case Index is
+         when 9 => "Times-Roman", when 10 => "Times-Bold", when 11 => "Times-Italic",
+         when 12 => "Times-BoldItalic", when 13 => "Symbol", when 14 => "ZapfDingbats",
+         when 1 .. 8 => Courier_Or_Helvetica (Index), when others => "Helvetica");
+
+   --  The conventional AcroForm resource names of the standard fonts (ISO 32000-2 12.7.4.3), with their
+   --  Fonts.Standard_Index.
+   type Abbreviation is record
+      Name  : String (1 .. 4);
+      Index : Positive;
+   end record;
+   Abbreviations : constant array (1 .. 14) of Abbreviation :=
+     [("Helv", 5), ("HeBo", 6), ("HeOb", 7), ("HeBO", 8), ("TiRo", 9), ("TiBo", 10), ("TiIt", 11),
+      ("TiBI", 12), ("Cour", 1), ("CoBo", 2), ("CoOb", 3), ("CoBO", 4), ("Symb", 13), ("ZaDb", 14)];
+
    function Standard_Name (Resource_Name : String) return String is
    begin
-      if Resource_Name = "Helv" then
-         return "Helvetica";
-      elsif Resource_Name = "HeBo" then
-         return "Helvetica-Bold";
-      elsif Resource_Name = "HeOb" then
-         return "Helvetica-Oblique";
-      elsif Resource_Name = "HeBO" then
-         return "Helvetica-BoldOblique";
-      elsif Resource_Name = "TiRo" then
-         return "Times-Roman";
-      elsif Resource_Name = "TiBo" then
-         return "Times-Bold";
-      elsif Resource_Name = "TiIt" then
-         return "Times-Italic";
-      elsif Resource_Name = "TiBI" then
-         return "Times-BoldItalic";
-      elsif Resource_Name = "Cour" then
-         return "Courier";
-      elsif Resource_Name = "CoBo" then
-         return "Courier-Bold";
-      elsif Resource_Name = "CoOb" then
-         return "Courier-Oblique";
-      elsif Resource_Name = "CoBO" then
-         return "Courier-BoldOblique";
-      elsif Resource_Name = "Symb" then
-         return "Symbol";
-      elsif Resource_Name = "ZaDb" then
-         return "ZapfDingbats";
-      end if;
-      case Fonts.Standard_Index (Resource_Name) is
-         when 1 => return "Courier";
-         when 2 => return "Courier-Bold";
-         when 3 => return "Courier-Oblique";
-         when 4 => return "Courier-BoldOblique";
-         when 6 => return "Helvetica-Bold";
-         when 7 => return "Helvetica-Oblique";
-         when 8 => return "Helvetica-BoldOblique";
-         when 9 => return "Times-Roman";
-         when 10 => return "Times-Bold";
-         when 11 => return "Times-Italic";
-         when 12 => return "Times-BoldItalic";
-         when 13 => return "Symbol";
-         when 14 => return "ZapfDingbats";
-         when others => return "Helvetica";
-      end case;
+      for A of Abbreviations loop
+         if Resource_Name = A.Name then
+            return Font_Name (A.Index);
+         end if;
+      end loop;
+      return Font_Name (Fonts.Standard_Index (Resource_Name));
    end Standard_Name;
+
+   --  The scalar of a numeric character reference's text ("#65", "#x41"); -1 when it is not one of a
+   --  valid scalar. Entity starts with '#' and has at least two characters.
+   function Numeric_Entity (Entity : Wide_Wide_String) return Integer is
+      function Lower (C : Wide_Wide_Character) return Wide_Wide_Character is
+        (if C in 'A' .. 'Z' then Wide_Wide_Character'Val (Wide_Wide_Character'Pos (C) + 32) else C);
+      Hex_Form : constant Boolean := Lower (Entity (Entity'First + 1)) = 'x';
+      Base     : constant Natural := (if Hex_Form then 16 else 10);
+      Sum      : Natural := 0;
+   begin
+      for D of Entity ((if Hex_Form then Entity'First + 2 else Entity'First + 1) .. Entity'Last) loop
+         declare
+            L : constant Wide_Wide_Character := Lower (D);
+            V : constant Integer :=
+              (if L in '0' .. '9' then Wide_Wide_Character'Pos (L) - Character'Pos ('0')
+               elsif Hex_Form and then L in 'a' .. 'f'
+               then Wide_Wide_Character'Pos (L) - Character'Pos ('a') + 10
+               else -1);
+         begin
+            if V < 0 or else Sum > 16#10FFFF# then
+               Sum := Natural'Last;
+               exit;
+            end if;
+            Sum := Sum * Base + V;
+         end;
+      end loop;
+      return (if Sum in 1 .. 16#D7FF# | 16#E000# .. 16#10FFFF# then Sum else -1);
+   end Numeric_Entity;
+
+   --  The scalar of a character reference's text between '&' and ';'; -1 when it is none.
+   function Entity_Value (Entity : Wide_Wide_String) return Integer is
+     (if Entity = "amp" then Character'Pos ('&')
+      elsif Entity = "lt" then Character'Pos ('<')
+      elsif Entity = "gt" then Character'Pos ('>')
+      elsif Entity = "quot" then Character'Pos ('"')
+      elsif Entity = "apos" then Character'Pos (''')
+      elsif Entity'Length >= 2 and then Entity (Entity'First) = '#' then Numeric_Entity (Entity)
+      else -1);
 
    function Plain_Text (Rich : Wide_Wide_String) return Wide_Wide_String is
       LF     : constant Wide_Wide_Character := Wide_Wide_Character'Val (10);
@@ -241,103 +274,67 @@ package body Pdflib.Internal.Appearance_Text is
 
       function Lower (C : Wide_Wide_Character) return Wide_Wide_Character is
         (if C in 'A' .. 'Z' then Wide_Wide_Character'Val (Wide_Wide_Character'Pos (C) + 32) else C);
+
+      --  A tag at I ('<'): skipped, a line break put for </p>, </div> and <br>.
+      procedure Read_Tag is
+         Closing : Boolean := False;
+         Name    : Wide_Wide_String (1 .. 8);
+         Length  : Natural := 0;
+      begin
+         I := I + 1;
+         if I <= Rich'Last and then Rich (I) = '/' then
+            Closing := True;
+            I := I + 1;
+         end if;
+         while I <= Rich'Last and then Lower (Rich (I)) in 'a' .. 'z' | '0' .. '9' | ':' loop
+            if Length < Name'Last then
+               Length := Length + 1;
+               Name (Length) := Lower (Rich (I));
+            end if;
+            I := I + 1;
+         end loop;
+         while I <= Rich'Last and then Rich (I) /= '>' loop
+            I := I + 1;
+         end loop;
+         I := I + 1;
+         declare
+            Tag : constant Wide_Wide_String := Name (1 .. Length);
+         begin
+            if (Closing and then (Tag = "p" or else Tag = "div")) or else (not Closing and then Tag = "br")
+            then
+               Put (LF);
+            end if;
+         end;
+      end Read_Tag;
+
+      --  A character reference at I ('&'), put as its scalar; any other '&' is kept as it is.
+      procedure Read_Entity is
+         Stop  : Natural := I + 1;
+         Value : Integer := -1;
+      begin
+         while Stop <= Rich'Last and then Stop - I <= 10 and then Rich (Stop) /= ';' loop
+            Stop := Stop + 1;
+         end loop;
+         if Stop <= Rich'Last and then Rich (Stop) = ';' then
+            Value := Entity_Value (Rich (I + 1 .. Stop - 1));
+         end if;
+         if Value >= 0 then
+            Put (Wide_Wide_Character'Val (Value));
+            I := Stop + 1;
+         else
+            Put ('&');   --  not an entity: kept as it is
+            I := I + 1;
+         end if;
+      end Read_Entity;
    begin
       while I <= Rich'Last loop
          declare
             C : constant Wide_Wide_Character := Rich (I);
          begin
             if C = '<' then
-               declare
-                  Closing : Boolean := False;
-                  Name    : Wide_Wide_String (1 .. 8);
-                  Length  : Natural := 0;
-               begin
-                  I := I + 1;
-                  if I <= Rich'Last and then Rich (I) = '/' then
-                     Closing := True;
-                     I := I + 1;
-                  end if;
-                  while I <= Rich'Last and then Lower (Rich (I)) in 'a' .. 'z' | '0' .. '9' | ':' loop
-                     if Length < Name'Last then
-                        Length := Length + 1;
-                        Name (Length) := Lower (Rich (I));
-                     end if;
-                     I := I + 1;
-                  end loop;
-                  while I <= Rich'Last and then Rich (I) /= '>' loop
-                     I := I + 1;
-                  end loop;
-                  I := I + 1;
-                  declare
-                     Tag : constant Wide_Wide_String := Name (1 .. Length);
-                  begin
-                     if (Closing and then (Tag = "p" or else Tag = "div")) or else (not Closing and then Tag = "br")
-                     then
-                        Put (LF);
-                     end if;
-                  end;
-               end;
+               Read_Tag;
             elsif C = '&' then
-               declare
-                  Stop  : Natural := I + 1;
-                  Value : Integer := -1;
-               begin
-                  while Stop <= Rich'Last and then Stop - I <= 10 and then Rich (Stop) /= ';' loop
-                     Stop := Stop + 1;
-                  end loop;
-                  if Stop <= Rich'Last and then Rich (Stop) = ';' then
-                     declare
-                        Entity : constant Wide_Wide_String := Rich (I + 1 .. Stop - 1);
-                     begin
-                        if Entity = "amp" then
-                           Value := Character'Pos ('&');
-                        elsif Entity = "lt" then
-                           Value := Character'Pos ('<');
-                        elsif Entity = "gt" then
-                           Value := Character'Pos ('>');
-                        elsif Entity = "quot" then
-                           Value := Character'Pos ('"');
-                        elsif Entity = "apos" then
-                           Value := Character'Pos (''');
-                        elsif Entity'Length >= 2 and then Entity (Entity'First) = '#' then
-                           declare
-                              Hex_Form : constant Boolean := Lower (Entity (Entity'First + 1)) = 'x';
-                              Base     : constant Natural := (if Hex_Form then 16 else 10);
-                              Sum      : Natural := 0;
-                           begin
-                              for D of Entity ((if Hex_Form then Entity'First + 2 else Entity'First + 1)
-                                               .. Entity'Last)
-                              loop
-                                 declare
-                                    L : constant Wide_Wide_Character := Lower (D);
-                                    V : constant Integer :=
-                                      (if L in '0' .. '9' then Wide_Wide_Character'Pos (L) - Character'Pos ('0')
-                                       elsif Hex_Form and then L in 'a' .. 'f'
-                                       then Wide_Wide_Character'Pos (L) - Character'Pos ('a') + 10
-                                       else -1);
-                                 begin
-                                    if V < 0 or else Sum > 16#10FFFF# then
-                                       Sum := Natural'Last;
-                                       exit;
-                                    end if;
-                                    Sum := Sum * Base + V;
-                                 end;
-                              end loop;
-                              if Sum in 1 .. 16#D7FF# | 16#E000# .. 16#10FFFF# then
-                                 Value := Sum;
-                              end if;
-                           end;
-                        end if;
-                     end;
-                  end if;
-                  if Value >= 0 then
-                     Put (Wide_Wide_Character'Val (Value));
-                     I := Stop + 1;
-                  else
-                     Put (C);   --  not an entity: kept as it is
-                     I := I + 1;
-                  end if;
-               end;
+               Read_Entity;
             else
                Put ((if Wide_Wide_Character'Pos (C) in 9 | 10 | 13 then ' ' else C));
                I := I + 1;
@@ -427,6 +424,35 @@ package body Pdflib.Internal.Appearance_Text is
       begin
          Glyphs.Append (Glyph'(Kind => Kind, Code => Code, Width => Item.Widths (Code)));
       end Add;
+
+      --  The glyph of scalar S in a direct (Latin-1 coded) encoder.
+      procedure Add_Direct (S : Natural) is
+      begin
+         if S in 0 .. 255 and then S not in 9 | 10 | 13 then
+            Add ((if S = 32 then Space else Normal), Byte (S));
+         elsif S not in 0 .. 31 then
+            Missing := True;
+         end if;
+      end Add_Direct;
+
+      --  The glyph of scalar S through the encoder's code map.
+      procedure Add_Mapped (S : Natural) is
+         Scalar : constant Natural := (if S in 9 | 10 | 13 then 32 else S);
+         Found  : constant Code_Maps.Cursor := Item.Codes.Find (Scalar);
+      begin
+         if Code_Maps.Has_Element (Found) then
+            Add ((if Scalar = 32 then Space else Normal), Code_Maps.Element (Found));
+         elsif Scalar = 16#A0# and then Code_Maps.Has_Element (Space_Code) then
+            Add (Normal, Code_Maps.Element (Space_Code));   --  a no-break space that does not break
+         elsif Scalar < 32 then
+            null;   --  other control characters show nothing
+         else
+            Missing := True;
+            if Code_Maps.Has_Element (Question) then
+               Add (Normal, Code_Maps.Element (Question));
+            end if;
+         end if;
+      end Add_Mapped;
    begin
       Glyphs.Clear;
       Missing := False;
@@ -440,29 +466,9 @@ package body Pdflib.Internal.Appearance_Text is
                   K := K + 1;
                end if;
             elsif Item.Direct then
-               if S in 0 .. 255 and then S not in 9 | 10 | 13 then
-                  Add ((if S = 32 then Space else Normal), Byte (S));
-               elsif S not in 0 .. 31 then
-                  Missing := True;
-               end if;
+               Add_Direct (S);
             else
-               declare
-                  Scalar : constant Natural := (if S in 9 | 10 | 13 then 32 else S);
-                  Found  : constant Code_Maps.Cursor := Item.Codes.Find (Scalar);
-               begin
-                  if Code_Maps.Has_Element (Found) then
-                     Add ((if Scalar = 32 then Space else Normal), Code_Maps.Element (Found));
-                  elsif Scalar = 16#A0# and then Code_Maps.Has_Element (Space_Code) then
-                     Add (Normal, Code_Maps.Element (Space_Code));   --  a no-break space that does not break
-                  elsif Scalar < 32 then
-                     null;   --  other control characters show nothing
-                  else
-                     Missing := True;
-                     if Code_Maps.Has_Element (Question) then
-                        Add (Normal, Code_Maps.Element (Question));
-                     end if;
-                  end if;
-               end;
+               Add_Mapped (S);
             end if;
          end;
          K := K + 1;
