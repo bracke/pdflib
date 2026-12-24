@@ -164,3 +164,8 @@
   (Noto CJK's fullwidth colon), are drawn (textrender 3db6a70); textrender now matches HarfBuzz on every
   glyph compared. Language escapes in UTF-8 text strings are removed from the text, as in UTF-16BE ones
   (SPECIFICATION D31, D31-07, P15-03).
+- Overprint is simulated: OP, op and OPM are no longer Unsupported_Feature. A page whose painting overprints is
+  composited on CMYK and up to eight spot ink plates with the compatible overprint blend mode of ISO 32000-2
+  11.7.4 and shown in RGB through the CMYK output intent (or naively), spot plates through their tint
+  transform; other pages render as before. `Render_Options.Simulate_Overprint` (default True) turns it off,
+  giving the knockout result; `Display_Commands.Command` gains `Ink` (SPECIFICATION D33, D33-01..06).

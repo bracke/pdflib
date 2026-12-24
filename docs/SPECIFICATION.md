@@ -817,3 +817,122 @@ during implementation that refine it.
     (UniJIS-UTF16-V, 日本語、。！？「」 at 24 pt, 144 dpi) drawn with Noto Sans CJK JP matches Poppler
     (mean difference 0.5 of 255, 265 pixels over 64 at glyph edges); with a fullwidth colon, pdflib
     draws the vertical colon where Poppler and MuPDF draw it upright.
+- D33 (after phase 16, 2026-12-24, at the user's decisions: ink plates, on by default): overprint is
+  simulated. Until now /OP or /op true was Unsupported_Feature (Strict) or Unsupported_Visible_Content
+  (Best_Effort), because the RGB renderer could only knock out.
+  - Graphics state (ISO 32000-2 8.4.5 Table 57, 8.6.7): /OP sets the stroking overprint parameter and,
+    when the same dictionary has no /op, the nonstroking one too; /op sets the nonstroking one (fills,
+    text fills, images, shadings); /OPM 1 is the nonzero overprint mode. A tint is zero when the value in
+    the file is 0.0 (before any conversion, 8.6.7). Nonzero mode applies to fills, strokes, text and
+    stencil masks in DeviceCMYK given directly (`k`/`K`, /DeviceCMYK, DeviceCMYK under a CMYK output
+    intent); not to images or shadings (8.6.7), not to Indexed over DeviceCMYK (Table 146: "specified
+    directly"), not to ICCBased CMYK: 8.6.5.7 extends it to CIE-based spaces that a processor converts
+    implicitly to the device space, which pdflib never does, so ICCBased CMYK values are put on the
+    process plates as given but every one of them is painted. (Ghostscript 10.02 left the backdrop
+    unchanged for index 0 of an Indexed DeviceCMYK space whose entry is magenta 0.5, as if the index were
+    the tint; MuPDF 1.23.10 and pdflib paint the magenta and erase the cyan.)
+  - Colorants (8.6.6.4, 8.6.6.5, 11.7.3): every colour space a list resolves records, per tint
+    component, the plate it marks: Cyan, Magenta, Yellow and Black are the process plates; /All marks
+    every plate in use; /None marks nothing (and still never paints, as before); any other name is a spot
+    colorant. The first eight distinct spot names of a display list get a plate each
+    (`Functions.Max_Spots`, in the list's function store) with an appearance: the colour of that tint
+    alone, every other component 0, through the space's tint transform and alternate, sampled at 256 tints
+    (as the renderer shows it in sRGB; a second definition of a name does not replace the first). A
+    colour with a spot colorant beyond the eighth is painted as the process colour its alternate gives,
+    with `Approximate_Colour` (the user asked for a reasonable, documented rule; dropping such pages to
+    knockout would also lose the overprint of everything else on them).
+  - Paint (11.7.4.5 Table 146): the compiler gives each painting command an ink (`Command.Ink`, an
+    identifier into the list's inks; 0 for the default, so lists without overprint or spots store none):
+    the tints it puts on each plate and the plates it keeps. Without overprint every plate is painted,
+    unspecified ones with tint 0. With overprint: a process colour space (DeviceGray, DeviceRGB,
+    DeviceCMYK, calibrated, ICCBased, Lab, Indexed, patterns, images, shadings) paints the process
+    plates and keeps the spot plates; in nonzero mode DeviceCMYK also keeps the process plates whose tint
+    is 0; Separation and DeviceN paint their named plates and keep every other one. Process tints of
+    DeviceCMYK and ICCBased CMYK are kept as given, also when an output intent or profile converted the
+    colour for the RGB path; DeviceGray is black 1 - g and DeviceRGB the complements without black
+    generation (10.4.2 leaves BG and UCR to the device; without it, naive conversion gives back exactly
+    the RGB colour, so overprinting one object does not shift the rest of the page).
+  - Which pages: a list whose inks keep at least one plate (`Display_Data.Snapshot.Overprint`) is
+    rendered on plates when `Render_Options.Simulate_Overprint` is True (the default); every other list,
+    and every list with the option False, takes the RGB path, unchanged in pixels and cost. Overprint
+    without effect, such as OPM 0 DeviceCMYK on a page without spot colorants, keeps no plate. With the
+    option False the result is the knockout of earlier releases, now without an Unsupported report: the
+    compiler no longer reports OP/op, and the choice is the caller's.
+  - Compositing (11.3, 11.7.4.3): plates hold additive values (1 - tint), so the ordinary compositing
+    formulas, groups, knockout and backdrop removal apply per plate, and only one shape and opacity are
+    kept per pixel (11.7.3). The renderer runs the display list once per three plates (two passes for
+    CMYK and up to two spots, at most four), each pass the same engine with the plate values in place of
+    red, green and blue, into two accounted buffers of 16 bytes per pixel (reserved before allocation;
+    work charged per pass). The compatible overprint blend mode: B (Cb, Cs) = Cb on a kept plate, and the
+    unspecified source value there is 1 (11.7.3). Under a blend mode other than Normal the object is
+    treated as alone in a non-isolated, non-knockout group composited with that mode (11.7.4.3): for a
+    kept plate the group's colour after backdrop removal, Cn + (Cn - Cb) (Ab / As - Ab) with Cn = (Ab Cb +
+    As (1 - Ab)) / (Ab + As - Ab As), is blended with the mode; painted plates blend their source as
+    usual. Spot plates take Normal under Difference and Exclusion, the modes that are not
+    white-preserving (11.7.4.2). A transparency group, a tiling pattern's cells and the implicit group of
+    a combined fill and stroke paint every plate when composited (Table 146, last row). Combined fill and
+    stroke (B, B*, b, b*, text modes 2 and 6) whose fill and stroke both keep plates, with equal alphas,
+    and with an alpha below 1, a blend mode or a soft mask, is a non-isolated, non-knockout group in which
+    both are painted at alpha 1 with the compatible mode, composited with the object's alpha, mode and
+    soft mask (11.7.4.4, first case); in the other cases fill and stroke are painted one after the other,
+    as on the RGB path (the second case's knockout group is not made there either). Soft masks are
+    computed on the RGB path, so their groups never see plates (11.7.3: "spot colours shall not be
+    available in a transparency group XObject that is used to define a soft mask"). A group's /CS does not
+    change the plates (it already only approximates on the RGB path): process names in a Separation inside
+    an RGB group mark the process plates instead of turning to the alternate (11.7.3) — approximated.
+  - Nonseparable blend modes (11.3.5.3, D32 adds them): on plates C, M and Y blend as the complementary
+    R, G and B; K is the backdrop's for Hue, Saturation and Color and the source's for Luminosity; spot
+    plates take Normal (11.7.4.2). The plate compositor (`Render_Engine.Execute.Into_Plates.Plate_Mode`)
+    lists the separable modes only, so a build with D32's modes does not compile until they are given
+    this rule.
+  - Showing the plates (10.8.3, separation simulation): the process plates are converted together to
+    sRGB, through the list's CMYK output intent profile (D30) when it has one, else naively as on the RGB
+    path; each spot plate with ink is its appearance at that tint; these are multiplied in linear light
+    (IEC 61966-2-1) with a white matte. 10.8.3 converts every separation alone to flat XYZ; converting
+    CMYK jointly keeps the output intent's colour exactly where nothing overprints, and multiplying
+    linear sRGB rather than XYZ components differs only by the sRGB primaries. Pixels without spot ink
+    are the process colour unmodified. An Opaque_Colour background is the paper: plates start white and
+    the result is multiplied by it (on the RGB path it is the backdrop). Every plate render flags
+    `Approximate_Colour`. With an output intent, DeviceRGB and DeviceGray objects on plate pages pass
+    through naive CMYK and the profile, as on a press (Ghostscript draws them so too), which changes
+    their colour compared with the RGB path.
+  - Approximated (flagged `Approximate_Colour`, never silent): images, decoded to RGB at build time,
+    paint the complements of their RGB samples as process colour (the K of a CMYK image is not kept
+    apart, a Separation or DeviceN image paints its alternate as process; a stencil mask paints the
+    current colour's ink exactly); shadings paint their colour as process colour (exact for DeviceCMYK
+    without an output intent, the alternate for Separation and DeviceN shadings); a ninth spot colorant;
+    the group /CS rule above.
+  - Reference comparison (10 x 10 pt test pages of D33-01..05 at 72 dpi; pdflib naive, Ghostscript
+    10.02.1 `-sDEVICE=ppmraw -dOverprint=/simulate` (its default CMYK ICC profile except on pages with a
+    blend mode, where `-dUseFastColor=true` takes effect), MuPDF 1.23.10 `mutool draw -c rgb` (built
+    without ICC: naive r = 1 - min (1, c + k); it simulates by default, `-O 1`)): cyan 0.4 under magenta
+    0.5 with OPM 1: pdflib 153 128 255, MuPDF 153 128 255, Ghostscript 157 134 190 (its profile; both
+    plates kept); OPM 0: 255 128 255 = MuPDF, Ghostscript magenta only; all-zero CMYK in OPM 1 leaves the
+    backdrop in all three; Separation Cyan over magenta 153 128 255 in all three readings; gold (CMYK 0
+    0.3 1 0 at tint 1) 0.6 over cyan 0.4: 153 209 102, MuPDF 153 210 102 (it adds the spot's CMYK
+    equivalent to the process plates), Ghostscript keeps both; DeviceRGB 0.6 0.8 1 over gold: pdflib 153
+    167 102, MuPDF 154 160 102, Ghostscript keeps the gold too (Table 146); an RGB image over gold:
+    pdflib 153 209 102, MuPDF 153 210 102, Ghostscript keeps the gold; DeviceN [Magenta Gold] 0.4 0.7
+    over CMYK 0.5 0 0 0.2: plates agree with MuPDF (its 77 49 26 follows from them by its formula), pdflib
+    102 95 59; /All 0.3 over gold: plates agree with MuPDF; a stencil mask, text (a Type 3 glyph) and a
+    DeviceCMYK shading overprint like a fill in all three, and a shading ignores OPM in all three;
+    Multiply with OPM 1, cyan 0.5 under magenta 0.5: pdflib 64 128 255 = Ghostscript (fast colour) 64 128
+    255, the implicit group of 11.7.4.3 darkening the kept cyan to 0.75, while MuPDF 1.23.10 does not
+    simulate overprint on a page that uses a blend mode (127 127 255); Screen: pdflib 191 255 255,
+    Ghostscript 192 255 255; ca 0.5: pdflib 128 191 255, Ghostscript (fast colour) 128 191 255, MuPDF
+    128 192 255;
+    fill and stroke with ca = CA = 0.5 where they overlap: pdflib 128 191 255, MuPDF 128 192 255,
+    Ghostscript the same as a single fill (one object, 11.7.4.4); a non-isolated group overprinting
+    magenta keeps the backdrop cyan in pdflib and Ghostscript (MuPDF loses the overprint inside groups:
+    255 127 255); an isolated group knocks the cyan out in all three. Other values differ only by the
+    CMYK conversion (MuPDF's c + k rule, Ghostscript's profile).
+  - Tests D33-01 to D33-06 (`Pdflib.Testing.Test_Overprint`, exact pixels unless noted): DeviceCMYK in
+    OPM 0 and 1 over a CMYK backdrop, all-zero CMYK, K, DeviceGray, DeviceRGB, Indexed CMYK, the option
+    off (knockout, no Unsupported report), the flag (01); Separation of a process name, spot over
+    process and process over spot (on and off), DeviceRGB over a spot, DeviceN, /All and /None (02); OP
+    for strokes, op for fills, op defaulting to OP (03); an image, a stencil mask in nonzero mode,
+    shadings and Type 3 text (04); non-isolated and isolated groups, Multiply, Screen, constant alpha,
+    combined fill and stroke (05); identical bytes with the option on and off for a page with spots,
+    CMYK and transparency but no overprint and for overprint without effect, a ninth spot without a
+    plate, an eighth with one, and a CMYK output intent where paint that does not overprint looks the
+    same within one level (06).
