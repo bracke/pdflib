@@ -16,6 +16,8 @@ Pdflib.Documents.Open_Memory (Doc, Bytes, Ctx, Result);
 Pdflib.Documents.Open_File (Doc, "a.pdf", Ctx, Result, Repair => False);   --  damaged files fail
 Doc.Was_Repaired;                                                --  a repair was applied at open (D28)
 Pdflib.Documents.Set_Standard_Font_Directory (Doc, "share/fonts/urw-base35", Result);
+Pdflib.Documents.Set_CJK_Font (Doc, Pdflib.Documents.Japan1, Pdflib.Documents.Sans,
+                               "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc", Result, Face_Index => 0);
 Doc.Open_Diagnostics;  Doc.Minor_Version;  Doc.Close;
 
 --  Pages and metadata

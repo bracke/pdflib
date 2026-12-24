@@ -3,6 +3,7 @@ with Pdflib.Diagnostics;
 with Pdflib.Display_Commands;
 with Pdflib.Geometry;
 with Pdflib.Internal.CMaps;
+with Pdflib.Internal.Font_Substitutes;
 with Pdflib.Internal.Image_Cache;
 with Pdflib.Internal.Objects;
 with Pdflib.Internal.Resolver;
@@ -36,17 +37,21 @@ private with Textrender.Fonts;
 --  FontFile3 /Type1C, /CIDFontType0C and /OpenType. A TrueType or OpenType
 --  program with bitmaps and no outlines (EBLC/EBDT, CBDT/CBLC or sbix) is a
 --  bitmap font: its glyphs come through the cmap as TrueType glyphs do, and
---  are drawn as images (Is_Bitmap, Bitmap). A font with no embedded program uses a
---  substitute from the caller's standard font directory (the URW base35
---  OpenType files under their own names); the document never chooses a
---  path. The substitute's glyphs are placed by the PDF's widths.
+--  are drawn as images (Is_Bitmap, Bitmap). A simple font with no embedded
+--  program uses a substitute from the caller's standard font directory (the
+--  URW base35 OpenType files under their own names); the substitute's glyphs
+--  are placed by the PDF's widths. A CID font with no embedded program uses
+--  the caller's font for its collection and style (SPECIFICATION D31): a
+--  CID's glyph is the substitute's glyph for the CID's Unicode value (the
+--  Adobe-*-UCS2 collection map, else /ToUnicode, else a Uni... encoding's
+--  code), stretched horizontally to the PDF's width (Glyph_Code.Stretch).
+--  The document never chooses a path.
 --
 --  Type3 fonts: a code's glyph is the /CharProcs procedure its /Encoding
 --  names; the content compiler runs that procedure (Is_Type3, Procedure_Of,
 --  Type3_Resources, Font_Matrix). Their widths are in glyph space.
 --
---  A font whose glyphs cannot be drawn (a Type 1 program in a composite font, no substitute, a CID font without a
---  program) still loads
+--  A font whose glyphs cannot be drawn (a Type 1 program in a composite font, no substitute) still loads
 --  without a program (Has_Program is False): its codes, widths and text
 --  mapping work, so text is placed and extracted, and the caller reports
 --  the glyphs it cannot draw.
@@ -63,7 +68,7 @@ package Pdflib.Internal.Fonts is
    --  Loads a font dictionary.
    --  @param Walk Resolver and operation (charged for decoding and tables).
    --  @param Dictionary The font dictionary.
-   --  @param Font_Directory The caller's standard font directory, or "".
+   --  @param Substitutes The caller's substitute fonts.
    --  @param Item The font, which must not be loaded yet. It holds a work
    --  reservation of Walk's operation and must be finalized before that
    --  operation finishes.
@@ -75,7 +80,7 @@ package Pdflib.Internal.Fonts is
    procedure Load
      (Walk           : in out Resolver.Traversal;
       Dictionary     : Objects.Object;
-      Font_Directory : String;
+      Substitutes    : Font_Substitutes.Settings;
       Item           : in out Font;
       Result         : out Status);
 
@@ -136,6 +141,8 @@ package Pdflib.Internal.Fonts is
    --  @field Origin_X Vertical writing: position vector x (thousandths).
    --  @field Origin_Y Vertical writing: position vector y (thousandths).
    --  @field CID Composite fonts: the code's CID.
+   --  @field Stretch Horizontal scale of the glyph's outline: the PDF's width
+   --  over a CJK substitute's advance, else 1.
    type Glyph_Code is record
       Code             : Interfaces.Unsigned_32 := 0;
       Length           : CMaps.Code_Length := 1;
@@ -146,6 +153,7 @@ package Pdflib.Internal.Fonts is
       Origin_X         : Long_Float := 0.0;
       Origin_Y         : Long_Float := 880.0;
       CID              : Natural := 0;
+      Stretch          : Long_Float := 1.0;
    end record;
 
    --  Reads the next code of a shown string.
@@ -339,6 +347,8 @@ private
       Collection    : CMaps.CMap;
       Has_Collection : Boolean := False;
       Ordering_Name : Ordering := No_Ordering;
+      CJK_Substitute : Boolean := False;   --  a CID font drawn with the caller's CJK font (D31)
+      Collection_Glyphs : Boolean := False;   --  Collection is loaded for glyphs only, not for text
       Inverse       : Integer_Vectors.Vector;   --  glyph to scalar; -1 none, -2 several
       Has_Inverse   : Boolean := False;
       --  Simple fonts

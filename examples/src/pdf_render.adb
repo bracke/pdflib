@@ -14,7 +14,11 @@ with Pdflib.Rendering;
 --  the software renderer and writes it to the path the caller chose: a
 --  binary PPM (P6) image, or with an OUT ending in ".rgba" the raw
 --  premultiplied RGBA8 rows (top row first, Width * 4 bytes each; the size
---  is printed). pdflib itself never writes files.
+--  is printed). pdflib itself never writes files. Substitute fonts come
+--  from the environment: PDF_FONT_DIR names the standard font directory
+--  (share/fonts/urw-base35), and PDF_CJK_<COLLECTION>_<STYLE> (for example
+--  PDF_CJK_JAPAN1_SANS or PDF_CJK_GB1_SERIF) a CJK font file, with "#N" for
+--  face N of a collection file.
 procedure Pdf_Render is
    use type Pdflib.Status;
 
@@ -56,6 +60,33 @@ begin
       Cl.Set_Exit_Status (Cl.Failure);
       return;
    end if;
+   if Ada.Environment_Variables.Exists ("PDF_FONT_DIR") then
+      Pdflib.Documents.Set_Standard_Font_Directory (Doc, Ada.Environment_Variables.Value ("PDF_FONT_DIR"), Result);
+      Ada.Text_IO.Put_Line ("font directory: " & Result'Image);
+   end if;
+   for Collection in Pdflib.Documents.CJK_Collection loop
+      for Style in Pdflib.Documents.CJK_Style loop
+         declare
+            Name : constant String := "PDF_CJK_" & Collection'Image & "_" & Style'Image;
+         begin
+            if Ada.Environment_Variables.Exists (Name) then
+               declare
+                  Value : constant String := Ada.Environment_Variables.Value (Name);
+                  Hash  : constant Natural := Ada.Strings.Fixed.Index (Value, "#", Ada.Strings.Backward);
+               begin
+                  if Hash = 0 then
+                     Pdflib.Documents.Set_CJK_Font (Doc, Collection, Style, Value, Result);
+                  else
+                     Pdflib.Documents.Set_CJK_Font
+                       (Doc, Collection, Style, Value (Value'First .. Hash - 1), Result,
+                        Face_Index => Natural'Value (Value (Hash + 1 .. Value'Last)));
+                  end if;
+                  Ada.Text_IO.Put_Line (Name & ": " & Result'Image);
+               end;
+            end if;
+         end;
+      end loop;
+   end loop;
    --  The list is only rendered at DPI: JPEG 2000 images need no more samples than that.
    Pdflib.Display_Lists.Build
      (List, Doc, Positive'Value (Cl.Argument (2)), Messages, Result, Pdflib.Display_Lists.Best_Effort,

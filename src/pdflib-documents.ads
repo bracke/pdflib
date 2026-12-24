@@ -139,6 +139,57 @@ package Pdflib.Documents is
    --  Invalid_Argument when Path is not an existing directory.
    procedure Set_Standard_Font_Directory (Item : in out Document; Path : String; Result : out Status);
 
+   --  The Adobe character collections of CID-keyed fonts that a caller's
+   --  CJK font can stand in for.
+   --  @enum Japan1 Adobe-Japan1: Japanese.
+   --  @enum GB1 Adobe-GB1: simplified Chinese.
+   --  @enum CNS1 Adobe-CNS1: traditional Chinese.
+   --  @enum Korea1 Adobe-Korea1: Korean.
+   type CJK_Collection is (Japan1, GB1, CNS1, Korea1);
+
+   --  The design of a CJK substitute.
+   --  @enum Sans Gothic, hei and dotum designs; used for every font that is not serif.
+   --  @enum Serif Mincho, song, ming and batang designs.
+   type CJK_Style is (Sans, Serif);
+
+   --  Names the font that draws CID-keyed fonts (CIDFontType0 and
+   --  CIDFontType2) of one collection and style that a document uses
+   --  without embedding them. Any TrueType or OpenType file (.ttf, .otf) or
+   --  collection (.ttc, .otc) whose Unicode cmap covers the text will do,
+   --  such as one of the Noto CJK families; the document never chooses a
+   --  path. A font's collection is its CIDSystemInfo (Adobe with Japan1,
+   --  GB1, CNS1 or Korea1); a font of another ordering (Adobe-Identity) with
+   --  a /ToUnicode map uses the first collection, in the order Japan1, GB1,
+   --  CNS1, Korea1, that has a font. Its style is Serif when the
+   --  FontDescriptor's Serif flag is set or its name contains Mincho, Ming,
+   --  Song, Batang, Myungjo or Serif, else Sans; a missing Serif font falls
+   --  back to the collection's Sans font. Each CID is drawn with the
+   --  substitute's glyph for the CID's Unicode value (the collection's
+   --  Adobe-*-UCS2 map, else the font's /ToUnicode), stretched horizontally
+   --  to the PDF's width; vertical text is drawn with upright glyphs, and
+   --  bold fonts are drawn in the substitute's own weight
+   --  (SPECIFICATION D31). Each substitution is reported with the
+   --  Font_Substituted quality flag. Without a font for the collection,
+   --  such text is unsupported (Strict) or left out and reported
+   --  (Best_Effort), as before; a file that cannot be read as a font when
+   --  it is first used is treated the same way.
+   --  @param Item An open document.
+   --  @param Collection The collection.
+   --  @param Style The style.
+   --  @param Path The font file, chosen by the caller; "" to clear the role.
+   --  @param Face_Index The face of a collection file, counted from 0; 0 for
+   --  a single font.
+   --  @param Result Success; Invalid_State when Item is closed;
+   --  Invalid_Argument when Path is not an existing regular file or the file
+   --  has no face Face_Index (only its header is read here).
+   procedure Set_CJK_Font
+     (Item       : in out Document;
+      Collection : CJK_Collection;
+      Style      : CJK_Style;
+      Path       : String;
+      Result     : out Status;
+      Face_Index : Natural := 0);
+
    --  Whether the document is open.
    --  @param Item The document.
    --  @return True after a successful open and before Close.

@@ -1,6 +1,6 @@
-with Ada.Strings.Unbounded;
 with Pdflib.Cancellation;
 with Pdflib.Internal.Budgets;
+with Pdflib.Internal.Font_Substitutes;
 with Pdflib.Internal.Image_Cache;
 with Pdflib.Internal.Objects;
 with Pdflib.Internal.Page_Tree;
@@ -18,12 +18,14 @@ with Pdflib.Limits;
 --  Budgets.Operation started with Begin_Query.
 package Pdflib.Internal.Document_State is
 
-   --  The caller's standard font directory, set while builds may run.
+   --  The caller's substitute fonts, set while builds may run.
    protected type Font_Setting is
       procedure Set (Path : String);
-      function Get return String;
+      procedure Set_CJK
+        (Collection : Font_Substitutes.Collection; Style : Font_Substitutes.Style; Path : String; Face : Natural);
+      function Get return Font_Substitutes.Settings;
    private
-      Value : Ada.Strings.Unbounded.Unbounded_String;
+      Value : Font_Substitutes.Settings;
    end Font_Setting;
 
    type State is new Pdflib.Document_Core with record
@@ -33,7 +35,7 @@ package Pdflib.Internal.Document_State is
       Session  : Session_Handle;
       Settings : Limits.Limit_Profile := Limits.Default_Profile;
       Images   : aliased Image_Cache.Cache;   --  decoded images shared by builds
-      Fonts    : Font_Setting;                --  standard font directory ("" none)
+      Fonts    : Font_Setting;                --  substitute fonts (none at first)
       Repaired : Boolean := False;            --  repair was applied at open (SPECIFICATION D28)
    end record;
 

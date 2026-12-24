@@ -453,3 +453,49 @@ during implementation that refine it.
     (`tests/fixtures/MANIFEST.md` records what MuPDF 1.23.10 and Poppler 24.02 make of each). The phase 4
     and 5 tests and P15-02's directed cases open their damaged files with `Repair => False`, so they keep
     their meaning; P04-02, P04-05 and P05-02 also assert the outcome with repair.
+- D31 (after phase 16, 2026-12-24, implements the plan's §13 "explicit configured caller-owned trusted
+  substitution provider" for non-embedded CID fonts, at the user's decision on the API): CID fonts
+  (CIDFontType0 and CIDFontType2) without an embedded program are drawn with font files the caller names.
+  `Documents.Set_CJK_Font (Item, Collection, Style, Path, Result, Face_Index => 0)` takes
+  `CJK_Collection` (Japan1, GB1, CNS1, Korea1) and `CJK_Style` (Sans, Serif); `Face_Index` follows
+  `Result` like the other defaulted parameters of `Pdflib.Documents`. Path "" clears a role. At set time
+  only the file's existence as a regular file and its face count (the 12-byte header, through textrender's
+  `Face_Count`) are checked: a missing file, a directory, a file that is no TrueType/OpenType/collection
+  header or a face index past its faces is `Invalid_Argument`; the closed document `Invalid_State`. The
+  font itself is read when a page first uses it, from the caller's path only, bounded by `Font_Bytes` (a
+  larger file is `Resource_Limit_Exceeded`) and reserved as operation work (the file's bytes while it is
+  loaded and textrender's copy for the font's lifetime). A file that cannot be opened or read as a font
+  then is a `font_unsupported` warning and the font is treated as without a substitute.
+  - Collection: CIDSystemInfo Registry (Adobe) with Ordering Japan1, GB1, CNS1 or Korea1. A font of another
+    registry or ordering (Adobe-Identity) is substituted only when it has a /ToUnicode map, with the first
+    collection in the order Japan1, GB1, CNS1, Korea1 for which a font of either style is set (the font
+    names no language: a simple documented rule, since such fonts are rarely left unembedded).
+  - Style: Serif when the FontDescriptor's /Flags has the Serif bit (2), or the CIDFont's /BaseFont
+    (without a subset prefix) contains, ignoring case, Mincho, Ming, Song, Sung, Batang, Myungjo, Myeongjo,
+    Serif, SimSun or Ryumin, or contains "Min" (HeiseiMin, KozMin); else Sans. A missing Serif font falls
+    back to the collection's Sans font; a missing Sans font does not fall back to Serif. Without a font the
+    behaviour is as before: `font_unsupported`, Unsupported_Feature (Strict) or omitted with
+    Incomplete_Rendering (Best_Effort); text is placed and extracted either way.
+  - Glyph: the substitute's Unicode cmap (textrender's `Glyph_Index_Of`) at, in order, the CID's value in
+    the bundled Adobe-<Ordering>-UCS2 map (canonical for the collection: a CID names a glyph shape, while
+    /ToUnicode states the text's meaning and may map several CIDs, vertical forms or ligatures to the same
+    text), else the code's /ToUnicode value, else the code itself for the predefined Uni...-UCS2/UTF16
+    encodings; only values of one scalar are looked up. A CID none of them gives a glyph for is
+    `glyph_missing`, as for embedded programs. Text extraction is unchanged by substitution (the order of
+    `docs/PDF_SUBSET.md`: /ToUnicode first).
+  - Metrics: glyphs are placed by the PDF's W/DW and W2/DW2 as for every font, and each glyph's outline is
+    stretched horizontally by the PDF width over the substitute's advance (when both are positive), so a
+    substitute with other proportions keeps the PDF's layout (MuPDF does the same). Vertical writing
+    places upright horizontal glyphs at the position vectors: textrender reads no GSUB, so vertical
+    alternates (`vert`) are not applied and punctuation such as 、 and 。 stays in its horizontal form and
+    position. Bold (ForceBold, /FontWeight, ",Bold" names) and italic are drawn in the substitute's own
+    weight and design: no synthetic emboldening or slant (the standard-14 path chooses bold files instead,
+    and a CJK role has one file per style).
+  - Each substitution is reported with `font_substituted_note` and the `Font_Substituted` quality flag.
+    An embedded program is never replaced. pdflib ships no CJK font; tests build a small TrueType font
+    and a two-face collection in memory and write them as test artifacts (D31-01 to D31-04). Verified
+    locally (not a committed test) with the Noto Sans/Serif CJK collections against MuPDF 1.23.10 and
+    Poppler 24.02 on a page of non-embedded Japan1, GB1, CNS1 and Korea1 fonts (UniJIS/UniGB/UniCNS/UniKS
+    -UCS2-H and UniJIS-UCS2-V): glyph positions agree; pdflib chooses Serif for HeiseiMin, STSong and
+    MSung where Poppler draws every line in its fontconfig default (Sans) and MuPDF in its built-in Serif;
+    in vertical text the two use vertical alternates for punctuation, pdflib does not.

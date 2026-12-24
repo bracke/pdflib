@@ -253,7 +253,7 @@ package body Pdflib.Internal.Content is
       Annotations     : Boolean;
       Rotated         : Boolean;
       Cache           : access Image_Cache.Cache;
-      Font_Directory  : String;
+      Substitutes     : Font_Substitutes.Settings;
       Target          : in out Display_Data.Snapshot;
       Complete        : out Boolean;
       Result          : out Status;
@@ -1257,7 +1257,7 @@ package body Pdflib.Internal.Content is
                   Outcome : Status;
                begin
                   E.Font := new Fonts.Font;
-                  Fonts.Load (Walk, E.Dictionary, Font_Directory, E.Font.all, Outcome);
+                  Fonts.Load (Walk, E.Dictionary, Substitutes, E.Font.all, Outcome);
                   if Outcome /= Success then
                      Free (E.Font);
                      E.Outcome := Outcome;
@@ -1444,13 +1444,16 @@ package body Pdflib.Internal.Content is
             Span      : Natural := 0;
 
             --  Text space (one unit an em) of glyph G to user space.
+            --  A CJK substitute's glyph is first stretched to the PDF's width (D31).
             function Placement_Of (G : Fonts.Glyph_Code) return Geometry.Matrix is
               (Geometry.Multiply
+                 ((G.Stretch, 0.0, 0.0, 1.0, 0.0, 0.0),
+                  Geometry.Multiply
                  ((if Vertical
                    then (T.Size * Scale, 0.0, 0.0, T.Size, -G.Origin_X / 1000.0 * T.Size * Scale,
                          -G.Origin_Y / 1000.0 * T.Size + T.Rise)
                    else (T.Size * Scale, 0.0, 0.0, T.Size, 0.0, T.Rise)),
-                  C.Text_Matrix));
+                  C.Text_Matrix)));
 
             --  Paints a bitmap glyph: its image over its box, a stencil in the
             --  fill colour (the stroke colour in mode 1); the box is its ink.

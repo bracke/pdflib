@@ -25,7 +25,7 @@ A compiled walkthrough is `docs/QUICKSTART.md`. Public packages:
 | `Pdflib.Search` | `Find` (document page range or display list): `Search_Options` (case fold, NFC, white space, whole word, order, invisible text, bound), `Search_Result` with `Match_Count`, `Get`, `Matched_Text`, `Quad_Count`/`Quad`/`Cluster_Index`, `Truncated`/`Next`, `Is_Complete` |
 | `Pdflib.Selection` | `Hit_Test` (cluster, distance, side, caret position), `Bounds`, `Range_Text`, `Range_Clusters`, `Range_Quads` |
 | `Pdflib.Security` | `Info`: `Security_Info` (revision, string and stream ciphers, key bits, owner access, metadata encryption, `Permissions` of /P, reported and never enforced) |
-| `Pdflib.Documents` | `Document`: `Open_File`, `Open_Memory` (shared context or private limits, `Password` for encrypted documents, `Repair` for damaged files, on by default), `Close`, `Set_Standard_Font_Directory`, version, revisions, `Was_Repaired`, open diagnostics, live bytes |
+| `Pdflib.Documents` | `Document`: `Open_File`, `Open_Memory` (shared context or private limits, `Password` for encrypted documents, `Repair` for damaged files, on by default), `Close`, `Set_Standard_Font_Directory`, `Set_CJK_Font` (`CJK_Collection`, `CJK_Style`), version, revisions, `Was_Repaired`, open diagnostics, live bytes |
 
 ## Search and selection (phase 13)
 
@@ -69,6 +69,15 @@ A compiled walkthrough is `docs/QUICKSTART.md`. Public packages:
   exception; they are not part of the MIT library). Any directory holding those files works; the
   document never selects a path. Each substitution sets the `Font_Substituted` quality flag; the PDF's
   widths (or the standard 14 metrics) place the glyphs, never the substitute's.
+- CID-keyed (CJK) fonts a document does not embed are drawn only with fonts the caller names, one file
+  per collection and style: `Documents.Set_CJK_Font (Doc, Japan1, Sans, Path, Result, Face_Index)` for
+  Japan1, GB1, CNS1 and Korea1, Sans and Serif. Any TrueType or OpenType file or face of a .ttc/.otc
+  collection works (for example the Noto Sans/Serif CJK collections: faces 0 JP, 1 KR, 2 SC, 3 TC);
+  pdflib ships none. `Set_CJK_Font` checks that the file exists and has the face; a file that cannot be
+  read as a font is reported when first used, and its text is then treated as without a substitute.
+  Glyphs come through the substitute's Unicode cmap (the CID's value in the Adobe-*-UCS2 map, else
+  /ToUnicode) and are stretched to the PDF's widths; vertical text is drawn with upright glyphs (no
+  vertical alternates). The selection rules are in `docs/PDF_SUBSET.md` and SPECIFICATION D31.
 - Type3 glyphs are drawn by running their glyph procedures as content (`docs/PDF_SUBSET.md`); text
   that such a procedure shows is drawn but not extracted. The rendering mode has no effect on Type3 text
   except that modes 3 and 7 draw nothing; Type3 text never clips.

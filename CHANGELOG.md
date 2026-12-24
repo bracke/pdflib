@@ -97,3 +97,9 @@
   exactly by jpeglib 0050ac1, which also halves it with 32-bit tile planes). The default
   `Operation_Work_Bytes` is 1 GiB and `Total_Live_Bytes` 1.5 GiB (plan: 256 and 768 MiB), so JPEG 2000
   images up to the default `Image_Pixels` decode.
+- CID fonts without an embedded program (CIDFontType0/2, Adobe-Japan1/GB1/CNS1/Korea1, or another ordering
+  with /ToUnicode) are drawn with caller-supplied fonts: `Documents.Set_CJK_Font` names a TrueType/OpenType
+  file or collection face per collection (`CJK_Collection`) and style (`CJK_Style`: Sans, Serif); glyphs through
+  the Adobe-*-UCS2 map or /ToUnicode and the substitute's cmap, stretched to the PDF's widths, reported with
+  Font_Substituted (SPECIFICATION D31). The `pdf_render` example reads `PDF_FONT_DIR` and
+  `PDF_CJK_<COLLECTION>_<STYLE>`.

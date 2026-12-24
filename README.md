@@ -31,7 +31,9 @@ by `alr exec -- gnatdoc -P docs/public_docs.gpr --style leading --generate publi
 
 Fonts a document does not embed are drawn only if the caller names a directory holding the URW base35
 substitutes with `Documents.Set_Standard_Font_Directory` (`share/fonts/urw-base35`, distributed separately
-under AGPL-3.0 with a font exception). Otherwise their text is still placed and extracted but not drawn.
+under AGPL-3.0 with a font exception). CID-keyed CJK fonts a document does not embed are drawn with font files
+the caller names per collection and style with `Documents.Set_CJK_Font` (for example Noto Sans/Serif CJK; none
+are shipped). Otherwise their text is still placed and extracted but not drawn.
 
 ## Build and test
 

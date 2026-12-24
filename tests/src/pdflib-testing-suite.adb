@@ -4,6 +4,7 @@ with Pdflib.Testing.Test_Foundation;
 with Pdflib.Testing.Test_Syntax;
 with Pdflib.Testing.Test_Filters;
 with Pdflib.Testing.Test_Fonts;
+with Pdflib.Testing.Test_CJK_Fonts;
 with Pdflib.Testing.Test_Boundaries;
 with Pdflib.Testing.Test_Corpus;
 with Pdflib.Testing.Test_Robustness;
@@ -41,6 +42,7 @@ package body Pdflib.Testing.Suite is
       Add (Result, new Pdflib.Testing.Test_Content.Test);
       Add (Result, new Pdflib.Testing.Test_Render.Test);
       Add (Result, new Pdflib.Testing.Test_Fonts.Test);
+      Add (Result, new Pdflib.Testing.Test_CJK_Fonts.Test);
       Add (Result, new Pdflib.Testing.Test_Text.Test);
       Add (Result, new Pdflib.Testing.Test_Search.Test);
       Add (Result, new Pdflib.Testing.Test_Robustness.Test);
