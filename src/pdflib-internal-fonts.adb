@@ -505,11 +505,14 @@ package body Pdflib.Internal.Fonts is
          Op.Fail (Id, Value, Result);
       end Fail;
 
-      --  Dict's Key, resolved.
+      --  Dict's Key, resolved; null, and Result unchanged, after an earlier failure (which a later
+      --  successful resolution must not mask).
       function Get (Dict : Objects.Object; Key : String) return Objects.Object is
          Value : Objects.Object;
       begin
-         if Objects.Kind (Dict) not in Objects.Dictionary_Object | Objects.Stream_Object
+         if Result /= Success then
+            return Objects.Null_Value;
+         elsif Objects.Kind (Dict) not in Objects.Dictionary_Object | Objects.Stream_Object
            or else not Objects.Has_Key (Dict, Key)
          then
             return Objects.Null_Value;
@@ -1408,9 +1411,8 @@ package body Pdflib.Internal.Fonts is
             Count_Entry;
          end Add;
       begin
-         Result := Success;
-         if Objects.Is_Null (Value) then
-            return;
+         if Result /= Success or else Objects.Is_Null (Value) then
+            return;   --  after a failure Value is null: the failure to read it stands
          elsif Objects.Kind (Value) /= Objects.Array_Object then
             Fail (Diag.Font_Invalid);
             return;

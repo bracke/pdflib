@@ -674,6 +674,71 @@ package body Pdflib.Testing.Test_Search is
       end;
    end Test_Bounds;
 
+   --  P13-03 on one built page: argument checks, the bound, cancellation, a long page, a match in a
+   --  right-to-left run.
+   procedure Test_List_Bounds (T : in out AUnit.Test_Cases.Test_Case'Class) is
+      pragma Unreferenced (T);
+      List     : DL.Display_List;
+      Target   : S.Search_Result;
+      Messages : Diag.Diagnostic_List;
+      Result   : Status;
+   begin
+      Build (File ("BT /F1 10 Tf 20 50 Td (AB AB AB) Tj ET", "/F1 5 0 R", TrueType_Objects), List, Messages, Result);
+      Assert (Result = Success, "build: " & Result'Image);
+      S.Find (List, "", Target, Messages, Result);
+      Assert (Result = Invalid_Argument and then Diag.Contains (Messages, Diag.Invalid_Argument_Value),
+              "empty query on a list");
+      S.Find (List, " " & W (9) & " ", Target, Messages, Result, (Normalize_Whitespace => True, others => <>));
+      Assert (Result = Success and then S.Match_Count (Target) = 2, "white space is one space: " & Result'Image);
+      S.Find (List, "AB", Target, Messages, Result, From => (Page => 2, After => 0));
+      Assert (Result = Invalid_Argument and then S.Match_Count (Target) = 0, "a cursor on another page");
+      --  The bound cuts the page; the cursor continues after the last match.
+      S.Find (List, "AB", Target, Messages, Result, (Max_Matches => 2, others => <>));
+      Assert (Result = Success and then S.Match_Count (Target) = 2 and then S.Truncated (Target)
+              and then S.Next (Target).Page = 1, "two of three, truncated");
+      S.Find (List, "AB", Target, Messages, Result, (Max_Matches => 2, others => <>), S.Next (Target));
+      Assert (Result = Success and then S.Match_Count (Target) = 1 and then not S.Truncated (Target)
+              and then S.Get (Target, 1).Text_First = 7, "the third after continuation");
+      --  Cancelled before extraction: no partial result.
+      declare
+         Token : aliased Cancellation.Token;
+      begin
+         Cancellation.Request (Token);
+         S.Find (List, "AB", Target, Messages, Result, Cancel => Token'Unchecked_Access);
+         Assert (Result = Cancelled and then S.Match_Count (Target) = 0, "cancelled list search: " & Result'Image);
+      end;
+      --  A page of over 4096 characters in 50 lines (matching charges as it goes): the one match at its end is found.
+      declare
+         Line    : constant String := "(" & [1 .. 100 => 'A'] & ") Tj T* ";
+         Content : Ada.Strings.Unbounded.Unbounded_String :=
+           Ada.Strings.Unbounded.To_Unbounded_String ("BT /F1 1 Tf 1.5 TL 10 90 Td ");
+      begin
+         for K in 1 .. 49 loop
+            Ada.Strings.Unbounded.Append (Content, Line);
+         end loop;
+         Build (File (Ada.Strings.Unbounded.To_String (Content) & "(" & [1 .. 99 => 'A'] & "B) Tj ET", "/F1 5 0 R",
+                      TrueType_Objects), List, Messages, Result);
+      end;
+      Assert (Result = Success, "long page build: " & Result'Image);
+      S.Find (List, "AB", Target, Messages, Result);
+      Assert (Result = Success and then S.Match_Count (Target) = 1
+              and then S.Get (Target, 1).Text_First = 49 * 101 + 99,
+              "the match after 4096 characters: " & Result'Image & S.Match_Count (Target)'Image);
+      --  Right to left: glyphs C B A shown left to right read alef bet gimel; a match of alef bet has
+      --  their two quads, the clusters of A and B.
+      Build (File ("BT 3 Tr /F1 10 Tf 20 50 Td (CBA) Tj ET", "/F1 5 0 R",
+                   [Obj (5, "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding"
+                         & " /ToUnicode 9 0 R >>"),
+                    Str (9, "", "1 begincodespacerange <00> <FF> endcodespacerange"
+                         & " 1 beginbfrange <41> <43> <05D0> endbfrange")]), List, Messages, Result);
+      Assert (Result = Success, "RTL build: " & Result'Image);
+      S.Find (List, W (16#05D0#) & W (16#05D1#), Target, Messages, Result);
+      Assert (Result = Success and then S.Match_Count (Target) = 1 and then S.Quad_Count (Target, 1) = 2,
+              "RTL match: " & Result'Image & S.Match_Count (Target)'Image);
+      Assert (S.Cluster_Index (Target, 1, 1) = 1 and then S.Cluster_Index (Target, 1, 2) = 2,
+              "alef and bet are the first clusters in text order");
+   end Test_List_Bounds;
+
    ---------------------------------------------------------------------------
    --  P13-04 the external smoke uses public packages only
 
@@ -720,6 +785,8 @@ package body Pdflib.Testing.Test_Search is
                         "P13-02 hit-test and ranges in columns, RTL, vertical, rotated; hidden excluded, OCR included");
       Register_Routine (T, Test_Bounds'Access,
                         "P13-03 range validation, empty query, caps, continuation, cancellation, determinism");
+      Register_Routine (T, Test_List_Bounds'Access,
+                        "P13-03 list searches: arguments, bound and continuation, cancellation, long pages, RTL parts");
       Register_Routine (T, Test_Smoke_Boundary'Access,
                         "P13-04 external public_api_smoke uses only public packages for every consumer task");
    end Register_Tests;

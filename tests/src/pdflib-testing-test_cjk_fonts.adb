@@ -788,6 +788,33 @@ package body Pdflib.Testing.Test_CJK_Fonts is
                     All_Roles, [Vertical_Square, Vertical_Composite], "Adobe-CNS1: zh-TW, then zh-HK");
    end Language_Systems;
 
+   --  D31-03: the substitute's glyph from the ToUnicode value, then from a Uni encoding's code.
+   procedure Glyph_Sources (T : in out AUnit.Test_Cases.Test_Case'Class) is
+      pragma Unreferenced (T);
+      --  Identity ordering, UniJIS-UTF16-H: code <3042> is U+3042, which ToUnicode maps elsewhere.
+      function Font (Map : String) return Extra_List is
+        (CID_Font ("Identity", Encoding => "/UniJIS-UTF16-H", Metrics => "/DW 1000", Map => Map));
+      Show     : constant String := "BT /F1 10 Tf 20 30 Td <3042> Tj ET";
+      Stretch  : constant Box := (20.0 + 1.0 / 0.7, 30.0, 20.0 + 6.0 / 0.7, 35.0);   --  glyph 1 at DW 1000
+      List     : DL.Display_List;
+      Messages : Diag.Diagnostic_List;
+      Result   : Status;
+      Bounds   : Box;
+      Curved   : Boolean;
+   begin
+      Write_Fonts;
+      --  ToUnicode gives U+65E5 (a surrogate-free value the substitute has): the triangle, stretched.
+      Build (File (Show, "/F1 5 0 R", Font ("<3042> <65E5>")), Japan1_Sans, List, Messages, Result);
+      Assert (Result = Success and then Diag.Flags (Messages) (Diag.Font_Substituted), "ToUnicode: " & Result'Image);
+      Fill (List, Bounds, Curved);
+      Assert (Near (Bounds, (20.0, 30.0, 20.0 + 5.0 / 0.6, 35.0)), "the ToUnicode value's glyph:" & Image (Bounds));
+      --  ToUnicode gives U+1F600 (a surrogate pair) the substitute lacks: the encoding's code, U+3042.
+      Build (File (Show, "/F1 5 0 R", Font ("<3042> <D83DDE00>")), Japan1_Sans, List, Messages, Result);
+      Assert (Result = Success, "Uni code: " & Result'Image);
+      Fill (List, Bounds, Curved);
+      Assert (Near (Bounds, Stretch), "the code's glyph when the ToUnicode value has none:" & Image (Bounds));
+   end Glyph_Sources;
+
    overriding procedure Register_Tests (T : in out Test) is
       use AUnit.Test_Cases.Registration;
    begin
@@ -799,6 +826,8 @@ package body Pdflib.Testing.Test_CJK_Fonts is
       Register_Routine (T, Selection'Access,
                         "D31-03 collection by ordering, Serif by flag or name with Sans fallback, Identity with "
                         & "ToUnicode, collection map before ToUnicode");
+      Register_Routine (T, Glyph_Sources'Access,
+                        "D31-03 glyph from the ToUnicode value, surrogate pairs, then from a Uni encoding's code");
       Register_Routine (T, Failures'Access,
                         "D31-04 unusable substitutes, Font_Bytes, missing glyphs, embedded programs kept");
       Register_Routine (T, Vertical_Forms'Access,

@@ -26,7 +26,13 @@ package Pdflib.Testing.Font_Builder is
    --  @value No_Cmap No cmap table at all (as CIDFontType2 programs often are).
    --  @value CJK_Unicode Only (3,1), for U+3042 (glyph 1), U+65E5 (glyph 2),
    --  U+672C (glyph 4) and U+D55C (glyph 1): a stand-in CJK font.
-   type Cmap_Kind is (Unicode_And_Mac, Mac_Only, Symbol_Only, No_Cmap, CJK_Unicode);
+   --  @value Unicode_Trimmed (3,1) format 6 (a trimmed table) for U+0020 and U+0041 .. U+0044.
+   --  @value Unicode_Groups One format 12 subtable as both (3,1) and (3,10): U+0020, U+0041 and U+0042 as
+   --  Unicode_And_Mac, and U+1F600 and U+1F601 for glyphs 3 and 4.
+   --  @value Unicode_Glyph_Array (3,1) format 4 whose segment U+0041 .. U+0045 maps through the glyph
+   --  index array (glyphs 1 .. 4, and none for U+0045).
+   type Cmap_Kind is (Unicode_And_Mac, Mac_Only, Symbol_Only, No_Cmap, CJK_Unicode, Unicode_Trimmed, Unicode_Groups,
+                      Unicode_Glyph_Array);
 
    --  A TrueType (glyf) font.
    --  @param Maps Its character maps.
@@ -108,16 +114,19 @@ package Pdflib.Testing.Font_Builder is
    --  A Width x Height uncompressed 8-bit TIFF, one strip: big-endian RGB, or
    --  little-endian RGBA with unassociated alpha when Alpha. Pixels holds 3
    --  (or 4) bytes per pixel, rows top first. Orientation is the tag's value;
-   --  Strip_Past moves the strip past the end of the file.
+   --  Strip_Past moves the strip past the end of the file; Compression is the tag's value
+   --  (the data stays uncompressed).
    function TIFF
      (Width, Height : Positive;
       Pixels        : String;
       Alpha         : Boolean := False;
       Orientation   : Positive := 1;
-      Strip_Past    : Boolean := False) return String;
+      Strip_Past    : Boolean := False;
+      Compression   : Positive := 1) return String;
 
-   --  A Width x Height baseline JPEG (quality 95) of RGB Pixels, from jpeglib's encoder.
-   function JPEG (Width, Height : Positive; Pixels : String) return String;
+   --  A Width x Height baseline JPEG (quality 95) of Pixels, from jpeglib's encoder: Components 1 (grey),
+   --  3 (RGB) or 4 (CMYK) bytes per pixel.
+   function JPEG (Width, Height : Positive; Pixels : String; Components : Positive := 3) return String;
 
    --  A bitmap-only TrueType font (no glyf), with the tables and cmap of
    --  TrueType: one strike at 10 ppem in which glyph 1 is a 5 x 5 square
