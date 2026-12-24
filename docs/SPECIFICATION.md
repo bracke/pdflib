@@ -852,8 +852,13 @@ during implementation that refine it.
     every enclosing transparency group composited with alpha 1, Normal and no soft mask. Elsewhere, under a
     topmost object that is not fully opaque and where nothing is painted, the page default (the identity)
     applies. Groups, soft-mask groups and the objects inside a tiling pattern cell do not decide it: a cell
-    takes the transfer and opacity of the object painted with the pattern (the clause's additional rule
-    that every object of the cell be opaque is not checked). An object's shape counts at every pixel of
+    takes the transfer of the object painted with the pattern, and that object is fully opaque only when
+    every object of the cell is too (the clause's additional rule for a tiling pattern as the current
+    colour): each fill, stroke, shading and image of the cell program with alpha 1, Normal and no soft
+    mask, no image with an /SMask, every group of the cell composited so, and every tiling pattern the
+    cell paints with likewise opaque. The compiler records this as `Display_Data.Pattern.Opaque` when
+    it compiles the cell; an object of the cell counts even where it paints nothing. Shading patterns
+    have no cell and are opaque. An object's shape counts at every pixel of
     nonzero coverage. Annotation appearances are page content for this. The renderer keeps one set
     identifier per pixel of a band (4 bytes per pixel, reserved with the band) only for pages that set a
     transfer; tiles equal whole renders. `Display_Commands.Command` gains `Transfer` (0: identity).
@@ -870,7 +875,9 @@ during implementation that refine it.
     function shared by a function and an array, Type 0, 2 and 3 functions, an image, an axial shading, the
     opacity rule (translucent object, blend mode, topmost object, translucent cover, opaque and translucent
     group, soft mask, image SMask), an output profile, tiles, and the invalid cases in Strict and
-    Best_Effort.
+    Best_Effort; a tiling pattern under a transfer whose cell is opaque (one object, several, an image)
+    and whose cell holds a translucent fill, a translucent stroke, a translucent object painting nothing,
+    Multiply or an image with an /SMask, and that cell without a transfer.
   - Compared (not committed tests) at 72 dpi with Ghostscript 10.02.1 (ppmraw), MuPDF 1.23.10 and
     Poppler 24.02: a page of the four modes over eight backdrop and source pairs, including every ClipColor
     case above, plus a group composited with each mode: pdflib, Ghostscript, MuPDF and Poppler agree

@@ -184,4 +184,5 @@
   plane per image, which the image cache keys apart (`Image_Cache.Key.Tints`) (D33-09). Shadings of every
   type in those spaces put their colour values on the plates too, by `sh` and as shading patterns (D33-10).
   A page may use 32 spot plates (was eight); the 33rd spot colorant is drawn through its alternate as before
-  (D33-11).
+  (D33-11). The transfer function of an object painting a tiling pattern applies only when every object of
+  the pattern's cell is fully opaque too (ISO 32000-2 11.7.5.2; `Display_Data.Pattern.Opaque`).

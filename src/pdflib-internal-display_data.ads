@@ -45,6 +45,7 @@ package Pdflib.Internal.Display_Data is
       Y_Step     : Long_Float := 1.0;
       Uncoloured : Boolean := False;
       Shading    : Natural := 0;
+      Opaque     : Boolean := True;   --  every object of the tiling cell is fully opaque (ISO 32000-2 11.7.5.2)
    end record;
 
    type Mask_Kind is (Alpha_Mask, Luminosity_Mask);

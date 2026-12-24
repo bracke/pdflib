@@ -789,6 +789,9 @@ package body Pdflib.Testing.Test_Transparency is
    --  images, shadings, transparency, output profiles, invalid functions.
    procedure Transfer_Functions (T : in out AUnit.Test_Cases.Test_Case'Class) is separate;
 
+   --  D32: the transfer of an object painting a tiling pattern, by the opacity of the cell's objects.
+   procedure Transfer_Tiling (T : in out AUnit.Test_Cases.Test_Case'Class) is separate;
+
    --  P11-02 tiling patterns at their edges: negative steps, a singular
    --  pattern matrix, cells that never meet the painted area.
    procedure Tiling_Edges (T : in out AUnit.Test_Cases.Test_Case'Class) is
@@ -841,6 +844,8 @@ package body Pdflib.Testing.Test_Transparency is
       Register_Routine (T, Transfer_Functions'Access,
                         "D32 TR/TR2: functions 0/2/3, arrays, TR2 precedence, Identity/Default, images, shadings, "
                         & "opacity rule, output profile, tiles, invalid and Type 4 functions");
+      Register_Routine (T, Transfer_Tiling'Access,
+                        "D32 TR on a tiling pattern only when every object of the cell is fully opaque (11.7.5.2)");
       Register_Routine (T, Policies_And_Bounds'Access,
                         "P11-04 overprint/halftone policy, cycles, tile and group bounds");
       Register_Routine (T, Combined'Access,

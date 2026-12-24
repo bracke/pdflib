@@ -70,6 +70,33 @@ procedure Use_Pattern (Name : Objects.Object; Stroking : Boolean; Values : CS.Va
       Proceed := True;
    end Read_Steps;
 
+   --  Whether pattern Id (0: none) is a tiling pattern with an object that is not fully opaque.
+   function Translucent_Cell (Id : Natural) return Boolean is
+     (Id /= 0 and then DD."=" (Target.Patterns (Id).Kind, DD.Tiling) and then not Target.Patterns (Id).Opaque);
+
+   --  Whether the fill (Stroking False) or stroke of Item is fully opaque: alpha 1, Normal, no soft mask,
+   --  not in a tiling pattern with an object that is not.
+   function Opaque_Paint (Item : DC.Command; Stroking : Boolean) return Boolean is
+     ((if Stroking then Item.Stroke_Alpha else Item.Fill_Alpha) = 1.0
+      and then DC."=" (Item.Blend, DC.Normal) and then Item.Soft_Mask = 0
+      and then not Translucent_Cell (if Stroking then Item.Stroke_Pattern else Item.Fill_Pattern));
+
+   --  Whether Item, an object or group of a tiling cell, is fully opaque (11.7.5.2); an image also without
+   --  an /SMask.
+   function Opaque_Command (Item : DC.Command) return Boolean is
+     (case Item.Kind is
+         when DC.Fill_Path | DC.Paint_Shading | DC.Begin_Group => Opaque_Paint (Item, False),
+         when DC.Stroke_Path => Opaque_Paint (Item, True),
+         when DC.Fill_And_Stroke_Path => Opaque_Paint (Item, False) and then Opaque_Paint (Item, True),
+         when DC.Draw_Image =>
+           Opaque_Paint (Item, False) and then not Image_Cache.Get (Target.Images (Item.Image)).Soft_Mask,
+         when others => True);
+
+   --  Whether every object of the cell Program is fully opaque, as the transfer function of the object
+   --  painting the pattern requires (11.7.5.2).
+   function Cell_Opaque (Program : DC.Item_Range) return Boolean is
+     (for all K in Program.First .. Program.First + Program.Count - 1 => Opaque_Command (Target.Programs (K)));
+
    --  A tiling pattern: its cell is compiled. Proceed is False when it fails.
    procedure Read_Tiling (Proceed : out Boolean) is
       Paint  : Objects.Object;
@@ -115,6 +142,7 @@ procedure Use_Pattern (Name : Objects.Object; Stroking : Boolean; Values : CS.Va
       Compile_Program (Objects.Reference_Value (Raw).Number, Value, Geometry.Identity, False,
                        Item.Uncoloured, Item.Program);
       Proceed := Result = Success;
+      Item.Opaque := Proceed and then Cell_Opaque (Item.Program);
    end Read_Tiling;
 
    --  A shading pattern: its shading is stored. Proceed is False when it fails.

@@ -569,10 +569,13 @@ is
 
    --  The transfer set an elementary object of the page records where it
    --  paints: its own if it is fully opaque (ISO 32000-2 11.7.5.2), else 0.
+   --  Painted with a tiling pattern, every object of the cell must be so too.
    function Mark_For (Item : DC.Command; Stroking : Boolean) return Natural is
+      Pattern : constant Natural := (if Stroking then Item.Stroke_Pattern else Item.Fill_Pattern);
       Opaque : Boolean :=
         Item.Transfer /= 0 and then Item.Blend = DC.Normal and then Item.Soft_Mask = 0
-        and then (if Stroking then Item.Stroke_Alpha else Item.Fill_Alpha) = 1.0;
+        and then (if Stroking then Item.Stroke_Alpha else Item.Fill_Alpha) = 1.0
+        and then (Pattern = 0 or else Data.Patterns (Pattern).Opaque);
    begin
       if Opaque and then Item.Kind = DC.Draw_Image then
          declare
