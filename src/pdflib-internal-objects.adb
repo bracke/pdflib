@@ -254,6 +254,34 @@ package body Pdflib.Internal.Objects is
       end case;
    end Footprint;
 
+   --  Whether the arrays Left and Right have equal elements.
+   function Equal_Arrays (Left, Right : Object) return Boolean is
+   begin
+      if Length (Left) /= Length (Right) then
+         return False;
+      end if;
+      for I in 1 .. Length (Left) loop
+         if not (Element (Left, I) = Element (Right, I)) then
+            return False;
+         end if;
+      end loop;
+      return True;
+   end Equal_Arrays;
+
+   --  Whether the dictionaries Left and Right have equal entries in the same order.
+   function Equal_Dictionaries (Left, Right : Object) return Boolean is
+   begin
+      if Length (Left) /= Length (Right) then
+         return False;
+      end if;
+      for I in 1 .. Length (Left) loop
+         if Key_At (Left, I) /= Key_At (Right, I) or else not (Value_At (Left, I) = Value_At (Right, I)) then
+            return False;
+         end if;
+      end loop;
+      return True;
+   end Equal_Dictionaries;
+
    function "=" (Left, Right : Object) return Boolean is
    begin
       if Left.Kind /= Right.Kind then
@@ -273,25 +301,9 @@ package body Pdflib.Internal.Objects is
          when Name_Object | String_Object =>
             return Left.Ref.Target.Data.all = Right.Ref.Target.Data.all;
          when Array_Object =>
-            if Length (Left) /= Length (Right) then
-               return False;
-            end if;
-            for I in 1 .. Length (Left) loop
-               if not (Element (Left, I) = Element (Right, I)) then
-                  return False;
-               end if;
-            end loop;
-            return True;
+            return Equal_Arrays (Left, Right);
          when Dictionary_Object =>
-            if Length (Left) /= Length (Right) then
-               return False;
-            end if;
-            for I in 1 .. Length (Left) loop
-               if Key_At (Left, I) /= Key_At (Right, I) or else not (Value_At (Left, I) = Value_At (Right, I)) then
-                  return False;
-               end if;
-            end loop;
-            return True;
+            return Equal_Dictionaries (Left, Right);
          when Stream_Object =>
             return Left.Offset = Right.Offset and then Left.Size = Right.Size
               and then Stream_Dictionary (Left) = Stream_Dictionary (Right);

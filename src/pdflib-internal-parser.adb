@@ -200,6 +200,28 @@ package body Pdflib.Internal.Parser is
       end loop;
    end Parse_Dictionary;
 
+   --  The value of the keyword First: true, false or null.
+   procedure Keyword_Value
+     (Lex    : Lexer.Lexer;
+      Op     : in out Budgets.Operation;
+      First  : Lexer.Token;
+      Item   : in out Objects.Object;
+      Result : out Status)
+   is
+   begin
+      if Lex.Is_Keyword (First, "true") then
+         Item := Objects.Make_Boolean (True);
+         Result := Success;
+      elsif Lex.Is_Keyword (First, "false") then
+         Item := Objects.Make_Boolean (False);
+         Result := Success;
+      elsif Lex.Is_Keyword (First, "null") then
+         Result := Success;
+      else
+         Fail (Op, Diag.Object_Malformed, First.Start, Result);
+      end if;
+   end Keyword_Value;
+
    procedure Parse_Value
      (Lex     : in out Lexer.Lexer;
       Op      : in out Budgets.Operation;
@@ -236,17 +258,7 @@ package body Pdflib.Internal.Parser is
          when Lexer.Dictionary_Open =>
             Parse_Dictionary (Lex, Op, First.Start, Depth, Item, Charged, Result);
          when Lexer.Keyword_Token =>
-            if Lex.Is_Keyword (First, "true") then
-               Item := Objects.Make_Boolean (True);
-               Result := Success;
-            elsif Lex.Is_Keyword (First, "false") then
-               Item := Objects.Make_Boolean (False);
-               Result := Success;
-            elsif Lex.Is_Keyword (First, "null") then
-               Result := Success;
-            else
-               Fail (Op, Diag.Object_Malformed, First.Start, Result);
-            end if;
+            Keyword_Value (Lex, Op, First, Item, Result);
          when Lexer.End_Of_Input | Lexer.Array_Close | Lexer.Dictionary_Close
             | Lexer.Brace_Open | Lexer.Brace_Close =>
             Fail (Op, Diag.Object_Malformed, First.Start, Result);
@@ -326,54 +338,16 @@ package body Pdflib.Internal.Parser is
          Item := Objects.Null_Value;
          Op.Fail (Id, Value, Result, Long_Long_Integer (Offset));
       end Clean_Fail;
-   begin
-      Charged := 0;
-      Item := Objects.Null_Value;
-      Lex.Next (Number_Token, Result);
-      if Result /= Success then
-         return;
-      end if;
-      Header_Start := Number_Token.Start;
-      Lex.Next (Gen_Token, Result);
-      if Result /= Success then
-         return;
-      end if;
-      Lex.Next (Obj_Token, Result);
-      if Result /= Success then
-         return;
-      end if;
-      if Number_Token.Kind /= Lexer.Integer_Token or else Gen_Token.Kind /= Lexer.Integer_Token
-        or else not Lex.Is_Keyword (Obj_Token, "obj")
-        or else Number_Token.Integer /= Long_Long_Integer (Expected.Number)
-        or else Gen_Token.Integer /= Long_Long_Integer (Expected.Generation)
-      then
-         Clean_Fail (Diag.Object_Header_Mismatch, Header_Start);
-         return;
-      end if;
 
-      Parse_Object (Lex, Op, Item, Charged, Result);
-      if Result /= Success then
-         return;
-      end if;
-
-      Lex.Next (After, Result);
-      if Result /= Success then
-         Clean_Fail (Diag.Object_Malformed, Header_Start, Result);
-         return;
-      end if;
-
-      if Lex.Is_Keyword (After, "endobj") then
-         Result := Success;
-         return;
-      end if;
-
-      if not Lex.Is_Keyword (After, "stream") or else Objects.Kind (Item) /= Objects.Dictionary_Object then
-         Clean_Fail (Diag.Object_Malformed, After.Start);
-         return;
-      end if;
+      --  Whether the header is not "Number Generation obj" of Expected.
+      function Header_Mismatch return Boolean is
+        (Number_Token.Kind /= Lexer.Integer_Token or else Gen_Token.Kind /= Lexer.Integer_Token
+         or else not Lex.Is_Keyword (Obj_Token, "obj")
+         or else Number_Token.Integer /= Long_Long_Integer (Expected.Number)
+         or else Gen_Token.Integer /= Long_Long_Integer (Expected.Generation));
 
       --  Stream framing (§7.3.8.1).
-      declare
+      procedure Read_Stream is
          Dictionary : constant Objects.Object := Item;
          Data_Start : Byte_Count := Lex.Position;
          Value      : Byte;
@@ -440,10 +414,48 @@ package body Pdflib.Internal.Parser is
             Word    : constant String := "endstream";
             Ceiling : constant Byte_Count :=
               Byte_Count'Min (Lex.Limit, Data_Start + Op.Profile.Encoded_Stream_Bytes + 2 + Word'Length);
-            Probe   : Status;
             P       : Byte_Count := Data_Start;
             Match   : Boolean;
-            Next_B  : Byte;
+
+            --  Whether Word starts at From; Result /= Success when the bytes cannot be read.
+            procedure Match_Word (From : Byte_Count; Match : out Boolean) is
+               Probe  : Status;
+               Next_B : Byte;
+            begin
+               Match := True;
+               for K in Word'Range loop
+                  Lex.Raw_Byte (From + Byte_Count (K - Word'First), Next_B, Probe);
+                  if Probe /= Success then
+                     Clean_Fail (Diag.Stream_Terminator_Missing, From, Probe);
+                     return;
+                  end if;
+                  if Next_B /= Character'Pos (Word (K)) then
+                     Match := False;
+                     exit;
+                  end if;
+               end loop;
+            end Match_Word;
+
+            --  Excludes the EOL before endstream at Data_End from the data.
+            procedure Trim_EOL is
+               Probe  : Status;
+               Next_B : Byte;
+            begin
+               if Data_End > Data_Start then
+                  Lex.Raw_Byte (Data_End - 1, Next_B, Probe);
+                  if Probe = Success and then Next_B = 10 then
+                     Data_End := Data_End - 1;
+                     if Data_End > Data_Start then
+                        Lex.Raw_Byte (Data_End - 1, Next_B, Probe);
+                        if Probe = Success and then Next_B = 13 then
+                           Data_End := Data_End - 1;
+                        end if;
+                     end if;
+                  elsif Probe = Success and then Next_B = 13 then
+                     Data_End := Data_End - 1;
+                  end if;
+               end if;
+            end Trim_EOL;
          begin
             Repaired := True;
             Result := Success;
@@ -455,34 +467,13 @@ package body Pdflib.Internal.Parser is
                      return;
                   end if;
                end if;
-               Match := True;
-               for K in Word'Range loop
-                  Lex.Raw_Byte (P + Byte_Count (K - Word'First), Next_B, Probe);
-                  if Probe /= Success then
-                     Clean_Fail (Diag.Stream_Terminator_Missing, P, Probe);
-                     return;
-                  end if;
-                  if Next_B /= Character'Pos (Word (K)) then
-                     Match := False;
-                     exit;
-                  end if;
-               end loop;
+               Match_Word (P, Match);
+               if Result /= Success then
+                  return;
+               end if;
                if Match then
                   Data_End := P;
-                  if Data_End > Data_Start then
-                     Lex.Raw_Byte (Data_End - 1, Next_B, Probe);
-                     if Probe = Success and then Next_B = 10 then
-                        Data_End := Data_End - 1;
-                        if Data_End > Data_Start then
-                           Lex.Raw_Byte (Data_End - 1, Next_B, Probe);
-                           if Probe = Success and then Next_B = 13 then
-                              Data_End := Data_End - 1;
-                           end if;
-                        end if;
-                     elsif Probe = Success and then Next_B = 13 then
-                        Data_End := Data_End - 1;
-                     end if;
-                  end if;
+                  Trim_EOL;
                   if Data_End - Data_Start > Op.Profile.Encoded_Stream_Bytes then
                      Clean_Fail (Diag.Limit_Exceeded, Header_Start, Resource_Limit_Exceeded);
                      return;
@@ -500,6 +491,157 @@ package body Pdflib.Internal.Parser is
             To_End := True;
             Lex.Seek (Lex.Limit);
          end Scan_End;
+
+         --  "stream" must be followed by CR LF or LF, not CR alone; sets Data_Start.
+         procedure Stream_EOL is
+         begin
+            Lex.Raw_Byte (Data_Start, Value, Result);
+            if Result /= Success then
+               Clean_Fail (Diag.Stream_Length_Invalid, Data_Start, Result);
+               return;
+            end if;
+            if Value = 13 then
+               Lex.Raw_Byte (Data_Start + 1, Value, Result);
+               if Result /= Success or else Value /= 10 then
+                  Clean_Fail (Diag.Stream_Length_Invalid, Data_Start);
+                  return;
+               end if;
+               Data_Start := Data_Start + 2;
+            elsif Value = 10 then
+               Data_Start := Data_Start + 1;
+            else
+               Clean_Fail (Diag.Stream_Length_Invalid, Data_Start);
+               return;
+            end if;
+         end Stream_EOL;
+
+         --  /Length: direct, or resolved through Lengths. With Repair an unusable value is not an
+         --  error: the data is delimited by scanning.
+         procedure Read_Length (Proceed : out Boolean) is
+         begin
+            Proceed := True;
+            case Objects.Kind (Length_Obj) is
+               when Objects.Integer_Object =>
+                  Length := Objects.Integer_Value (Length_Obj);
+                  Usable := True;
+               when Objects.Reference_Object =>
+                  if Repair then
+                     Op.Set_Quiet (True);
+                  end if;
+                  Lengths.Resolve_Length (Objects.Reference_Value (Length_Obj), Length, Result);
+                  Op.Set_Quiet (Was_Quiet);
+                  if Result = Success then
+                     Usable := True;
+                  elsif not Repair or else Fatal (Result) then
+                     Clean_Fail (Diag.Stream_Length_Invalid, Header_Start, Result);
+                     Proceed := False;
+                     return;
+                  end if;
+               when others =>
+                  if not Repair then
+                     Clean_Fail (Diag.Stream_Length_Invalid, Header_Start);
+                     Proceed := False;
+                     return;
+                  end if;
+            end case;
+         end Read_Length;
+
+         --  Whether the length read is usable for the input and the profile.
+         procedure Check_Length (Proceed : out Boolean) is
+         begin
+            Proceed := True;
+            Declared := (if Usable then Length else -1);
+
+            if Usable and then Length < 0 then
+               if not Repair then
+                  Clean_Fail (Diag.Stream_Length_Invalid, Header_Start);
+                  Proceed := False;
+                  return;
+               end if;
+               Usable := False;
+            end if;
+            if Usable and then Byte_Count (Length) > Lex.Limit - Data_Start then
+               if not Repair then
+                  Clean_Fail ((if Long_Long_Integer (Op.Profile.Encoded_Stream_Bytes) < Length then Diag.Limit_Exceeded
+                               else Diag.Stream_Length_Invalid), Header_Start,
+                              (if Long_Long_Integer (Op.Profile.Encoded_Stream_Bytes) < Length
+                               then Resource_Limit_Exceeded else Invalid_Document));
+                  Proceed := False;
+                  return;
+               end if;
+               Usable := False;   --  beyond the input
+            end if;
+            if Usable and then Long_Long_Integer (Op.Profile.Encoded_Stream_Bytes) < Length then
+               Clean_Fail (Diag.Limit_Exceeded, Header_Start, Resource_Limit_Exceeded);
+               Proceed := False;
+               return;
+            end if;
+         end Check_Length;
+
+         --  After the data: optional EOL, then endstream (found by scanning when needed).
+         procedure Delimit_Data (Proceed : out Boolean) is
+         begin
+            Proceed := True;
+            if Usable then
+               Data_End := Data_Start + Byte_Count (Length);
+               Check_End (Data_End, Found);
+               if Result /= Success then
+                  Proceed := False;
+                  return;
+               end if;
+               if not Found then
+                  if not Repair then
+                     Clean_Fail (Diag.Stream_Terminator_Missing, Cursor);
+                     Proceed := False;
+                     return;
+                  end if;
+                  Usable := False;
+               end if;
+            end if;
+            if not Usable then
+               Scan_End;
+               if Result /= Success then
+                  Proceed := False;
+                  return;
+               end if;
+               Op.Note (Diag.Stream_Length_Repaired, Diag.Warning, Long_Long_Integer (Data_Start),
+                        Arguments => [Long_Long_Integer (Data_End - Data_Start), Declared],
+                        Object => Long_Long_Integer (Expected.Number),
+                        Generation => Long_Long_Integer (Expected.Generation));
+            end if;
+         end Delimit_Data;
+
+         --  After endstream: endobj (optional for a repaired stream).
+         procedure Finish_Object (Proceed : out Boolean) is
+         begin
+            Proceed := True;
+            if Repaired then
+               --  A repaired stream need not be followed by endobj.
+               if not To_End then
+                  declare
+                     Keyword : Lexer.Token;
+                  begin
+                     Op.Set_Quiet (True);
+                     Lex.Next (Keyword, Result);
+                     Op.Set_Quiet (Was_Quiet);
+                     if Fatal (Result) then
+                        Clean_Fail (Diag.Object_Malformed, Lex.Position, Result);
+                        Proceed := False;
+                        return;
+                     end if;
+                  end;
+               end if;
+            else
+               Expect_Keyword (Lex, Op, "endobj", Result);
+               if Result /= Success then
+                  Clean_Fail (Diag.Object_Malformed, Lex.Position, Result);
+                  Proceed := False;
+                  return;
+               end if;
+            end if;
+         end Finish_Object;
+
+         Proceed : Boolean;
       begin
          if Objects.Has_Key (Dictionary, "F") or else Objects.Has_Key (Dictionary, "FFilter")
            or else Objects.Has_Key (Dictionary, "FDecodeParms")
@@ -507,125 +649,73 @@ package body Pdflib.Internal.Parser is
             Clean_Fail (Diag.External_Stream_Rejected, Header_Start, Unsupported_Feature);
             return;
          end if;
-         --  "stream" must be followed by CR LF or LF, not CR alone.
-         Lex.Raw_Byte (Data_Start, Value, Result);
+         Stream_EOL;
          if Result /= Success then
-            Clean_Fail (Diag.Stream_Length_Invalid, Data_Start, Result);
             return;
          end if;
-         if Value = 13 then
-            Lex.Raw_Byte (Data_Start + 1, Value, Result);
-            if Result /= Success or else Value /= 10 then
-               Clean_Fail (Diag.Stream_Length_Invalid, Data_Start);
-               return;
-            end if;
-            Data_Start := Data_Start + 2;
-         elsif Value = 10 then
-            Data_Start := Data_Start + 1;
-         else
-            Clean_Fail (Diag.Stream_Length_Invalid, Data_Start);
+         Read_Length (Proceed);
+         if not Proceed then
             return;
          end if;
-
-         --  /Length: direct, or resolved through Lengths. With Repair an
-         --  unusable value is not an error: the data is delimited by scanning.
-         case Objects.Kind (Length_Obj) is
-            when Objects.Integer_Object =>
-               Length := Objects.Integer_Value (Length_Obj);
-               Usable := True;
-            when Objects.Reference_Object =>
-               if Repair then
-                  Op.Set_Quiet (True);
-               end if;
-               Lengths.Resolve_Length (Objects.Reference_Value (Length_Obj), Length, Result);
-               Op.Set_Quiet (Was_Quiet);
-               if Result = Success then
-                  Usable := True;
-               elsif not Repair or else Fatal (Result) then
-                  Clean_Fail (Diag.Stream_Length_Invalid, Header_Start, Result);
-                  return;
-               end if;
-            when others =>
-               if not Repair then
-                  Clean_Fail (Diag.Stream_Length_Invalid, Header_Start);
-                  return;
-               end if;
-         end case;
-         Declared := (if Usable then Length else -1);
-
-         if Usable and then Length < 0 then
-            if not Repair then
-               Clean_Fail (Diag.Stream_Length_Invalid, Header_Start);
-               return;
-            end if;
-            Usable := False;
-         end if;
-         if Usable and then Byte_Count (Length) > Lex.Limit - Data_Start then
-            if not Repair then
-               Clean_Fail ((if Long_Long_Integer (Op.Profile.Encoded_Stream_Bytes) < Length then Diag.Limit_Exceeded
-                            else Diag.Stream_Length_Invalid), Header_Start,
-                           (if Long_Long_Integer (Op.Profile.Encoded_Stream_Bytes) < Length
-                            then Resource_Limit_Exceeded else Invalid_Document));
-               return;
-            end if;
-            Usable := False;   --  beyond the input
-         end if;
-         if Usable and then Long_Long_Integer (Op.Profile.Encoded_Stream_Bytes) < Length then
-            Clean_Fail (Diag.Limit_Exceeded, Header_Start, Resource_Limit_Exceeded);
+         Check_Length (Proceed);
+         if not Proceed then
             return;
          end if;
-
-         --  After the data: optional EOL, then endstream, then endobj.
-         if Usable then
-            Data_End := Data_Start + Byte_Count (Length);
-            Check_End (Data_End, Found);
-            if Result /= Success then
-               return;
-            end if;
-            if not Found then
-               if not Repair then
-                  Clean_Fail (Diag.Stream_Terminator_Missing, Cursor);
-                  return;
-               end if;
-               Usable := False;
-            end if;
+         Delimit_Data (Proceed);
+         if not Proceed then
+            return;
          end if;
-         if not Usable then
-            Scan_End;
-            if Result /= Success then
-               return;
-            end if;
-            Op.Note (Diag.Stream_Length_Repaired, Diag.Warning, Long_Long_Integer (Data_Start),
-                     Arguments => [Long_Long_Integer (Data_End - Data_Start), Declared],
-                     Object => Long_Long_Integer (Expected.Number),
-                     Generation => Long_Long_Integer (Expected.Generation));
-         end if;
-         if Repaired then
-            --  A repaired stream need not be followed by endobj.
-            if not To_End then
-               declare
-                  Keyword : Lexer.Token;
-               begin
-                  Op.Set_Quiet (True);
-                  Lex.Next (Keyword, Result);
-                  Op.Set_Quiet (Was_Quiet);
-                  if Fatal (Result) then
-                     Clean_Fail (Diag.Object_Malformed, Lex.Position, Result);
-                     return;
-                  end if;
-               end;
-            end if;
-         else
-            Expect_Keyword (Lex, Op, "endobj", Result);
-            if Result /= Success then
-               Clean_Fail (Diag.Object_Malformed, Lex.Position, Result);
-               return;
-            end if;
+         Finish_Object (Proceed);
+         if not Proceed then
+            return;
          end if;
          Item := Objects.Make_Stream (Dictionary, Data_Start, Data_End - Data_Start, Expected.Number,
                                       Expected.Generation);
          Result := Success;
-      end;
+      end Read_Stream;
+   begin
+      Charged := 0;
+      Item := Objects.Null_Value;
+      Lex.Next (Number_Token, Result);
+      if Result /= Success then
+         return;
+      end if;
+      Header_Start := Number_Token.Start;
+      Lex.Next (Gen_Token, Result);
+      if Result /= Success then
+         return;
+      end if;
+      Lex.Next (Obj_Token, Result);
+      if Result /= Success then
+         return;
+      end if;
+      if Header_Mismatch then
+         Clean_Fail (Diag.Object_Header_Mismatch, Header_Start);
+         return;
+      end if;
+
+      Parse_Object (Lex, Op, Item, Charged, Result);
+      if Result /= Success then
+         return;
+      end if;
+
+      Lex.Next (After, Result);
+      if Result /= Success then
+         Clean_Fail (Diag.Object_Malformed, Header_Start, Result);
+         return;
+      end if;
+
+      if Lex.Is_Keyword (After, "endobj") then
+         Result := Success;
+         return;
+      end if;
+
+      if not Lex.Is_Keyword (After, "stream") or else Objects.Kind (Item) /= Objects.Dictionary_Object then
+         Clean_Fail (Diag.Object_Malformed, After.Start);
+         return;
+      end if;
+
+      Read_Stream;
    end Parse_Indirect;
 
 end Pdflib.Internal.Parser;
