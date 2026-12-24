@@ -59,10 +59,13 @@ during implementation that refine it.
   /Resources, else those of the content showing the text. Advances come from /Widths, never from `d0`/`d1`.
   Each procedure counts as one level of Nested_Forms, and a procedure reached again while it runs is
   `Object_Cycle`. Invisible mode 3 runs nothing. The rendering mode otherwise has no effect on Type3 text,
-  following the PDF Reference 1.7 (§5.2.5: the mode "has no effect on text displayed in a Type 3 font";
-  whether ISO 32000 keeps that note was not verified): modes 4–6 paint as 0–2, mode 7 paints nothing
-  as mode 3 does, and Type3 text adds nothing to a text clip, so a text object whose clipping text is all
-  Type3 clips nothing. (Until 2026-12-22 the clipping modes were `Feature_Unsupported`.) Text that a
+  as ISO 32000-2 §9.3.6 states for Type 3 fonts: "if text rendering mode is set to a value of 3 or 7, the
+  text shall not be rendered", any other mode renders "using the glyph descriptions in the Type 3 font",
+  and "If text rendering mode is set to a value of 4, 5, 6 or 7, nothing shall be added to the clipping
+  path" (the PDF Reference 1.7, §5.2.5, said the mode "has no effect"): modes 4–6 paint as 0–2, mode 7
+  paints nothing as mode 3 does, and Type3 text adds nothing to a text clip, so a text object whose
+  clipping text is all Type3 clips nothing. (Until 2026-12-22 the clipping modes were
+  `Feature_Unsupported`.) Text that a
   procedure shows is drawn but marked as program text and not extracted. Malformed procedures fail the
   build in both modes, as malformed forms do. No PostScript or other code is run: the procedures use the
   fixed content operator set.
@@ -258,9 +261,10 @@ during implementation that refine it.
   TrapNet, Watermark, 3D, Projection, RichMedia and unknown subtypes, push-button icons, stream values,
   Type0 and Type3 /DR fonts. Sources consulted where ISO 32000-2 is silent: Apache PDFBox's annotation
   appearance handlers (PDFreeTextAppearanceHandler, PDTextAppearanceHandler, PDFileAttachmentAppearance-
-  Handler, PDCaretAppearanceHandler, PDLineAppearanceHandler) and pdf.js's src/core/annotation.js; the
-  ISO text itself could not be consulted for this decision, so the /C background of FreeText follows
-  PDFBox's statement that no /IC is defined for it.
+  Handler, PDCaretAppearanceHandler, PDLineAppearanceHandler) and pdf.js's src/core/annotation.js. ISO
+  32000-2 Table 177 defines no /IC for a free text annotation, and Table 166 lists the /C colour's uses
+  (an icon's background when closed, a popup's title bar, a link's border) without FreeText, so filling
+  the FreeText background with /C follows PDFBox and pdf.js rather than the standard.
 - D22 (after phase 16, 2026-12-23, extends D17): the rendering intent chooses the profile table that
   converts ICCBased colour. The intent is a graphics-state parameter set by `ri` and ExtGState /RI and
   restored by Q; an image's own /Intent takes precedence for that image (ISO 32000-2 §8.6.5.8, §8.9.5).
