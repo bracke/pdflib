@@ -209,6 +209,57 @@ package body Pdflib.Testing.ICC_Builder is
       return Assemble ("prtr", "RGB ", "Lab ", List);
    end RGB_Output_Lut;
 
+   function CMYK_Press (Tags : String := "1") return String is
+      type Lab is array (1 .. 3) of Long_Float;
+      Paper : constant Lab := [95.0, 0.0, -2.0];
+      Inks  : constant array (1 .. 4) of Lab :=
+        [[-40.0, -37.0, -48.0], [-47.0, 74.0, -1.0], [-6.0, -5.0, 92.0], [-79.0, 0.0, 2.0]];
+
+      --  Version 2 lut16 Lab: L* 100 at 0xFF00, a* and b* 0 at 0x8000.
+      function Code (V : Long_Float; Lightness : Boolean) return String is
+        (U16 (Natural (Long_Float'Rounding
+           (if Lightness then Long_Float'Min (100.0, Long_Float'Max (0.0, V)) * 652.8
+            else (Long_Float'Min (127.0, Long_Float'Max (-128.0, V)) + 128.0) * 256.0))));
+
+      function Lut (Shift : Long_Float) return String is
+         Grid : Unbounded_String;
+      begin
+         for C in 0 .. 1 loop
+            for M in 0 .. 1 loop
+               for Y in 0 .. 1 loop
+                  for K in 0 .. 1 loop   --  the last input fastest
+                     declare
+                        On    : constant array (1 .. 4) of Natural := [C, M, Y, K];
+                        Value : Lab := Paper;
+                     begin
+                        Value (1) := Value (1) - Shift;
+                        for Ink in On'Range loop
+                           for J in Lab'Range loop
+                              Value (J) := Value (J) + Long_Float (On (Ink)) * Inks (Ink) (J);
+                           end loop;
+                        end loop;
+                        Append (Grid, Code (Value (1), True) & Code (Value (2), False) & Code (Value (3), False));
+                     end;
+                  end loop;
+               end loop;
+            end loop;
+         end loop;
+         return "mft2" & U32 (0) & U8 (4) & U8 (3) & U8 (2) & U8 (0)
+           & S15 (1.0) & S15 (0.0) & S15 (0.0) & S15 (0.0) & S15 (1.0) & S15 (0.0) & S15 (0.0) & S15 (0.0)
+           & S15 (1.0) & U16 (2) & U16 (2) & Identity_16 (4) & To_String (Grid) & Identity_16 (3);
+      end Lut;
+
+      List  : Tag_List (1 .. 1 + Tags'Length);
+      Count : Positive := 1;
+   begin
+      List (1) := T ("wtpt", XYZ_Tag (0.9642, 1.0, 0.8249));
+      for Digit of Tags loop
+         Count := Count + 1;
+         List (Count) := T ("A2B" & Digit, Lut (case Digit is when '0' => 20.0, when '1' => 0.0, when others => 40.0));
+      end loop;
+      return Assemble ("prtr", "CMYK", "Lab ", List);
+   end CMYK_Press;
+
    function RGB_BtoA return String is
       Linear_Curves : constant String := Curve_Tag (Linear) & Curve_Tag (Linear) & Curve_Tag (Linear);
       Values        : Unbounded_String;

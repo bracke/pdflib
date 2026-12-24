@@ -257,10 +257,12 @@ package body Pdflib.Internal.Content is
       Target          : in out Display_Data.Snapshot;
       Complete        : out Boolean;
       Result          : out Status;
-      Image_Resolution : Long_Float := 0.0)
+      Image_Resolution : Long_Float := 0.0;
+      Output_Intent   : access Output_Intents.Cache := null)
    is
       Op : constant not null access Budgets.Operation := Walk.Op;
       C  : Compiler;
+      OI : aliased Output_Intents.Selection;   --  DeviceCMYK's profile, when Found (SPECIFICATION D30)
 
       ------------------------------------------------------------------
       --  Failures and accounting
@@ -843,7 +845,8 @@ package body Pdflib.Internal.Content is
          Image := Image_Cache.Null_Handle;
          Op.Messages.Clear;
          Images.Load_Stream (Walk, Stream, C.Resources, Decoded, Result, C.GS.Intent, Want_Width, Want_Height,
-                             Keep_Partial => C.Mode = Best_Effort);
+                             Keep_Partial => C.Mode = Best_Effort,
+                             Output_Intent => (if OI.Found then OI.Profile'Access else null));
          Delta_Messages := Op.Messages.all;
          Op.Messages.all := Before;
          Op.Messages.Append (Delta_Messages);
@@ -2465,10 +2468,11 @@ package body Pdflib.Internal.Content is
                Name      : constant Image_Cache.Key :=
                  (Number     => Ref.Number,
                   Generation => Natural (Ref.Generation),
-                  --  The intent selects the profile's tables, so it is part of the key.
-                  Context    => 4 * (if Objects.Kind (Spaces) = Objects.Reference_Object
+                  --  The intent selects the profile's tables, and DeviceCMYK depends on whether the
+                  --  OutputIntent converts it, so both are part of the key.
+                  Context    => 8 * (if Objects.Kind (Spaces) = Objects.Reference_Object
                                      then Natural (Objects.Reference_Value (Spaces).Number) else 0)
-                                + ICC.Intent'Pos (C.GS.Intent),
+                                + 4 * Boolean'Pos (OI.Found) + ICC.Intent'Pos (C.GS.Intent),
                   Want_Width  => Want_W,
                   Want_Height => Want_H);
                Image     : Image_Cache.Handle;
@@ -3438,7 +3442,8 @@ package body Pdflib.Internal.Content is
                if Result /= Success then
                   return;
                end if;
-               Images.Load (Walk, Dict, Data, C.Resources, True, Image, Result, C.GS.Intent);
+               Images.Load (Walk, Dict, Data, C.Resources, True, Image, Result, C.GS.Intent,
+                            Output_Intent => (if OI.Found then OI.Profile'Access else null));
                if Result /= Success then
                   Image_Failed (Before);
                   if Result = Success then
@@ -3470,7 +3475,8 @@ package body Pdflib.Internal.Content is
                      if Result /= Success then
                         return;
                      end if;
-                     Images.Load (Walk, Dict, Data, C.Resources, True, Image, Result, C.GS.Intent);
+                     Images.Load (Walk, Dict, Data, C.Resources, True, Image, Result, C.GS.Intent,
+                                  Output_Intent => (if OI.Found then OI.Profile'Access else null));
                      if Result = Success then
                         Op.Messages.all := Saved;   --  failed candidates are not errors
                         Finish_With (Image, Pos + 3);
@@ -4184,6 +4190,25 @@ package body Pdflib.Internal.Content is
       Optional_Content.Load (Walk, Catalog, Intent, C.Visibility, Result);
       if Result /= Success then
          return;
+      end if;
+      if Output_Intent /= null then
+         Output_Intents.Obtain (Output_Intent.all, Walk, Catalog, OI, Result);
+         if Result /= Success then
+            return;
+         end if;
+         if OI.Found then
+            declare
+               Before : constant Byte_Count := Functions.Footprint (Target.Functions);
+               Id     : Functions.Profile_Id;
+            begin
+               Functions.Add_Profile (Target.Functions, OI.Profile, OI.Reference, Id);
+               Functions.Set_Device_CMYK (Target.Functions, Id);
+               Reserve (Functions.Footprint (Target.Functions) - Before);
+               if Result /= Success then
+                  return;
+               end if;
+            end;
+         end if;
       end if;
       C.GS.CTM := To_Canonical;
       C.Default_Space := To_Canonical;

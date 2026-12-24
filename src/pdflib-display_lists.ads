@@ -69,6 +69,14 @@ package Pdflib.Display_Lists is
    --  list renders at any resolution, those images coarser above this one;
    --  Image reports the size decoded. Negative or non-finite values are
    --  Invalid_Argument.
+   --  @param Use_Output_Intent True (the default): when the catalog's
+   --  /OutputIntents has a usable CMYK destination profile (the first in
+   --  array order), DeviceCMYK, wherever it is used and unless a
+   --  DefaultCMYK resource replaces it, is converted through that profile
+   --  under the current rendering intent to sRGB, so its colours arrive as
+   --  DeviceRGB and are not flagged Approximate_Colour; an unusable profile
+   --  is a warning and DeviceCMYK stays naive (SPECIFICATION D30). False:
+   --  DeviceCMYK stays DeviceCMYK and the renderer converts it naively.
    procedure Build
      (List     : in out Display_List;
       Doc      : Documents.Document;
@@ -79,7 +87,8 @@ package Pdflib.Display_Lists is
       Cancel   : Cancellation.Token_Access := null;
       Intent   : Render_Intent := View;
       Annotations : Boolean := True;
-      Image_Resolution : Long_Float := 0.0)
+      Image_Resolution : Long_Float := 0.0;
+      Use_Output_Intent : Boolean := True)
    with Pre => Doc.Is_Open;
 
    --  Releases the snapshot. Idempotent.

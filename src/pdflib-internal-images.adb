@@ -584,7 +584,8 @@ package body Pdflib.Internal.Images is
       Intent    : ICC.Intent := ICC.Relative_Colorimetric;
       Want_Width  : Natural := 0;
       Want_Height : Natural := 0;
-      Keep_Partial : Boolean := False)
+      Keep_Partial : Boolean := False;
+      Output_Intent : access constant ICC.Profile := null)
    is
       Op   : constant not null access Budgets.Operation := Walk.Op;
       Truncated : Boolean := False;
@@ -633,6 +634,17 @@ package body Pdflib.Internal.Images is
       Samples (Walk, Dict, H, Encoded, Inline, Tints, Data, Opacity, Premult, Result, Keep_Partial, Truncated);
       if Result /= Success then
          return;
+      end if;
+      --  DeviceCMYK colour (also as a base, an alternate or the data's own space) through the
+      --  document's OutputIntent profile (SPECIFICATION D30), copied into the store only when used.
+      if Output_Intent /= null and then not H.Stencil and then CS.Takes_Output_Intent (H.Space) then
+         declare
+            Id : Functions.Profile_Id;
+         begin
+            Functions.Add_Profile (Tints, Output_Intent.all, (0, 0), Id);
+            Functions.Set_Device_CMYK (Tints, Id);
+            CS.Use_Output_Intent (Tints, H.Space);
+         end;
       end if;
       --  JPX /SMaskInData: the opacity channel is the soft mask (SPECIFICATION D19).
       if not Byte_Buffers.Is_Empty (Opacity) then
@@ -939,7 +951,8 @@ package body Pdflib.Internal.Images is
       Intent    : ICC.Intent := ICC.Relative_Colorimetric;
       Want_Width  : Natural := 0;
       Want_Height : Natural := 0;
-      Keep_Partial : Boolean := False)
+      Keep_Partial : Boolean := False;
+      Output_Intent : access constant ICC.Profile := null)
    is
       Encoded : Byte_Buffers.Owned;
       Saved   : constant Budgets.Location := Walk.Op.Here;
@@ -953,7 +966,7 @@ package body Pdflib.Internal.Images is
       Filters.Read_Encoded (Walk.Op.all, Walk.Owner.Source.all, Stream, Encoded, Result);
       if Result = Success then
          Load (Walk, Objects.Stream_Dictionary (Stream), Encoded, Resources, False, Target, Result, Intent,
-               Want_Width, Want_Height, Keep_Partial);
+               Want_Width, Want_Height, Keep_Partial, Output_Intent);
       end if;
       Walk.Op.Set_Location (Saved);
    end Load_Stream;

@@ -18,6 +18,9 @@
   fixtures with and without `Repair`. Tests of malformed structure from phases 4, 5 and 15 open with
   `Repair => False`, so they keep asserting the failure. Each repair path has a test that fails when the
   path is disabled (checked by hand when D28 was added; `tests/fixtures/MANIFEST.md` lists them).
+- Output intents (SPECIFICATION D30): `Pdflib.Testing.Test_Output_Intents` (D30-01 to D30-05) builds its
+  profiles in code (`ICC_Builder.CMYK_Press`); the expected sRGB values agree with LittleCMS 2.14 within
+  one level at the points checked. The tests fail when the intent is not passed to the build.
 - Cancellation is tested at exact points, not after delays. `Pdflib.Internal.Cancellation_Hooks`
   counts a token's polls and requests it at a chosen one (`Arm (Token, After)`); while no token is
   armed a poll costs one atomic read. P14-03 runs each piece of work once to count its polls (after a

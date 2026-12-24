@@ -39,9 +39,16 @@ with Pdflib.Internal.Resolver;
 --  BP), Bradford chromatic adaptation from the WhitePoint to D65, the IEC
 --  61966-2-1 matrix, clipping to [0, 1] and the sRGB transfer curve. There is
 --  no rendering-intent handling and no gamut mapping beyond clipping.
+--
+--  DeviceCMYK that the fields describe (directly or as a base, alternate or
+--  fallback) and that no DefaultCMYK replaced takes the store's OutputIntent
+--  profile (Functions.Device_CMYK) when it has one, and is then converted like
+--  an ICCBased CMYK space (SPECIFICATION D30).
 package Pdflib.Internal.Colour_Spaces is
 
    package DC renames Pdflib.Display_Commands;
+   use type DC.Colour_Space_Kind;
+   use type Functions.Profile_Id;
 
    type Family_Kind is (Device, Cal_Gray, Cal_RGB, Lab);
 
@@ -126,6 +133,19 @@ package Pdflib.Internal.Colour_Spaces is
       Tints     : in out Functions.Store;
       Item      : out Space;
       Result    : out Status);
+
+   --  Whether the fields describe DeviceCMYK that no profile converts yet (a
+   --  device space, or the base, alternate or fallback of another space).
+   function Takes_Output_Intent (Item : Space) return Boolean is
+     (Item.Family = Device and then Item.Device = DC.Device_CMYK and then Item.Profile = Functions.No_Profile
+      and then not (Item.Pattern and then not Item.Has_Base));
+
+   --  Converts such DeviceCMYK through the store's OutputIntent profile
+   --  (Functions.Device_CMYK), when it has one (SPECIFICATION D30). Resolve
+   --  and Device_Space already apply it.
+   --  @param Tints The store.
+   --  @param Item The space.
+   procedure Use_Output_Intent (Tints : Functions.Store; Item : in out Space);
 
    --  Clamps component K of a value in Item (not Indexed, not a bare Pattern) to its range.
    function Clamp_Component (Item : Space; K : Positive; Value : Long_Float) return Long_Float;

@@ -386,7 +386,7 @@ package body Pdflib.Search is
                Last  : Natural;
                After : constant Natural := (if Page = Start then From.After else 0);
             begin
-               Display_Lists.Build (List, Doc, Page, Inner, Result, Options.Mode, Cancel);
+               Display_Lists.Build (List, Doc, Page, Inner, Result, Options.Mode, Cancel, Use_Output_Intent => False);
                Messages.Append (Inner);
                if Result not in Success | Incomplete_Rendering then
                   Clear (Target);
