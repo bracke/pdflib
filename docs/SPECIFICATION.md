@@ -596,12 +596,14 @@ during implementation that refine it.
     `Use_Output_Intent => False` DeviceCMYK stays DeviceCMYK and the renderer converts it naively, as
     before. `Search` builds without it (colour does not affect text).
   - Page-level intents (PDF 2.0). ISO 32000-2 Table 31 gives a page object an optional /OutputIntents:
-    "(Optional; PDF 2.0) An array of output intent dictionaries that specifies the colour characteristics
-    of output devices on which this page might be rendered (see 14.11.5)". Table 31 marks only
-    Resources, MediaBox, CropBox and Rotate inheritable, so the key is read from the page dictionary
-    itself, never from the page tree. A page's output intents take precedence over the document's for
-    that page (the reading PDF/X-6, ISO 15930-9, relies on; the exact §14.11.5 sentence was not
-    available to check, only Table 31 and secondary descriptions of it). The page's array is examined
+    "(Optional; PDF 2.0) An array of output intent dictionaries that shall specify the colour
+    characteristics of output devices on which this page might be rendered (see 14.11.5, "Output
+    intents")". Table 31 marks only Resources, MediaBox, CropBox and Rotate inheritable, so the key is
+    read from the page dictionary itself, never from the page tree. A page's output intents take
+    precedence over the document's for that page; §14.11.5 says: "If a PDF processor chooses to respect
+    output intents, then when processing a page that has an associated (page-level) output intent, that
+    page-level output intent shall be used" (checked against the PDF Association's sponsored edition of
+    ISO 32000-2:2020). The page's array is examined
     with the catalog's rule (array order, at most 16, the same skips and warnings); when it gives a
     usable CMYK profile, that profile converts DeviceCMYK for everything drawn on the page — its
     content, forms, patterns, transparency groups, soft masks, Type 3 glyphs and annotation
