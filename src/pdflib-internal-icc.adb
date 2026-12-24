@@ -84,7 +84,7 @@ package body Pdflib.Internal.ICC is
       end S15_16;
 
       function Signature (At_Offset : Natural) return String is
-        [for K in 1 .. 4 => Character'Val (U8 (At_Offset + K - 1))];
+        ([for K in 1 .. 4 => Character'Val (U8 (At_Offset + K - 1))]);
 
       Samples : Natural := 0;   --  table entries kept
 
@@ -121,56 +121,62 @@ package body Pdflib.Internal.ICC is
       --  Reads a curv or para curve at At_Offset; Next is the 4-byte aligned offset after it.
       procedure Read_Curve (At_Offset : Natural; Into : out Curve; Next : out Natural) is
          Kind : constant String := Signature (At_Offset);
+
+         --  A curv curve: identity, a gamma or a table.
+         procedure Read_Curv is
+            Count : constant Long_Long_Integer := U32 (At_Offset + 8);
+         begin
+            Need (Long_Long_Integer (At_Offset) + 12, 2 * Count);
+            if Count = 0 then
+               Into.Kind := Identity;
+            elsif Count = 1 then
+               Into.Kind := Gamma;
+               Into.P (1) := Long_Float (U16 (At_Offset + 12)) / 256.0;
+            else
+               Keep (Natural (Count));
+               Into.Kind := Table;
+               Into.First := Natural (Floats.Length) + 1;
+               Into.Count := Natural (Count);
+               for K in 0 .. Natural (Count) - 1 loop
+                  Floats.Append (Long_Float (U16 (At_Offset + 12 + 2 * K)) / 65_535.0);
+               end loop;
+            end if;
+            Next := At_Offset + 12 + 2 * Natural (Count);
+         end Read_Curv;
+
+         --  A para curve: one of the five parametric function types.
+         procedure Read_Para is
+            Kind_P : constant Natural := U16 (At_Offset + 8);
+            Count  : constant Natural :=
+              (case Kind_P is when 0 => 1, when 1 => 3, when 2 => 4, when 3 => 5, when 4 => 7, when others => 0);
+         begin
+            if Count = 0 then
+               raise Malformed_Profile;
+            end if;
+            Into.Kind := Parametric;
+            Into.Kind_P := Kind_P;
+            for K in 1 .. Count loop
+               declare
+                  V : constant Long_Float := S15_16 (At_Offset + 12 + 4 * (K - 1));
+               begin
+                  if K <= 4 then
+                     Into.P (K) := V;
+                  else
+                     Into.Q (K - 4) := V;
+                  end if;
+               end;
+            end loop;
+            if Kind_P in 1 | 2 and then Into.P (2) = 0.0 then
+               raise Malformed_Profile;   --  the threshold -b/a needs a /= 0
+            end if;
+            Next := At_Offset + 12 + 4 * Count;
+         end Read_Para;
       begin
          Into := (others => <>);
          if Kind = "curv" then
-            declare
-               Count : constant Long_Long_Integer := U32 (At_Offset + 8);
-            begin
-               Need (Long_Long_Integer (At_Offset) + 12, 2 * Count);
-               if Count = 0 then
-                  Into.Kind := Identity;
-               elsif Count = 1 then
-                  Into.Kind := Gamma;
-                  Into.P (1) := Long_Float (U16 (At_Offset + 12)) / 256.0;
-               else
-                  Keep (Natural (Count));
-                  Into.Kind := Table;
-                  Into.First := Natural (Floats.Length) + 1;
-                  Into.Count := Natural (Count);
-                  for K in 0 .. Natural (Count) - 1 loop
-                     Floats.Append (Long_Float (U16 (At_Offset + 12 + 2 * K)) / 65_535.0);
-                  end loop;
-               end if;
-               Next := At_Offset + 12 + 2 * Natural (Count);
-            end;
+            Read_Curv;
          elsif Kind = "para" then
-            declare
-               Kind_P : constant Natural := U16 (At_Offset + 8);
-               Count  : constant Natural :=
-                 (case Kind_P is when 0 => 1, when 1 => 3, when 2 => 4, when 3 => 5, when 4 => 7, when others => 0);
-            begin
-               if Count = 0 then
-                  raise Malformed_Profile;
-               end if;
-               Into.Kind := Parametric;
-               Into.Kind_P := Kind_P;
-               for K in 1 .. Count loop
-                  declare
-                     V : constant Long_Float := S15_16 (At_Offset + 12 + 4 * (K - 1));
-                  begin
-                     if K <= 4 then
-                        Into.P (K) := V;
-                     else
-                        Into.Q (K - 4) := V;
-                     end if;
-                  end;
-               end loop;
-               if Kind_P in 1 | 2 and then Into.P (2) = 0.0 then
-                  raise Malformed_Profile;   --  the threshold -b/a needs a /= 0
-               end if;
-               Next := At_Offset + 12 + 4 * Count;
-            end;
+            Read_Para;
          else
             raise Malformed_Profile;
          end if;
@@ -265,6 +271,105 @@ package body Pdflib.Internal.ICC is
          Kind    : constant String := Signature (Tag_Offset);
          Inputs  : constant Natural := U8 (Tag_Offset + 8);
          Outputs : constant Natural := U8 (Tag_Offset + 9);
+
+         --  The 3 x 3 matrix of an lut8 or lut16 tag.
+         procedure Read_Lut_Matrix is
+         begin
+            T.Lut_Matrix := True;
+            for K in 1 .. 9 loop
+               T.Mix (K) := S15_16 (Tag_Offset + 12 + 4 * (K - 1));
+            end loop;
+            T.Mix (10 .. 12) := [others => 0.0];
+         end Read_Lut_Matrix;
+
+         --  An lut8 (mft1) or lut16 (mft2) tag.
+         procedure Read_Mft is
+            Wide    : constant Boolean := Kind = "mft2";
+            Bytes   : constant Natural := (if Wide then 2 else 1);
+            Grid    : constant Natural := U8 (Tag_Offset + 10);
+            In_N    : constant Natural := (if Wide then U16 (Tag_Offset + 48) else 256);
+            Out_N   : constant Natural := (if Wide then U16 (Tag_Offset + 50) else 256);
+            At_Data : Natural := Tag_Offset + (if Wide then 52 else 48);
+            Points  : Natural := 1;
+         begin
+            if In_N not in 2 .. 4_096 or else Out_N not in 2 .. 4_096 then
+               raise Malformed_Profile;
+            end if;
+            if not Wide and then not Lab then
+               raise Unsupported_Profile;   --  lut8 has no XYZ encoding
+            end if;
+            T.Lut8 := not Wide;
+            T.Legacy := Wide and then Lab;
+            --  The 3 x 3 matrix applies to an XYZ connection space on the input side only.
+            if Output and then not Lab then
+               Read_Lut_Matrix;
+            end if;
+            for K in 1 .. Inputs loop
+               Table_Curve (At_Data, In_N, Bytes, T.A_Curves (K));
+               At_Data := At_Data + In_N * Bytes;
+               T.Grid (K) := Natural'Max (1, Grid);
+            end loop;
+            Read_Grid (At_Data, Inputs, Bytes);
+            for K in 1 .. Inputs loop
+               Points := Points * Grid;
+            end loop;
+            At_Data := At_Data + Points * 3 * Bytes;
+            for K in 1 .. 3 loop
+               Table_Curve (At_Data, Out_N, Bytes, T.B_Curves (K));
+               At_Data := At_Data + Out_N * Bytes;
+            end loop;
+         end Read_Mft;
+
+         --  An lutAtoB (mAB) or lutBtoA (mBA) tag.
+         procedure Read_Mab is
+            At_B      : constant Natural := Offset (Tag_Offset + 12);
+            At_Matrix : constant Natural := Offset (Tag_Offset + 16);
+            At_M      : constant Natural := Offset (Tag_Offset + 20);
+            At_Grid   : constant Natural := Offset (Tag_Offset + 24);
+            At_A      : constant Natural := Offset (Tag_Offset + 28);
+
+            procedure Curves (At_Offset : Natural; Count : Positive; Into : out Curve_Set) is
+               At_Curve : Natural := Tag_Offset + At_Offset;
+            begin
+               Into := [others => <>];
+               for K in 1 .. Count loop
+                  Read_Curve (At_Curve, Into (K), At_Curve);
+               end loop;
+            end Curves;
+         begin
+            --  mAB: A curves (Inputs), grid, M curves, matrix, B curves (3). mBA: B curves (3),
+            --  matrix, M curves, grid, A curves (Outputs, 3). Both need B curves; A curves need a grid.
+            if At_B = 0 or else (At_Grid = 0 and then (At_A /= 0 or else Inputs /= 3))
+              or else (At_Matrix /= 0) /= (At_M /= 0)
+            then
+               raise Malformed_Profile;
+            end if;
+            T.B_To_A := Output;
+            Curves (At_B, 3, T.B_Curves);
+            if At_Matrix /= 0 then
+               T.Has_Matrix := True;
+               for K in 1 .. 12 loop
+                  T.Mix (K) := S15_16 (Tag_Offset + At_Matrix + 4 * (K - 1));
+               end loop;
+               Curves (At_M, 3, T.M_Curves);
+            end if;
+            if At_Grid /= 0 then
+               for K in 1 .. Inputs loop
+                  T.Grid (K) := Natural'Max (1, U8 (Tag_Offset + At_Grid + K - 1));
+               end loop;
+               declare
+                  Precision : constant Natural := U8 (Tag_Offset + At_Grid + 16);
+               begin
+                  if Precision not in 1 | 2 then
+                     raise Malformed_Profile;
+                  end if;
+                  Read_Grid (Tag_Offset + At_Grid + 20, Inputs, Precision);
+               end;
+            end if;
+            if At_A /= 0 then
+               Curves (At_A, (if Output then 3 else Inputs), T.A_Curves);
+            end if;
+         end Read_Mab;
       begin
          if Outputs /= 3 then
             raise Unsupported_Profile;   --  a connection space, or an RGB device, has three components
@@ -274,96 +379,9 @@ package body Pdflib.Internal.ICC is
          end if;
          T.Kind := Lut;
          if Kind = "mft1" or else Kind = "mft2" then
-            declare
-               Wide    : constant Boolean := Kind = "mft2";
-               Bytes   : constant Natural := (if Wide then 2 else 1);
-               Grid    : constant Natural := U8 (Tag_Offset + 10);
-               In_N    : constant Natural := (if Wide then U16 (Tag_Offset + 48) else 256);
-               Out_N   : constant Natural := (if Wide then U16 (Tag_Offset + 50) else 256);
-               At_Data : Natural := Tag_Offset + (if Wide then 52 else 48);
-               Points  : Natural := 1;
-            begin
-               if In_N not in 2 .. 4_096 or else Out_N not in 2 .. 4_096 then
-                  raise Malformed_Profile;
-               end if;
-               if not Wide and then not Lab then
-                  raise Unsupported_Profile;   --  lut8 has no XYZ encoding
-               end if;
-               T.Lut8 := not Wide;
-               T.Legacy := Wide and then Lab;
-               --  The 3 x 3 matrix applies to an XYZ connection space on the input side only.
-               if Output and then not Lab then
-                  T.Lut_Matrix := True;
-                  for K in 1 .. 9 loop
-                     T.Mix (K) := S15_16 (Tag_Offset + 12 + 4 * (K - 1));
-                  end loop;
-                  T.Mix (10 .. 12) := [others => 0.0];
-               end if;
-               for K in 1 .. Inputs loop
-                  Table_Curve (At_Data, In_N, Bytes, T.A_Curves (K));
-                  At_Data := At_Data + In_N * Bytes;
-                  T.Grid (K) := Natural'Max (1, Grid);
-               end loop;
-               Read_Grid (At_Data, Inputs, Bytes);
-               for K in 1 .. Inputs loop
-                  Points := Points * Grid;
-               end loop;
-               At_Data := At_Data + Points * 3 * Bytes;
-               for K in 1 .. 3 loop
-                  Table_Curve (At_Data, Out_N, Bytes, T.B_Curves (K));
-                  At_Data := At_Data + Out_N * Bytes;
-               end loop;
-            end;
+            Read_Mft;
          elsif (Kind = "mAB " and then not Output) or else (Kind = "mBA " and then Output) then
-            declare
-               At_B      : constant Natural := Offset (Tag_Offset + 12);
-               At_Matrix : constant Natural := Offset (Tag_Offset + 16);
-               At_M      : constant Natural := Offset (Tag_Offset + 20);
-               At_Grid   : constant Natural := Offset (Tag_Offset + 24);
-               At_A      : constant Natural := Offset (Tag_Offset + 28);
-
-               procedure Curves (At_Offset : Natural; Count : Positive; Into : out Curve_Set) is
-                  At_Curve : Natural := Tag_Offset + At_Offset;
-               begin
-                  Into := [others => <>];
-                  for K in 1 .. Count loop
-                     Read_Curve (At_Curve, Into (K), At_Curve);
-                  end loop;
-               end Curves;
-            begin
-               --  mAB: A curves (Inputs), grid, M curves, matrix, B curves (3). mBA: B curves (3),
-               --  matrix, M curves, grid, A curves (Outputs, 3). Both need B curves; A curves need a grid.
-               if At_B = 0 or else (At_Grid = 0 and then (At_A /= 0 or else Inputs /= 3))
-                 or else (At_Matrix /= 0) /= (At_M /= 0)
-               then
-                  raise Malformed_Profile;
-               end if;
-               T.B_To_A := Output;
-               Curves (At_B, 3, T.B_Curves);
-               if At_Matrix /= 0 then
-                  T.Has_Matrix := True;
-                  for K in 1 .. 12 loop
-                     T.Mix (K) := S15_16 (Tag_Offset + At_Matrix + 4 * (K - 1));
-                  end loop;
-                  Curves (At_M, 3, T.M_Curves);
-               end if;
-               if At_Grid /= 0 then
-                  for K in 1 .. Inputs loop
-                     T.Grid (K) := Natural'Max (1, U8 (Tag_Offset + At_Grid + K - 1));
-                  end loop;
-                  declare
-                     Precision : constant Natural := U8 (Tag_Offset + At_Grid + 16);
-                  begin
-                     if Precision not in 1 | 2 then
-                        raise Malformed_Profile;
-                     end if;
-                     Read_Grid (Tag_Offset + At_Grid + 20, Inputs, Precision);
-                  end;
-               end if;
-               if At_A /= 0 then
-                  Curves (At_A, (if Output then 3 else Inputs), T.A_Curves);
-               end if;
-            end;
+            Read_Mab;
          else
             raise Unsupported_Profile;   --  another tag type (a multiProcessElement)
          end if;
@@ -371,6 +389,115 @@ package body Pdflib.Internal.ICC is
 
       Names : constant array (Tag_Slot) of String (1 .. 4) :=
         (if Output then ["B2A0", "B2A1", "B2A2"] else ["A2B0", "A2B1", "A2B2"]);
+
+      --  Whether the header's size, signature and major version are those of a usable profile.
+      function Valid_Header (Declared : Long_Long_Integer) return Boolean is
+        (not (Declared < 132 or else Declared > Long_Long_Integer (Data'Length) or else Signature (36) /= "acsp"
+              or else U8 (8) not in 2 | 4));
+
+      --  Whether the profile class is input, display, output or colour space.
+      function Device_Class (Class : String) return Boolean is
+        (not (Class /= "scnr" and then Class /= "mntr" and then Class /= "prtr" and then Class /= "spac"));
+
+      --  Whether the data colour space is gray, RGB or CMYK.
+      function Device_Space (Space : String) return Boolean is
+        (not (Space /= "GRAY" and then Space /= "RGB " and then Space /= "CMYK"));
+
+      --  Whether the data colour space has other than Channels components.
+      function Mismatched (Space : String) return Boolean is
+        ((Space = "GRAY" and then Channels /= 1) or else (Space = "RGB " and then Channels /= 3)
+         or else (Space = "CMYK" and then Channels /= 4));
+
+      --  Whether the connection space is XYZ or Lab.
+      function Known_PCS (PCS : String) return Boolean is
+        (not (PCS /= "XYZ " and then PCS /= "Lab "));
+
+      --  Whether every component of the media white point is positive.
+      function Positive_White return Boolean is
+        (not (White (2) <= 0.0 or else White (1) <= 0.0 or else White (3) <= 0.0));
+
+      --  The lookup tags present, by rendering intent.
+      procedure Read_Luts is
+         Tag_Offset, Tag_Size : Natural;
+      begin
+         for S in Tag_Slot loop
+            Find (Names (S), Tag_Offset, Tag_Size);
+            if Tag_Offset /= 0 then
+               T := (others => <>);
+               Read_Lut (Tag_Offset);
+               Set (S) := T;
+               Present (S) := True;
+            end if;
+         end loop;
+      end Read_Luts;
+
+      --  Without lookup tags: a gray TRC or an RGB matrix/TRC model for every intent; Supported is False
+      --  when the profile has neither.
+      procedure Read_Shaper (Space : String; Supported : out Boolean) is
+      begin
+         Supported := True;
+         T := (others => <>);
+         if Space = "GRAY" and then not Output then
+            T.Kind := Gray_TRC;
+            Read_TRC ("kTRC", T.TRC (1));
+         elsif Space = "RGB " and then not Lab then
+            T.Kind := Matrix_TRC;
+            Read_XYZ ("rXYZ", 1);
+            Read_XYZ ("gXYZ", 2);
+            Read_XYZ ("bXYZ", 3);
+            Read_TRC ("rTRC", T.TRC (1));
+            Read_TRC ("gTRC", T.TRC (2));
+            Read_TRC ("bTRC", T.TRC (3));
+         else
+            Supported := False;
+            return;
+         end if;
+         Set := [others => T];
+         Present := [others => True];
+      end Read_Shaper;
+
+      --  The header and tags of a profile of at least 132 bytes; Result is Usable when they convert.
+      procedure Read_Tags is
+         Declared  : constant Long_Long_Integer := U32 (0);
+         Class     : constant String := Signature (12);
+         Space     : constant String := Signature (16);
+         PCS       : constant String := Signature (20);
+         Supported : Boolean := True;
+      begin
+         if not Valid_Header (Declared) then
+            return;
+         end if;
+         Length := Natural (Declared);
+         if not Device_Class (Class) then
+            Result := Unsupported;   --  device links, abstract and named-colour profiles
+            return;
+         end if;
+         if not Device_Space (Space) then
+            Result := Unsupported;
+            return;
+         end if;
+         if Mismatched (Space) then
+            Result := Mismatch;
+            return;
+         end if;
+         if not Known_PCS (PCS) then
+            return;
+         end if;
+         Lab := PCS = "Lab ";
+         White := Read_XYZ_Tag ("wtpt", D50);
+         if not Positive_White then
+            raise Malformed_Profile;
+         end if;
+         Read_Luts;
+         if not (for some P of Present => P) then
+            Read_Shaper (Space, Supported);
+            if not Supported then
+               Result := Unsupported;   --  CMYK needs a lookup table
+               return;
+            end if;
+         end if;
+         Result := Usable;
+      end Read_Tags;
    begin
       Lab := False;
       Set := [others => <>];
@@ -381,72 +508,7 @@ package body Pdflib.Internal.ICC is
          return;
       end if;
       Length := Data'Length;
-      declare
-         Declared : constant Long_Long_Integer := U32 (0);
-         Class    : constant String := Signature (12);
-         Space    : constant String := Signature (16);
-         PCS      : constant String := Signature (20);
-         Tag_Offset, Tag_Size : Natural;
-      begin
-         if Declared < 132 or else Declared > Long_Long_Integer (Data'Length) or else Signature (36) /= "acsp"
-           or else U8 (8) not in 2 | 4
-         then
-            return;
-         end if;
-         Length := Natural (Declared);
-         if Class /= "scnr" and then Class /= "mntr" and then Class /= "prtr" and then Class /= "spac" then
-            Result := Unsupported;   --  device links, abstract and named-colour profiles
-            return;
-         end if;
-         if Space /= "GRAY" and then Space /= "RGB " and then Space /= "CMYK" then
-            Result := Unsupported;
-            return;
-         end if;
-         if (Space = "GRAY" and then Channels /= 1) or else (Space = "RGB " and then Channels /= 3)
-           or else (Space = "CMYK" and then Channels /= 4)
-         then
-            Result := Mismatch;
-            return;
-         end if;
-         if PCS /= "XYZ " and then PCS /= "Lab " then
-            return;
-         end if;
-         Lab := PCS = "Lab ";
-         White := Read_XYZ_Tag ("wtpt", D50);
-         if White (2) <= 0.0 or else White (1) <= 0.0 or else White (3) <= 0.0 then
-            raise Malformed_Profile;
-         end if;
-         for S in Tag_Slot loop
-            Find (Names (S), Tag_Offset, Tag_Size);
-            if Tag_Offset /= 0 then
-               T := (others => <>);
-               Read_Lut (Tag_Offset);
-               Set (S) := T;
-               Present (S) := True;
-            end if;
-         end loop;
-         if not (for some P of Present => P) then
-            T := (others => <>);
-            if Space = "GRAY" and then not Output then
-               T.Kind := Gray_TRC;
-               Read_TRC ("kTRC", T.TRC (1));
-            elsif Space = "RGB " and then not Lab then
-               T.Kind := Matrix_TRC;
-               Read_XYZ ("rXYZ", 1);
-               Read_XYZ ("gXYZ", 2);
-               Read_XYZ ("bXYZ", 3);
-               Read_TRC ("rTRC", T.TRC (1));
-               Read_TRC ("gTRC", T.TRC (2));
-               Read_TRC ("bTRC", T.TRC (3));
-            else
-               Result := Unsupported;   --  CMYK needs a lookup table
-               return;
-            end if;
-            Set := [others => T];
-            Present := [others => True];
-         end if;
-      end;
-      Result := Usable;
+      Read_Tags;
    exception
       when Malformed_Profile =>
          Result := Malformed;
@@ -482,11 +544,28 @@ package body Pdflib.Internal.ICC is
      (if (for some S in Tag_Slot => Item.Present (S) and then Item.Forward (S).Kind = Lut)
       then 3 * 2 ** Item.Inputs + 16 else 8);
 
+   --  Base ** Exponent, 0 for a base that is not positive.
+   function Power (Base, Exponent : Long_Float) return Long_Float is
+     (if Base <= 0.0 then 0.0 else Math."**" (Base, Exponent));
+
+   --  A parametric curve of type C.Kind_P at V.
+   function Parametric_Value (C : Curve; V : Long_Float) return Long_Float is
+      G : Long_Float renames C.P (1);
+      A : Long_Float renames C.P (2);
+      B : Long_Float renames C.P (3);
+      D : Long_Float renames C.Q (1);
+   begin
+      return Clip
+        (case C.Kind_P is
+            when 0 => Power (V, G),
+            when 1 => (if V >= -B / A then Power (A * V + B, G) else 0.0),
+            when 2 => (if V >= -B / A then Power (A * V + B, G) + C.P (4) else C.P (4)),
+            when 3 => (if V >= D then Power (A * V + B, G) else C.P (4) * V),
+            when others => (if V >= D then Power (A * V + B, G) + C.Q (2) else C.P (4) * V + C.Q (3)));
+   end Parametric_Value;
+
    function Apply (Floats : Float_Vectors.Vector; C : Curve; X : Long_Float) return Long_Float is
       V : constant Long_Float := Clip (X);
-
-      function Power (Base, Exponent : Long_Float) return Long_Float is
-        (if Base <= 0.0 then 0.0 else Math."**" (Base, Exponent));
    begin
       case C.Kind is
          when Identity =>
@@ -504,20 +583,7 @@ package body Pdflib.Internal.ICC is
                return A + (B - A) * Fraction;
             end;
          when Parametric =>
-            declare
-               G : Long_Float renames C.P (1);
-               A : Long_Float renames C.P (2);
-               B : Long_Float renames C.P (3);
-               D : Long_Float renames C.Q (1);
-            begin
-               return Clip
-                 (case C.Kind_P is
-                     when 0 => Power (V, G),
-                     when 1 => (if V >= -B / A then Power (A * V + B, G) else 0.0),
-                     when 2 => (if V >= -B / A then Power (A * V + B, G) + C.P (4) else C.P (4)),
-                     when 3 => (if V >= D then Power (A * V + B, G) else C.P (4) * V),
-                     when others => (if V >= D then Power (A * V + B, G) + C.Q (2) else C.P (4) * V + C.Q (3)));
-            end;
+            return Parametric_Value (C, V);
       end case;
    end Apply;
 

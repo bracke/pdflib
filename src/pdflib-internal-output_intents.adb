@@ -19,6 +19,31 @@ package body Pdflib.Internal.Output_Intents is
       function Fatal (Value : Status) return Boolean is
         (Value in Cancelled | IO_Error | Resource_Limit_Exceeded | Internal_Error);
 
+      --  The profile outcome of an ICC parse.
+      procedure Classify (Outcome : ICC.Outcome; Has_N : Boolean; Value : in out Profile_Outcome) is
+      begin
+         case Outcome is
+            when ICC.Usable =>
+               Value.Usable := True;
+            when ICC.Mismatch =>
+               --  Without /N: an RGB or gray profile, skipped silently.
+               Value.Warned := Has_N;
+            when ICC.Malformed =>
+               Value.Warned := True;
+            when ICC.Unsupported =>
+               Value.Warned := True;
+               Value.Warning := Diagnostics.Colour_Space_Unsupported;
+            when ICC.Too_Large =>
+               Value.Warned := True;
+               Value.Warning := Diagnostics.Limit_Exceeded;
+         end case;
+      end Classify;
+
+      --  Whether /N is present and is not the integer 4.
+      function Not_CMYK (N : Objects.Object) return Boolean is
+        (not Objects.Is_Null (N)
+         and then (Objects.Kind (N) /= Objects.Integer_Object or else Objects.Integer_Value (N) /= 4));
+
       --  Tries entry K; Done when it was selected or the build must stop.
       procedure Try (K : Positive; Done : out Boolean) is
          Intent  : Objects.Object;
@@ -35,51 +60,33 @@ package body Pdflib.Internal.Output_Intents is
          Before  : constant Diagnostics.Diagnostic_List := Op.Messages.all;
          Number  : Long_Long_Integer := Diagnostics.No_Value;
          Gen     : Long_Long_Integer := Diagnostics.No_Value;
-      begin
-         Done := False;
-         Walk.Direct (Objects.Element (Intents, K), Intent, Result);
-         if Result /= Success then
-            Done := Fatal (Result);
-            Result := (if Done then Result else Success);
-            return;
-         end if;
-         if Objects.Kind (Intent) /= Objects.Dictionary_Object then
-            Op.Note (Diagnostics.Object_Malformed, Diagnostics.Warning);
-            return;
-         end if;
-         Raw := Objects.Get (Intent, "DestOutputProfile");
-         Walk.Direct (Raw, Stream, Result);
-         if Result /= Success then
-            Done := Fatal (Result);
-            Result := (if Done then Result else Success);
-            return;
-         end if;
-         if Objects.Kind (Stream) /= Objects.Stream_Object then
-            return;   --  no embedded profile (a registry name, or /DestOutputProfileRef, never followed)
-         end if;
-         Walk.Direct (Objects.Get (Objects.Stream_Dictionary (Stream), "N"), N, Result);
-         if Result /= Success then
-            Done := Fatal (Result);
-            Result := (if Done then Result else Success);
-            return;
-         end if;
-         if not Objects.Is_Null (N)
-           and then (Objects.Kind (N) /= Objects.Integer_Object or else Objects.Integer_Value (N) /= 4)
-         then
-            return;   --  an RGB or gray output intent: DeviceRGB and DeviceGray keep their meaning
-         end if;
-         if Objects.Stream_Number (Stream) /= 0 then
-            Number := Long_Long_Integer (Objects.Stream_Number (Stream));
-            Gen := Long_Long_Integer (Objects.Stream_Generation (Stream));
-            Ref := (Objects.Stream_Number (Stream), Objects.Stream_Generation (Stream));
-         elsif Objects.Kind (Raw) = Objects.Reference_Object then
-            Ref := Objects.Reference_Value (Raw);
-         end if;
-         Keyed := Holder /= null and then Ref.Number /= 0;
-         if Keyed then
-            Holder.Find_Profile (Ref, Hit, Value);
-         end if;
-         if not Hit then
+
+         --  Resolves From into Target; Failed (and Done when fatal, else Result is Success again) on failure.
+         procedure Resolve (From : Objects.Object; Target : out Objects.Object; Failed : out Boolean) is
+         begin
+            Walk.Direct (From, Target, Result);
+            Failed := Result /= Success;
+            if Failed then
+               Done := Fatal (Result);
+               Result := (if Done then Result else Success);
+            end if;
+         end Resolve;
+
+         --  The stream's object identity, for diagnostics and the cache key.
+         procedure Identify is
+         begin
+            if Objects.Stream_Number (Stream) /= 0 then
+               Number := Long_Long_Integer (Objects.Stream_Number (Stream));
+               Gen := Long_Long_Integer (Objects.Stream_Generation (Stream));
+               Ref := (Objects.Stream_Number (Stream), Objects.Stream_Generation (Stream));
+            elsif Objects.Kind (Raw) = Objects.Reference_Object then
+               Ref := Objects.Reference_Value (Raw);
+            end if;
+         end Identify;
+
+         --  Decodes and parses the profile stream into Value (kept in the cache when Keyed); Done when fatal.
+         procedure Load is
+         begin
             if Number /= Diagnostics.No_Value then
                Op.Set_Object (Number, Gen);
             end if;
@@ -101,24 +108,48 @@ package body Pdflib.Internal.Output_Intents is
                   ICC.Parse (Byte_Buffers.Data (Data) (1 .. Byte_Buffers.Length (Data)), 4,
                              Natural (Op.Profile.Function_Samples), Value.Profile, Outcome);
                end if;
-               case Outcome is
-                  when ICC.Usable =>
-                     Value.Usable := True;
-                  when ICC.Mismatch =>
-                     --  Without /N: an RGB or gray profile, skipped silently.
-                     Value.Warned := not Objects.Is_Null (N);
-                  when ICC.Malformed =>
-                     Value.Warned := True;
-                  when ICC.Unsupported =>
-                     Value.Warned := True;
-                     Value.Warning := Diagnostics.Colour_Space_Unsupported;
-                  when ICC.Too_Large =>
-                     Value.Warned := True;
-                     Value.Warning := Diagnostics.Limit_Exceeded;
-               end case;
+               Classify (Outcome, not Objects.Is_Null (N), Value);
             end if;
             if Keyed then
                Holder.Keep_Profile (Ref, Value);   --  later pages and builds sharing the stream reuse it
+            end if;
+         end Load;
+
+         Failed : Boolean;
+      begin
+         Done := False;
+         Resolve (Objects.Element (Intents, K), Intent, Failed);
+         if Failed then
+            return;
+         end if;
+         if Objects.Kind (Intent) /= Objects.Dictionary_Object then
+            Op.Note (Diagnostics.Object_Malformed, Diagnostics.Warning);
+            return;
+         end if;
+         Raw := Objects.Get (Intent, "DestOutputProfile");
+         Resolve (Raw, Stream, Failed);
+         if Failed then
+            return;
+         end if;
+         if Objects.Kind (Stream) /= Objects.Stream_Object then
+            return;   --  no embedded profile (a registry name, or /DestOutputProfileRef, never followed)
+         end if;
+         Resolve (Objects.Get (Objects.Stream_Dictionary (Stream), "N"), N, Failed);
+         if Failed then
+            return;
+         end if;
+         if Not_CMYK (N) then
+            return;   --  an RGB or gray output intent: DeviceRGB and DeviceGray keep their meaning
+         end if;
+         Identify;
+         Keyed := Holder /= null and then Ref.Number /= 0;
+         if Keyed then
+            Holder.Find_Profile (Ref, Hit, Value);
+         end if;
+         if not Hit then
+            Load;
+            if Done then
+               return;
             end if;
          end if;
          if Value.Usable then
