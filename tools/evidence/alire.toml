@@ -1,0 +1,51 @@
+name = "pdflib_evidence"
+description = "Writes pdflib's ada_quality coverage evidence (TST-03)"
+version = "0.1.0-dev"
+executables = ["write_coverage_evidence"]
+project-files = ["evidence.gpr"]
+authors = ["Bent Bracke"]
+maintainers = ["Bent Bracke <bent@bracke.dk>"]
+maintainers-logins = ["bracke"]
+licenses = "MIT"
+
+[[depends-on]]
+gnat_native = "=15.2.1"
+
+[[depends-on]]
+ada_quality = "*"
+
+[[depends-on]]
+project_tools = "*"
+
+[[pins]]
+ada_quality = { path = "../../../ada_quality" }
+
+[[pins]]
+cryptolib = { path = "../../../cryptolib" }
+
+[[pins]]
+database = { path = "../../../database" }
+
+[[pins]]
+hostkit = { path = "../../../hostkit" }
+
+[[pins]]
+i18n = { path = "../../../i18n" }
+
+[[pins]]
+jsonlib = { path = "../../../jsonlib" }
+
+[[pins]]
+messages = { path = "../../../messages" }
+
+[[pins]]
+project_tools = { path = "../../../project_tools" }
+
+[[pins]]
+regexp = { path = "../../../regexp" }
+
+[[pins]]
+terminal_styles = { path = "../../../terminal_styles" }
+
+[build-profiles]
+"*" = "development"

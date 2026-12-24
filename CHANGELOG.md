@@ -2,6 +2,9 @@
 
 ## 0.1.0-dev (unreleased; not release-ready, see docs/ROADMAP.md B7 and B8)
 
+- ada_quality evidence: the gate's last step writes `coverage/gcov-summary.txt` (`tools/evidence`, its own
+  crate since it depends on ada_quality), which ada_quality's TST-03 reads; skipped on CI and wherever no
+  ada_quality checkout is beside pdflib. 29 of 33 ada_quality indicators pass (B8).
 - Phase 1: repository foundation, status/diagnostics/limits types, contexts, cancellation, checked
   arithmetic and reservation accounting.
 - Phase 2: caller-authorized file and memory sources, lexer and typed object parser.

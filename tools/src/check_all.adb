@@ -25,6 +25,7 @@ procedure Check_All is
    Release  : constant Boolean := Processes.Has_Argument ("--release");
    Failures : Natural := 0;
    Pending  : Natural := 0;
+   Coverage_Passed : Boolean := False;
 
    function Find_Root return String is
       Here : constant String := Ada.Directories.Current_Directory;
@@ -301,6 +302,34 @@ procedure Check_All is
       end if;
    end Check_Release_Manifest;
 
+   --  B8: ada_quality's TST-03 reads coverage/gcov-summary.txt, check_coverage's line counts bound to
+   --  ada_quality's fingerprints of this tree. tools/evidence writes it; it is its own crate because it depends
+   --  on ada_quality, which CI does not check out. It runs last, so the fingerprint sees the tree as the gate
+   --  leaves it, and only on a local Linux run whose coverage lane passed: the file is committed from there.
+   procedure Write_Coverage_Evidence is
+      use type Platform_Lanes.Host_Platform;
+      Lane : constant String := "B8 ada_quality coverage evidence, coverage/gcov-summary.txt (tools/evidence)";
+   begin
+      if Platform_Lanes.Host /= Platform_Lanes.Linux or else Ada.Environment_Variables.Exists ("GITHUB_ACTIONS")
+      then
+         Ada.Text_IO.Put_Line ("SKIP    " & Lane & ": written by local Linux gate runs and committed");
+      elsif not Ada.Directories.Exists (Root & "/../ada_quality/alire.toml") then
+         --  A tree without the ada_quality checkout beside it, such as ada_quality's own staged copy that runs
+         --  this gate for REL-01, cannot build the writer; it reads the committed evidence instead.
+         Ada.Text_IO.Put_Line ("SKIP    " & Lane & ": no ada_quality checkout beside this tree");
+      elsif not Coverage_Passed then
+         Report (Lane & ": needs a passing coverage lane", False);
+      else
+         Report (Lane,
+                 Processes.Run_Status ("evidence build", Root & "/tools/evidence", Alr,
+                                       Processes.Arguments ([A ("-n"), A ("build")]), Quiet => True) = 0
+                 and then Processes.Run_Status
+                   ("write_coverage_evidence", Root, Alr,
+                    Processes.Arguments ([A ("-n"), A ("--chdir=tools/evidence"), A ("exec"), A ("--"),
+                                          A ("./bin/write_coverage_evidence"), A (Root)]), Quiet => True) = 0);
+      end if;
+   end Write_Coverage_Evidence;
+
    --  Lane: Ada-only sources (§1.1). No committed program or script in another language.
    procedure Check_Languages is
       Forbidden : constant array (Positive range <>) of Unbounded_String :=
@@ -562,9 +591,9 @@ begin
       use type Platform_Lanes.Host_Platform;
    begin
       if Platform_Lanes.Host = Platform_Lanes.Linux then
-         Report ("P15-03 90% line coverage of src/, no exclusions (check_coverage)",
-                 Processes.Run_Status ("check_coverage", Root, Root & "/tools/bin/check_coverage",
-                                       Processes.No_Arguments, Quiet => True) = 0);
+         Coverage_Passed := Processes.Run_Status ("check_coverage", Root, Root & "/tools/bin/check_coverage",
+                                                  Processes.No_Arguments, Quiet => True) = 0;
+         Report ("P15-03 90% line coverage of src/, no exclusions (check_coverage)", Coverage_Passed);
       else
          Ada.Text_IO.Put_Line ("SKIP    P15-03 90% line coverage of src/: runs on the Linux lane");
       end if;
@@ -598,6 +627,7 @@ begin
       end loop;
    end;
    Check_Release_Manifest;
+   Write_Coverage_Evidence;
 
    Ada.Text_IO.Put_Line
      ("check_all:" & Failures'Image & " failed," & Pending'Image & " pending"

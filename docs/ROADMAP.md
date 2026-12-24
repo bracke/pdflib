@@ -61,14 +61,12 @@ acceptance ID passes; otherwise its state and blockers are listed.
     3db6a70).
 
   Then replace the remaining `*` constraints (jpeglib, textrender) in `alire.toml` with those versions.
-- B8 (phase 16), open: ada_quality measured on 2026-12-24 (ada_quality 533abcf, its central policy, a
-  fresh scratch database; the user's database is of an older schema the current binary refuses): 24 of
-  33 indicators pass, PRF-01 through `pdflib_spark.gpr`. Of the nine others (`docs/RELEASE_REPORT.md`),
-  DEP-02 is B7; BLD-03 is an ada_quality defect (its warnings-gate project omits the `Library_Dir` a
-  library project needs; with it added, pdflib builds with -gnatwa -gnatwe and no warnings); TST-03,
-  DOC-01 and DOC-02 cannot be measured by ada_quality for pdflib (its own coverage-file format;
-  GNATdoc output over its 1 MiB bound); SEC-01 is a false positive (a Boolean `Password` field);
-  SRC-03, SRC-05 and SRC-06 need refactoring or waivers, a decision of the user.
+- B8 (phase 16), open: ada_quality measured on 2026-12-24 with ada_quality 49cb264 (branch
+  `fix/library-doc-secret-indicators`, which fixes its BLD-03, SEC-01, DOC-01 and DOC-02 defects), the
+  quality-manager release policy and a fresh scratch database (the user's database is of an older schema the
+  current binary refuses): 29 of 33 indicators pass, TST-03 through the evidence `tools/evidence` writes and
+  PRF-01 through `pdflib_spark.gpr`. Of the four others (`docs/RELEASE_REPORT.md`), DEP-02 is B7; SRC-03,
+  SRC-05 and SRC-06 need refactoring or waivers, a decision of the user.
 
 ## Measurements
 

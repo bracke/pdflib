@@ -77,6 +77,14 @@ All run by `tools/bin/check_all` (lane names carry the acceptance ID):
   - optional-content intents;
   - name and number trees;
   - banded renders against tiles.
+- **B8 ada_quality coverage evidence.** A passing coverage run leaves its line counts in
+  `obj/coverage-lines.txt`. As the gate's last step, `tools/evidence` (its own crate, because it depends on
+  ada_quality) writes `coverage/gcov-summary.txt`, the file ada_quality's TST-03 reads: those counts, bound
+  to ada_quality's source and toolchain fingerprints of the tree. ada_quality accepts it only while both
+  still match, so it is committed together with the sources the gate measured; any later change to a file
+  outside `coverage/`, `obj/`, `bin/` and `alire/` makes it stale until the next gate run. It runs only on
+  a local Linux gate run with the ada_quality checkout beside pdflib. CI does not check out ada_quality, and
+  neither does the staged copy in which ada_quality runs this gate for REL-01, so both report the step as SKIP.
 - **P15-04 corpus** (`Pdflib.Testing.Corpus`, fixtures in `tests/fixtures/corpus`): every page of six
   ordinary documents has a reviewed outcome. It records the Strict and Best_Effort status, the
   distinct warning and error identifiers, text in reading order, and a 24 DPI grayscale pixel baseline.

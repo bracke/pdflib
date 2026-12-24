@@ -25,6 +25,7 @@ procedure Check_Coverage is
    Root    : constant String := Ada.Directories.Current_Directory;
    Alr     : constant String := Processes.Locate_Command ("alr");
    Objects : constant String := Root & "/obj/pdflib-coverage";
+   Counts  : constant String := Root & "/obj/coverage-lines.txt";
    Errors  : Natural := 0;
    Output  : Unbounded_String;
 
@@ -174,6 +175,10 @@ begin
       Fail ("instrumented build failed");
       return;
    end if;
+   --  The line counts feed tools/evidence (ada_quality's TST-03 evidence); a failing run leaves none behind.
+   if Ada.Directories.Exists (Counts) then
+      Ada.Directories.Delete_File (Counts);
+   end if;
    Clear_Counters;
    if Processes.Run_Status
        ("instrumented AUnit suite", Root & "/tests", Alr,
@@ -197,6 +202,18 @@ begin
       Report_Files (Measured);
       Gcov.Require_Minimum_Line_Coverage
         (Errors, Summary, Minimum_Basis_Points => 9_000, Minimum_Executable_Lines => 10_000);
+      if Errors = 0 then
+         declare
+            File : Ada.Text_IO.File_Type;
+         begin
+            Ada.Text_IO.Create (File, Ada.Text_IO.Out_File, Counts);
+            Ada.Text_IO.Put_Line (File, "covered=" & Ada.Strings.Fixed.Trim (Gcov.Covered_Lines (Summary)'Image,
+                                                                         Ada.Strings.Both));
+            Ada.Text_IO.Put_Line (File, "total=" & Ada.Strings.Fixed.Trim (Gcov.Total_Lines (Summary)'Image,
+                                                                       Ada.Strings.Both));
+            Ada.Text_IO.Close (File);
+         end;
+      end if;
    end;
    --  Restore the development build of the suite.
    if Processes.Run_Status ("development build", Root & "/tests", Alr, Processes.Arguments ([A ("-n"), A ("build")]),
