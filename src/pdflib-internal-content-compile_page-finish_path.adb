@@ -1,0 +1,53 @@
+separate (Pdflib.Internal.Content.Compile_Page)
+procedure Finish_Path (Requested : Paint_Kind; Rule : DC.Fill_Rule; Close : Boolean) is
+   Stored : DC.Item_Range;
+   Item   : DC.Command;
+   --  A side whose space is a /None colorant makes no marks.
+   Fills   : constant Boolean := Requested in Fill | Fill_Stroke and then not C.GS.Fill_Space.No_Marks;
+   Strokes : constant Boolean := Requested in Stroke | Fill_Stroke and then not C.GS.Stroke_Space.No_Marks;
+   Paint   : constant Paint_Kind :=
+     (if Fills and then Strokes then Fill_Stroke elsif Fills then Fill elsif Strokes then Stroke else None);
+begin
+   if C.Context /= Path_Object then
+      Bad_Context;
+      return;
+   end if;
+   if Close and then C.Has_Current then
+      Add_Segment ((Kind => DC.Close_Path, others => <>));
+      if Result /= Success then
+         return;
+      end if;
+      C.Current := C.Start;
+   end if;
+   Store_Path (Stored);
+   if Result /= Success then
+      return;
+   end if;
+   if Paint /= None then
+      Item := Base_Command ((case Paint is
+                               when Fill => DC.Fill_Path,
+                               when Stroke => DC.Stroke_Path,
+                               when others => DC.Fill_And_Stroke_Path));
+      Item.Path := Stored;
+      Item.Rule := Rule;
+      Emit (Item);
+      if Result /= Success then
+         return;
+      end if;
+   end if;
+   if C.Pending /= No_Clip then
+      Item := Base_Command (DC.Push_Clip);
+      Item.Path := Stored;
+      Item.Rule := (if C.Pending = Clip_Even_Odd then DC.Even_Odd else DC.Nonzero);
+      Emit (Item);
+      if Result /= Success then
+         return;
+      end if;
+      C.GS.Clips := C.GS.Clips + 1;
+   end if;
+   C.Path.Clear;
+   C.Pending := No_Clip;
+   C.Has_Current := False;
+   C.Context := Page_Level;
+   Result := Success;
+end Finish_Path;
