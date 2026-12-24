@@ -520,6 +520,98 @@ package body Pdflib.Testing.Test_Encryption is
       end;
    end Permission_Flags;
 
+
+   --  Data with the first occurrence of From (which must exist) replaced by To, padded with spaces to its length.
+   function Patched (Data : Byte_Array; From : String; To : String) return Byte_Array
+   with Pre => To'Length <= From'Length
+   is
+      Text : String := Support.To_String (Data);
+      Wide : constant String := To & [1 .. From'Length - To'Length => ' '];
+   begin
+      for K in Text'First .. Text'Last - From'Length + 1 loop
+         if Text (K .. K + From'Length - 1) = From then
+            Text (K .. K + From'Length - 1) := Wide;
+            return Support.To_Bytes (Text);
+         end if;
+      end loop;
+      raise Program_Error with "no " & From;
+   end Patched;
+
+   procedure Dictionary_Edges (T : in out AUnit.Test_Cases.Test_Case'Class) is
+      pragma Unreferenced (T);
+      RC4_Filter : constant Enc.Config := Matrix (4).Settings;
+      AESV2      : constant Enc.Config := Matrix (5).Settings;
+      R6         : constant Enc.Config := Matrix (9).Settings;
+
+      --  The /Title of Doc, or the status of reading it.
+      function Title_Or_Status (Doc : Documents.Document) return String is
+         Info     : Metadata.Document_Info;
+         Messages : Diag.Diagnostic_List;
+         Result   : Status;
+      begin
+         Metadata.Get_Info (Doc, Info, Messages, Result);
+         return (if Result = Success then Title (Doc) else Result'Image);
+      end Title_Or_Status;
+   begin
+      --  A crypt filter /Length in bits (40 .. 128, a multiple of 8) is read as bytes.
+      Check ("CF /Length 128 bits", Patched (Build (RC4_Filter, "u", "o"), " /Length 16 >>", "/Length 128 >>"),
+             "u", Owner => False);
+      --  Only strings are encrypted: the key length comes from the string filter.
+      Check ("RC4 strings, identity streams",
+             Build ((Version => 4, Revision => 4, Key_Bytes => 16, Strings => Enc.RC4, Streams => Enc.Identity,
+                     others => <>), "u", "o"), "u", Owner => False);
+      --  A stream whose filter array starts with /Crypt /Identity.
+      Check ("filter array [/Crypt]",
+             Patched (Build (AESV2, "u", "o", Crypt_Identity_Content),
+                      "/Filter /Crypt /DecodeParms << /Name /Identity >>",
+                      "/Filter[/Crypt]/DecodeParms[<</Name/Identity>>]"), "u", Owner => False);
+      --  An AES string of the IV alone is the empty string.
+      declare
+         Doc    : Documents.Document;
+         Result : Status;
+      begin
+         Documents.Open_Memory (Doc, Build (AESV2, "u", "o", Info_Body => "<< /Title <" & [1 .. 32 => 'A'] & "> >>"),
+                                Limits.Default_Profile, Result, Password => "u");
+         Assert (Result = Success and then Title_Or_Status (Doc) = "",
+                 "an IV alone decrypts to the empty string: " & Title_Or_Status (Doc));
+      end;
+      --  /Contents of a signature dictionary is not encrypted (a 1-byte AES string would be malformed).
+      declare
+         Doc    : Documents.Document;
+         Result : Status;
+         E      : constant Enc.Encryption := Enc.Make (AESV2, "u", "o", ID);
+      begin
+         Documents.Open_Memory (Doc, Build (AESV2, "u", "o", Info_Body => "<< /Title " & Enc.Literal (E, 8, "plain")
+                                            & " /ByteRange [0 1 2 3] /Contents <00> /Filter /Adobe.PPKLite >>"),
+                                Limits.Default_Profile, Result, Password => "u");
+         Assert (Result = Success and then Title_Or_Status (Doc) = "plain",
+                 "signature strings stay as they are: " & Title_Or_Status (Doc));
+      end;
+      --  Revision 6 without /Perms: opened, with a warning.
+      declare
+         Doc    : Documents.Document;
+         Result : Status;
+      begin
+         Documents.Open_Memory (Doc, Patched (Build (R6, "u", "o"), "/Perms", "/Xerms"), Limits.Default_Profile,
+                                Result, Password => "u");
+         Assert (Result = Success, "R6 without /Perms: " & Result'Image);
+         Assert (Documents.Open_Diagnostics (Doc).Contains (Diag.Permissions_Inconsistent), "missing /Perms warned");
+      end;
+      --  Malformed dictionaries.
+      Refused ("/P beyond 32 bits",
+               Patched (Build ((AESV2 with delta P => 1_000_000_000), "u", "o"), " 1000000000", "99000000000"), "u",
+               Invalid_Document, Diag.Encryption_Malformed);
+      Refused ("V5 with an AESV2 crypt filter", Patched (Build (R6, "u", "o"), "/CFM /AESV3", "/CFM /AESV2"), "u",
+               Invalid_Document, Diag.Encryption_Malformed);
+      Refused ("V4 with an AESV3 crypt filter", Patched (Build (AESV2, "u", "o"), "/CFM /AESV2", "/CFM /AESV3"), "u",
+               Invalid_Document, Diag.Encryption_Malformed);
+      --  Passwords that are not valid UTF-8, or not PDFDocEncoding, are used as their bytes: here wrong.
+      Refused ("R6, invalid UTF-8 password", Build (R6, "u", "o"), [1 => Character'Val (16#FF#)], Password_Required,
+               Diag.Password_Incorrect);
+      Refused ("R4, password outside PDFDocEncoding", Build (AESV2, "u", "o"),
+               UTF8 ([1 => Wide_Wide_Character'Val (16#65E5#)]), Password_Required, Diag.Password_Incorrect);
+   end Dictionary_Edges;
+
    procedure Refusals (T : in out AUnit.Test_Cases.Test_Case'Class) is
       pragma Unreferenced (T);
       R4 : constant Enc.Config := Matrix (5).Settings;
@@ -611,6 +703,8 @@ package body Pdflib.Testing.Test_Encryption is
                         "P04-04 object streams, /Crypt /Identity streams and cross-reference streams");
       Register_Routine (T, Passwords'Access, "P04-04 passwords: PDFDocEncoding, SASLprep, truncation, owner access");
       Register_Routine (T, Permission_Flags'Access, "P04-04 permissions are reported, not enforced; /Perms check");
+      Register_Routine (T, Dictionary_Edges'Access,
+                        "P04-04 crypt filter forms, IV-only strings, signatures, missing /Perms, malformed V4/V5");
       Register_Routine (T, Refusals'Access,
                         "P04-04 refusals: unsupported handlers, malformed dictionaries, malformed AES data");
    end Register_Tests;

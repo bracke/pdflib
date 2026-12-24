@@ -1,8 +1,10 @@
+with Ada.Strings.Unbounded;
 with Ada.Strings.Wide_Wide_Unbounded;
 with AUnit.Assertions;
 with Pdflib.Diagnostics;
 with Pdflib.Display_Lists;
 with Pdflib.Documents;
+with Pdflib.Internal.Colour_Spaces;
 with Pdflib.Internal.Text_Strings;
 with Pdflib.Limits;
 with Pdflib.Navigation;
@@ -19,6 +21,7 @@ package body Pdflib.Testing.Test_Boundaries is
    package Diag renames Pdflib.Diagnostics;
 
    use type TS.Text_Encoding;
+   use Ada.Strings.Unbounded;
 
    overriding function Name (T : Test) return AUnit.Message_String is
       pragma Unreferenced (T);
@@ -207,6 +210,18 @@ package body Pdflib.Testing.Test_Boundaries is
               = Resource_Limit_Exceeded, "sample count limit");
    end Test_Functions;
 
+   --  Object 9 of Item is malformed, so every reference to it fails to resolve.
+   function With_Broken (Item : S.Model) return S.Model is
+      Result : S.Model := Item;
+   begin
+      S.Add (Result, 9, "<< /A");
+      return Result;
+   end With_Broken;
+
+   --  Status of a shading page whose function is Function_Text, with object 9 broken.
+   function Broken_Status (Function_Text : String) return Status is
+     (Build_Status (With_Broken (Shading (Function_Text))));
+
    ---------------------------------------------------------------------------
    --  Colour spaces and shadings: rendered values
 
@@ -287,6 +302,187 @@ package body Pdflib.Testing.Test_Boundaries is
                                     "/X cs 0 sc 0 0 1 1 re f"), Expect => Diag.Function_Invalid)
               = Invalid_Document, "DeviceN whose tint transform is missing");
    end Test_Colour;
+
+   procedure Test_Function_Paths (T : in out AUnit.Test_Cases.Test_Case'Class) is
+      pragma Unreferenced (T);
+      Samples : constant String := [1 .. 6 => Character'Val (128)];
+      P       : Rendering.Pixel_Value;
+
+      procedure Invalid (Item : S.Model; Label : String) is
+      begin
+         Assert (Build_Status (Item, Expect => Diag.Function_Invalid, Label => Label) = Invalid_Document, Label);
+      end Invalid;
+
+      function Sampled_Page (Dict : String; Data : String := Samples) return S.Model is
+        (Sampled ("/FunctionType 0 /Domain [0 1] /Range [0 1 0 1 0 1] " & Dict, Data));
+
+      function Ramp (Extra : String; Function_Text : String) return S.Model is
+        (S.Page ("/Shading << /Sh << /ShadingType 2 /ColorSpace /DeviceRGB /Coords [0 0 200 0] " & Extra
+                 & " /Function " & Function_Text & " >> >>", "/Sh sh"));
+   begin
+      --  A reference that does not resolve fails the function wherever it stands.
+      Assert (Broken_Status ("<< /FunctionType 9 0 R /Domain [0 1] /C0 [0 0 0] /C1 [1 1 1] /N 1 >>")
+              = Invalid_Document, "broken FunctionType");
+      Assert (Broken_Status ("<< /FunctionType 2 /Domain 9 0 R /C0 [0 0 0] /C1 [1 1 1] /N 1 >>") = Invalid_Document,
+              "broken Domain");
+      Assert (Broken_Status ("<< /FunctionType 2 /Domain [0 1] /Range 9 0 R /N 1 >>") = Invalid_Document,
+              "broken Range");
+      Assert (Broken_Status ("<< /FunctionType 2 /Domain [0 1] /C0 9 0 R /N 1 >>") = Invalid_Document, "broken C0");
+      Assert (Broken_Status ("<< /FunctionType 2 /Domain [0 1] /C0 [0 0 0] /C1 [1 1 1] /N 9 0 R >>")
+              = Invalid_Document, "broken N");
+      Assert (Broken_Status ("<< /FunctionType 3 /Domain [0 1] /Functions 9 0 R /Bounds [] /Encode [0 1] >>")
+              = Invalid_Document, "broken Functions");
+      Assert (Broken_Status ("<< /FunctionType 3 /Domain [0 1] /Functions [" & F2 & "] /Bounds 9 0 R /Encode [0 1] >>")
+              = Invalid_Document, "broken Bounds");
+      Assert (Broken_Status ("<< /FunctionType 3 /Domain [0 1] /Functions [" & F2 & "] /Bounds [] /Encode 9 0 R >>")
+              = Invalid_Document, "broken Encode");
+      Assert (Build_Status (With_Broken (Sampled_Page ("/Size [2] /BitsPerSample 9 0 R"))) = Invalid_Document,
+              "broken BitsPerSample");
+      Assert (Build_Status (With_Broken (Sampled_Page ("/Size [2] /BitsPerSample 8 /Order 9 0 R")))
+              = Invalid_Document, "broken Order");
+      Assert (Build_Status (Sampled_Page ("/Size [2] /BitsPerSample 8 /Filter /Frobnicate"),
+                            Expect => Diag.Filter_Unknown) = Unsupported_Feature, "undecodable samples");
+      --  Malformed entries.
+      Invalid (Shading ("<< /FunctionType 2 /Domain [0 1] /Range [0 (x) 0 1 0 1] /N 1 >>"), "Range not numbers");
+      Invalid (Shading ("<< /FunctionType 3 /Domain [0 1] /Functions [" & F2 & "] /Bounds [] /Encode [0 (x)] >>"),
+               "Encode not numbers");
+      Invalid (Sampled_Page ("/Size [(x)] /BitsPerSample 8"), "Size not numbers");
+      Invalid (Sampled_Page ("/Size [2] /BitsPerSample 8 /Order 2"), "Order 2");
+      Invalid (Sampled_Page ("/Size [2] /BitsPerSample 8 /Encode [0 (x)]"), "sampled Encode not numbers");
+      Invalid (Sampled_Page ("/Size [2] /BitsPerSample 8 /Decode [0 1 0 1 0 (x)]"), "Decode not numbers");
+      --  A function-based shading has two inputs, which only a sampled function takes.
+      Invalid (S.Page ("/Shading << /Sh << /ShadingType 1 /ColorSpace /DeviceRGB /Function << /FunctionType 2"
+                       & " /Domain [0 1 0 1] /C0 [0 0 0] /C1 [1 1 1] /N 1 >> >> >>", "/Sh sh"),
+               "exponential function of two inputs");
+      --  Each Size is within Function_Samples, but Size times the outputs is not.
+      Assert (Build_Status (Sampled_Page ("/Size [400] /BitsPerSample 8", [1 .. 1_200 => 'a']),
+                            (Limits.Default_Profile with delta Function_Samples => 1_000), Diag.Limit_Exceeded)
+              = Resource_Limit_Exceeded, "samples times outputs over the limit");
+      --  A single sample: the function is constant.
+      P := Pixel_At (Sampled_Page ("/Size [1] /BitsPerSample 8",
+                                   Character'Val (255) & Character'Val (0) & Character'Val (0)), 50, 100,
+                     "one sample");
+      Assert (Near (P, 255, 0, 0), "Size [1] is constant:" & Image (P));
+      --  Integer exponents of negative inputs: N 2 is even, N 3 odd (and clipped to 0).
+      P := Pixel_At (Ramp ("/Domain [-1 1]", "<< /FunctionType 2 /Domain [-1 1] /C0 [0 0 0] /C1 [1 1 1] /N 2 >>"),
+                     10, 100, "even exponent");
+      Assert (Natural (P.R) > 150, "(-0.9) ** 2 is positive:" & Image (P));
+      P := Pixel_At (Ramp ("/Domain [-1 1]", "<< /FunctionType 2 /Domain [-1 1] /C0 [0 0 0] /C1 [1 1 1] /N 3 >>"),
+                     10, 100, "odd exponent");
+      Assert (Natural (P.R) < 10, "(-0.9) ** 3 is negative:" & Image (P));
+      --  Stitching whose first bound equals Domain (0): the first function owns that point.
+      P := Pixel_At (Ramp ("/Domain [-1 1]", "<< /FunctionType 3 /Domain [0 1] /Functions [<< /FunctionType 2"
+                           & " /Domain [0 1] /C0 [1 0 0] /C1 [1 0 0] /N 1 >> << /FunctionType 2 /Domain [0 1]"
+                           & " /C0 [0 0 1] /C1 [0 0 1] /N 1 >>] /Bounds [0] /Encode [0 1 0 1] >>"), 10, 100,
+                     "degenerate first interval");
+      Assert (Near (P, 255, 0, 0), "Domain (0) belongs to the first function:" & Image (P));
+      P := Pixel_At (Ramp ("/Domain [-1 1]", "<< /FunctionType 3 /Domain [0 1] /Functions [<< /FunctionType 2"
+                           & " /Domain [0 1] /C0 [1 0 0] /C1 [1 0 0] /N 1 >> << /FunctionType 2 /Domain [0 1]"
+                           & " /C0 [0 0 1] /C1 [0 0 1] /N 1 >>] /Bounds [0] /Encode [0 1 0 1] >>"), 190, 100,
+                     "after the degenerate interval");
+      Assert (Near (P, 0, 0, 255), "inside the domain the second function:" & Image (P));
+   end Test_Function_Paths;
+
+   procedure Test_Colour_Paths (T : in out AUnit.Test_Cases.Test_Case'Class) is
+      pragma Unreferenced (T);
+      Gray_Tint : constant String := "<< /FunctionType 2 /Domain [0 1] /C0 [0] /C1 [1] /N 1 >>";
+      P         : Rendering.Pixel_Value;
+
+      --  A page filling with colour space /X defined as Space_Text, object 9 broken.
+      function Filled (Space_Text : String; Values : String := "0") return S.Model is
+        (With_Broken (S.Page ("/ColorSpace << /X " & Space_Text & " >>", "/X cs " & Values & " sc 0 0 1 1 re f")));
+
+      function Fails (Space_Text : String; Values : String := "0") return Boolean is
+        (Build_Status (Filled (Space_Text, Values)) = Invalid_Document);
+
+      --  A page drawing a 1 x 1 image XObject in colour space Space_Text.
+      function Image_In (Space_Text : String) return S.Model is
+         Item : S.Model := S.Page ("/XObject << /Im 5 0 R >>", "q 1 0 0 1 0 0 cm /Im Do Q");
+      begin
+         S.Add_Stream (Item, 5, "/Type /XObject /Subtype /Image /Width 1 /Height 1 /BitsPerComponent 8 /ColorSpace "
+                       & Space_Text, "x", Binary => True);
+         return Item;
+      end Image_In;
+
+      Bare : S.Model := S.Page ("", "BI /W 1 /H 1 /CS /X /BPC 8 ID x EI");
+   begin
+      --  Calibrated spaces.
+      Assert (Fails ("[/CalGray 9 0 R]"), "broken CalGray dictionary");
+      Assert (Fails ("[/CalGray 5]"), "CalGray parameters not a dictionary");
+      Assert (Fails ("[/CalGray << >>]"), "CalGray without WhitePoint");
+      Assert (Fails ("[/CalGray << /WhitePoint 9 0 R >>]"), "broken WhitePoint");
+      Assert (Fails ("[/CalGray << /WhitePoint [(a) 1 1] >>]"), "WhitePoint not numbers");
+      Assert (Fails ("[/CalGray << /WhitePoint [0.9505 1 1.089] /BlackPoint [(a) 0 0] >>]"),
+              "BlackPoint not numbers");
+      Assert (Fails ("[/CalGray << /WhitePoint [0.9505 1 1.089] /BlackPoint [-1 0 0] >>]"), "negative BlackPoint");
+      Assert (Fails ("[/CalRGB << /WhitePoint [0.9505 1 1.089] /Gamma [(a) 1 1] >>]", "0 0 0"),
+              "CalRGB Gamma not numbers");
+      Assert (Fails ("[/CalRGB << /WhitePoint [0.9505 1 1.089] /Gamma [0 1 1] >>]", "0 0 0"), "CalRGB Gamma 0");
+      --  Array forms.
+      Assert (Fails ("9 0 R"), "broken space");
+      Assert (Fails ("[9 0 R]"), "broken family");
+      Assert (Fails ("[(DeviceRGB) 1]"), "family not a name");
+      P := Pixel_At (S.Page ("/ColorSpace << /X [/DeviceRGB] >>", "/X cs 0 0 1 sc 0 0 200 200 re f"), 10, 10,
+                     "[/DeviceRGB]");
+      Assert (Near (P, 0, 0, 255), "a device family in a one-element array:" & Image (P));
+      P := Pixel_At (S.Page ("/ColorSpace << /X [/Indexed [/DeviceRGB] 0 <00FF00>] >>",
+                             "/X cs 0 sc 0 0 200 200 re f"), 10, 10, "Indexed over [/DeviceRGB]");
+      Assert (Near (P, 0, 255, 0), "an array base of Indexed:" & Image (P));
+      Assert (Build_Status (S.Page ("/ColorSpace << /X [/Pattern] >> /Pattern << /P << /PatternType 2 /Shading"
+                                    & " << /ShadingType 2 /ColorSpace /DeviceGray /Coords [0 0 1 0] /Function "
+                                    & Gray_Tint & " >> >> >>", "/X cs /P scn 0 0 1 1 re f")) = Success,
+              "[/Pattern] is the Pattern space");
+      Assert (Fails ("[/Pattern 9 0 R]"), "broken underlying space");
+      Assert (Fails ("[/Pattern [/Indexed /DeviceRGB 0 <000000>]]"), "Indexed under a pattern");
+      --  Images take no pattern space.
+      Assert (Build_Status (Image_In ("/Pattern")) = Invalid_Document, "an image in /Pattern");
+      Assert (Build_Status (Image_In ("[/Pattern /DeviceRGB]")) = Invalid_Document, "an image in [/Pattern base]");
+      --  Inline images: /I alone is no space, and a resource name needs resources.
+      Assert (Build_Status (S.Page ("", "BI /W 1 /H 1 /CS /I /BPC 8 ID x EI")) = Invalid_Document, "inline /I");
+      Bare.Objects (3).Dict := To_Unbounded_String ("<< /Type /Page /Parent 2 0 R /Contents 4 0 R >>");
+      Assert (Build_Status (Bare) /= Success, "a named inline space on a page without resources");
+      --  Resources whose /ColorSpace does not resolve.
+      Assert (Build_Status (With_Broken (S.Page ("/ColorSpace 9 0 R", "0.5 g 0 0 1 1 re f"))) = Invalid_Document,
+              "broken ColorSpace resources: device colour");
+      Assert (Build_Status (With_Broken (S.Page ("/ColorSpace 9 0 R", "/X cs 0 sc 0 0 1 1 re f")))
+              = Invalid_Document, "broken ColorSpace resources: named space");
+      --  ICCBased.
+      declare
+         Item : S.Model := Filled ("[/ICCBased 5 0 R]");
+      begin
+         S.Add_Stream (Item, 5, "/N 9 0 R", "x", Binary => True);
+         Assert (Build_Status (Item) = Invalid_Document, "broken /N");
+      end;
+      declare
+         Item : S.Model := Filled ("[/ICCBased 5 0 R]");
+      begin
+         S.Add_Stream (Item, 5, "/N 1 /Filter /Frobnicate", "x", Binary => True);
+         Assert (Build_Status (Item, Expect => Diag.Filter_Unknown) /= Success, "undecodable profile");
+      end;
+      --  Indexed.
+      Assert (Fails ("[/Indexed /DeviceRGB 9 0 R <000000>]"), "broken hival");
+      Assert (Fails ("[/Indexed /DeviceRGB 0 9 0 R]"), "broken lookup");
+      Assert (Fails ("[/Indexed /DeviceRGB 0 5]"), "lookup neither string nor stream");
+      declare
+         Item : S.Model := Filled ("[/Indexed /DeviceRGB 0 5 0 R]");
+      begin
+         S.Add_Stream (Item, 5, "/Filter /Frobnicate", "abc", Binary => True);
+         Assert (Build_Status (Item, Expect => Diag.Filter_Unknown) /= Success, "undecodable lookup stream");
+      end;
+      --  DeviceN.
+      Assert (Fails ("[/DeviceN 9 0 R /DeviceGray " & Gray_Tint & "]"), "broken colorant names");
+      Assert (Fails ("[/DeviceN [9 0 R] /DeviceGray " & Gray_Tint & "]"), "broken colorant name");
+      Assert (Fails ("[/DeviceN [(A)] /DeviceGray " & Gray_Tint & "]"), "colorant not a name");
+      Assert (Fails ("[/DeviceN [/A] /DeviceGray " & Gray_Tint & " 9 0 R]"), "broken attributes");
+      --  Clamping a component to its decode range.
+      declare
+         Gray : constant Internal.Colour_Spaces.Space := (others => <>);
+      begin
+         Assert (Internal.Colour_Spaces.Clamp_Component (Gray, 1, 2.0) = 1.0
+                 and then Internal.Colour_Spaces.Clamp_Component (Gray, 1, -1.0) = 0.0
+                 and then Internal.Colour_Spaces.Clamp_Component (Gray, 1, 0.25) = 0.25, "Clamp_Component");
+      end;
+   end Test_Colour_Paths;
 
    procedure Test_Shading (T : in out AUnit.Test_Cases.Test_Case'Class) is
       pragma Unreferenced (T);
@@ -643,6 +839,10 @@ package body Pdflib.Testing.Test_Boundaries is
                         "P15-03 functions: every malformed form Invalid_Document, Type 4 unsupported, limits");
       Register_Routine (T, Test_Colour'Access,
                         "P15-03 colour: Lab and Indexed-stream values rendered, Default spaces, malformed spaces");
+      Register_Routine (T, Test_Function_Paths'Access,
+                        "P15-03 functions: unresolved entries, malformed arrays, two inputs, limits, edge values");
+      Register_Routine (T, Test_Colour_Paths'Access,
+                        "P15-03 colour: unresolved entries, malformed Cal, array, Pattern, ICC, Indexed, DeviceN");
       Register_Routine (T, Test_Shading'Access,
                         "P15-03 shadings: function arrays, Domain, radial radii rendered; malformed dictionaries");
       Register_Routine (T, Test_Optional_Content'Access,

@@ -3,6 +3,7 @@ with AUnit.Assertions;
 with Pdflib.Contexts;
 with Pdflib.Diagnostics;
 with Pdflib.Documents;
+with Pdflib.Internal.Cross_References;
 with Pdflib.Internal.Objects;
 with Pdflib.Internal.Resolver;
 with Pdflib.Internal.Test_Support;
@@ -376,6 +377,304 @@ package body Pdflib.Testing.Test_Structure is
       end;
    end Revisions_And_Rejections;
 
+
+   --  Loads Data into a store under Profile and resolves Number, or (Members_Of /= 0) lists the members
+   --  of that object stream; returns the load or resolve status.
+   function Store_Status
+     (Data : Byte_Array; Number : Natural; Profile : Limits.Limit_Profile := Limits.Default_Profile;
+      Members_Of : Natural := 0) return Status
+   is
+      Env    : Environment;
+      Store  : aliased Internal.Resolver.Store;
+      Result : Status;
+      Item   : Obj.Object;
+   begin
+      Start (Env, Profile);
+      Store.Initialize (Env.Context.Session, Profile.Document_Live_Bytes, Profile.Cache_Bytes);
+      Assert (not Store.Repair, "a store does not repair by default");
+      Store'Unchecked_Access.Source.Open_Memory (Data, Store'Unchecked_Access.Account.all, Profile.Memory_Source_Bytes,
+                                                 Result);
+      Assert (Result = Success, "memory source");
+      Store'Unchecked_Access.Index.Load (Env.Op, Store'Unchecked_Access.Source.all, Result);
+      if Result /= Success then
+         return Result;
+      end if;
+      declare
+         Walk : Internal.Resolver.Traversal (Store'Unchecked_Access, Env.Op'Unchecked_Access);
+      begin
+         if Members_Of /= 0 then
+            declare
+               Members : Internal.Cross_References.Number_Vectors.Vector;
+            begin
+               Walk.Object_Stream_Members (Obj.Object_Number (Members_Of), Members, Result);
+            end;
+         else
+            Walk.Resolve ((Obj.Object_Number (Number), 0), Item, Result);
+         end if;
+      end;
+      return Result;
+   end Store_Status;
+
+   procedure Table_And_Stream_Errors (T : in out AUnit.Test_Cases.Test_Case'Class) is
+      pragma Unreferenced (T);
+
+      function Stream_File return Writer.Writer is
+      begin
+         return W : Writer.Writer do
+            Basic_File (W, "1.5");
+            W.Stream_Xref (4, "/Root 1 0 R");
+         end return;
+      end Stream_File;
+
+      --  The stream-xref file with From replaced by To.
+      function Patched (From, To : String) return Byte_Array is
+         W : Writer.Writer := Stream_File;
+      begin
+         W.Patch (From, To);
+         return W.Bytes;
+      end Patched;
+
+      --  Objects 1, 2, 10 and 11: the table has subsections 0 3 and 10 2.
+      function Gapped (Stream : Boolean) return Byte_Array is
+         W : Writer.Writer;
+      begin
+         W.Header ("1.5");
+         W.Object (1, Catalog);
+         W.Object (2, Pages);
+         W.Object (10, "1");
+         if Stream then
+            W.Stream_Xref (11, "/Root 1 0 R");
+            W.Patch ("/Size 12", "/Size 11");
+         else
+            W.Object (11, "2");
+            W.Classic_Xref ("<< /Size 12 /Root 1 0 R >>");
+         end if;
+         return W.Bytes;
+      end Gapped;
+
+      Max_10 : constant Limits.Limit_Profile :=
+        (Limits.Default_Profile with delta Max_Object_Number => 10, Object_Count => 10);
+   begin
+      --  Classic tables.
+      declare
+         W : Writer.Writer;
+      begin
+         Basic_File (W);
+         W.Classic_Xref ("<< /Size 4 /Root 1 0 R >>", With_Eof => False);
+         W.Raw ("startxrefs" & LF & Img (Long_Long_Integer (W.Last_Xref)) & LF & "%%EOF" & LF);
+         Assert (Open_Status (W.Bytes) = Invalid_Document, "startxrefs is not startxref");
+      end;
+      Assert (Open_Status (Gapped (False), Max_10) = Invalid_Document, "entry beyond Max_Object_Number");
+      Assert (Open_Status (Gapped (False),
+                           (Limits.Default_Profile with delta Max_Object_Number => 1, Object_Count => 1))
+              = Invalid_Document, "subsection beyond Max_Object_Number");
+      declare
+         W     : Writer.Writer;
+         Table : Natural;
+      begin
+         Basic_File (W);
+         W.Drop_Pending;
+         Table := W.Position;
+         W.Raw ("xref" & LF & "0 3" & LF & "0000000000 65535 f " & LF & Pad (W.Offset_Of (1)) & " 00000 n " & LF
+                & Pad (W.Offset_Of (2)) & " 00000 n " & LF & "1 1" & LF & Pad (W.Offset_Of (1)) & " 00000 n " & LF
+                & "trailer" & LF & "<< /Size 3 /Root 1 0 R >>" & LF);
+         W.Trailer_Tail (Table);
+         Assert (Open_Status (W.Bytes) = Invalid_Document, "an object twice in one section");
+      end;
+      declare
+         W     : Writer.Writer;
+         Table : Natural;
+      begin
+         Basic_File (W);
+         W.Drop_Pending;
+         Table := W.Position;
+         W.Raw ("xref" & LF & "0 1" & LF & "0000000000 65535 f " & LF & "<zz>" & LF);
+         W.Trailer_Tail (Table);
+         Assert (Open_Status (W.Bytes) = Invalid_Document, "a lexical error after the entries");
+      end;
+      declare
+         W : Writer.Writer;
+      begin
+         Basic_File (W);
+         W.Classic_Xref ("<< /Size 4 /Root 1 0 R >>", With_Eof => False);
+         W.Trailer_Tail (99_999);
+         Assert (Open_Status (To_Bytes ("garbage" & LF) & W.Bytes, Repair => False) = Invalid_Document,
+                 "startxref beyond the file after a header offset");
+      end;
+      declare
+         W : Writer.Writer;
+      begin
+         Basic_File (W);
+         W.Object (4, "4");
+         W.Classic_Xref ("<< /Size 5 /Root 1 0 R >>");
+         Assert (Open_Status (W.Bytes, (Limits.Default_Profile with delta Object_Count => 3))
+                 = Resource_Limit_Exceeded, "more entries than Object_Count");
+      end;
+      for Choice in 1 .. 2 loop
+         declare
+            W   : Writer.Writer;
+            Bad : constant Natural := (if Choice = 1 then 0 else 99_999);
+         begin
+            Basic_File (W);
+            W.Classic_Xref ("<< /Size 4 /Root 1 0 R /XRefStm " & Img (Long_Long_Integer (Bad)) & " >>");
+            Assert (Open_Status (W.Bytes) = Invalid_Document, "XRefStm offset" & Bad'Image);
+         end;
+      end loop;
+      declare
+         W : Writer.Writer;
+      begin
+         Basic_File (W);
+         W.Classic_Xref ("<< /Size 4 /Root 1 0 R /XRefStm " & Img (Long_Long_Integer (W.Offset_Of (1))) & " >>");
+         Assert (Open_Status (W.Bytes) = Invalid_Document, "XRefStm at an object that is no stream");
+      end;
+      declare
+         W : Writer.Writer;
+      begin
+         Basic_File (W);
+         W.Classic_Xref ("<< /Size 4 /Root 1 0 R /Prev -5 >>");
+         Assert (Open_Status (W.Bytes) = Invalid_Document, "negative Prev");
+      end;
+      --  Cross-reference streams.
+      Assert (Open_Status (Stream_File.Bytes) = Success, "the unpatched stream file");
+      Assert (Open_Status (Patched ("/Index [0 5 ]", "/Index [ 5  ]")) = Invalid_Document, "odd Index");
+      Assert (Open_Status (Patched ("/Index [0 5 ]", "/Index [-1 5]")) = Invalid_Document, "negative Index");
+      Assert (Open_Status (Patched ("/Size 5 ", "/Size x ")) = Invalid_Document, "Size not an integer");
+      Assert (Open_Status (Patched ("/W [1 4 2]", "/W [0 0 0]")) = Invalid_Document, "zero row width");
+      Assert (Open_Status (Gapped (True), Max_10) = Invalid_Document, "stream entry beyond Max_Object_Number");
+      declare
+         W : Writer.Writer;
+      begin
+         Basic_File (W, "1.5");
+         W.Mark_Offset (3, 99_999);
+         W.Stream_Xref (4, "/Root 1 0 R");
+         Assert (Open_Status (W.Bytes) = Invalid_Document, "type 1 offset beyond the file");
+      end;
+      declare
+         W : Writer.Writer;
+      begin
+         Basic_File (W, "1.5");
+         W.Mark_Compressed (3, 9_000_000, 0);
+         W.Stream_Xref (4, "/Root 1 0 R");
+         Assert (Open_Status (W.Bytes) = Invalid_Document, "type 2 container beyond Max_Object_Number");
+      end;
+   end Table_And_Stream_Errors;
+
+   procedure Resolver_Edges (T : in out AUnit.Test_Cases.Test_Case'Class) is
+      pragma Unreferenced (T);
+
+      --  Object stream 5 (given verbatim) holding member 3; object 7 is malformed.
+      function With_Stream (Dict : String; Data : String) return Byte_Array is
+         W : Writer.Writer;
+      begin
+         W.Header ("1.5");
+         W.Object (1, Catalog);
+         W.Object (2, Pages);
+         W.Stream (5, Dict, Data);
+         W.Object (7, "<< /A");
+         W.Mark_Compressed (3, 5, 0);
+         W.Stream_Xref (6, "/Root 1 0 R");
+         return W.Bytes;
+      end With_Stream;
+
+      Good : constant String := "3 0 42";
+   begin
+      Assert (Store_Status (With_Stream ("/Type /ObjStm /N 1 /First 4", Good), 3) = Success, "the reference file");
+      Assert (Store_Status (With_Stream ("/Type /ObjStm /N 1 /First 4", Good), 0) = Invalid_Document,
+              "object number 0");
+      Assert (Store_Status (With_Stream ("/Type /ObjStm /N 0 /First 4", Good), 3) = Invalid_Document, "N 0");
+      Assert (Store_Status (With_Stream ("/Type /ObjStm /N 1 /First 4 /Filter /FlateDecode", Good), 3)
+              = Invalid_Document, "undecodable object stream");
+      Assert (Store_Status (With_Stream ("/Type /ObjStm /N 2 /First 7", "3 <zz> 42"), 3) = Invalid_Document,
+              "lexical error in the header");
+      Assert (Store_Status (With_Stream ("/Type /ObjStm /N 1 /First 4", "3 0 <zz>"), 3) /= Success,
+              "lexical error after the header");
+      --  A broken container.
+      declare
+         W : Writer.Writer;
+      begin
+         W.Header ("1.5");
+         W.Object (1, Catalog);
+         W.Object (2, Pages);
+         W.Object (5, "<< /A");
+         W.Mark_Compressed (3, 5, 0);
+         W.Stream_Xref (6, "/Root 1 0 R");
+         Assert (Store_Status (W.Bytes, 3) = Invalid_Document, "a container that does not parse");
+         Assert (Store_Status (W.Bytes, 0, Members_Of => 5) = Invalid_Document, "members of a broken container");
+      end;
+      --  Members of a stream that the cache cannot hold.
+      Assert (Store_Status (With_Stream ("/Type /ObjStm /N 1 /First 4", Good), 0,
+                            (Limits.Default_Profile with delta Cache_Bytes => 1), Members_Of => 5) = Success,
+              "members without a cache");
+      Assert (Store_Status (With_Stream ("/Type /ObjStm /N 1 /First 4", Good), 3,
+                            (Limits.Default_Profile with delta Cache_Bytes => 1)) = Success,
+              "a member without a cache");
+      --  Indirect /Length: not an integer; a container whose length is its own member; the depth limit.
+      declare
+         W      : Writer.Writer;
+         Offset : Natural;
+      begin
+         Basic_File (W);
+         W.Object (4, "(x)");
+         Offset := W.Position;
+         W.Raw ("5 0 obj << /Length 4 0 R >> stream" & LF & "AB" & LF & "endstream" & LF & "endobj" & LF);
+         W.Mark_Offset (5, Offset);
+         W.Classic_Xref ("<< /Size 6 /Root 1 0 R >>");
+         Assert (Store_Status (W.Bytes, 5) = Invalid_Document, "a string /Length");
+      end;
+      declare
+         W      : Writer.Writer;
+         Offset : Natural;
+      begin
+         W.Header ("1.5");
+         W.Object (1, Catalog);
+         W.Object (2, Pages);
+         Offset := W.Position;
+         W.Raw ("5 0 obj << /Type /ObjStm /N 1 /First 4 /Length 4 0 R >> stream" & LF & "4 0 5" & LF & "endstream"
+                & LF & "endobj" & LF);
+         W.Mark_Offset (5, Offset);
+         W.Mark_Compressed (4, 5, 0);
+         W.Stream_Xref (6, "/Root 1 0 R");
+         Assert (Store_Status (W.Bytes, 5) = Invalid_Document, "a container whose /Length is its own member");
+      end;
+      declare
+         W      : Writer.Writer;
+         Offset : Natural;
+      begin
+         Basic_File (W);
+         W.Object (4, "2");
+         Offset := W.Position;
+         W.Raw ("5 0 obj << /Length 4 0 R >> stream" & LF & "AB" & LF & "endstream" & LF & "endobj" & LF);
+         W.Mark_Offset (5, Offset);
+         W.Classic_Xref ("<< /Size 6 /Root 1 0 R >>");
+         Assert (Store_Status (W.Bytes, 5) = Success, "an indirect /Length");
+         Assert (Store_Status (W.Bytes, 5, (Limits.Default_Profile with delta Reference_Depth => 1))
+                 = Resource_Limit_Exceeded, "an indirect /Length beyond Reference_Depth");
+      end;
+      --  The index and cache accessors.
+      declare
+         Env    : Environment;
+         Store  : aliased Internal.Resolver.Store;
+         P      : constant Limits.Limit_Profile := Limits.Default_Profile;
+         Result : Status;
+         Item   : Obj.Object;
+      begin
+         Start (Env, P);
+         Store.Initialize (Env.Context.Session, P.Document_Live_Bytes, P.Cache_Bytes);
+         Store'Unchecked_Access.Source.Open_Memory (With_Stream ("/Type /ObjStm /N 1 /First 4", Good),
+                                                    Store'Unchecked_Access.Account.all, P.Memory_Source_Bytes, Result);
+         Store'Unchecked_Access.Index.Load (Env.Op, Store'Unchecked_Access.Source.all, Result);
+         Assert (Result = Success and then Store'Unchecked_Access.Index.Uses_Streams, "a cross-reference stream");
+         Assert (Store.Cached_Objects = 0, "nothing cached before a resolve");
+         declare
+            Walk : Internal.Resolver.Traversal (Store'Unchecked_Access, Env.Op'Unchecked_Access);
+         begin
+            Walk.Resolve ((1, 0), Item, Result);
+         end;
+         Assert (Result = Success and then Store.Cached_Objects = 1, "the catalog is cached");
+         Store.Set_Repair (True);
+         Assert (Store.Repair, "Set_Repair");
+      end;
+   end Resolver_Edges;
    procedure Object_Stream_Errors (T : in out AUnit.Test_Cases.Test_Case'Class) is
       pragma Unreferenced (T);
 
@@ -708,6 +1007,10 @@ package body Pdflib.Testing.Test_Structure is
                         "P04-01 classic, object and xref streams, W default type, Index, hybrid");
       Register_Routine (T, Revisions_And_Rejections'Access,
                         "P04-02 revisions, free shadowing, generation, offset, header, key and cycle errors");
+      Register_Routine (T, Table_And_Stream_Errors'Access,
+                        "P04-02 table and stream entries beyond limits, duplicates, XRefStm, Prev, patched streams");
+      Register_Routine (T, Resolver_Edges'Access,
+                        "P04-03 object 0, broken containers, uncached members, indirect Length type, cycle, depth");
       Register_Routine (T, Object_Stream_Errors'Access, "P04-03 object stream and indirect Length failures");
       Register_Routine (T, Encryption_And_Statuses'Access, "P04-04 encryption first, distinct statuses");
       Register_Routine (T, Linearized_Tail_And_Lifecycle'Access,

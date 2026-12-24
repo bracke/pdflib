@@ -410,6 +410,65 @@ package body Pdflib.Testing.Test_Robustness is
       end loop;
    end Test_Locations;
 
+
+   --  Work_Units exhausted anywhere in opening a document and building its first page: the only new
+   --  outcome is Resource_Limit_Exceeded with its Limit_Exceeded error, and no list is left built.
+   procedure Test_Work_Exhaustion (T : in out AUnit.Test_Cases.Test_Case'Class) is
+      pragma Unreferenced (T);
+      use type Diagnostics.Code;
+
+      --  Opens Data and builds page 1 (Strict) under Units; the first failure, else Success.
+      function Attempt (Data : Byte_Array; Units : Byte_Count; Label : String) return Status is
+         Doc      : Documents.Document;
+         Result   : Status;
+         Messages : Diagnostics.Diagnostic_List;
+         List     : Display_Lists.Display_List;
+      begin
+         Documents.Open_Memory (Doc, Data, (H.Fuzz_Profile with delta Work_Units => Units), Result);
+         Messages := Doc.Open_Diagnostics;
+         if Result = Success then
+            Display_Lists.Build (List, Doc, 1, Messages, Result, Display_Lists.Strict);
+            Assert (List.Is_Built = (Result = Success), Label & ": a list only on success");
+         end if;
+         if Result = Resource_Limit_Exceeded then
+            Assert (Messages.Contains (Diagnostics.Limit_Exceeded), Label & ": the limit is reported");
+         end if;
+         Assert (Result in Success | Invalid_Argument or else Messages.Has_Error,
+                 Label & ": a failure carries its error: " & Result'Image);
+         return Result;
+      end Attempt;
+
+      procedure Sweep (Data : Byte_Array; Label : String) is
+         Unlimited : constant Status := Attempt (Data, H.Fuzz_Profile.Work_Units, Label);
+         Enough    : Byte_Count := 1;
+      begin
+         --  The smallest power of two that reproduces the unlimited outcome.
+         while Attempt (Data, Enough, Label) /= Unlimited loop
+            Enough := Enough * 2;
+         end loop;
+         declare
+            Step  : constant Byte_Count := Byte_Count'Max (1, Enough / 1_000);
+            Units : Byte_Count := 1;
+         begin
+            while Units <= Enough loop
+               declare
+                  Got : constant Status := Attempt (Data, Units, Label & Units'Image);
+               begin
+                  Assert (Got = Unlimited or else Got = Resource_Limit_Exceeded,
+                          Label & Units'Image & ": " & Got'Image & ", unlimited " & Unlimited'Image);
+               end;
+               Units := Units + Step;
+            end loop;
+         end;
+      end Sweep;
+   begin
+      for K in 1 .. Pdflib.Testing.Seeds.Model_Count loop
+         Sweep (H.To_Bytes (Pdflib.Testing.Seeds.Emit (Pdflib.Testing.Seeds.Seed (K))), "seed" & K'Image);
+      end loop;
+      for K in 1 .. Pdflib.Testing.Seeds.Raw_Count loop
+         Sweep (H.To_Bytes (Pdflib.Testing.Seeds.Raw_Seed (K)), "raw seed" & K'Image);
+      end loop;
+   end Test_Work_Exhaustion;
    overriding procedure Register_Tests (T : in out Test) is
       use AUnit.Test_Cases.Registration;
    begin
@@ -419,6 +478,8 @@ package body Pdflib.Testing.Test_Robustness is
       Register_Routine (T, Test_Regressions'Access, "P15-02 stored fuzz regressions replay cleanly");
       Register_Routine (T, Test_Directed'Access,
                         "P15-02 directed cycles, bombs, overflow, invalid font and image: exact status and code");
+      Register_Routine (T, Test_Work_Exhaustion'Access,
+                        "P15-02 Work_Units exhausted at every point of open and build: a clean limit failure");
       Register_Routine (T, Test_Cancel'Access, "P15-02 cancellation before and during work is Cancelled");
       Register_Routine (T, Test_File_Audit'Access,
                         "P15-02 file audit: hostile documents open only themselves and fixed substitute names");

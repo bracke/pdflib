@@ -284,4 +284,23 @@ package body Pdflib.Testing.ICC_Builder is
          Version => 4);
    end RGB_BtoA;
 
+   function Gray_Parametric (Kind : Natural; Parameters : Parameter_List) return String is
+      Values : Unbounded_String;
+   begin
+      for P of Parameters loop
+         Append (Values, S15 (P));
+      end loop;
+      return Assemble ("mntr", "GRAY", "XYZ ", [T ("wtpt", XYZ_Tag (0.9642, 1.0, 0.8249)),
+                                                T ("kTRC", "para" & U32 (0) & U16 (Kind) & U16 (0)
+                                                           & To_String (Values))]);
+   end Gray_Parametric;
+
+   function RGB_Without_Blue_TRC return String is
+     (Assemble ("mntr", "RGB ", "XYZ ",
+                [T ("wtpt", XYZ_Tag (0.9642, 1.0, 0.8249)),
+                 T ("rXYZ", XYZ_Tag (0.4361, 0.2225, 0.0139)),
+                 T ("gXYZ", XYZ_Tag (0.3851, 0.7169, 0.0971)),
+                 T ("bXYZ", XYZ_Tag (0.1431, 0.0606, 0.7141)),
+                 T ("rTRC", Curve_Tag (Linear)), T ("gTRC", Curve_Tag (Linear))]));
+
 end Pdflib.Testing.ICC_Builder;

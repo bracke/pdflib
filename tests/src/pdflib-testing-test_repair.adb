@@ -422,6 +422,50 @@ package body Pdflib.Testing.Test_Repair is
       Assert (Pages.Count (Doc) = 1 and then Media_Width (Doc, 1) = 100.0, "the page of the scanned catalog");
    end Catalog_Candidate;
 
+
+   --  Reconstruction scans past one read window, from a file without a header, and within Object_Count.
+   procedure Scan_Bounds (T : in out AUnit.Test_Cases.Test_Case'Class) is
+      pragma Unreferenced (T);
+      LF : constant Character := Character'Val (10);
+
+      --  Catalog, pages and an empty page; Padding bytes of comment before the page; a broken startxref.
+      function Damaged (Padding : Natural; Header : Boolean := True; Extra : Natural := 0) return String is
+         W : Writer.Writer;
+      begin
+         if Header then
+            W.Header;
+         end if;
+         W.Object (1, "<< /Type /Catalog /Pages 2 0 R >>");
+         W.Object (2, "<< /Type /Pages /Kids [3 0 R] /Count 1 >>");
+         if Padding > 0 then
+            W.Raw ("%" & [1 .. Padding => 'a'] & LF);
+         end if;
+         W.Object (3, "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 10 10] >>");
+         for K in 1 .. Extra loop
+            W.Object (3 + K, "1");
+         end loop;
+         W.Drop_Pending;
+         W.Trailer_Tail (5);
+         return W.Text;
+      end Damaged;
+
+      function Opened (Data : String; Profile : Limits.Limit_Profile := Limits.Default_Profile) return Status is
+         Doc : Documents.Document;
+         R   : Status;
+      begin
+         Documents.Open_Memory (Doc, Support.To_Bytes (Data), Profile, R, Repair => True);
+         if R = Success then
+            Assert (Documents.Was_Repaired (Doc) and then Pages.Count (Doc) = 1, "one repaired page");
+         end if;
+         return R;
+      end Opened;
+   begin
+      Assert (Opened (Damaged (0)) = Success, "small damaged file");
+      Assert (Opened (Damaged (150_000)) = Success, "the page object lies beyond the first read window");
+      Assert (Opened (Damaged (0, Header => False)) = Success, "a damaged file without a header, from offset 0");
+      Assert (Opened (Damaged (0, Extra => 4), (Limits.Default_Profile with delta Object_Count => 4))
+              = Resource_Limit_Exceeded, "more scanned objects than Object_Count");
+   end Scan_Bounds;
    overriding procedure Register_Tests (T : in out Test) is
       use AUnit.Test_Cases.Registration;
    begin
@@ -435,6 +479,8 @@ package body Pdflib.Testing.Test_Repair is
                         "D28-03 replaces table entries that do not point at their object");
       Register_Routine (T, Last_Wins_And_Object_Streams'Access,
                         "D28-04 last definition wins; object stream members; bounded by Object_Count");
+      Register_Routine (T, Scan_Bounds'Access,
+                        "D28-02 reconstruction across read windows, without a header, within Object_Count");
       Register_Routine (T, Header_Offset'Access, "D28-05 header after offset 0: relative and absolute offsets");
       Register_Routine (T, Page_Tree'Access, "D28-06 rebuilds the page list when /Pages is missing or broken");
       Register_Routine (T, Stream_Lengths'Access, "D28-07 repairs /Length shorter and longer than the data");

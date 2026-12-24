@@ -366,6 +366,126 @@ package body Pdflib.Testing.Test_Filters is
       Assert (Diag.Identifier (Diag.Filter_Trailing_Data) = "pdf.filter.filter_trailing_data", "diagnostic id");
    end Native_Dependency;
 
+   --  Decodes Input like Chain, with inline-image abbreviations allowed or the Best_Effort partial decode.
+   function Chain_With (Input : Byte_Array; Filter_Text : String; Parms_Text : String; Output : out Status;
+                        Abbreviated : Boolean := False; Keep : Boolean := False;
+                        Profile : Limits.Limit_Profile := Limits.Default_Profile) return String
+   is
+      Env       : Environment;
+      F, P      : Obj.Object;
+      Charged   : Byte_Count;
+      Encoded   : Buffers.Owned;
+      Out_Buf   : Buffers.Owned;
+      Image     : Filters.Image_Stage;
+      Builder   : Buffers.Builder;
+      Truncated : Boolean := False;
+      R         : Status;
+   begin
+      Setup (Env, Filter_Text & " " & Parms_Text, Profile);
+      Internal.Parser.Parse_Object (Env.Lex, Env.Op, F, Charged, R);
+      Internal.Parser.Parse_Object (Env.Lex, Env.Op, P, Charged, R);
+      Builder.Start (Env.Op'Unchecked_Access, Byte_Count'Last);
+      Builder.Append (Input, R);
+      Builder.Finish (Encoded, R);
+      if Keep then
+         Filters.Decode_Bytes_Partial (Env.Op, Encoded, F, P, False, Abbreviated, Out_Buf, Image, Truncated, Output);
+         Assert (Output /= Success or else Truncated = Env.Op.Messages.Contains (Diag.Stream_Truncated_Kept),
+                 "truncation flag and warning disagree");
+      else
+         Filters.Decode_Bytes (Env.Op, Encoded, F, P, False, Abbreviated, Out_Buf, Image, Output);
+      end if;
+      if Output = Success then
+         return To_String (Out_Buf.Data.all);
+      end if;
+      return "";
+   end Chain_With;
+
+   procedure Filter_Edges (T : in out AUnit.Test_Cases.Test_Case'Class) is
+      pragma Unreferenced (T);
+      R       : Status;
+      Small   : constant Limits.Limit_Profile :=
+        (Limits.Default_Profile with delta Decoded_Stream_Bytes => 4, Total_Decoded_Bytes => 4);
+      --  The specification's LZW example without its EOD code: "-----A---B", then the data ends.
+      LZW_Cut : constant Byte_Array := [16#80#, 16#0B#, 16#60#, 16#50#, 16#22#, 16#0C#, 16#0C#, 16#85#];
+      Long    : String (1 .. 10_001);
+   begin
+      --  Inline-image abbreviations.
+      Assert (Chain_With (To_Bytes ("z~>"), "/A85", "null", R, Abbreviated => True) = [1 .. 4 => Character'Val (0)],
+              "A85");
+      Assert (Chain_With ([2, 97, 98, 99, 128], "/RL", "null", R, Abbreviated => True) = "abc", "RL");
+      Assert (Chain_With ([16#80#, 16#0B#, 16#60#, 16#50#, 16#22#, 16#0C#, 16#0C#, 16#85#, 16#01#], "/LZW", "null", R,
+                          Abbreviated => True) = "-----A---B", "LZW");
+      Assert (Chain_With (To_Bytes ("x"), "/CCF", "null", R, Abbreviated => True) = ""
+              and then R = Unsupported_Feature, "CCF is an image filter");
+      Assert (Chain_With (To_Bytes ("x"), "/DCT", "null", R, Abbreviated => True) = ""
+              and then R = Unsupported_Feature, "DCT is an image filter");
+      --  Lower-case hex digits, and more than one charge step of output.
+      Assert (Chain_With (To_Bytes ("48656c6C6f>"), "/ASCIIHexDecode", "null", R) = "Hello", "lower-case hex");
+      for K in 1 .. 5_000 loop
+         Long (2 * K - 1 .. 2 * K) := "41";
+      end loop;
+      Long (Long'Last) := '>';
+      Assert (Chain_With (To_Bytes (Long), "/ASCIIHexDecode", "null", R) = [1 .. 5_000 => 'A'], "5,000 bytes");
+      --  The output ceiling stops every decoder where it is reached.
+      Assert (Chain_With (To_Bytes ("4142434445>"), "/ASCIIHexDecode", "null", R, Profile => Small) = ""
+              and then R = Resource_Limit_Exceeded, "hex over the ceiling");
+      Assert (Chain_With (To_Bytes ("414243444>"), "/ASCIIHexDecode", "null", R, Profile => Small) = ""
+              and then R = Resource_Limit_Exceeded, "final hex nibble over the ceiling");
+      Assert (Chain_With (To_Bytes ("zz~>"), "/ASCII85Decode", "null", R, Profile => Small) = ""
+              and then R = Resource_Limit_Exceeded, "z over the ceiling");
+      Assert (Chain_With (To_Bytes ("z@:E^~>"), "/ASCII85Decode", "null", R, Profile => Small) = ""
+              and then R = Resource_Limit_Exceeded, "final ASCII85 group over the ceiling");
+      --  Parameter shapes.
+      Assert (Chain_With (To_Bytes ("41>"), "/ASCIIHexDecode", "5", R) = "" and then R = Invalid_Document,
+              "DecodeParms neither dictionary nor array");
+      Assert (Chain_With (To_Bytes ("41>"), "[/ASCIIHexDecode]", "[5]", R) = "" and then R = Invalid_Document,
+              "DecodeParms element neither dictionary nor null");
+      Assert (Chain_With (To_Bytes ("41>"), "[(ASCIIHexDecode)]", "null", R) = "" and then R = Invalid_Document,
+              "filter element not a name");
+      --  Best_Effort (D28): truncated LZW data is kept, cut to whole predictor rows.
+      Assert (Chain_With (LZW_Cut, "/LZWDecode", "null", R, Keep => True) = "-----A---B" and then R = Success,
+              "truncated LZW kept");
+      Assert (Chain_With (LZW_Cut, "/LZWDecode", "<< /Predictor 2 /Columns 3 >>", R, Keep => True)'Length = 9
+              and then R = Success, "kept LZW cut to whole rows");
+      Assert (Chain_With (LZW_Cut, "/LZWDecode", "<< /Predictor 3 >>", R, Keep => True) = ""
+              and then R = Invalid_Document, "kept LZW with an invalid predictor");
+      Assert (Chain_With (LZW_Cut, "/LZWDecode", "<< /Predictor 2 /Columns 2147483647 /Colors 32"
+                          & " /BitsPerComponent 16 >>", R, Keep => True) = ""
+              and then R = Invalid_Document, "kept LZW with an oversized predictor row");
+      --  LZWDecode on its own.
+      declare
+         Env     : Environment;
+         Out_Buf : Buffers.Owned;
+      begin
+         Start (Env);
+         Filters.LZW_Decode (Env.Op, LZW_Cut & [16#01#], Obj.Null_Value, Out_Buf, R);
+         Assert (R = Success and then To_String (Out_Buf.Data.all) = "-----A---B", "LZW_Decode");
+      end;
+      --  Predictor 1 copies; the ceiling stops a predicted row.
+      declare
+         Env     : Environment;
+         Params  : Obj.Object;
+         Charged : Byte_Count;
+         Out_Buf : Buffers.Owned;
+      begin
+         Setup (Env, "<< /Predictor 1 >>");
+         Internal.Parser.Parse_Object (Env.Lex, Env.Op, Params, Charged, R);
+         Filters.Apply_Predictor (Env.Op, [1, 2, 3], Params, Out_Buf, R);
+         Assert (R = Success and then Out_Buf.Data.all = [1, 2, 3], "predictor 1 copies");
+      end;
+      declare
+         Env     : Environment;
+         Params  : Obj.Object;
+         Charged : Byte_Count;
+         Out_Buf : Buffers.Owned;
+      begin
+         Setup (Env, "<< /Predictor 12 /Columns 3 >>", Small);
+         Internal.Parser.Parse_Object (Env.Lex, Env.Op, Params, Charged, R);
+         Filters.Apply_Predictor (Env.Op, [0, 1, 2, 3, 0, 4, 5, 6], Params, Out_Buf, R);
+         Assert (R = Resource_Limit_Exceeded, "predicted rows over the ceiling");
+      end;
+   end Filter_Edges;
+
    overriding procedure Register_Tests (T : in out Test) is
       use AUnit.Test_Cases.Registration;
    begin
@@ -377,6 +497,8 @@ package body Pdflib.Testing.Test_Filters is
       Register_Routine (T, Predictors'Access, "P03-03 predictors at 1/2/4/8/16 bits");
       Register_Routine (T, Chains_And_Budgets'Access, "P03-04 chains, bombs and cumulative budget");
       Register_Routine (T, Cancellation_Stops_Decoding'Access, "P03-04 cancellation in filters");
+      Register_Routine (T, Filter_Edges'Access,
+                        "P03-04 abbreviations, ceilings, parameter shapes, kept LZW, predictor 1");
       Register_Routine (T, Native_Dependency'Access, "P03-05 native in-memory flate");
    end Register_Tests;
 

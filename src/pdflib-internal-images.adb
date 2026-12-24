@@ -614,8 +614,10 @@ package body Pdflib.Internal.Images is
          H.Space.Intent :=
            (if Objects.Kind (Own) = Objects.Name_Object then ICC.Intent_Of (Objects.Name_Text (Own)) else Intent);
       end;
-      if Objects.Has_Key (Dict, "OC") then
-         Op.Fail (Diagnostics.Feature_Unsupported, Unsupported_Feature, Result);   --  optional content: phase 12
+      --  An image XObject's /OC is evaluated where it is painted (Do): a visible one is decoded here.
+      --  An inline image has no /OC entry of its own.
+      if Inline and then Objects.Has_Key (Dict, "OC") then
+         Op.Fail (Diagnostics.Feature_Unsupported, Unsupported_Feature, Result);
          return;
       end if;
       --  Reduced decoding keeps the image's own grid for its masks: only an image without them.
