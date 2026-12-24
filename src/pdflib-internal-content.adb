@@ -1375,9 +1375,9 @@ package body Pdflib.Internal.Content is
          end if;
       end Store_Segments;
 
-      --  The array of structure elements by MCID that /StructParents Key
-      --  names in the parent tree; null when there is none.
-      function Structure_Array (Key : Objects.Object) return Objects.Object is
+      --  The value that /StructParents or /StructParent Key names in the
+      --  parent tree, resolved; null when there is none.
+      function Structure_Entry (Key : Objects.Object) return Objects.Object is
          Value : Objects.Object;
          Low   : Positive := 1;
          High  : Natural := Natural (Parent_Tree.Length);
@@ -1392,7 +1392,7 @@ package body Pdflib.Internal.Content is
             begin
                if Found = Objects.Integer_Value (Key) then
                   Walk.Direct (Parent_Tree (Middle).Value, Value, Result);
-                  if Result /= Success or else Objects.Kind (Value) /= Objects.Array_Object then
+                  if Result /= Success then
                      return Objects.Null_Value;
                   end if;
                   return Value;
@@ -1404,17 +1404,25 @@ package body Pdflib.Internal.Content is
             end;
          end loop;
          return Objects.Null_Value;
+      end Structure_Entry;
+
+      --  The array of structure elements by MCID that /StructParents Key
+      --  names in the parent tree; null when there is none.
+      function Structure_Array (Key : Objects.Object) return Objects.Object is
+         Value : constant Objects.Object := Structure_Entry (Key);
+      begin
+         return (if Objects.Kind (Value) = Objects.Array_Object then Value else Objects.Null_Value);
       end Structure_Array;
 
-      --  The language of the structure element that MCID Marked_Id of the
-      --  content being compiled belongs to: its /Lang, else the nearest
-      --  ancestor's (a /Lang that is no valid text string is skipped). The
-      --  walk up /P stops at the structure tree root, at a node that is no
-      --  dictionary and after Max_Ancestors elements, so a cycle ends.
-      procedure Structure_Language
-        (Marked_Id : Natural;
-         Found     : out Boolean;
-         Language  : out Font_Substitutes.Language_Choice)
+      --  The language of structure element First: its /Lang, else the
+      --  nearest ancestor's (a /Lang that is no valid text string is
+      --  skipped). The walk up /P stops at the structure tree root, at a
+      --  node that is no dictionary and after Max_Ancestors elements, so a
+      --  cycle ends.
+      procedure Element_Language
+        (First    : Objects.Object;
+         Found    : out Boolean;
+         Language : out Font_Substitutes.Language_Choice)
       is
          Max_Ancestors : constant := 256;
          Element       : Objects.Object;
@@ -1424,10 +1432,7 @@ package body Pdflib.Internal.Content is
          Found := False;
          Language := Font_Substitutes.No_Language;
          Result := Success;
-         if Marked_Id >= Objects.Length (Struct_Parents) then
-            return;
-         end if;
-         Walk.Direct (Objects.Element (Struct_Parents, Marked_Id + 1), Element, Result);
+         Walk.Direct (First, Element, Result);
          for Step in 1 .. Max_Ancestors loop
             exit when Result /= Success or else Objects.Kind (Element) /= Objects.Dictionary_Object;
             declare
@@ -1452,7 +1457,52 @@ package body Pdflib.Internal.Content is
             Walk.Direct (Objects.Get (Element, "P"), Element, Result);
          end loop;
          Language := Font_Substitutes.No_Language;
+      end Element_Language;
+
+      --  The language of the structure element that MCID Marked_Id of the
+      --  content being compiled belongs to (Element_Language).
+      procedure Structure_Language
+        (Marked_Id : Natural;
+         Found     : out Boolean;
+         Language  : out Font_Substitutes.Language_Choice) is
+      begin
+         Found := False;
+         Language := Font_Substitutes.No_Language;
+         Result := Success;
+         if Marked_Id < Objects.Length (Struct_Parents) then
+            Element_Language (Objects.Element (Struct_Parents, Marked_Id + 1), Found, Language);
+         end if;
       end Structure_Language;
+
+      --  A form XObject or an annotation that is itself one content item
+      --  (its /StructParent Key names its structure element): that
+      --  element's language, when it has one, is pushed as an open mark
+      --  around the item's content (ISO 32000-2 14.9.2.3: over the
+      --  enclosing language). Index is the mark's position, 0 when none.
+      procedure Push_Item_Language (Key : Objects.Object; Index : out Natural) is
+         Found    : Boolean;
+         Language : Font_Substitutes.Language_Choice;
+      begin
+         Index := 0;
+         Result := Success;
+         if Parent_Tree.Is_Empty or else Objects.Kind (Key) /= Objects.Integer_Object then
+            return;
+         end if;
+         Element_Language (Structure_Entry (Key), Found, Language);
+         if Result = Success and then Found then
+            C.Marks.Append (Mark'(Language => Language, others => <>));
+            Index := Natural (C.Marks.Length);
+         end if;
+      end Push_Item_Language;
+
+      --  Removes the mark Push_Item_Language added at Index (content that
+      --  closed more sequences than it opened may already have).
+      procedure Pop_Item_Language (Index : Natural) is
+      begin
+         if Index > 0 and then Natural (C.Marks.Length) >= Index then
+            C.Marks.Delete (Index);
+         end if;
+      end Pop_Item_Language;
 
       --  Opens the marked-content sequence of a BDC with Properties: its
       --  /MCID, its /Lang (a text string: the language inside it; another
@@ -2937,18 +2987,28 @@ package body Pdflib.Internal.Content is
             declare
                Saved_Struct : constant Objects.Object := Struct_Parents;
                Key          : Objects.Object;
+               Item_Mark    : Natural := 0;
             begin
-               --  The form's MCIDs belong to its own /StructParents entry.
+               --  The form's MCIDs belong to its own /StructParents entry; a
+               --  form that is one content item takes its /StructParent's
+               --  element's language.
                Struct_Parents := Objects.Null_Value;
                if not Parent_Tree.Is_Empty then
                   Walk.Direct (Objects.Get (Dict, "StructParents"), Key, Result);
                   if Result = Success then
                      Struct_Parents := Structure_Array (Key);
                   end if;
+                  if Result = Success then
+                     Walk.Direct (Objects.Get (Dict, "StructParent"), Key, Result);
+                  end if;
+                  if Result = Success then
+                     Push_Item_Language (Key, Item_Mark);
+                  end if;
                end if;
                if Result = Success then
                   Run (Local, Inner, Natural (Number), Stream);
                end if;
+               Pop_Item_Language (Item_Mark);
                Struct_Parents := Saved_Struct;
             end;
             C.Default_Space := Saved_Space;
@@ -4341,12 +4401,27 @@ package body Pdflib.Internal.Content is
                   end;
                end;
             end Paint;
+            Item_Mark : Natural := 0;
          begin
-            if Synthetic then
-               Paint_Generated;
-            else
-               Paint;
+            --  An annotation that is a content item: its element's language.
+            if not Parent_Tree.Is_Empty then
+               declare
+                  Key : Objects.Object;
+               begin
+                  Walk.Direct (Objects.Get (Dict, "StructParent"), Key, Result);
+                  if Result = Success then
+                     Push_Item_Language (Key, Item_Mark);
+                  end if;
+               end;
             end if;
+            if Result = Success then
+               if Synthetic then
+                  Paint_Generated;
+               else
+                  Paint;
+               end if;
+            end if;
+            Pop_Item_Language (Item_Mark);
             if Result in Unsupported_Feature | Invalid_Document and then C.Mode = Best_Effort then
                --  Only this annotation is affected: drop its commands and report it.
                Target.Commands.Set_Length (Ada.Containers.Count_Type (Saved_Length));

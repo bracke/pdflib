@@ -745,8 +745,14 @@ during implementation that refine it.
        stops at the structure tree root, at a node that is no dictionary and after 256 elements (so a /P
        cycle ends), and an element without a language leaves the enclosing one. The parent tree is read
        once per page build, only when a CJK font is set, against `Navigation_Entries`; a malformed one is
-       ignored with an `object_malformed` warning. /StructParent (a form XObject that is itself one
-       content item) and /ActualText or /Alt languages are not used.
+       ignored with an `object_malformed` warning. A form XObject or an annotation that is itself one
+       content item (its /StructParent names the element directly in the parent tree) takes that
+       element's language the same way, over the enclosing span's, for all its content; a sequence
+       inside it with its own /Lang or /MCID still decides for itself, and the enclosing language
+       returns after it. A language escape in /ActualText, /Alt or /E (ISO 32000-2 7.9.2.2.2, 14.9.4)
+       gives the language of that replacement text, not of the glyphs it replaces (14.9.2.2: "of the
+       text in" the string), so it does not choose a collection; it is removed from extracted text in
+       UTF-16BE and UTF-8 strings alike.
        The choice is made per text-showing operation, not per font resource: a font whose collection
        rules 1 and 2 did not decide is loaded, the first time it is shown under each language of a
        different collection (or, in vertical writing, CNS1 of Hong Kong or not), as a separate font of
@@ -774,7 +780,8 @@ during implementation that refine it.
     stretched horizontally by the PDF width over the substitute's advance (when both are positive), so a
     substitute with other proportions keeps the PDF's layout (MuPDF does the same). Vertical writing
     (a CMap of WMode 1) draws the substitute's vertical form of each glyph, as MuPDF and Poppler do:
-    textrender's `Vertical_Glyph`, the GSUB single substitutions of the `vrt2` feature, else `vert` (the OpenType
+    textrender's `Vertical_Glyph`, the GSUB single substitutions of the `vrt2` feature, and of `vert` for a
+    glyph `vrt2` leaves alone (the OpenType
     language system of the substitute's collection: JAN for Japan1, ZHS for GB1, ZHT for CNS1 or ZHH when the
     language in effect is CNS1 of Hong Kong or Macao (zh-HK, zh-MO, zh-Hant-HK), KOR for Korea1, its records
     in the DFLT script, else in every script, a required feature counting; when no record of that tag
@@ -801,11 +808,12 @@ during implementation that refine it.
     edges; 2,454 before vertical forms). The language systems were checked locally against HarfBuzz
     8.3.0 (its shaper called directly, top-to-bottom, `locl` off): for 30 punctuation and kana characters
     in all five faces of Noto Sans CJK and Noto Serif CJK, under JAN, KOR, ZHS, ZHT, ZHH and the default,
-    textrender's `Vertical_Glyph` gives HarfBuzz's glyph in 834 of 900 cases per family. All 66
-    differences are the same under every language: glyphs that a face's `vrt2` leaves alone and its
-    `vert` substitutes (the fullwidth colon in the JP face; colon, semicolon, ! and ? in the KR face;
-    the single and double opening quotes in the HK face). textrender uses `vrt2` when present, as the
-    OpenType registry says and as Poppler does; HarfBuzz applies `vert`. A vertical Japan1 page
-    (UniJIS-UTF16-V, 日本：語、。！？「」； at 24 pt, 144 dpi) drawn with Noto Sans CJK JP matches
-    Poppler 24.02 (mean difference 0.5 of 255, 265 pixels over 64 at glyph edges), and MuPDF 1.23.10,
-    with its own font, draws the same vertical forms, its colon upright as in pdflib and Poppler.
+    textrender's `Vertical_Glyph` gives HarfBuzz's glyph in all 900 cases per family, with the run's
+    script set to Han (Hangul for KOR) as in running text. (Left to guess the script of a lone
+    punctuation mark, HarfBuzz takes Common, misses the KOR and ZHS records and differs in 52.) Some
+    faces have a form only in `vert`, which their `vrt2` leaves alone (the fullwidth colon in the JP
+    face; colon, semicolon, ! and ? in the KR face; the opening quotes in the HK face); `vrt2`
+    alone, as Poppler 24.02 and MuPDF 1.23.10 read it, drew those upright. A vertical Japan1 page
+    (UniJIS-UTF16-V, 日本語、。！？「」 at 24 pt, 144 dpi) drawn with Noto Sans CJK JP matches Poppler
+    (mean difference 0.5 of 255, 265 pixels over 64 at glyph edges); with a fullwidth colon, pdflib
+    draws the vertical colon where Poppler and MuPDF draw it upright.

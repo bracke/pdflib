@@ -96,6 +96,10 @@ package body Pdflib.Testing.Test_Boundaries is
       --  UTF-8 (PDF 2.0).
       Check ([16#EF#, 16#BB#, 16#BF#, 16#41#, 16#C3#, 16#A9#, 16#E2#, 16#82#, 16#AC#, 16#F0#, 16#9F#, 16#98#, 16#80#],
              "A" & W (16#E9#) & W (16#20AC#) & W (16#1F600#), TS.UTF_8, True, "one to four bytes");
+      Check ([16#EF#, 16#BB#, 16#BF#, 16#1B#, 16#6A#, 16#61#, 16#4A#, 16#50#, 16#1B#, 16#42#], "B", TS.UTF_8, True,
+             "UTF-8 language escape removed (ISO 32000-2 7.9.2.2.2)");
+      Check ([16#EF#, 16#BB#, 16#BF#, 16#41#, 16#1B#, 16#6B#, 16#6F#], "A" & R, TS.UTF_8, False,
+             "unterminated UTF-8 language escape");
       Check ([16#EF#, 16#BB#, 16#BF#, 16#C0#, 16#80#], R & R, TS.UTF_8, False, "invalid lead C0");
       Check ([16#EF#, 16#BB#, 16#BF#, 16#E0#, 16#80#, 16#80#], [1 => R], TS.UTF_8, False, "overlong three bytes");
       Check ([16#EF#, 16#BB#, 16#BF#, 16#ED#, 16#A0#, 16#80#], [1 => R], TS.UTF_8, False, "encoded surrogate");

@@ -57,7 +57,8 @@ acceptance ID passes; otherwise its state and blockers are listed.
   - release versions that contain the commits pdflib needs: jpeglib `Decoding.Options.Continue` (55dd4db), JPEG 2000 and JBIG2 (f1fcf6c), JPX files and the JBIG2
     extended template (c063ae2), tile output and exact working memory (0050ac1), decode-time width and height limits (65d14a7), T.81 conformance fixes (a16e29b, 338c0ef, 6532fc9, 4fcedb0, c4b179c), the 64 KiB stack bound (b4bf967)
     and textrender caller-supplied CFF bounds (b688ae4), Type 1 fonts (3a4fba5), bitmap strikes
-    (fcb8eb9) and sbix JPEG/TIFF pictures (e0626ae).
+    (fcb8eb9), sbix JPEG/TIFF pictures (e0626ae) and GSUB vertical forms (049c698, 36bea28, 11375a1,
+    3db6a70).
 
   Then replace the remaining `*` constraints (jpeglib, textrender) in `alire.toml` with those versions.
 - B8 (phase 16), open: ada_quality measurement not obtained. The user's ada_quality database is reported

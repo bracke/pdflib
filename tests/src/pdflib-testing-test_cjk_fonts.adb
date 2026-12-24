@@ -192,14 +192,16 @@ package body Pdflib.Testing.Test_CJK_Fonts is
       Label   : String;
       Mode    : DL.Build_Mode := DL.Strict;
       Profile : Limits.Limit_Profile := Limits.Default_Profile;
-      Catalog : String := "")
+      Catalog : String := "";
+      Resources : String := "";
+      Page      : String := "")
    is
       List     : DL.Display_List;
       Messages : Diag.Diagnostic_List;
       Result   : Status;
    begin
-      Build (File (Content, "/F1 5 0 R", Objects, Catalog_Extra => Catalog), Roles, List, Messages, Result, Mode,
-             Profile);
+      Build (File (Content, "/F1 5 0 R", Objects, Other_Resources => Resources, Page_Extra => Page,
+                   Catalog_Extra => Catalog), Roles, List, Messages, Result, Mode, Profile);
       Assert (Result = Expect, Label & ": " & Result'Image);
       Assert (Diag.Contains (Messages, Code), Label & ": " & Code'Image & " missing");
    end Expect_Status;
@@ -660,10 +662,11 @@ package body Pdflib.Testing.Test_CJK_Fonts is
       Mark : constant String := "/F1 10 Tf 20 30 Td <0001> Tj";
       function Marked (Id : Natural; Lang : String := "") return String is
         ("/P << /MCID" & Id'Image & (if Lang = "" then "" else " /Lang " & Lang) & " >> BDC BT " & Mark & " ET EMC");
-      --  Tree 0: the page's MCIDs 0 .. 3; tree 1: a form's MCID 0.
+      --  Tree 0: the page's MCIDs 0 .. 3; tree 1: a form's MCID 0; 2 and 3:
+      --  content items (a form or an annotation that is one /StructParent).
       Tree : constant Extra_List :=
         [Obj (20, "<< /Type /StructTreeRoot /ParentTree 21 0 R /K 23 0 R >>"),
-         Obj (21, "<< /Nums [0 [22 0 R 24 0 R 25 0 R 26 0 R] 1 [24 0 R]] >>"),
+         Obj (21, "<< /Nums [0 [22 0 R 24 0 R 25 0 R 26 0 R] 1 [24 0 R] 2 24 0 R 3 22 0 R] >>"),
          Obj (22, "<< /Type /StructElem /S /P /P 23 0 R >>"),
          Obj (23, "<< /Type /StructElem /S /Sect /P 20 0 R /Lang (zh-Hant) >>"),
          Obj (24, "<< /Type /StructElem /S /P /P 23 0 R /Lang (ko) >>"),
@@ -671,7 +674,14 @@ package body Pdflib.Testing.Test_CJK_Fonts is
          Obj (26, "<< /Type /StructElem /S /P /P 27 0 R >>"),
          Obj (27, "<< /Type /StructElem /S /Div /P 26 0 R >>"),
          Str (30, "/Type /XObject /Subtype /Form /BBox [0 0 200 100] /Resources << /Font << /F1 5 0 R >> >>"
-              & " /StructParents 1", Marked (0))];
+              & " /StructParents 1", Marked (0)),
+         Str (31, "/Type /XObject /Subtype /Form /BBox [0 0 200 100] /Resources << /Font << /F1 5 0 R >> >>"
+              & " /StructParent 2", "BT " & Mark & " ET"),
+         Str (32, "/Type /XObject /Subtype /Form /BBox [0 0 200 100] /Resources << /Font << /F1 5 0 R >> >>"
+              & " /StructParent 3", Span ("(ko)", "BT " & Mark & " ET")),
+         Obj (33, "<< /Type /Annot /Subtype /Stamp /Rect [0 0 200 100] /AP << /N 34 0 R >> /StructParent 3 >>"),
+         Str (34, "/Type /XObject /Subtype /Form /BBox [0 0 200 100] /Resources << /Font << /F1 5 0 R >> >>",
+              "BT " & Mark & " ET")];
       Objects : constant Extra_List := Identity_Font & Tree;
       Catalog : constant String := "/Lang (ja) /StructTreeRoot 20 0 R";
       Page    : constant String := "/StructParents 0";
@@ -694,6 +704,23 @@ package body Pdflib.Testing.Test_CJK_Fonts is
                    Catalog => Catalog);
       Expect_Fills ("/X1 Do", Objects, Only (Docs.Korea1), [1 => Triangle], "a form's own /StructParents",
                     Catalog => Catalog, Resources => "/XObject << /X1 30 0 R >>", Page => Page);
+      --  A form or an annotation that is one content item: its /StructParent element's language, over the
+      --  enclosing span's; a sequence inside it with its own /Lang still decides for itself.
+      Expect_Fills ("/X2 Do", Objects, Only (Docs.Korea1), [1 => Triangle], "a form's own /StructParent",
+                    Catalog => Catalog, Resources => "/XObject << /X2 31 0 R >>", Page => Page);
+      Expect_Fills (Span ("(zh-Hant)", "/X2 Do"), Objects, Only (Docs.Korea1), [1 => Triangle],
+                    "a form's /StructParent over the enclosing span", Catalog => Catalog,
+                    Resources => "/XObject << /X2 31 0 R >>", Page => Page);
+      Expect_Fills ("/X3 Do", Objects, Only (Docs.Korea1), [1 => Triangle],
+                    "a span inside an item with an inherited /StructParent", Catalog => Catalog,
+                    Resources => "/XObject << /X3 32 0 R >>", Page => Page);
+      Expect_Status ("/X2 Do " & Show_One, Objects, Only (Docs.Korea1), Unsupported_Feature, Diag.Glyph_Missing,
+                     "after the item, the catalog's language again", Catalog => Catalog,
+                     Resources => "/XObject << /X2 31 0 R >>", Page => Page);
+      Expect_Fills ("", Objects, Only (Docs.CNS1), [1 => Triangle], "an annotation's /StructParent",
+                    Catalog => Catalog, Page => Page & " /Annots [33 0 R]");
+      Expect_Fills ("", Objects, Only (Docs.Japan1), [1 => Triangle], "an annotation without a structure tree",
+                    Catalog => "/Lang (ja)", Page => "/Annots [33 0 R]");
       --  A malformed parent tree is ignored, with a warning.
       Expect_Fill (Marked (0), Identity_Font & Extra_List'[Obj (20, "<< /Type /StructTreeRoot /ParentTree 21 0 R >>"),
                                                 Obj (21, "<< /Nums [0] >>")],

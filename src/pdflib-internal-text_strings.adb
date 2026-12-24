@@ -122,7 +122,8 @@ package body Pdflib.Internal.Text_Strings is
       then
          Encoding := UTF_8;
          declare
-            Pos : Natural := Bytes'First + 3;
+            Pos       : Natural := Bytes'First + 3;
+            In_Escape : Boolean := False;   --  inside a language escape (ISO 32000-2 7.9.2.2.2)
          begin
             while Pos <= Bytes'Last loop
                declare
@@ -148,14 +149,20 @@ package body Pdflib.Internal.Text_Strings is
                      Code := Code * 64 + Natural (Bytes (Pos)) mod 64;
                      Pos := Pos + 1;
                   end loop;
-                  if Ok and then Code >= Lowest and then Code <= 16#10FFFF# and then Code not in 16#D800# .. 16#DFFF#
+                  if not (Ok and then Code >= Lowest and then Code <= 16#10FFFF#
+                          and then Code not in 16#D800# .. 16#DFFF#)
                   then
-                     Put (Code);
-                  else
                      Bad;
+                  elsif Code = 16#1B# then
+                     In_Escape := not In_Escape;   --  language tag delimiter
+                  elsif not In_Escape then
+                     Put (Code);
                   end if;
                end;
             end loop;
+            if In_Escape then
+               Bad;   --  unterminated language escape
+            end if;
          end;
       else
          Encoding := PDF_Doc;

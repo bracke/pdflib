@@ -153,3 +153,8 @@
     Invalid_Argument: the region of `Text.Extract_Region`, the DPI of `Rendering.Render`,
     `Rendering.Page_Region` and `Pages.Pixel_Size`, the device matrix of `Rendering.Render_Tile` and
     `Render_Into`, and the `Image_Resolution` of `Display_Lists.Build`. They are tested with 'Valid.
+- CJK substitutes: a form XObject or an annotation that is itself one content item (/StructParent) takes
+  its structure element's language. Vertical forms that a font has only under `vert`, not under `vrt2`
+  (Noto CJK's fullwidth colon), are drawn (textrender 3db6a70); textrender now matches HarfBuzz on every
+  glyph compared. Language escapes in UTF-8 text strings are removed from the text, as in UTF-16BE ones
+  (SPECIFICATION D31, D31-07, P15-03).

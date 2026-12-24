@@ -9,7 +9,7 @@ used through a `Pdflib.Internal.*` adapter that maps status and accounts resourc
 | zlib | b381bd8ad764761f0469e6ec3cd80513d8e459f2 (0.1.0) | FlateDecode (phase 3) | usable through streaming API; see notes |
 | cryptolib | def40e3 (0.1.0-dev + `CryptoLib.RC4`, added for pdflib) | decryption (D24): MD5, SHA-256/384/512, AES-CBC, RC4; zlib uses its Adler-32/CRC32 | pure Ada; pinned by path (`../cryptolib`); used by `Pdflib.Internal.Security` only |
 | jpeglib | b4bf967 (0.1.0-dev + upstream extensions for pdflib: 55dd4db cooperative cancellation; JPEG 2000 and JBIG2 decoders, merged at f1fcf6c; the JBIG2 extended template d3dcc08, JPEG 2000 resolution reduction 6fb6692, JPX files c063ae2; 32-bit tile planes, `Decode_Tiles` and `Working_Bytes_Needed` 0050ac1; decode-time `Max_Width`/`Max_Height` 65d14a7; T.81 conformance fixes a16e29b, 338c0ef, 6532fc9; progressive coefficient clearing 4fcedb0; DC/EOB decision c4b179c; 64 KiB stack bound d5d429b, b4bf967) | DCTDecode (phase 10), JPXDecode and JBIG2Decode (D19) | usable; see notes |
-| textrender | 11375a1 (1.1.0 + upstream extensions for pdflib: d0d72bf, b688ae4, 3a4fba5, fcb8eb9, e0626ae, 1217796, 049c698, 36bea28 and 11375a1) | glyph outlines (phase 8), vertical forms by language system (D31) | pinned by path (`../textrender`, all crates); used by `Pdflib.Internal.Fonts` only |
+| textrender | 3db6a70 (1.1.0 + upstream extensions for pdflib: d0d72bf, b688ae4, 3a4fba5, fcb8eb9, e0626ae, 1217796, 049c698, 36bea28, 11375a1 and 3db6a70) | glyph outlines (phase 8), vertical forms by language system (D31) | pinned by path (`../textrender`, all crates); used by `Pdflib.Internal.Fonts` only |
 | imagelib | 093a990 (0.1.0-dev) | sbix TIFF glyphs (D20) | pinned by path (`../imagelib`, all crates); used by `Pdflib.Internal.Glyph_Pictures` only |
 | giflib | 7dd7976 (0.1.0-dev) | none directly; imagelib needs it | pinned by path (`../giflib`, all crates) |
 | i18n | 7e942449656da48f208d2982eea7b31a7e1fbe73 (1.1.0) | not adopted | see notes |
@@ -200,6 +200,12 @@ Added upstream by textrender commit 11375a1 (on its branch feat/lang), with the 
     script's), and the default language systems only when no such record names `vrt2` or `vert`; a
     language system's required feature counts. `Prepare_Vertical_Forms (F, Language)` reads one
     language's subtables once; pdflib calls it when it loads a CJK substitute for vertical writing.
+
+Changed upstream by textrender commit 3db6a70, with the user's authorization (SPECIFICATION D31):
+
+15. `Vertical_Glyph` applies `vert` to a glyph that the font's `vrt2` leaves alone, so a form a font has
+    only under `vert` (Noto CJK's fullwidth colon) is drawn; `vert` is not applied after a `vrt2`
+    substitution. This changes pdflib's output for such glyphs.
 
 ## imagelib and giflib
 
