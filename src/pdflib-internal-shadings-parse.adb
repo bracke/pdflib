@@ -385,54 +385,47 @@ is
             P (2, 1) := Combine (P (3, 0), P (3, 1), P (2, 0), P (3, 3), P (0, 0), P (0, 1), P (2, 3), P (0, 3));
             P (2, 2) := Combine (P (3, 3), P (3, 2), P (2, 3), P (3, 0), P (0, 3), P (0, 2), P (2, 0), P (0, 0));
          end Interior_From_Coons;
-      begin
-         while not Stop and then Pos < Total loop
-            if not Read_Flag (Flag) or else (Flag /= 0 and then not Have) then
-               Damaged;
-               return;
+
+         --  The points and colours of a patch with edge flag Flag (the shared edge taken from the previous
+         --  patch); False when the data ends first.
+         function Read_Patch return Boolean is
+            First_New  : constant Natural := (if Flag = 0 then 0 else 4);
+            Colour_New : constant Natural := (if Flag = 0 then 0 else 2);
+            Point      : Geometry.Point;
+         begin
+            if Flag /= 0 then
+               for K in 0 .. 3 loop
+                  P (Boundary (K).I, Boundary (K).J) :=
+                    Prev (Boundary ((3 * Flag + K) mod 12).I, Boundary ((3 * Flag + K) mod 12).J);
+               end loop;
+               C (0) := Prev_C (Flag mod 4);
+               C (1) := Prev_C ((Flag + 1) mod 4);
             end if;
-            declare
-               First_New  : constant Natural := (if Flag = 0 then 0 else 4);
-               Colour_New : constant Natural := (if Flag = 0 then 0 else 2);
-               Point      : Geometry.Point;
-            begin
-               if Flag /= 0 then
-                  for K in 0 .. 3 loop
-                     P (Boundary (K).I, Boundary (K).J) :=
-                       Prev (Boundary ((3 * Flag + K) mod 12).I, Boundary ((3 * Flag + K) mod 12).J);
-                  end loop;
-                  C (0) := Prev_C (Flag mod 4);
-                  C (1) := Prev_C ((Flag + 1) mod 4);
+            for K in First_New .. 11 loop
+               if not Read_Point (Point) then
+                  return False;
                end if;
-               for K in First_New .. 11 loop
+               P (Boundary (K).I, Boundary (K).J) := Point;
+            end loop;
+            if Tensor then
+               for K in Interior'Range loop
                   if not Read_Point (Point) then
-                     Damaged;
-                     return;
+                     return False;
                   end if;
-                  P (Boundary (K).I, Boundary (K).J) := Point;
+                  P (Interior (K).I, Interior (K).J) := Point;
                end loop;
-               if Tensor then
-                  for K in Interior'Range loop
-                     if not Read_Point (Point) then
-                        Damaged;
-                        return;
-                     end if;
-                     P (Interior (K).I, Interior (K).J) := Point;
-                  end loop;
-               end if;
-               for K in Colour_New .. 3 loop
-                  if not Read_Values (C (K)) then
-                     Damaged;
-                     return;
-                  end if;
-               end loop;
-            end;
-            Align;
-            if not Tensor then
-               Interior_From_Coons;
             end if;
-            Ensure (Byte_Count (Natural (Item.Mesh.Length) + Stride) * 8, Byte_Count (Stride));
-            exit when Stop;
+            for K in Colour_New .. 3 loop
+               if not Read_Values (C (K)) then
+                  return False;
+               end if;
+            end loop;
+            return True;
+         end Read_Patch;
+
+         --  Appends the patch's sixteen points and four corner colours to the mesh.
+         procedure Append_Patch is
+         begin
             for I in 0 .. 3 loop
                for J in 0 .. 3 loop
                   Item.Mesh.Append (P (I, J).X);
@@ -445,50 +438,88 @@ is
                   Item.Mesh.Append (C (S) (K));
                end loop;
             end loop;
+         end Append_Patch;
+      begin
+         while not Stop and then Pos < Total loop
+            if not Read_Flag (Flag) or else (Flag /= 0 and then not Have) then
+               Damaged;
+               return;
+            end if;
+            if not Read_Patch then
+               Damaged;
+               return;
+            end if;
+            Align;
+            if not Tensor then
+               Interior_From_Coons;
+            end if;
+            Ensure (Byte_Count (Natural (Item.Mesh.Length) + Stride) * 8, Byte_Count (Stride));
+            exit when Stop;
+            Append_Patch;
             Prev := P;
             Prev_C := C;
             Have := True;
          end loop;
       end Patch_Mesh;
+
+      --  The bit widths and the lattice row length; False after reporting.
+      function Read_Layout return Boolean is
+      begin
+         if not Integer_Entry ("BitsPerCoordinate", [1, 2, 4, 8, 12, 16, 24, 32], 0, Coord_Bits)
+           or else not Integer_Entry ("BitsPerComponent", [1, 2, 4, 8, 12, 16], 0, Comp_Bits)
+         then
+            return False;
+         end if;
+         if Kind = 5 then
+            return Integer_Entry ("VerticesPerRow", [], 2, Per_Row);
+         end if;
+         return Integer_Entry ("BitsPerFlag", [2, 4, 8], 0, Flag_Bits);
+      end Read_Layout;
+
+      --  The decoded stream data (what remains of it when Keep_Partial allows a truncated stream).
+      procedure Decode_Data is
+      begin
+         if Keep_Partial then
+            Filters.Decode_Stream_Partial (Op.all, Walk.Owner.Source.all, Object, Data, Truncated, Result);
+         else
+            Filters.Decode_Stream (Op.all, Walk.Owner.Source.all, Object, Data, Result);
+         end if;
+         if Result /= Success then
+            return;
+         end if;
+         if Truncated then
+            Partial := True;   --  Stream_Truncated_Kept was noted
+         end if;
+         if not Data.Is_Empty then
+            Bytes := Data.Data;
+            Total := Long_Long_Integer (Data.Length) * 8;
+         end if;
+      end Decode_Data;
+
+      --  The vertices or patches of the shading type.
+      procedure Read_Elements is
+      begin
+         case Kind is
+            when 4 => Free_Form;
+            when 5 => Lattice;
+            when 6 => Patch_Mesh (Tensor => False);
+            when others => Patch_Mesh (Tensor => True);
+         end case;
+      end Read_Elements;
    begin
       Base.Indexed := False;
       if Objects.Kind (Object) /= Objects.Stream_Object then
          Bad;
          return;
       end if;
-      if not Integer_Entry ("BitsPerCoordinate", [1, 2, 4, 8, 12, 16, 24, 32], 0, Coord_Bits)
-        or else not Integer_Entry ("BitsPerComponent", [1, 2, 4, 8, 12, 16], 0, Comp_Bits)
-      then
+      if not Read_Layout then
          return;
       end if;
-      if Kind = 5 then
-         if not Integer_Entry ("VerticesPerRow", [], 2, Per_Row) then
-            return;
-         end if;
-      elsif not Integer_Entry ("BitsPerFlag", [2, 4, 8], 0, Flag_Bits) then
-         return;
-      end if;
-      if Keep_Partial then
-         Filters.Decode_Stream_Partial (Op.all, Walk.Owner.Source.all, Object, Data, Truncated, Result);
-      else
-         Filters.Decode_Stream (Op.all, Walk.Owner.Source.all, Object, Data, Result);
-      end if;
+      Decode_Data;
       if Result /= Success then
          return;
       end if;
-      if Truncated then
-         Partial := True;   --  Stream_Truncated_Kept was noted
-      end if;
-      if not Data.Is_Empty then
-         Bytes := Data.Data;
-         Total := Long_Long_Integer (Data.Length) * 8;
-      end if;
-      case Kind is
-         when 4 => Free_Form;
-         when 5 => Lattice;
-         when 6 => Patch_Mesh (Tensor => False);
-         when others => Patch_Mesh (Tensor => True);
-      end case;
+      Read_Elements;
       if not Stop then
          Result := Success;
       end if;
@@ -503,126 +534,140 @@ is
 
    Values : Number_List;
    N      : Positive;
-begin
-   Item := (others => <>);
-   Partial := False;
-   Walk.Direct (Value, Object, Result);
-   if Result /= Success then
-      return;
-   end if;
-   if Objects.Kind (Object) = Objects.Stream_Object then
-      Dict := Objects.Stream_Dictionary (Object);
-   elsif Objects.Kind (Object) = Objects.Dictionary_Object then
-      Dict := Object;
-   else
-      Bad;
-      return;
-   end if;
-   Walk.Direct (Objects.Get (Dict, "ShadingType"), V, Result);
-   if Result /= Success then
-      return;
-   end if;
-   if Objects.Kind (V) /= Objects.Integer_Object or else Objects.Integer_Value (V) not in 1 .. 7 then
-      Bad;
-      return;
-   end if;
-   Kind := Integer (Objects.Integer_Value (V));
-   Item.Kind :=
-     (case Kind is
-         when 1 => Function_Based,
-         when 2 => Axial,
-         when 3 => Radial,
-         when 4 | 5 => Triangles,
-         when others => Patches);
-   if not Objects.Has_Key (Dict, "ColorSpace") then
-      Bad;
-      return;
-   end if;
-   CS.Resolve (Walk, Objects.Get (Dict, "ColorSpace"), Resources, False, Store, Item.Space, Result);
-   if Result /= Success then
-      return;
-   end if;
-   Item.Space.Intent := Intent;   --  its colours are converted, now and when rendered, under it
-   Item.Parametric := Is_Mesh (Item) and then Objects.Has_Key (Dict, "Function");
-   if Item.Space.Indexed and then (not Is_Mesh (Item) or else Item.Parametric) then
-      Bad;   --  an Indexed space cannot be used with a shading function
-      return;
-   end if;
-   N := CS.Value_Components (Item.Space);
-   case Item.Kind is
-      when Axial | Radial =>
-         if not Number_Array ("Coords", (if Item.Kind = Axial then 4 else 6), Values) then
+
+   --  The shading dictionary (of a stream for types 4 to 7) and its ShadingType.
+   procedure Read_Type is
+   begin
+      Walk.Direct (Value, Object, Result);
+      if Result /= Success then
+         return;
+      end if;
+      if Objects.Kind (Object) = Objects.Stream_Object then
+         Dict := Objects.Stream_Dictionary (Object);
+      elsif Objects.Kind (Object) = Objects.Dictionary_Object then
+         Dict := Object;
+      else
+         Bad;
+         return;
+      end if;
+      Walk.Direct (Objects.Get (Dict, "ShadingType"), V, Result);
+      if Result /= Success then
+         return;
+      end if;
+      if Objects.Kind (V) /= Objects.Integer_Object or else Objects.Integer_Value (V) not in 1 .. 7 then
+         Bad;
+         return;
+      end if;
+      Kind := Integer (Objects.Integer_Value (V));
+      Item.Kind :=
+        (case Kind is
+            when 1 => Function_Based,
+            when 2 => Axial,
+            when 3 => Radial,
+            when 4 | 5 => Triangles,
+            when others => Patches);
+   end Read_Type;
+
+   --  /ColorSpace, which an Indexed space may only be with a mesh of colour values.
+   procedure Read_Space is
+   begin
+      if not Objects.Has_Key (Dict, "ColorSpace") then
+         Bad;
+         return;
+      end if;
+      CS.Resolve (Walk, Objects.Get (Dict, "ColorSpace"), Resources, False, Store, Item.Space, Result);
+      if Result /= Success then
+         return;
+      end if;
+      Item.Space.Intent := Intent;   --  its colours are converted, now and when rendered, under it
+      Item.Parametric := Is_Mesh (Item) and then Objects.Has_Key (Dict, "Function");
+      if Item.Space.Indexed and then (not Is_Mesh (Item) or else Item.Parametric) then
+         Bad;   --  an Indexed space cannot be used with a shading function
+      end if;
+   end Read_Space;
+
+   --  Whether V is an array of two booleans.
+   function Boolean_Pair return Boolean is
+     (not (Objects.Kind (V) /= Objects.Array_Object or else Objects.Length (V) /= 2
+           or else Objects.Kind (Objects.Element (V, 1)) /= Objects.Boolean_Object
+           or else Objects.Kind (Objects.Element (V, 2)) /= Objects.Boolean_Object));
+
+   --  Axial and radial /Extend.
+   procedure Read_Extend is
+   begin
+      Walk.Direct (Objects.Get (Dict, "Extend"), V, Result);
+      if Result /= Success then
+         return;
+      end if;
+      if not Boolean_Pair then
+         Bad;
+         return;
+      end if;
+      Item.Extend_Start := Objects.Boolean_Value (Objects.Element (V, 1));
+      Item.Extend_End := Objects.Boolean_Value (Objects.Element (V, 2));
+   end Read_Extend;
+
+   --  Types 2 and 3: /Coords, /Domain and /Extend.
+   procedure Read_Axis is
+   begin
+      if not Number_Array ("Coords", (if Item.Kind = Axial then 4 else 6), Values) then
+         return;
+      end if;
+      for K in Item.Coords'Range loop
+         Item.Coords (K) := Values (K);
+      end loop;
+      if Item.Kind = Radial and then (Item.Coords (3) < 0.0 or else Item.Coords (6) < 0.0) then
+         Bad;
+         return;
+      end if;
+      Item.T0 := 0.0;
+      Item.T1 := 1.0;
+      if Objects.Has_Key (Dict, "Domain") then
+         if not Number_Array ("Domain", 2, Values) then
             return;
          end if;
-         for K in Item.Coords'Range loop
-            Item.Coords (K) := Values (K);
-         end loop;
-         if Item.Kind = Radial and then (Item.Coords (3) < 0.0 or else Item.Coords (6) < 0.0) then
+         Item.T0 := Values (1);
+         Item.T1 := Values (2);
+      end if;
+      if Objects.Has_Key (Dict, "Extend") then
+         Read_Extend;
+      end if;
+   end Read_Axis;
+
+   --  Type 1: /Domain and /Matrix.
+   procedure Read_Function_Domain is
+   begin
+      Item.Coords (1 .. 4) := [0.0, 1.0, 0.0, 1.0];
+      if Objects.Has_Key (Dict, "Domain") then
+         if not Number_Array ("Domain", 4, Values) then
+            return;
+         end if;
+         if Values (1) > Values (2) or else Values (3) > Values (4) then
             Bad;
             return;
          end if;
-         Item.T0 := 0.0;
-         Item.T1 := 1.0;
-         if Objects.Has_Key (Dict, "Domain") then
-            if not Number_Array ("Domain", 2, Values) then
-               return;
-            end if;
-            Item.T0 := Values (1);
-            Item.T1 := Values (2);
-         end if;
-         if Objects.Has_Key (Dict, "Extend") then
-            Walk.Direct (Objects.Get (Dict, "Extend"), V, Result);
-            if Result /= Success then
-               return;
-            end if;
-            if Objects.Kind (V) /= Objects.Array_Object or else Objects.Length (V) /= 2
-              or else Objects.Kind (Objects.Element (V, 1)) /= Objects.Boolean_Object
-              or else Objects.Kind (Objects.Element (V, 2)) /= Objects.Boolean_Object
-            then
-               Bad;
-               return;
-            end if;
-            Item.Extend_Start := Objects.Boolean_Value (Objects.Element (V, 1));
-            Item.Extend_End := Objects.Boolean_Value (Objects.Element (V, 2));
-         end if;
-      when Function_Based =>
-         Item.Coords (1 .. 4) := [0.0, 1.0, 0.0, 1.0];
-         if Objects.Has_Key (Dict, "Domain") then
-            if not Number_Array ("Domain", 4, Values) then
-               return;
-            end if;
-            if Values (1) > Values (2) or else Values (3) > Values (4) then
-               Bad;
-               return;
-            end if;
-            Item.Coords (1 .. 4) := [Values (1), Values (2), Values (3), Values (4)];
-         end if;
-         if Objects.Has_Key (Dict, "Matrix") then
-            declare
-               Valid : Boolean;
-            begin
-               if not Number_Array ("Matrix", 6, Values) then
-                  return;
-               end if;
-               Geometry.Invert ((Values (1), Values (2), Values (3), Values (4), Values (5), Values (6)),
-                                Item.Inverse, Valid);
-               if not Valid then
-                  Bad;   --  a singular Matrix maps the domain onto nothing
-                  return;
-               end if;
-            end;
-         end if;
-      when Triangles | Patches =>
-         null;   --  read below, after the Function
-   end case;
-   if Objects.Has_Key (Dict, "BBox") then
-      if not Number_Array ("BBox", 4, Values) then
-         return;
+         Item.Coords (1 .. 4) := [Values (1), Values (2), Values (3), Values (4)];
       end if;
-      Item.Has_BBox := True;
-      Item.BBox := Geometry.Normalize (Values (1), Values (2), Values (3), Values (4));
-   end if;
-   if Objects.Has_Key (Dict, "Background") then
+      if Objects.Has_Key (Dict, "Matrix") then
+         declare
+            Valid : Boolean;
+         begin
+            if not Number_Array ("Matrix", 6, Values) then
+               return;
+            end if;
+            Geometry.Invert ((Values (1), Values (2), Values (3), Values (4), Values (5), Values (6)),
+                             Item.Inverse, Valid);
+            if not Valid then
+               Bad;   --  a singular Matrix maps the domain onto nothing
+               return;
+            end if;
+         end;
+      end if;
+   end Read_Function_Domain;
+
+   --  /Background: one colour value (an index for an Indexed space).
+   procedure Read_Background is
+   begin
       if Item.Space.Indexed then
          if not Number_Array ("Background", 1, Values) then
             return;
@@ -644,6 +689,80 @@ begin
          end;
       end if;
       Item.Has_Background := not Item.Space.No_Marks;
+   end Read_Background;
+
+   --  The entries of the shading type, then /BBox and /Background.
+   procedure Read_Geometry is
+   begin
+      case Item.Kind is
+         when Axial | Radial =>
+            Read_Axis;
+         when Function_Based =>
+            Read_Function_Domain;
+         when Triangles | Patches =>
+            null;   --  read below, after the Function
+      end case;
+      if Result /= Success then
+         return;
+      end if;
+      if Objects.Has_Key (Dict, "BBox") then
+         if not Number_Array ("BBox", 4, Values) then
+            return;
+         end if;
+         Item.Has_BBox := True;
+         Item.BBox := Geometry.Normalize (Values (1), Values (2), Values (3), Values (4));
+      end if;
+      if Objects.Has_Key (Dict, "Background") then
+         Read_Background;
+      end if;
+   end Read_Geometry;
+
+   --  Types 4 to 7: /Decode, the colour tolerances and the mesh data.
+   procedure Read_Mesh_Data is
+      Components : constant Positive := (if Item.Parametric then 1 else CS.Components (Item.Space));
+      Decode     : Number_List;
+   begin
+      if not Number_Array ("Decode", 4 + 2 * Components, Decode) then
+         return;
+      end if;
+      if Item.Space.Indexed then
+         Item.Values := N;
+         for K in 1 .. N loop
+            declare
+               Low, High : Long_Float;
+               Base      : CS.Space := Item.Space;
+            begin
+               Base.Indexed := False;
+               CS.Default_Decode (Base, K, Low, High);
+               Item.Tolerance (K) := abs (High - Low) / 255.0;
+            end;
+         end loop;
+      else
+         Item.Values := Components;
+         for K in 1 .. Components loop
+            Item.Tolerance (K) := abs (Decode (4 + 2 * K) - Decode (3 + 2 * K)) / 255.0;
+         end loop;
+      end if;
+      Read_Mesh (Decode, Components);
+      if Result /= Success then
+         Item.Mesh.Clear;
+      end if;
+   end Read_Mesh_Data;
+begin
+   Item := (others => <>);
+   Partial := False;
+   Read_Type;
+   if Result /= Success then
+      return;
+   end if;
+   Read_Space;
+   if Result /= Success then
+      return;
+   end if;
+   N := CS.Value_Components (Item.Space);
+   Read_Geometry;
+   if Result /= Success then
+      return;
    end if;
    if not Is_Mesh (Item) or else Item.Parametric then
       Parse_Function ((if Item.Kind = Function_Based then 2 else 1), N);
@@ -652,37 +771,10 @@ begin
       end if;
    end if;
    if Is_Mesh (Item) then
-      declare
-         Components : constant Positive := (if Item.Parametric then 1 else CS.Components (Item.Space));
-         Decode     : Number_List;
-      begin
-         if not Number_Array ("Decode", 4 + 2 * Components, Decode) then
-            return;
-         end if;
-         if Item.Space.Indexed then
-            Item.Values := N;
-            for K in 1 .. N loop
-               declare
-                  Low, High : Long_Float;
-                  Base      : CS.Space := Item.Space;
-               begin
-                  Base.Indexed := False;
-                  CS.Default_Decode (Base, K, Low, High);
-                  Item.Tolerance (K) := abs (High - Low) / 255.0;
-               end;
-            end loop;
-         else
-            Item.Values := Components;
-            for K in 1 .. Components loop
-               Item.Tolerance (K) := abs (Decode (4 + 2 * K) - Decode (3 + 2 * K)) / 255.0;
-            end loop;
-         end if;
-         Read_Mesh (Decode, Components);
-         if Result /= Success then
-            Item.Mesh.Clear;
-            return;
-         end if;
-      end;
+      Read_Mesh_Data;
+      if Result /= Success then
+         return;
+      end if;
    end if;
    Result := Success;
 end Parse;

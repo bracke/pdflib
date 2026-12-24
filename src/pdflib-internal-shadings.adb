@@ -81,6 +81,124 @@ package body Pdflib.Internal.Shadings is
       Intent       : ICC.Intent := ICC.Relative_Colorimetric;
       Keep_Partial : Boolean := False) is separate;
 
+   --  Whether Point lies outside the shading's BBox.
+   function Outside_BBox (Item : Shading; Point : Geometry.Point) return Boolean is
+     (Item.Has_BBox
+      and then (Point.X < Item.BBox.Lower_Left.X or else Point.X > Item.BBox.Upper_Right.X
+                or else Point.Y < Item.BBox.Lower_Left.Y or else Point.Y > Item.BBox.Upper_Right.Y));
+
+   --  Type 1: the colour at Point (in shading space), Defined inside the Domain (or clamped into it).
+   procedure Function_Based_Colour
+     (Item    : Shading;
+      Store   : Functions.Store;
+      Point   : Geometry.Point;
+      Clamp   : Boolean;
+      Colour  : in out DC.Colour;
+      Defined : in out Boolean)
+   is
+      P : Geometry.Point := Geometry.Apply (Item.Inverse, Point);
+   begin
+      if P.X < Item.Coords (1) or else P.X > Item.Coords (2)
+        or else P.Y < Item.Coords (3) or else P.Y > Item.Coords (4)
+      then
+         if not Clamp or else not (Geometry.Is_Finite (P.X) and then Geometry.Is_Finite (P.Y)) then
+            return;   --  nothing is painted outside the Domain
+         end if;
+         P := (Long_Float'Max (Item.Coords (1), Long_Float'Min (Item.Coords (2), P.X)),
+               Long_Float'Max (Item.Coords (3), Long_Float'Min (Item.Coords (4), P.Y)));
+      end if;
+      Colour := CS.To_Colour (Item.Space, Store, Function_Values (Item, Store, [P.X, P.Y]));
+      Defined := True;
+   end Function_Based_Colour;
+
+   --  Type 2: the parameter S of Point along the axis, Found unless outside an unextended end.
+   procedure Axial_Parameter (Item : Shading; Point : Geometry.Point; S : in out Long_Float; Found : out Boolean) is
+      DX : constant Long_Float := Item.Coords (3) - Item.Coords (1);
+      DY : constant Long_Float := Item.Coords (4) - Item.Coords (2);
+      L2 : constant Long_Float := DX * DX + DY * DY;
+   begin
+      Found := False;
+      if L2 = 0.0 then
+         return;   --  a degenerate axis paints nothing
+      end if;
+      S := ((Point.X - Item.Coords (1)) * DX + (Point.Y - Item.Coords (2)) * DY) / L2;
+      if S < 0.0 then
+         if not Item.Extend_Start then
+            return;
+         end if;
+         S := 0.0;
+      elsif S > 1.0 then
+         if not Item.Extend_End then
+            return;
+         end if;
+         S := 1.0;
+      end if;
+      Found := True;
+   end Axial_Parameter;
+
+   --  Type 3: the parameter S of the largest circle through Point, Found when one is valid.
+   procedure Radial_Parameter (Item : Shading; Point : Geometry.Point; S : in out Long_Float; Found : out Boolean)
+   is
+      X0 : constant Long_Float := Item.Coords (1);
+      Y0 : constant Long_Float := Item.Coords (2);
+      R0 : constant Long_Float := Item.Coords (3);
+      DX : constant Long_Float := Item.Coords (4) - X0;
+      DY : constant Long_Float := Item.Coords (5) - Y0;
+      DR : constant Long_Float := Item.Coords (6) - R0;
+      PX : constant Long_Float := Point.X - X0;
+      PY : constant Long_Float := Point.Y - Y0;
+      A  : constant Long_Float := DX * DX + DY * DY - DR * DR;
+      B  : constant Long_Float := PX * DX + PY * DY + R0 * DR;
+      C  : constant Long_Float := PX * PX + PY * PY - R0 * R0;
+
+      function Valid (T : Long_Float) return Boolean is
+        (R0 + T * DR >= 0.0
+         and then (T >= 0.0 or else Item.Extend_Start) and then (T <= 1.0 or else Item.Extend_End));
+
+      --  The quadratic case: the larger valid root.
+      procedure Quadratic is
+         Disc : constant Long_Float := B * B - A * C;
+      begin
+         if Disc >= 0.0 then
+            declare
+               Root  : constant Long_Float := Math.Sqrt (Disc);
+               First : constant Long_Float := (B + Root) / A;
+               Other : constant Long_Float := (B - Root) / A;
+               Big   : constant Long_Float := Long_Float'Max (First, Other);
+               Small : constant Long_Float := Long_Float'Min (First, Other);
+            begin
+               if Valid (Big) then
+                  S := Big;
+                  Found := True;
+               elsif Valid (Small) then
+                  S := Small;
+                  Found := True;
+               end if;
+            end;
+         end if;
+      end Quadratic;
+   begin
+      Found := False;
+      if abs A < 1.0E-12 then
+         --  Linear case: 2 B s = C.
+         if B /= 0.0 then
+            declare
+               T : constant Long_Float := C / (2.0 * B);
+            begin
+               if Valid (T) then
+                  S := T;
+                  Found := True;
+               end if;
+            end;
+         end if;
+      else
+         Quadratic;
+      end if;
+      if Found then
+         S := Long_Float'Max (0.0, Long_Float'Min (1.0, S));
+      end if;
+   end Radial_Parameter;
+
    procedure Colour_At
      (Item    : Shading;
       Store   : Functions.Store;
@@ -89,14 +207,12 @@ package body Pdflib.Internal.Shadings is
       Defined : out Boolean;
       Clamp   : Boolean := False)
    is
-      S : Long_Float := 0.0;   --  parameter in [0, 1] (or beyond when extended)
+      S     : Long_Float := 0.0;   --  parameter in [0, 1] (or beyond when extended)
+      Found : Boolean;
    begin
       Colour := DC.Black;
       Defined := False;
-      if Item.Has_BBox
-        and then (Point.X < Item.BBox.Lower_Left.X or else Point.X > Item.BBox.Upper_Right.X
-                  or else Point.Y < Item.BBox.Lower_Left.Y or else Point.Y > Item.BBox.Upper_Right.Y)
-      then
+      if Outside_BBox (Item, Point) then
          return;
       end if;
       if Item.Space.No_Marks then
@@ -104,107 +220,18 @@ package body Pdflib.Internal.Shadings is
       end if;
       case Item.Kind is
          when Function_Based =>
-            declare
-               P : Geometry.Point := Geometry.Apply (Item.Inverse, Point);
-            begin
-               if P.X < Item.Coords (1) or else P.X > Item.Coords (2)
-                 or else P.Y < Item.Coords (3) or else P.Y > Item.Coords (4)
-               then
-                  if not Clamp or else not (Geometry.Is_Finite (P.X) and then Geometry.Is_Finite (P.Y)) then
-                     return;   --  nothing is painted outside the Domain
-                  end if;
-                  P := (Long_Float'Max (Item.Coords (1), Long_Float'Min (Item.Coords (2), P.X)),
-                        Long_Float'Max (Item.Coords (3), Long_Float'Min (Item.Coords (4), P.Y)));
-               end if;
-               Colour := CS.To_Colour (Item.Space, Store, Function_Values (Item, Store, [P.X, P.Y]));
-               Defined := True;
-               return;
-            end;
+            Function_Based_Colour (Item, Store, Point, Clamp, Colour, Defined);
+            return;
          when Axial =>
-            declare
-               DX : constant Long_Float := Item.Coords (3) - Item.Coords (1);
-               DY : constant Long_Float := Item.Coords (4) - Item.Coords (2);
-               L2 : constant Long_Float := DX * DX + DY * DY;
-            begin
-               if L2 = 0.0 then
-                  return;   --  a degenerate axis paints nothing
-               end if;
-               S := ((Point.X - Item.Coords (1)) * DX + (Point.Y - Item.Coords (2)) * DY) / L2;
-               if S < 0.0 then
-                  if not Item.Extend_Start then
-                     return;
-                  end if;
-                  S := 0.0;
-               elsif S > 1.0 then
-                  if not Item.Extend_End then
-                     return;
-                  end if;
-                  S := 1.0;
-               end if;
-            end;
+            Axial_Parameter (Item, Point, S, Found);
          when Radial =>
-            declare
-               X0 : constant Long_Float := Item.Coords (1);
-               Y0 : constant Long_Float := Item.Coords (2);
-               R0 : constant Long_Float := Item.Coords (3);
-               DX : constant Long_Float := Item.Coords (4) - X0;
-               DY : constant Long_Float := Item.Coords (5) - Y0;
-               DR : constant Long_Float := Item.Coords (6) - R0;
-               PX : constant Long_Float := Point.X - X0;
-               PY : constant Long_Float := Point.Y - Y0;
-               A  : constant Long_Float := DX * DX + DY * DY - DR * DR;
-               B  : constant Long_Float := PX * DX + PY * DY + R0 * DR;
-               C  : constant Long_Float := PX * PX + PY * PY - R0 * R0;
-
-               function Valid (T : Long_Float) return Boolean is
-                 (R0 + T * DR >= 0.0
-                  and then (T >= 0.0 or else Item.Extend_Start) and then (T <= 1.0 or else Item.Extend_End));
-
-               Found : Boolean := False;
-            begin
-               if abs A < 1.0E-12 then
-                  --  Linear case: 2 B s = C.
-                  if B /= 0.0 then
-                     declare
-                        T : constant Long_Float := C / (2.0 * B);
-                     begin
-                        if Valid (T) then
-                           S := T;
-                           Found := True;
-                        end if;
-                     end;
-                  end if;
-               else
-                  declare
-                     Disc : constant Long_Float := B * B - A * C;
-                  begin
-                     if Disc >= 0.0 then
-                        declare
-                           Root  : constant Long_Float := Math.Sqrt (Disc);
-                           First : constant Long_Float := (B + Root) / A;
-                           Other : constant Long_Float := (B - Root) / A;
-                           Big   : constant Long_Float := Long_Float'Max (First, Other);
-                           Small : constant Long_Float := Long_Float'Min (First, Other);
-                        begin
-                           if Valid (Big) then
-                              S := Big;
-                              Found := True;
-                           elsif Valid (Small) then
-                              S := Small;
-                              Found := True;
-                           end if;
-                        end;
-                     end if;
-                  end;
-               end if;
-               if not Found then
-                  return;
-               end if;
-               S := Long_Float'Max (0.0, Long_Float'Min (1.0, S));
-            end;
+            Radial_Parameter (Item, Point, S, Found);
          when Triangles | Patches =>
             return;   --  excluded by the precondition
       end case;
+      if not Found then
+         return;
+      end if;
       Colour := CS.To_Colour
         (Item.Space, Store, Function_Values (Item, Store, [1 => Item.T0 + S * (Item.T1 - Item.T0)]));
       Defined := True;
