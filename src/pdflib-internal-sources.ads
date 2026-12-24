@@ -1,3 +1,4 @@
+with Pdflib.Inputs;
 private with Ada.Finalization;
 private with Ada.Streams.Stream_IO;
 private with Ada.Strings.Unbounded;
@@ -31,6 +32,17 @@ package Pdflib.Internal.Sources is
    --  file is larger than Max_Bytes.
    procedure Open_File (Item : in out Source; Path : String; Max_Bytes : Byte_Count; Result : out Status)
    with Pre => not Item.Is_Open;
+
+   --  Borrow one checked source without taking ownership.
+   procedure Attach
+     (Item : in out Source; Input : not null Inputs.Reader_Access; Max_Bytes : Byte_Count; Result : out Status)
+   with Pre => not Item.Is_Open;
+
+   --  Whether version checks are defined.
+   function Tracked (Item : Source) return Boolean;
+
+   --  False for closed, untracked or stale inputs.
+   function Current (Item : Source) return Boolean;
 
    --  Copies Data into an owned buffer, reserving its size in Account first.
    --  @param Item A closed source.
@@ -97,20 +109,24 @@ private
    protected type Semaphore is
       entry Seize;
       procedure Release;
+      procedure Record_Read;
+      procedure Reset_Count;
+      function Count return Natural;
    private
       Busy : Boolean := False;
+      Reads : Natural := 0;
    end Semaphore;
 
-   type Source_Kind is (Closed, File_Kind, Memory_Kind, Borrowed_Kind);
+   type Source_Kind is (Closed, File_Kind, Memory_Kind, Borrowed_Kind, Reader_Kind);
 
    type Source is new Ada.Finalization.Limited_Controlled with record
       Kind     : Source_Kind := Closed;
+      Input    : Inputs.Reader_Access;
       File     : Ada.Streams.Stream_IO.File_Type;
       Lock     : Semaphore;
       Path     : Ada.Strings.Unbounded.Unbounded_String;  --  caller's path, for the length check
       Data     : Byte_Array_Access;
       Size     : Byte_Count := 0;
-      Reads    : Natural := 0;
       Guard    : aliased Internal.Security.Handler;
    end record;
 

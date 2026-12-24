@@ -59,3 +59,15 @@ Pdflib.Forms.Get_Fields (Doc, Form, Fields, Messages, Result);
 --  Cancellation (from another task)
 Tok : aliased Pdflib.Cancellation.Token;   Pdflib.Cancellation.Request (Tok);   --  the call returns Cancelled
 ```
+
+### Tracking the opened source
+
+For an application with a held file descriptor, implement `Pdflib.Inputs.Reader`. Bind
+one regular file, check its identity and revision around reads, serialize seek/read
+or use positional I/O, and permanently invalidate the reader on a mismatch. Keep
+the reader alive until all operations and Document.Close have returned. Open with
+`Doc.Open_Source (Reader, Ctx, Result)`. Use `Doc.Fingerprint (Digest, Result)`
+for the SHA-256 of exact input bytes. Check `Doc.Source_Current` before and after
+using results, including cached pages. On failure discard them and require reopen.
+The same fingerprint API works on owned Open_Memory bytes. Open_File has no
+version provider and deliberately cannot attest source identity.

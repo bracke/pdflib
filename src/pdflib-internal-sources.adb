@@ -23,6 +23,20 @@ package body Pdflib.Internal.Sources is
       begin
          Busy := False;
       end Release;
+
+      procedure Record_Read is
+      begin
+         if Reads < Natural'Last then
+            Reads := Reads + 1;
+         end if;
+      end Record_Read;
+
+      procedure Reset_Count is
+      begin
+         Reads := 0;
+      end Reset_Count;
+
+      function Count return Natural is (Reads);
    end Semaphore;
 
    procedure Open_File (Item : in out Source; Path : String; Max_Bytes : Byte_Count; Result : out Status) is
@@ -53,9 +67,35 @@ package body Pdflib.Internal.Sources is
       Item.Size := Byte_Count (Size);
       Item.Path := Ada.Strings.Unbounded.To_Unbounded_String (Path);
       Item.Kind := File_Kind;
-      Item.Reads := 0;
+      Item.Lock.Reset_Count;
       Result := Success;
    end Open_File;
+
+   procedure Attach
+     (Item : in out Source; Input : not null Inputs.Reader_Access; Max_Bytes : Byte_Count; Result : out Status)
+   is
+      Size : constant Byte_Count := Input.Length;
+   begin
+      if Size > Max_Bytes then
+         Result := Resource_Limit_Exceeded;
+      elsif not Input.Current then
+         Result := IO_Error;
+      else
+         Item.Input := Input;
+         Item.Size := Size;
+         Item.Lock.Reset_Count;
+         Item.Kind := Reader_Kind;
+         Result := Success;
+      end if;
+   end Attach;
+
+   function Tracked (Item : Source) return Boolean is (Item.Kind not in Closed | File_Kind);
+
+   function Current (Item : Source) return Boolean is
+     (case Item.Kind is
+         when Closed | File_Kind => False,
+         when Reader_Kind => Item.Input.Current and then Item.Input.Length = Item.Size,
+         when Memory_Kind | Borrowed_Kind => True);
 
    procedure Open_Memory
      (Item      : in out Source;
@@ -77,7 +117,7 @@ package body Pdflib.Internal.Sources is
       Item.Data.all := Data;
       Item.Size := Byte_Count (Data'Length);
       Item.Kind := Memory_Kind;
-      Item.Reads := 0;
+      Item.Lock.Reset_Count;
    end Open_Memory;
 
    procedure Adopt_Memory (Item : in out Source; Data : in out Byte_Array_Access) is
@@ -86,7 +126,7 @@ package body Pdflib.Internal.Sources is
       Data := null;
       Item.Size := Byte_Count (Item.Data'Length);
       Item.Kind := Memory_Kind;
-      Item.Reads := 0;
+      Item.Lock.Reset_Count;
    end Adopt_Memory;
 
    procedure Borrow_Memory (Item : in out Source; Data : not null Byte_Array_Access) is
@@ -94,7 +134,7 @@ package body Pdflib.Internal.Sources is
       Item.Data := Data;
       Item.Size := Byte_Count (Data'Length);
       Item.Kind := Borrowed_Kind;
-      Item.Reads := 0;
+      Item.Lock.Reset_Count;
    end Borrow_Memory;
 
    function Is_Open (Item : Source) return Boolean is (Item.Kind /= Closed);
@@ -113,7 +153,7 @@ package body Pdflib.Internal.Sources is
          Result := Invalid_Argument;
          return;
       end if;
-      Item.Reads := (if Item.Reads = Natural'Last then Natural'Last else Item.Reads + 1);
+      Item.Lock.Record_Read;
       if Buffer'Length = 0 then
          Result := Success;
          return;
@@ -121,6 +161,13 @@ package body Pdflib.Internal.Sources is
       case Item.Kind is
          when Closed =>
             Result := Invalid_State;
+         when Reader_Kind =>
+            declare
+               OK : Boolean;
+            begin
+               Item.Input.Read_At (Offset, Buffer, OK);
+               Result := (if OK then Success else IO_Error);
+            end;
          when Memory_Kind | Borrowed_Kind =>
             declare
                First : constant Positive := Item.Data'First + Natural (Offset);
@@ -174,6 +221,8 @@ package body Pdflib.Internal.Sources is
             if Stream_IO.Is_Open (Item.File) then
                Stream_IO.Close (Item.File);
             end if;
+         when Reader_Kind =>
+            Item.Input := null;
          when Memory_Kind =>
             Free (Item.Data);
          when Borrowed_Kind =>
@@ -183,7 +232,7 @@ package body Pdflib.Internal.Sources is
       Item.Size := 0;
    end Close;
 
-   function Read_Count (Item : Source) return Natural is (Item.Reads);
+   function Read_Count (Item : Source) return Natural is (Item.Lock.Count);
 
    overriding procedure Finalize (Item : in out Source) is
    begin
