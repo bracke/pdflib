@@ -20,7 +20,7 @@ acceptance ID passes; otherwise its state and blockers are listed.
 | 13 | Search and selection | complete (P13-01..04; Unicode 17.0.0 folding/NFC from pinned UCD data; concurrent search and every-poll cancellation tested; examples pdf_render PPM/RGBA, pdf_info, pdf_text) |
 | 14 | Tasking, cache, tile hardening | complete (P14-01..05 on pages with embedded-font text; concurrent extraction; cancellation inside glyph builds, rasterization, extraction and DCT decodes). Search is covered by the same concurrency and cancellation checks in P13-03 |
 | 15 | Security, corpus, robustness | complete (P15-01..05; P15-05 verified on Linux, Windows and macOS: B5 resolved; B6 resolved by D11) |
-| 16 | Documentation and release | blocked: documentation, GNATdoc (P16-01), staged release manifest, notices and quickstart lane (P16-03) done and passing; release report written (P16-04) and states not release-ready (P16-05). Open: B7, ada_quality measurement (B8) |
+| 16 | Documentation and release | blocked: documentation, GNATdoc (P16-01), staged release manifest, notices and quickstart lane (P16-03) done and passing; release report written (P16-04) and states not release-ready (P16-05). Open: B7, ada_quality indicators (B8) |
 
 ## Known blockers
 
@@ -61,10 +61,14 @@ acceptance ID passes; otherwise its state and blockers are listed.
     3db6a70).
 
   Then replace the remaining `*` constraints (jpeglib, textrender) in `alire.toml` with those versions.
-- B8 (phase 16), open: ada_quality measurement not obtained. The user's ada_quality database is reported
-  unsupported by the current binary. An assessment in a fresh scratch database stopped at once with
-  "assessment interrupted: s-intman.adb:136 explicit raise", before any indicator
-  (`docs/RELEASE_REPORT.md`). Needs the user's normal measurement setup.
+- B8 (phase 16), open: ada_quality measured on 2026-12-24 (ada_quality 533abcf, its central policy, a
+  fresh scratch database; the user's database is of an older schema the current binary refuses): 24 of
+  33 indicators pass, PRF-01 through `pdflib_spark.gpr`. Of the nine others (`docs/RELEASE_REPORT.md`),
+  DEP-02 is B7; BLD-03 is an ada_quality defect (its warnings-gate project omits the `Library_Dir` a
+  library project needs; with it added, pdflib builds with -gnatwa -gnatwe and no warnings); TST-03,
+  DOC-01 and DOC-02 cannot be measured by ada_quality for pdflib (its own coverage-file format;
+  GNATdoc output over its 1 MiB bound); SEC-01 is a false positive (a Boolean `Password` field);
+  SRC-03, SRC-05 and SRC-06 need refactoring or waivers, a decision of the user.
 
 ## Measurements
 

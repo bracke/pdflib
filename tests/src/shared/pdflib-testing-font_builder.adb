@@ -254,9 +254,11 @@ package body Pdflib.Testing.Font_Builder is
    function Language_GSUB return String is
       function Single (Delta_Value : Natural) return String is
         (U16 (1) & U16 (0) & U16 (1) & U16 (8) & U16 (1) & U16 (6) & U16 (Delta_Value) & U16 (1) & U16 (1) & U16 (2));
-      function System (Feature : Natural) return String is (U16 (0) & U16 (16#FFFF#) & U16 (1) & U16 (Feature));
+      function Language_System (Feature : Natural) return String is
+        (U16 (0) & U16 (16#FFFF#) & U16 (1) & U16 (Feature));
       Scripts  : constant String := U16 (1) & "DFLT" & U16 (8)
-        & U16 (16) & U16 (2) & "JAN " & U16 (24) & "ZHH " & U16 (32) & System (0) & System (1) & System (2);
+        & U16 (16) & U16 (2) & "JAN " & U16 (24) & "ZHH " & U16 (32)
+        & Language_System (0) & Language_System (1) & Language_System (2);
       Features : constant String := U16 (3) & "vert" & U16 (20) & "vert" & U16 (26) & "vert" & U16 (32)
         & U16 (0) & U16 (1) & U16 (0) & U16 (0) & U16 (1) & U16 (1) & U16 (0) & U16 (1) & U16 (2);
       Lookups  : constant String := U16 (3) & U16 (8) & U16 (28) & U16 (48) & Single (65_535) & Single (2) & Single (1);

@@ -6,7 +6,7 @@ Linux. A release is blocked by three items that cannot be resolved in this repos
 | Blocker | What it needs |
 |---|---|
 | B7: native dependencies unpublished (P16-02) | jpeglib, textrender, imagelib, giflib, cryptolib and the native zlib published in an index; the jpeglib, textrender and imagelib `*` constraints replaced by those versions |
-| ada_quality measurement not obtained | ada_quality could not assess pdflib in this session (see below) |
+| ada_quality: 9 of 33 indicators not passing (B8) | ada_quality fixes for BLD-03, TST-03, DOC-01, DOC-02 and SEC-01; a decision on SRC-03, SRC-05 and SRC-06; B7 for DEP-02 (see below) |
 
 `tools/bin/check_all --release` fails while any lane is pending, so it reports these blockers instead of a
 pass.
@@ -83,13 +83,25 @@ multi-task speed-up and cancellation granularity, are in `docs/ROADMAP.md`.
 
 ## ada_quality
 
-The measurement could not be obtained.
-- The user's ada_quality database reports "unsupported logical table inventory" with the current binary.
-- An assessment against a fresh database (`database init`, `project add`, `check --project 1 --jobs 1`,
-  with ada_quality's own `quality-policy.toml`) stopped at once. It reported
-  `assessment interrupted: s-intman.adb:136 explicit raise` before recording any indicator.
-- A rerun outside the memory-capped scope was not attempted, given the documented GNATprove memory risk
-  on this machine.
+Measured on 2026-12-24 with ada_quality 533abcf (built in its own worktree) and its central
+`quality-policy.toml`, in a fresh database (`database init`, `project add`, `check --project 1`): the
+user's database is of an older schema, which the current binary refuses without migrating. GNATprove ran
+under an 18 GB memory cap with one job; the rest of the assessment ran uncapped and took 15 minutes.
+
+24 of 33 indicators pass: STR-01..05, BLD-01, BLD-02, BLD-04, TST-01 (198 registered tests), TST-02,
+TST-04 (two runs identical), SRC-01, SRC-02, SRC-04, DOC-03, DEP-01, DEP-03, SEC-02, SEC-03, REL-01..04
+and PRF-01 (the designated SPARK units through `pdflib_spark.gpr`, 26 checks proved, none unproved).
+
+| Indicator | Result | Why |
+|---|---|---|
+| BLD-03 warnings gate | failed | ada_quality defect: its generated project extending pdflib.gpr lacks the `Library_Dir` gprbuild requires of a project extending a library project. With it added, pdflib builds with -gnatwa -gnatwe and no warnings (pdflib.gpr already compiles with both). |
+| TST-03 coverage | not measurable | ada_quality accepts only its own `coverage/gcov-summary.txt` format with its source fingerprint; pdflib's own gate measures 96.37% of src/ with no exclusions. |
+| DOC-01, DOC-02 GNATdoc | not measurable | ada_quality runs GNATdoc over every spec, internal ones included, and the output passed its 1 MiB bound; the public specs have no GNATdoc warnings (P16-01). |
+| DEP-02 local path pins | violation | B7: the pins stay until the dependencies are published. |
+| SEC-01 embedded secret | false positive | `src/pdflib-forms.adb:186` sets `Info.Password`, a Boolean saying whether a field is a password field. |
+| SRC-03 complexity | 178 over 15 | ada_quality's central limit of 15 per subprogram. |
+| SRC-05 broad handlers | 2 | Test code: a task body that reports failure, and the leak harness that records the exception. |
+| SRC-06 file size | 19 over 1,000 lines | 8 library bodies, 4 generated data packages, 6 test packages and one tool. |
 
 ## Known exclusions
 
