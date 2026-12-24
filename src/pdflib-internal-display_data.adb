@@ -6,6 +6,14 @@ package body Pdflib.Internal.Display_Data is
    --  so allocation and deallocation use the same storage pool.
    procedure Free_Core is new Ada.Unchecked_Deallocation (Pdflib.Snapshot_Core'Class, Pdflib.Snapshot_Core_Access);
 
+   function Apply (Curve : Transfer_Curve; Input : Float) return Float is
+      X : constant Float := Float'Max (0.0, Float'Min (1.0, Input)) * Float (Transfer_Steps);
+      I : constant Natural := Natural'Min (Transfer_Steps - 1, Natural (Float'Floor (X)));
+      T : constant Float := X - Float (I);
+   begin
+      return Curve (I) + (Curve (I + 1) - Curve (I)) * T;
+   end Apply;
+
    function Create return Snapshot_Access is
       Core : constant Pdflib.Snapshot_Core_Access := new Snapshot;
    begin

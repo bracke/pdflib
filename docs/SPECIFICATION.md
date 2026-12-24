@@ -817,3 +817,68 @@ during implementation that refine it.
     (UniJIS-UTF16-V, 日本語、。！？「」 at 24 pt, 144 dpi) drawn with Noto Sans CJK JP matches Poppler
     (mean difference 0.5 of 255, 265 pixels over 64 at glyph edges); with a fullwidth colon, pdflib
     draws the vertical colon where Poppler and MuPDF draw it upright.
+- D32 (after phase 16, 2026-12-24, at the user's decision, on by default): the non-separable blend modes and
+  the transfer functions of the graphics state are simulated; before, both were `Unsupported_Feature` in
+  Strict and made Best_Effort lists incomplete.
+  - Blend modes (ISO 32000-2 §11.3.5.3, Table 135): /BM Hue, Saturation, Color and Luminosity
+    (`Display_Commands.Blend_Mode` gains `Hue`, `Saturation`, `Color`, `Luminosity`), computed with Lum,
+    SetLum, ClipColor, Sat and SetSat exactly as defined there (ClipColor takes n and x on entry; SetSat ties
+    keep component order, which does not change the result) on the straight RGB backdrop and source, the
+    whole colour at once, inside the general compositing formula of §11.3.6 like the separable modes, for
+    fills, strokes, text, images, shadings, groups composited at Do and knockout groups. pdflib composites
+    in RGB: an RGB group blends as the clause says; gray groups blend in RGB, which the clause prescribes
+    (convert to RGB, blend, convert back); CMYK and ICC groups are already approximated in RGB
+    (`Approximate_Colour`), so the clause's CMYK rule (complemented C, M, Y; K from the backdrop, or from
+    the source for Luminosity) is not applied. In a /BM array the first name pdflib recognises is used
+    (§11.3.5, Table 57), now including these four; a name it does not know is skipped, and an array of
+    only unknown names is `Unsupported_Feature` (Strict) as before.
+  - Transfer functions (§10.5, Table 57): /TR and /TR2 set the current transfer function; when both are in
+    one dictionary TR2 is used and TR ignored. The value is a function, an array of four functions (an
+    element may also be /Identity), /Identity or /Default; /Default (TR2's "in effect at the start of the
+    page") is the identity, pdflib's device default, and pdflib also accepts it in TR as before. Functions
+    are types 0, 2 and 3 through `Pdflib.Internal.Functions` with exactly one input and one output; Type 4
+    is never parsed or run (§5). pdflib's output device is RGB, so a single function applies to red, green
+    and blue and an array's first three to red, green and blue; the fourth (gray) is parsed and checked
+    but not used, an RGB device having no gray component (§10.5: "An RGB device shall use the first
+    three"). The transfer is applied in the output device's space: after compositing and after conversion
+    to the caller's output profile (`Render_Options.Output`) when one is set, to the straight colour of
+    each pixel, and it is the graphics state's, saved and restored by q/Q. Each function set is sampled at
+    1,025 evenly spaced inputs when the page is compiled (reserved, 12 KiB per set, sets of the same
+    parsed functions stored once) and interpolated linearly, well within 8-bit accuracy except across a
+    discontinuity, which is smoothed over 1/1024 of the input range. Soft masks keep their own /TR (§11.6.5.1).
+  - Transparency (§11.7.5.2): the transfer at a pixel is that of the topmost elementary object (fill,
+    stroke, glyph, image, shading, painted with a pattern too) painted there, if that object is fully
+    opaque: alpha 1 (CA for strokes, ca otherwise), blend mode Normal, no soft mask, no image /SMask, and
+    every enclosing transparency group composited with alpha 1, Normal and no soft mask. Elsewhere, under a
+    topmost object that is not fully opaque and where nothing is painted, the page default (the identity)
+    applies. Groups, soft-mask groups and the objects inside a tiling pattern cell do not decide it: a cell
+    takes the transfer and opacity of the object painted with the pattern (the clause's additional rule
+    that every object of the cell be opaque is not checked). An object's shape counts at every pixel of
+    nonzero coverage. Annotation appearances are page content for this. The renderer keeps one set
+    identifier per pixel of a band (4 bytes per pixel, reserved with the band) only for pages that set a
+    transfer; tiles equal whole renders. `Display_Commands.Command` gains `Transfer` (0: identity).
+  - Failures: a value of another type, an array not of four, or a function with another number of inputs
+    or outputs is `Function_Invalid` with `Invalid_Document` in both modes, like other malformed ExtGState
+    entries; a Type 4 function is `Function_Invalid` with `Unsupported_Feature` in Strict, and in
+    Best_Effort a warning of the same code that keeps the identity and makes the list incomplete
+    (`Incomplete_Rendering`).
+  - Tests (`D32` in the names, `Test_Transparency`): each non-separable mode against vectors computed by
+    hand from the formulas (opaque, source alpha 0.5, backdrop alpha 0.5, over nothing), ClipColor with
+    x > 1 and n < 0, grey backdrops, SetSat ties, groups (non-isolated, isolated, composited at Do,
+    knockout) and the BM array; transfer with one function, an array of four, Identity in the array, TR2
+    over TR in either key order, TR2 /Default, /Identity and /Default after a transfer, q/Q, an indirect
+    function shared by a function and an array, Type 0, 2 and 3 functions, an image, an axial shading, the
+    opacity rule (translucent object, blend mode, topmost object, translucent cover, opaque and translucent
+    group, soft mask, image SMask), an output profile, tiles, and the invalid cases in Strict and
+    Best_Effort.
+  - Compared (not committed tests) at 72 dpi with Ghostscript 10.02.1 (ppmraw), MuPDF 1.23.10 and
+    Poppler 24.02: a page of the four modes over eight backdrop and source pairs, including every ClipColor
+    case above, plus a group composited with each mode: pdflib, Ghostscript, MuPDF and Poppler agree
+    within 1 of 255 in all 36 cells. A page of transfer functions (single, x², an array of four, TR2 over
+    TR, TR2 /Default, three colours each; an image, an axial shading): Ghostscript (default options; it
+    applies TR and TR2 to raster output) agrees within 1 in every opaque cell. Where a translucent object
+    covers an opaque one painted under a transfer, Ghostscript applies the transfer to the composite
+    (102 63 25) and pdflib follows §11.7.5.2 (the default: 26 64 102); for a translucent object under a
+    transfer, Ghostscript and pdflib both use the default. MuPDF 1.23.10 ignores TR and TR2 entirely.
+    Poppler applies the transfer also to translucent objects (229 191 153 where the clause gives 153 191
+    230).

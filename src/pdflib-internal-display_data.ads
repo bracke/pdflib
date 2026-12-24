@@ -58,7 +58,28 @@ package Pdflib.Internal.Display_Data is
       Transfer : Functions.Function_Id := Functions.No_Function;
    end record;
 
+   --  A transfer function set of the graphics state (TR, TR2; ISO 32000-2
+   --  10.5) for the RGB output device: one curve per output component (red,
+   --  green, blue), each the function sampled at Transfer_Steps + 1 evenly
+   --  spaced inputs from 0 to 1 and interpolated linearly between them.
+   --  Functions holds the parsed functions it was sampled from (No_Function:
+   --  the identity), so that a set used again is stored once.
+   Transfer_Steps : constant := 1024;
+
+   type Transfer_Curve is array (0 .. Transfer_Steps) of Float;
+   type Transfer_Curves is array (1 .. 3) of Transfer_Curve;
+   type Transfer_Functions is array (1 .. 3) of Functions.Function_Id;
+
+   type Transfer_Set is record
+      Functions : Transfer_Functions := [others => Pdflib.Internal.Functions.No_Function];
+      Curves    : Transfer_Curves := [others => [others => 0.0]];
+   end record;
+
+   --  The value of Curve at Input (clipped to [0, 1]).
+   function Apply (Curve : Transfer_Curve; Input : Float) return Float;
+
    package Pattern_Vectors is new Ada.Containers.Vectors (Positive, Pattern);
+   package Transfer_Vectors is new Ada.Containers.Vectors (Positive, Transfer_Set);
    package Mask_Vectors is new Ada.Containers.Vectors (Positive, Soft_Mask);
    package Shading_Vectors is new Ada.Containers.Vectors (Positive, Shadings.Shading, Shadings."=");
 
@@ -151,6 +172,7 @@ package Pdflib.Internal.Display_Data is
    Cluster_Bytes : constant := 256;
    Scalar_Bytes  : constant := 4;
    Span_Bytes    : constant := 64;
+   Transfer_Bytes : constant := 3 * (Transfer_Steps + 1) * 4 + 64;
 
    type Snapshot is new Pdflib.Snapshot_Core with record
       Pool        : Budgets.Pool;
@@ -164,6 +186,7 @@ package Pdflib.Internal.Display_Data is
       Patterns    : Pattern_Vectors.Vector;
       Masks       : Mask_Vectors.Vector;
       Shadings    : Shading_Vectors.Vector;
+      Transfers   : Transfer_Vectors.Vector;  --  transfer function sets (DC.Command.Transfer)
       Clusters    : Cluster_Vectors.Vector; --  shown glyphs in order
       Scalars     : Scalar_Vectors.Vector;  --  their text, and ActualText
       Spans       : Span_Vectors.Vector;

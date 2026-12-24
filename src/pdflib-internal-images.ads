@@ -34,6 +34,7 @@ package Pdflib.Internal.Images is
       Mask_Height   : Natural := 0;
       Mask          : Byte_Array_Access;   --  mask-resolution alpha, or null
       Mask_Interpolate : Boolean := False;
+      Soft_Mask     : Boolean := False;    --  Mask comes from /SMask or /SMaskInData (not a stencil /Mask)
       Approximate   : Boolean := False;    --  DeviceCMYK converted naively
       ICC           : Boolean := False;    --  an ICC profile was not applied
       No_Marks      : Boolean := False;    --  its space is Separation /None (or DeviceN of /None only)

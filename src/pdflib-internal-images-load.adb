@@ -388,6 +388,7 @@ is
       Item.Mask_Width := Soft.Width;
       Item.Mask_Height := Soft.Height;
       Item.Mask_Interpolate := Soft.Interpolate;
+      Item.Soft_Mask := not Soft.Stencil;
       if Soft.Stencil then
          Item.Mask := Soft.Alpha;
          Soft.Alpha := null;

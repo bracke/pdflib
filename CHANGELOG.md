@@ -164,3 +164,10 @@
   (Noto CJK's fullwidth colon), are drawn (textrender 3db6a70); textrender now matches HarfBuzz on every
   glyph compared. Language escapes in UTF-8 text strings are removed from the text, as in UTF-16BE ones
   (SPECIFICATION D31, D31-07, P15-03).
+- Non-separable blend modes and transfer functions (SPECIFICATION D32): /BM Hue, Saturation, Color and
+  Luminosity are composited on straight RGB (`Display_Commands.Blend_Mode` gains the four values), also as
+  the first recognised name of a /BM array; /TR and /TR2 (TR2 first) with type 0, 2 or 3 functions of one
+  input and one output, or an array of four (red, green, blue; the gray one unused on the RGB device), are
+  applied in the output device's RGB after compositing and output-profile conversion, per pixel from the
+  topmost fully opaque object (ISO 32000-2 11.7.5.2). `Display_Commands.Command` gains `Transfer`. Type 4
+  transfer functions stay unsupported; OP/op, HT, BG and UCR are unchanged.
