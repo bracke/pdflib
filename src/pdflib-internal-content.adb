@@ -46,25 +46,33 @@ package body Pdflib.Internal.Content is
    ---------------------------------------------------------------------
    --  Operator table
 
-   function Spelling (Item : Operator) return String is
-     (case Item is
-         when Op_q => "q", when Op_Q_Restore => "Q", when Op_cm => "cm", when Op_w => "w",
-         when Op_J_Cap => "J", when Op_j_Join => "j", when Op_M_Miter => "M", when Op_d => "d",
-         when Op_ri => "ri", when Op_i => "i", when Op_gs => "gs", when Op_m => "m", when Op_l => "l",
-         when Op_c => "c", when Op_v => "v", when Op_y => "y", when Op_h => "h", when Op_re => "re",
-         when Op_S_Stroke => "S", when Op_s_Close_Stroke => "s", when Op_f => "f", when Op_F_Fill => "F",
-         when Op_f_Star => "f*", when Op_B_Fill_Stroke => "B", when Op_B_Star => "B*", when Op_b_Close => "b",
-         when Op_b_Star_Close => "b*", when Op_n => "n", when Op_W_Clip => "W", when Op_W_Star => "W*",
-         when Op_BT => "BT", when Op_ET => "ET", when Op_Tc => "Tc", when Op_Tw => "Tw", when Op_Tz => "Tz",
-         when Op_TL => "TL", when Op_Tf => "Tf", when Op_Tr => "Tr", when Op_Ts => "Ts", when Op_Td => "Td",
-         when Op_TD_Lead => "TD", when Op_Tm => "Tm", when Op_T_Star => "T*", when Op_Tj => "Tj",
-         when Op_TJ_Array => "TJ", when Op_Quote => "'", when Op_Double_Quote => """",
-         when Op_CS_Stroke => "CS", when Op_cs => "cs", when Op_SC_Stroke => "SC", when Op_sc => "sc",
-         when Op_SCN_Stroke => "SCN", when Op_scn => "scn", when Op_G_Stroke => "G", when Op_g => "g",
-         when Op_RG_Stroke => "RG", when Op_rg => "rg", when Op_K_Stroke => "K", when Op_k => "k",
-         when Op_sh => "sh", when Op_Do => "Do", when Op_BI => "BI", when Op_ID => "ID", when Op_EI => "EI",
-         when Op_BMC => "BMC", when Op_BDC => "BDC", when Op_EMC => "EMC", when Op_MP => "MP", when Op_DP => "DP",
-         when Op_BX => "BX", when Op_EX => "EX", when Op_d0 => "d0", when Op_d1 => "d1");
+   --  An operator's spelling, padded to the longest one (three characters).
+   type Spelling_Text is record
+      Text : String (1 .. 3) := [others => ' '];
+      Last : Positive range 1 .. 3 := 1;
+   end record;
+
+   --  Text as a padded spelling.
+   function "+" (Text : String) return Spelling_Text is
+     ((Text => Text & [1 .. 3 - Text'Length => ' '], Last => Text'Length))
+   with Pre => Text'Length in 1 .. 3;
+
+   Spellings : constant array (Operator) of Spelling_Text :=
+     [Op_q => +"q", Op_Q_Restore => +"Q", Op_cm => +"cm", Op_w => +"w", Op_J_Cap => +"J", Op_j_Join => +"j",
+      Op_M_Miter => +"M", Op_d => +"d", Op_ri => +"ri", Op_i => +"i", Op_gs => +"gs", Op_m => +"m", Op_l => +"l",
+      Op_c => +"c", Op_v => +"v", Op_y => +"y", Op_h => +"h", Op_re => +"re", Op_S_Stroke => +"S",
+      Op_s_Close_Stroke => +"s", Op_f => +"f", Op_F_Fill => +"F", Op_f_Star => +"f*", Op_B_Fill_Stroke => +"B",
+      Op_B_Star => +"B*", Op_b_Close => +"b", Op_b_Star_Close => +"b*", Op_n => +"n", Op_W_Clip => +"W",
+      Op_W_Star => +"W*", Op_BT => +"BT", Op_ET => +"ET", Op_Tc => +"Tc", Op_Tw => +"Tw", Op_Tz => +"Tz",
+      Op_TL => +"TL", Op_Tf => +"Tf", Op_Tr => +"Tr", Op_Ts => +"Ts", Op_Td => +"Td", Op_TD_Lead => +"TD",
+      Op_Tm => +"Tm", Op_T_Star => +"T*", Op_Tj => +"Tj", Op_TJ_Array => +"TJ", Op_Quote => +"'",
+      Op_Double_Quote => +"""", Op_CS_Stroke => +"CS", Op_cs => +"cs", Op_SC_Stroke => +"SC", Op_sc => +"sc",
+      Op_SCN_Stroke => +"SCN", Op_scn => +"scn", Op_G_Stroke => +"G", Op_g => +"g", Op_RG_Stroke => +"RG",
+      Op_rg => +"rg", Op_K_Stroke => +"K", Op_k => +"k", Op_sh => +"sh", Op_Do => +"Do", Op_BI => +"BI",
+      Op_ID => +"ID", Op_EI => +"EI", Op_BMC => +"BMC", Op_BDC => +"BDC", Op_EMC => +"EMC", Op_MP => +"MP",
+      Op_DP => +"DP", Op_BX => +"BX", Op_EX => +"EX", Op_d0 => +"d0", Op_d1 => +"d1"];
+
+   function Spelling (Item : Operator) return String is (Spellings (Item).Text (1 .. Spellings (Item).Last));
 
    procedure Lookup (Word : String; Item : out Operator; Found : out Boolean) is
    begin
