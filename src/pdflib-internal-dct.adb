@@ -66,6 +66,45 @@ package body Pdflib.Internal.DCT is
       return -1;
    end Adobe_Transform;
 
+   --  Whether the header describes an 8-bit, 1-, 3- or 4-component image of known height.
+   function Supported (Info : Jpeglib.Decoding.Image_Info) return Boolean is
+     (not (Info.Precision /= 8 or else Info.Components not in 1 | 3 | 4 or else not Info.Height_Defined));
+
+   --  Whether the image dimensions are within the profile's image limits.
+   function Fits (Info : Jpeglib.Decoding.Image_Info; Profile : Pdflib.Limits.Limit_Profile) return Boolean is
+     (not (Long_Long_Integer (Info.Width) > Long_Long_Integer (Profile.Image_Width)
+           or else Long_Long_Integer (Info.Height) > Long_Long_Integer (Profile.Image_Height)
+           or else Long_Long_Integer (Info.Width) * Long_Long_Integer (Info.Height)
+                   > Long_Long_Integer (Profile.Image_Pixels)));
+
+   --  Whether the decode parameters carry a /ColorTransform entry.
+   function Has_Transform (Params : Objects.Object) return Boolean is
+     (Objects.Kind (Params) = Objects.Dictionary_Object and then Objects.Has_Key (Params, "ColorTransform"));
+
+   --  Whether the /ColorTransform entry is the integer 0 or 1.
+   function Valid_Transform (Params : Objects.Object) return Boolean is
+     (not (Objects.Kind (Objects.Get (Params, "ColorTransform")) /= Objects.Integer_Object
+           or else Objects.Integer_Value (Objects.Get (Params, "ColorTransform")) not in 0 .. 1));
+
+   --  Chooses jpeglib's colour model and output format for the component count and colour transform.
+   procedure Set_Model
+     (Components : Natural;
+      Transform  : Integer;
+      Options    : in out Jpeglib.Decoding.Options) is
+   begin
+      case Components is
+         when 1 =>
+            Options.Color_Model := Jpeglib.Grayscale;
+            Options.Output_Format := Jpeglib.Images.Gray_8;
+         when 3 =>
+            Options.Color_Model := (if Transform = 0 then Jpeglib.RGB else Jpeglib.YCbCr);
+            Options.Output_Format := Jpeglib.Images.RGB_24;
+         when others =>
+            Options.Color_Model := (if Transform in 1 | 2 then Jpeglib.YCCK else Jpeglib.CMYK);
+            Options.Output_Format := Jpeglib.Images.CMYK_32;
+      end case;
+   end Set_Model;
+
    procedure Decode
      (Op         : in out Budgets.Operation;
       Input      : Byte_Array;
@@ -139,16 +178,12 @@ package body Pdflib.Internal.DCT is
       end if;
       Info := Jpeglib.Decoding.Header (Decoder);
       Jpeglib.Decoding.Finalize (Decoder);
-      if Info.Precision /= 8 or else Info.Components not in 1 | 3 | 4 or else not Info.Height_Defined then
+      if not Supported (Info) then
          Free_Jpeg (Data);
          Op.Fail (Diagnostics.Image_Invalid, Unsupported_Feature, Result);
          return;
       end if;
-      if Long_Long_Integer (Info.Width) > Long_Long_Integer (Profile.Image_Width)
-        or else Long_Long_Integer (Info.Height) > Long_Long_Integer (Profile.Image_Height)
-        or else Long_Long_Integer (Info.Width) * Long_Long_Integer (Info.Height)
-                > Long_Long_Integer (Profile.Image_Pixels)
-      then
+      if not Fits (Info, Profile) then
          Free_Jpeg (Data);
          Op.Fail (Diagnostics.Limit_Exceeded, Resource_Limit_Exceeded, Result);
          return;
@@ -158,10 +193,8 @@ package body Pdflib.Internal.DCT is
       Components := Natural (Info.Components);
 
       --  Colour transform per the DCTDecode rules.
-      if Objects.Kind (Params) = Objects.Dictionary_Object and then Objects.Has_Key (Params, "ColorTransform") then
-         if Objects.Kind (Objects.Get (Params, "ColorTransform")) /= Objects.Integer_Object
-           or else Objects.Integer_Value (Objects.Get (Params, "ColorTransform")) not in 0 .. 1
-         then
+      if Has_Transform (Params) then
+         if not Valid_Transform (Params) then
             Free_Jpeg (Data);
             Op.Fail (Diagnostics.Filter_Parameters_Invalid, Invalid_Document, Result);
             return;
@@ -170,17 +203,7 @@ package body Pdflib.Internal.DCT is
       else
          Transform := Adobe_Transform (Input);
       end if;
-      case Components is
-         when 1 =>
-            Options.Color_Model := Jpeglib.Grayscale;
-            Options.Output_Format := Jpeglib.Images.Gray_8;
-         when 3 =>
-            Options.Color_Model := (if Transform = 0 then Jpeglib.RGB else Jpeglib.YCbCr);
-            Options.Output_Format := Jpeglib.Images.RGB_24;
-         when others =>
-            Options.Color_Model := (if Transform in 1 | 2 then Jpeglib.YCCK else Jpeglib.CMYK);
-            Options.Output_Format := Jpeglib.Images.CMYK_32;
-      end case;
+      Set_Model (Components, Transform, Options);
 
       declare
          Bytes   : constant Byte_Count := Byte_Count (Width) * Byte_Count (Height) * Byte_Count (Components);
