@@ -2452,8 +2452,10 @@ package body Pdflib.Internal.Content is
                Spaces    : constant Objects.Object :=
                  (if Objects.Kind (C.Resources) = Objects.Dictionary_Object then Objects.Get (C.Resources, "ColorSpace")
                   else Objects.Null_Value);
+               --  An OutputIntent profile without an object number cannot be told apart in the key.
                Shareable : constant Boolean :=
-                 Objects.Is_Null (Spaces) or else Objects.Kind (Spaces) = Objects.Reference_Object;
+                 (Objects.Is_Null (Spaces) or else Objects.Kind (Spaces) = Objects.Reference_Object)
+                 and then not (OI.Found and then OI.Reference.Number = 0);
                --  With Image_Resolution, a JPXDecode image is decoded for the samples it is drawn with.
                Last_Filter : constant Objects.Object :=
                  (if Objects.Kind (Objects.Get (Dict, "Filter")) = Objects.Array_Object
@@ -2473,13 +2475,14 @@ package body Pdflib.Internal.Content is
                Name      : constant Image_Cache.Key :=
                  (Number     => Ref.Number,
                   Generation => Natural (Ref.Generation),
-                  --  The intent selects the profile's tables, and DeviceCMYK depends on whether the
-                  --  OutputIntent converts it, so both are part of the key.
+                  --  The intent selects the profile's tables, and DeviceCMYK depends on which
+                  --  OutputIntent profile (the page's or the document's) converts it, so both are part of the key.
                   Context    => 8 * (if Objects.Kind (Spaces) = Objects.Reference_Object
                                      then Natural (Objects.Reference_Value (Spaces).Number) else 0)
                                 + 4 * Boolean'Pos (OI.Found) + ICC.Intent'Pos (C.GS.Intent),
                   Want_Width  => Want_W,
-                  Want_Height => Want_H);
+                  Want_Height => Want_H,
+                  Intent_Profile => (if OI.Found then OI.Reference else (0, 0)));
                Image     : Image_Cache.Handle;
                Id        : Natural;
                Inserted  : Boolean;
@@ -4197,7 +4200,7 @@ package body Pdflib.Internal.Content is
          return;
       end if;
       if Output_Intent /= null then
-         Output_Intents.Obtain (Output_Intent.all, Walk, Catalog, OI, Result);
+         Output_Intents.Obtain_Page (Output_Intent, Walk, Page_Dictionary, Catalog, OI, Result);
          if Result /= Success then
             return;
          end if;

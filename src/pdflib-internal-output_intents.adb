@@ -7,9 +7,10 @@ package body Pdflib.Internal.Output_Intents is
    use type Objects.Object_Kind;
    use type ICC.Outcome;
    use type Objects.Object_Number;
+   use type Objects.Reference;
 
-   procedure Read (Walk : in out Resolver.Traversal; Catalog : Objects.Object; Item : out Selection;
-                   Result : out Status)
+   procedure Read (Walk : in out Resolver.Traversal; Owner : Objects.Object; Item : out Selection;
+                   Result : out Status; Holder : access Cache := null)
    is
       Op      : constant not null access Budgets.Operation := Walk.Op;
       Intents : Objects.Object;
@@ -25,7 +26,10 @@ package body Pdflib.Internal.Output_Intents is
          Stream  : Objects.Object;
          N       : Objects.Object;
          Data    : Byte_Buffers.Owned;
-         Profile : ICC.Profile;
+         Value   : Profile_Outcome;
+         Ref     : Objects.Reference := (0, 0);
+         Keyed   : Boolean;
+         Hit     : Boolean := False;
          Outcome : ICC.Outcome := ICC.Malformed;
          Saved   : constant Budgets.Location := Op.Here;
          Before  : constant Diagnostics.Diagnostic_List := Op.Messages.all;
@@ -67,56 +71,75 @@ package body Pdflib.Internal.Output_Intents is
          if Objects.Stream_Number (Stream) /= 0 then
             Number := Long_Long_Integer (Objects.Stream_Number (Stream));
             Gen := Long_Long_Integer (Objects.Stream_Generation (Stream));
-            Op.Set_Object (Number, Gen);
+            Ref := (Objects.Stream_Number (Stream), Objects.Stream_Generation (Stream));
+         elsif Objects.Kind (Raw) = Objects.Reference_Object then
+            Ref := Objects.Reference_Value (Raw);
          end if;
-         Filters.Decode_Stream (Op.all, Walk.Owner.Source.all, Stream, Data, Result);
-         Op.Set_Location (Saved);
-         if Result /= Success then
-            if Fatal (Result) then
-               Done := True;
-               return;
+         Keyed := Holder /= null and then Ref.Number /= 0;
+         if Keyed then
+            Holder.Find_Profile (Ref, Hit, Value);
+         end if;
+         if not Hit then
+            if Number /= Diagnostics.No_Value then
+               Op.Set_Object (Number, Gen);
             end if;
-            --  An undecodable profile only loses the conversion.
-            Op.Messages.all := Before;
-            Op.Note ((if Result = Unsupported_Feature then Diagnostics.Colour_Space_Unsupported
-                      else Diagnostics.Resource_Invalid), Diagnostics.Warning, Object => Number, Generation => Gen);
-            Result := Success;
-            return;
+            Filters.Decode_Stream (Op.all, Walk.Owner.Source.all, Stream, Data, Result);
+            Op.Set_Location (Saved);
+            if Result /= Success then
+               if Fatal (Result) then
+                  Done := True;
+                  return;
+               end if;
+               --  An undecodable profile only loses the conversion.
+               Op.Messages.all := Before;
+               Value.Warned := True;
+               Value.Warning := (if Result = Unsupported_Feature then Diagnostics.Colour_Space_Unsupported
+                                 else Diagnostics.Resource_Invalid);
+               Result := Success;
+            else
+               if not Data.Is_Empty then
+                  ICC.Parse (Byte_Buffers.Data (Data) (1 .. Byte_Buffers.Length (Data)), 4,
+                             Natural (Op.Profile.Function_Samples), Value.Profile, Outcome);
+               end if;
+               case Outcome is
+                  when ICC.Usable =>
+                     Value.Usable := True;
+                  when ICC.Mismatch =>
+                     --  Without /N: an RGB or gray profile, skipped silently.
+                     Value.Warned := not Objects.Is_Null (N);
+                  when ICC.Malformed =>
+                     Value.Warned := True;
+                  when ICC.Unsupported =>
+                     Value.Warned := True;
+                     Value.Warning := Diagnostics.Colour_Space_Unsupported;
+                  when ICC.Too_Large =>
+                     Value.Warned := True;
+                     Value.Warning := Diagnostics.Limit_Exceeded;
+               end case;
+            end if;
+            if Keyed then
+               Holder.Keep_Profile (Ref, Value);   --  later pages and builds sharing the stream reuse it
+            end if;
          end if;
-         if not Data.Is_Empty then
-            ICC.Parse (Byte_Buffers.Data (Data) (1 .. Byte_Buffers.Length (Data)), 4,
-                       Natural (Op.Profile.Function_Samples), Profile, Outcome);
+         if Value.Usable then
+            Item.Found := True;
+            Item.Profile := Value.Profile;
+            Item.Reference := Ref;
+            Done := True;
+         elsif Value.Warned then
+            Op.Note (Value.Warning, Diagnostics.Warning, Object => Number, Generation => Gen);
          end if;
-         case Outcome is
-            when ICC.Usable =>
-               Item.Found := True;
-               Item.Profile := Profile;
-               Item.Reference :=
-                 (if Objects.Kind (Raw) = Objects.Reference_Object then Objects.Reference_Value (Raw) else (0, 0));
-               Done := True;
-            when ICC.Mismatch =>
-               if not Objects.Is_Null (N) then
-                  Op.Note (Diagnostics.Resource_Invalid, Diagnostics.Warning, Object => Number, Generation => Gen);
-               end if;   --  without /N: an RGB or gray profile, skipped silently
-            when ICC.Malformed =>
-               Op.Note (Diagnostics.Resource_Invalid, Diagnostics.Warning, Object => Number, Generation => Gen);
-            when ICC.Unsupported =>
-               Op.Note (Diagnostics.Colour_Space_Unsupported, Diagnostics.Warning, Object => Number,
-                        Generation => Gen);
-            when ICC.Too_Large =>
-               Op.Note (Diagnostics.Limit_Exceeded, Diagnostics.Warning, Object => Number, Generation => Gen);
-         end case;
       end Try;
 
       Done : Boolean;
    begin
       Item := (others => <>);
       Result := Success;
-      if Objects.Kind (Catalog) /= Objects.Dictionary_Object or else not Objects.Has_Key (Catalog, "OutputIntents")
+      if Objects.Kind (Owner) /= Objects.Dictionary_Object or else not Objects.Has_Key (Owner, "OutputIntents")
       then
          return;
       end if;
-      Walk.Direct (Objects.Get (Catalog, "OutputIntents"), Intents, Result);
+      Walk.Direct (Objects.Get (Owner, "OutputIntents"), Intents, Result);
       if Result /= Success then
          if not Fatal (Result) then
             Result := Success;
@@ -152,9 +175,36 @@ package body Pdflib.Internal.Output_Intents is
          end if;
       end Keep;
 
+      procedure Find_Profile (Reference : Objects.Reference; Found : out Boolean; Value : out Profile_Outcome) is
+      begin
+         Found := False;
+         for K in 1 .. Count loop
+            if Slots (K).Reference = Reference then
+               Found := True;
+               Value := Slots (K).Value;
+               return;
+            end if;
+         end loop;
+      end Find_Profile;
+
+      procedure Keep_Profile (Reference : Objects.Reference; Value : Profile_Outcome) is
+      begin
+         for K in 1 .. Count loop
+            if Slots (K).Reference = Reference then
+               return;
+            end if;
+         end loop;
+         if Count < Max_Profiles then   --  past the bound: not kept, read again when used
+            Count := Count + 1;
+            Slots (Count) := (Reference, Value);
+         end if;
+      end Keep_Profile;
+
+      function Profile_Count return Natural is (Count);
+
    end Cache;
 
-   procedure Obtain (Holder : in out Cache; Walk : in out Resolver.Traversal; Catalog : Objects.Object;
+   procedure Obtain (Holder : not null access Cache; Walk : in out Resolver.Traversal; Catalog : Objects.Object;
                      Item : out Selection; Result : out Status)
    is
       Op    : constant not null access Budgets.Operation := Walk.Op;
@@ -170,7 +220,7 @@ package body Pdflib.Internal.Output_Intents is
          Before : constant Diagnostics.Diagnostic_List := Op.Messages.all;
       begin
          Op.Messages.Clear;
-         Read (Walk, Catalog, Item, Result);
+         Read (Walk, Catalog, Item, Result, Holder);
          Notes := Op.Messages.all;
          Op.Messages.all := Before;
          Op.Messages.Append (Notes);
@@ -181,5 +231,18 @@ package body Pdflib.Internal.Output_Intents is
       Holder.Keep (Item, Notes);
       Holder.Get (Item, Notes);   --  a concurrent first reading may have been kept instead: the same outcome
    end Obtain;
+
+   procedure Obtain_Page (Holder : not null access Cache; Walk : in out Resolver.Traversal;
+                          Page, Catalog : Objects.Object; Item : out Selection; Result : out Status) is
+   begin
+      if Objects.Kind (Page) = Objects.Dictionary_Object and then Objects.Has_Key (Page, "OutputIntents") then
+         Read (Walk, Page, Item, Result, Holder);
+         if Result /= Success or else Item.Found then
+            return;
+         end if;
+         --  No usable CMYK profile among the page's intents: the document's applies (SPECIFICATION D30).
+      end if;
+      Obtain (Holder, Walk, Catalog, Item, Result);
+   end Obtain_Page;
 
 end Pdflib.Internal.Output_Intents;

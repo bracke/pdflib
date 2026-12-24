@@ -56,7 +56,9 @@ package Pdflib.Internal.Content is
    --  @param Image_Resolution Device pixels per canonical unit JPXDecode
    --  images are decoded for (0: in full; Display_Lists.Build).
    --  @param Output_Intent The document's OutputIntent cache, or null:
-   --  DeviceCMYK is then converted naively (SPECIFICATION D30).
+   --  DeviceCMYK is then converted naively (SPECIFICATION D30). The page's
+   --  own /OutputIntents, when it has a usable CMYK profile, take precedence
+   --  over the catalog's for everything drawn on the page.
    procedure Compile_Page
      (Walk            : in out Resolver.Traversal;
       Page_Dictionary : Objects.Object;

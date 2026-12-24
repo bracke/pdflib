@@ -1,11 +1,17 @@
 with Ada.Strings.Fixed;
 with Ada.Strings.Unbounded;
 with AUnit.Assertions;
+with Jpeglib.Encoding;
+with Jpeglib.Images;
+with Jpeglib.Results;
+with Jpeglib.Streams;
 with Pdflib.Diagnostics;
 with Pdflib.Display_Commands;
 with Pdflib.Display_Lists;
 with Pdflib.Documents;
 with Pdflib.Internal.Document_State;
+with Pdflib.Internal.Image_Cache;
+with Pdflib.Internal.Output_Intents;
 with Pdflib.Limits;
 with Pdflib.Rendering;
 with Pdflib.Testing.ICC_Builder;
@@ -374,6 +380,320 @@ package body Pdflib.Testing.Test_Output_Intents is
       Assert (First.Length = Second.Length, "the same diagnostics");
    end Read_Once;
 
+   ------------------------------------------------------------------
+   --  Page-level /OutputIntents (PDF 2.0)
+
+   type Text_List is array (Positive range <>) of Unbounded_String;
+
+   function "+" (Item : String) return Unbounded_String renames To_Unbounded_String;
+
+   --  Pages sharing content stream 3 and the same resources; Page_Keys (K) is
+   --  added to page K's dictionary (object 5 + Objects'Length + K - 1); Tree_Keys
+   --  to the page tree node. Extra objects are numbered from 5 as for File.
+   function Paged
+     (Content   : String;
+      Intents   : String;
+      Page_Keys : Text_List;
+      Resources : String := "";
+      Objects   : Extra_List := No_Extra;
+      Tree_Keys : String := "") return Byte_Array
+   is
+      W     : Writer.Writer;
+      First : constant Positive := 5 + Objects'Length;
+      Kids  : Unbounded_String;
+   begin
+      for K in Page_Keys'Range loop
+         Append (Kids, Natural'Image (First + K - Page_Keys'First) & " 0 R");
+      end loop;
+      W.Header;
+      W.Object (1, "<< /Type /Catalog /Pages 2 0 R" & (if Intents = "" then "" else " /OutputIntents " & Intents)
+                & " >>");
+      W.Object (2, "<< /Type /Pages /Kids [" & To_String (Kids) & " ] /Count" & Page_Keys'Length'Image & " "
+                & Tree_Keys & " >>");
+      W.Stream (3, "", Content);
+      W.Object (4, "<< >>");
+      for K in Objects'Range loop
+         if Objects (K).Stream then
+            W.Stream (5 + K - Objects'First, To_String (Objects (K).Dict), To_String (Objects (K).Data));
+         else
+            W.Object (5 + K - Objects'First, To_String (Objects (K).Dict));
+         end if;
+      end loop;
+      for K in Page_Keys'Range loop
+         W.Object (First + K - Page_Keys'First, "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 10 10]"
+                   & " /Resources << " & Resources & " >> /Contents 3 0 R " & To_String (Page_Keys (K)) & " >>");
+      end loop;
+      W.Classic_Xref ("<< /Size" & Natural'Image (First + Page_Keys'Length) & " /Root 1 0 R >>");
+      return W.Bytes;
+   end Paged;
+
+   --  Builds and renders page Page of an open document; the pixel at (X, 5).
+   function Run_Page (Doc : Documents.Document; Page : Positive; X : Natural := 5) return Outcome is
+      List   : DL.Display_List;
+      S      : R.Surface;
+      Render : Diagnostics.Diagnostic_List;
+      Result : Status;
+      Item   : Outcome;
+   begin
+      DL.Build (List, Doc, Page, Item.Messages, Result);
+      Assert (Result = Success, "build page" & Page'Image & ": " & Result'Image);
+      R.Render (List, 72.0, S, Render, Result);
+      Assert (Result = Success, "render: " & Result'Image);
+      Item.Messages.Append (Render);
+      Item.Pixel := R.Pixel (S, X, 5);
+      return Item;
+   end Run_Page;
+
+   --  Opens Data; page Page's outcome.
+   function Run_Paged (Data : Byte_Array; Page : Positive; X : Natural := 5) return Outcome is
+      Doc    : Documents.Document;
+      Result : Status;
+   begin
+      Documents.Open_Memory (Doc, Data, Limits.Default_Profile, Result);
+      Assert (Result = Success, "open: " & Result'Image);
+      return Run_Page (Doc, Page, X);
+   end Run_Paged;
+
+   --  Page intents: CMYK_AtoB gives gray 225 at K 0.5 (sRGB of Y 0.75) and black at K 1;
+   --  CMYK_Press 132 133 135 at K 0.5 and 40 40 40 at K 1.
+   Half_K : constant String := "0 0 0 0.5 k 0 0 10 10 re f";
+
+   ------------------------------------------------------------------
+   --  D30-06 a page's /OutputIntents take precedence over the catalog's
+
+   procedure Page_Intents (T : in out AUnit.Test_Cases.Test_Case'Class) is
+      pragma Unreferenced (T);
+      --  Objects: 5 Press (the catalog's), 6 AtoB, 7 the page intent dictionary.
+      Profiles : constant Extra_List :=
+        [Str ("/N 4", IB.CMYK_Press), Str ("/N 4", IB.CMYK_AtoB), Obj (Intent (6))];
+      Item     : Outcome;
+   begin
+      --  Page 1 has its own intent, page 2 none: each page its own profile.
+      Item := Run_Paged (Paged (Half_K, "[" & Intent (5) & "]", [+"/OutputIntents [7 0 R]", +""],
+                                Objects => Profiles), 1);
+      Check (Item, 225, 225, 225, "the page's own intent", 2);
+      Assert (Quiet (Item), "the page's intent: no warning");
+      Check (Run_Paged (Paged (Half_K, "[" & Intent (5) & "]", [+"/OutputIntents [7 0 R]", +""],
+                               Objects => Profiles), 2), 132, 133, 135, "a page without the key: the catalog's");
+      --  Without a catalog intent, and with a direct page array.
+      Check (Run_Paged (Paged (Half_K, "", [+("/OutputIntents [" & Intent (6) & "]")], Objects => Profiles), 1),
+             225, 225, 225, "a page intent without a catalog intent", 2);
+      --  The key is not inherited from the page tree (ISO 32000-2 Table 31).
+      Check (Run_Paged (Paged (Half_K, "[" & Intent (5) & "]", [+""], Objects => Profiles,
+                               Tree_Keys => "/OutputIntents [7 0 R]"), 1),
+             132, 133, 135, "not inherited from the page tree");
+      Check (Run_Paged (Paged (Half_K, "", [+""], Objects => Profiles, Tree_Keys => "/OutputIntents [7 0 R]"), 1),
+             128, 128, 128, "not inherited: naive without a catalog intent", 1);
+      --  Forms, patterns and annotation appearances drawn on the page use the page's intent.
+      declare
+         --  8 a form, 9 an appearance stream, 10 a tiling pattern.
+         More : constant Extra_List :=
+           Profiles & Extra_List'[Str ("/Type /XObject /Subtype /Form /BBox [0 0 10 10]", Half_K),
+                                  Str ("/Type /XObject /Subtype /Form /BBox [0 0 10 10]", Half_K),
+                                  Str ("/PatternType 1 /PaintType 1 /TilingType 1 /BBox [0 0 10 10]"
+                                       & " /XStep 10 /YStep 10 /Resources << >>", Half_K)];
+         Keys : constant Text_List :=
+           [+"/OutputIntents [7 0 R] /Annots [<< /Type /Annot /Subtype /Square /Rect [6 0 9 10] /F 4"
+             & " /AP << /N 9 0 R >> >>]"];
+         Data : constant Byte_Array :=
+           Paged ("q 0 0 3 10 re W n /Fm0 Do Q /Pattern cs /P0 scn 3 0 3 10 re f", "[" & Intent (5) & "]", Keys,
+                  "/XObject << /Fm0 8 0 R >> /Pattern << /P0 10 0 R >>", More);
+      begin
+         Check (Run_Paged (Data, 1, X => 1), 225, 225, 225, "a form on the page", 2);
+         Check (Run_Paged (Data, 1, X => 4), 225, 225, 225, "a pattern on the page", 2);
+         Check (Run_Paged (Data, 1, X => 7), 225, 225, 225, "an annotation appearance on the page", 2);
+      end;
+   end Page_Intents;
+
+   ------------------------------------------------------------------
+   --  D30-07 a page array without a usable CMYK profile falls back to the catalog's
+
+   procedure Page_Fallback (T : in out AUnit.Test_Cases.Test_Case'Class) is
+      pragma Unreferenced (T);
+      Press     : constant String := IB.CMYK_Press;
+      --  5 Press (the catalog's), 6 an RGB profile, 7 a truncated CMYK profile, 8 AtoB.
+      Profiles  : constant Extra_List :=
+        [Str ("/N 4", Press), Str ("/N 3", IB.RGB_Matrix), Str ("/N 4", Press (Press'First .. Press'First + 199)),
+         Str ("/N 4", IB.CMYK_AtoB)];
+      Catalog   : constant String := "[" & Intent (5) & "]";
+      Item      : Outcome;
+   begin
+      Item := Run_Paged (Paged (Half_K, Catalog, [+("/OutputIntents [" & Intent (6, "GTS_PDFA1") & "]")],
+                                Objects => Profiles), 1);
+      Check (Item, 132, 133, 135, "only an RGB page intent: the catalog's");
+      Assert (Quiet (Item), "only an RGB page intent: no warning");
+      Item := Run_Paged (Paged (Half_K, Catalog, [+("/OutputIntents [" & Intent (7) & "]")], Objects => Profiles), 1);
+      Check (Item, 132, 133, 135, "an unusable page profile: the catalog's");
+      Assert (Warned (Item, Diagnostics.Resource_Invalid), "an unusable page profile is warned");
+      Item := Run_Paged (Paged (Half_K, Catalog, [+"/OutputIntents []"], Objects => Profiles), 1);
+      Check (Item, 132, 133, 135, "an empty page array: the catalog's");
+      Item := Run_Paged (Paged (Half_K, Catalog, [+"/OutputIntents 5 0 R"], Objects => Profiles), 1);
+      Check (Item, 132, 133, 135, "a page OutputIntents that is no array: the catalog's");
+      Assert (Warned (Item, Diagnostics.Object_Malformed), "a page OutputIntents that is no array is warned");
+      --  The page's entries keep array order: a usable profile after an unusable one is used.
+      Item := Run_Paged (Paged (Half_K, Catalog, [+("/OutputIntents [" & Intent (7) & Intent (8) & "]")],
+                                Objects => Profiles), 1);
+      Check (Item, 225, 225, 225, "the page's next usable intent", 2);
+      Assert (Warned (Item, Diagnostics.Resource_Invalid), "the page's unusable one is warned");
+      --  No usable profile anywhere: naive.
+      Item := Run_Paged (Paged (Half_K, "", [+("/OutputIntents [" & Intent (7) & "]")], Objects => Profiles), 1);
+      Check (Item, 128, 128, 128, "no usable intent: naive", 1);
+      Assert (Approximate (Item), "naive is approximate");
+   end Page_Fallback;
+
+   ------------------------------------------------------------------
+   --  D30-08 decoded images and parsed profiles shared across pages
+
+   procedure Shared_Across_Pages (T : in out AUnit.Test_Cases.Test_Case'Class) is
+      pragma Unreferenced (T);
+      Black : constant String := [Character'Val (0), Character'Val (0), Character'Val (0), Character'Val (255)];
+      --  5 Press, 6 AtoB, 7 the image, 8 and 9 two page intent dictionaries over AtoB.
+      Objects : constant Extra_List :=
+        [Str ("/N 4", IB.CMYK_Press), Str ("/N 4", IB.CMYK_AtoB),
+         Str ("/Type /XObject /Subtype /Image /Width 1 /Height 1 /ColorSpace /DeviceCMYK /BitsPerComponent 8", Black),
+         Obj (Intent (6)), Obj (Intent (6, "GTS_PDFA1"))];
+      Content : constant String := "q 10 0 0 10 0 0 cm /Im0 Do Q";
+      Res     : constant String := "/XObject << /Im0 7 0 R >>";
+
+      procedure Two_Pages (Data : Byte_Array; First, Second : Natural; Images, Profiles : Natural; Label : String) is
+         Doc    : Documents.Document;
+         Result : Status;
+         State  : Internal.Document_State.State_Access;
+      begin
+         Documents.Open_Memory (Doc, Data, Limits.Default_Profile, Result);
+         Assert (Result = Success, Label & ": open");
+         State := Internal.Document_State.Get (Doc);
+         Check (Run_Page (Doc, 1), First, First, First, Label & ": page 1", 2);
+         Check (Run_Page (Doc, 2), Second, Second, Second, Label & ": page 2", 2);
+         Check (Run_Page (Doc, 1), First, First, First, Label & ": page 1 again", 2);
+         Assert (Internal.Image_Cache.Length (State.Images) = Images,
+                 Label & ": decoded images" & Internal.Image_Cache.Length (State.Images)'Image);
+         Assert (State.Output_Intent.Profile_Count = Profiles,
+                 Label & ": profiles kept" & State.Output_Intent.Profile_Count'Image);
+      end Two_Pages;
+   begin
+      --  Different intents: the image is decoded for each.
+      Two_Pages (Paged (Content, "[" & Intent (5) & "]", [+"/OutputIntents [8 0 R]", +""], Res, Objects), 0, 40, 2, 2,
+             "page and catalog intents");
+      --  The same profile through two intent dictionaries: one decode, one parse.
+      Two_Pages (Paged (Content, "[" & Intent (5) & "]", [+"/OutputIntents [8 0 R]", +"/OutputIntents [9 0 R]"], Res,
+                    Objects), 0, 0, 1, 1, "one profile on two pages");
+      --  Both pages on the catalog's intent.
+      Two_Pages (Paged (Content, "[" & Intent (5) & "]", [+"", +""], Res, Objects), 40, 40, 1, 1,
+                 "the catalog's on both");
+      --  A hostile file: more distinct page profiles than are kept. Each page still converts.
+      declare
+         Count : constant := Internal.Output_Intents.Max_Profiles + 2;
+         Many  : Extra_List (1 .. Count);
+         Keys  : Text_List (1 .. Count);
+         Doc    : Documents.Document;
+         Result : Status;
+         State  : Internal.Document_State.State_Access;
+      begin
+         for K in 1 .. Count loop
+            Many (K) := Str ("/N 4", IB.CMYK_AtoB);
+            Keys (K) := +("/OutputIntents [" & Intent (4 + K) & "]");
+         end loop;
+         Documents.Open_Memory (Doc, Paged (Half_K, "", Keys, Objects => Many), Limits.Default_Profile, Result);
+         Assert (Result = Success, "many: open");
+         State := Internal.Document_State.Get (Doc);
+         for K in 1 .. Count loop
+            Check (Run_Page (Doc, K), 225, 225, 225, "many: page" & K'Image, 2);
+         end loop;
+         Check (Run_Page (Doc, Count), 225, 225, 225, "many: the last page again", 2);
+         Assert (State.Output_Intent.Profile_Count = Internal.Output_Intents.Max_Profiles,
+                 "many: at most Max_Profiles kept");
+      end;
+   end Shared_Across_Pages;
+
+   ------------------------------------------------------------------
+   --  D30-09 DCTDecode and JPXDecode CMYK images
+
+   --  An 8 x 8 baseline JPEG of one CMYK colour (no Adobe marker: not inverted).
+   function Flat_JPEG (C, M, Y, K : Natural) return String is
+      Size    : constant := 8;
+      Input   : aliased Jpeglib.Streams.Byte_Array := [1 .. Size * Size * 4 => 0];
+      Storage : aliased Jpeglib.Streams.Byte_Array := [1 .. 16_384 => 0];
+      Target  : aliased Jpeglib.Streams.Fixed_Buffer_Destination;
+      Coder   : Jpeglib.Encoding.Encoder;
+      Outcome : Jpeglib.Results.Result;
+   begin
+      for P in 0 .. Size * Size - 1 loop
+         Input (1 + 4 * P) := Jpeglib.Byte (C);
+         Input (2 + 4 * P) := Jpeglib.Byte (M);
+         Input (3 + 4 * P) := Jpeglib.Byte (Y);
+         Input (4 + 4 * P) := Jpeglib.Byte (K);
+      end loop;
+      Jpeglib.Streams.Open (Target, Storage'Unchecked_Access);
+      Jpeglib.Encoding.Initialize
+        (Coder, Target'Access, (Quality => 100, Subsampling => Jpeglib.Encoding.Subsampling_444, others => <>));
+      Outcome := Jpeglib.Encoding.Encode_Image
+        (Coder, (Descriptor => (Width => Size, Height => Size, Format => Jpeglib.Images.CMYK_32,
+                                Stride => Jpeglib.Row_Stride (Size * 4),
+                                Accessible_Bytes => Jpeglib.Byte_Count (Size * Size * 4)),
+                 Storage => Input'Unchecked_Access));
+      Assert (Jpeglib.Results.Succeeded (Outcome), "jpeg encode");
+      declare
+         Last : constant Natural := Natural (Jpeglib.Streams.Offset (Target));
+         Text : String (1 .. Last);
+      begin
+         for K in 1 .. Last loop
+            Text (K) := Character'Val (Natural (Storage (K)));
+         end loop;
+         return Text;
+      end;
+   end Flat_JPEG;
+
+   --  Bytes from hexadecimal text.
+   function From_Hex (Text : String) return String is
+      Item : String (1 .. Text'Length / 2);
+   begin
+      for K in Item'Range loop
+         Item (K) := Character'Val (Natural'Value ("16#" & Text (Text'First + 2 * K - 2 .. Text'First + 2 * K - 1)
+                                    & "#"));
+      end loop;
+      return Item;
+   end From_Hex;
+
+   --  A JPEG 2000 codestream written by hand: 1 x 1, four unsigned 8-bit
+   --  components, no wavelet levels, one layer, and four empty packets, so
+   --  every sample is the DC level 128. Without a JP2 colour box four
+   --  components are CMYK (SPECIFICATION D19).
+   JPX_CMYK : constant String := From_Hex
+     ("FF4F"                                                         --  SOC
+      & "FF510032" & "0000" & "00000001" & "00000001" & "00000000" & "00000000"
+      & "00000001" & "00000001" & "00000000" & "00000000" & "0004"
+      & "070101" & "070101" & "070101" & "070101"                    --  SIZ
+      & "FF52000C" & "00" & "00" & "0001" & "00" & "00" & "04" & "04" & "00" & "01"   --  COD: 5/3, no levels
+      & "FF5C0004" & "40" & "40"                                     --  QCD: no quantization
+      & "FF90000A" & "0000" & "00000012" & "00" & "01"               --  SOT
+      & "FF93" & "00000000"                                          --  SOD, four empty packets
+      & "FFD9");                                                     --  EOC
+
+   procedure Coded_Images (T : in out AUnit.Test_Cases.Test_Case'Class) is
+      pragma Unreferenced (T);
+      Item : Outcome;
+      Half : Outcome;
+   begin
+      Item := Run (Press_File ("q 10 0 0 10 0 0 cm /Im0 Do Q", "/XObject << /Im0 6 0 R >>",
+                               More => [Str ("/Type /XObject /Subtype /Image /Width 8 /Height 8 /ColorSpace /DeviceCMYK"
+                                             & " /BitsPerComponent 8 /Filter /DCTDecode", Flat_JPEG (255, 0, 0, 0))]));
+      Check (Item, 0, 151, 218, "a DCTDecode CMYK image", 3);
+      Assert (not Approximate (Item), "the DCT image is not approximate");
+      --  JPXDecode without /ColorSpace: the data's CMYK takes the same path.
+      Half := Run (Press_File ("0.50196 0.50196 0.50196 0.50196 k 0 0 10 10 re f"));
+      Item := Run (Press_File ("q 10 0 0 10 0 0 cm /Im0 Do Q", "/XObject << /Im0 6 0 R >>",
+                               More => [Str ("/Type /XObject /Subtype /Image /Width 1 /Height 1 /Filter /JPXDecode",
+                                             JPX_CMYK)]));
+      Check (Item, Natural (Half.Pixel.R), Natural (Half.Pixel.G), Natural (Half.Pixel.B),
+             "a JPXDecode CMYK image without /ColorSpace");
+      Assert (not Approximate (Item), "the JPX image is not approximate");
+      Item := Run (Press_File ("q 10 0 0 10 0 0 cm /Im0 Do Q", "/XObject << /Im0 6 0 R >>",
+                               More => [Str ("/Type /XObject /Subtype /Image /Width 1 /Height 1 /Filter /JPXDecode",
+                                             JPX_CMYK)]), Use_OI => False);
+      Check (Item, 64, 64, 64, "the JPX image when off: naive", 1);
+   end Coded_Images;
+
    overriding procedure Register_Tests (T : in out Test) is
       use AUnit.Test_Cases.Registration;
    begin
@@ -386,6 +706,15 @@ package body Pdflib.Testing.Test_Output_Intents is
       Register_Routine (T, Everywhere'Access,
                         "D30-04 images, inline images, Indexed, Separation, shadings and patterns over DeviceCMYK");
       Register_Routine (T, Read_Once'Access, "D30-05 the profile is read once per document, by the first build");
+      Register_Routine (T, Page_Intents'Access,
+                        "D30-06 a page's /OutputIntents take precedence over the catalog's, also for forms,"
+                        & " patterns and annotations; not inherited");
+      Register_Routine (T, Page_Fallback'Access,
+                        "D30-07 a page array without a usable CMYK profile falls back to the catalog's");
+      Register_Routine (T, Shared_Across_Pages'Access,
+                        "D30-08 images shared by pages with different intents decode apart; shared profiles"
+                        & " parse once, bounded");
+      Register_Routine (T, Coded_Images'Access, "D30-09 DCTDecode and JPXDecode CMYK images through the intent");
    end Register_Tests;
 
 end Pdflib.Testing.Test_Output_Intents;

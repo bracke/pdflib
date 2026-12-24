@@ -69,9 +69,9 @@ package Pdflib.Display_Lists is
    --  list renders at any resolution, those images coarser above this one;
    --  Image reports the size decoded. Negative or non-finite values are
    --  Invalid_Argument.
-   --  @param Use_Output_Intent True (the default): when the catalog's
-   --  /OutputIntents has a usable CMYK destination profile (the first in
-   --  array order), DeviceCMYK, wherever it is used and unless a
+   --  @param Use_Output_Intent True (the default): when the page's own
+   --  /OutputIntents (PDF 2.0), else the catalog's, has a usable CMYK
+   --  destination profile (the first in array order), DeviceCMYK, wherever it is used and unless a
    --  DefaultCMYK resource replaces it, is converted through that profile
    --  under the current rendering intent to sRGB, so its colours arrive as
    --  DeviceRGB and are not flagged Approximate_Colour; an unusable profile
