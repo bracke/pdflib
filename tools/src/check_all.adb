@@ -215,34 +215,36 @@ procedure Check_All is
    --  library, which §4 forbids) does not count.
    procedure Check_Release_Manifest is
       Stage    : constant String := Root & "/obj/release/pdflib";
-      Manifest : constant String := Project_Tools.Files.Read_Raw_File (Root & "/alire.toml");
-      Staged   : Unbounded_String;
-      Missing  : Unbounded_String;
-      Valid    : Boolean := True;
-      First    : Positive := Manifest'First;
-      In_Pin   : Boolean := False;
       Crates   : constant array (Positive range <>) of Unbounded_String :=
         [A ("zlib"), A ("jpeglib"), A ("textrender"), A ("imagelib"), A ("giflib")];
-   begin
-      Project_Tools.Files.Delete_Tree (Stage);
-      Ada.Directories.Create_Path (Stage);
-      Project_Tools.Files.Copy_Filtered_Tree (Root & "/src", Stage & "/src", [1 .. 0 => <>], [1 .. 0 => <>]);
-      Project_Tools.Files.Copy_Filtered_Tree (Root & "/share", Stage & "/share", [1 .. 0 => <>], [1 .. 0 => <>]);
-      for Name of Project_Tools.Files.Name_List'
-        [A ("pdflib.gpr"), A ("LICENSE"), A ("NOTICE.md"), A ("README.md"), A ("CHANGELOG.md")]
-      loop
-         Project_Tools.Files.Copy_File (Root & "/" & To_String (Name), Stage & "/" & To_String (Name));
-      end loop;
-      --  Drop each [[pins]] table (header to the next blank line) and the comment lines about the pins.
-      while First <= Manifest'Last loop
-         declare
-            Last : Natural := Ada.Strings.Fixed.Index (Manifest (First .. Manifest'Last), [ASCII.LF]);
-         begin
-            if Last = 0 then
-               Last := Manifest'Last + 1;
-            end if;
+
+      --  Copies the release sources into a fresh Stage.
+      procedure Stage_Sources is
+      begin
+         Project_Tools.Files.Delete_Tree (Stage);
+         Ada.Directories.Create_Path (Stage);
+         Project_Tools.Files.Copy_Filtered_Tree (Root & "/src", Stage & "/src", [1 .. 0 => <>], [1 .. 0 => <>]);
+         Project_Tools.Files.Copy_Filtered_Tree
+           (Root & "/share", Stage & "/share", [1 .. 0 => <>], [1 .. 0 => <>]);
+         for Name of Project_Tools.Files.Name_List'
+           [A ("pdflib.gpr"), A ("LICENSE"), A ("NOTICE.md"), A ("README.md"), A ("CHANGELOG.md")]
+         loop
+            Project_Tools.Files.Copy_File (Root & "/" & To_String (Name), Stage & "/" & To_String (Name));
+         end loop;
+      end Stage_Sources;
+
+      --  Manifest without each [[pins]] table (header to the next blank line) and the comment lines about
+      --  the pins.
+      function Without_Pins (Manifest : String) return String is
+         Staged : Unbounded_String;
+         First  : Positive := Manifest'First;
+         In_Pin : Boolean := False;
+      begin
+         while First <= Manifest'Last loop
             declare
-               Line : constant String := Manifest (First .. Last - 1);
+               Found : constant Natural := Ada.Strings.Fixed.Index (Manifest (First .. Manifest'Last), [ASCII.LF]);
+               Last  : constant Positive := (if Found = 0 then Manifest'Last + 1 else Found);
+               Line  : constant String := Manifest (First .. Last - 1);
             begin
                if Line = "[[pins]]" then
                   In_Pin := True;
@@ -254,17 +256,23 @@ procedure Check_All is
                then
                   Append (Staged, Line & ASCII.LF);
                end if;
+               First := Last + 1;
             end;
-            First := Last + 1;
-         end;
-      end loop;
-      declare
+         end loop;
+         return To_String (Staged);
+      end Without_Pins;
+
+      --  Writes Text to the file Path.
+      procedure Write_File (Path, Text : String) is
          File : Ada.Text_IO.File_Type;
       begin
-         Ada.Text_IO.Create (File, Ada.Text_IO.Out_File, Stage & "/alire.toml");
-         Ada.Text_IO.Put (File, To_String (Staged));
+         Ada.Text_IO.Create (File, Ada.Text_IO.Out_File, Path);
+         Ada.Text_IO.Put (File, Text);
          Ada.Text_IO.Close (File);
-      end;
+      end Write_File;
+
+      --  True when project_tools accepts the staged crate and its release manifest.
+      function Staged_Manifest_Valid return Boolean is
       begin
          Project_Tools.Alire_Manifests.Require_Staged_Crate_Source (Stage, "pdflib", "pdflib.gpr", Quiet => True);
          Project_Tools.Alire_Manifests.Require_Release_Dependencies
@@ -274,32 +282,49 @@ procedure Check_All is
          Project_Tools.Files.Require_Contains
            (Stage & "/alire.toml", "zlib = ""^0.1.0""", "release manifest must constrain zlib to ^0.1.0",
             Quiet => True);
+         return True;
       exception
          when Program_Error =>
-            Valid := False;
+            return False;
+      end Staged_Manifest_Valid;
+
+      --  The names (each after a space) of the crates that alr show does not find in the indexes.
+      function Missing_Crates return String is
+         Missing : Unbounded_String;
+      begin
+         for Name of Crates loop
+            declare
+               Status : aliased Integer := -1;
+               Output : constant String :=
+                 Processes.Command_Output
+                   (Alr, GNAT.OS_Lib.Argument_List'[new String'("-n"), new String'("show"),
+                                                    new String'(To_String (Name))],
+                    Status => Status'Access, Err_To_Out => True);
+            begin
+               if Status /= 0 or else Ada.Strings.Fixed.Index (Output, "Not found") > 0 then
+                  Append (Missing, " " & Name);
+               end if;
+            end;
+         end loop;
+         return To_String (Missing);
+      end Missing_Crates;
+
+      Manifest : constant String := Project_Tools.Files.Read_Raw_File (Root & "/alire.toml");
+   begin
+      Stage_Sources;
+      Write_File (Stage & "/alire.toml", Without_Pins (Manifest));
+      Report ("P16-02 release manifest staged without local pins (obj/release/pdflib)", Staged_Manifest_Valid);
+      declare
+         Missing : constant String := Missing_Crates;
+      begin
+         if Missing'Length = 0 then
+            Report ("P16-02 release dependencies resolve to native crates of the configured indexes", True);
+         else
+            Report_Pending ("P16-02 release dependencies resolve to native crates of the configured indexes;"
+                            & " not in any index:" & Missing & " (release blocked, ROADMAP B7)",
+                            "not published");
+         end if;
       end;
-      Report ("P16-02 release manifest staged without local pins (obj/release/pdflib)", Valid);
-      for Name of Crates loop
-         declare
-            Status : aliased Integer := -1;
-            Output : constant String :=
-              Processes.Command_Output
-                (Alr, GNAT.OS_Lib.Argument_List'[new String'("-n"), new String'("show"),
-                                                 new String'(To_String (Name))],
-                 Status => Status'Access, Err_To_Out => True);
-         begin
-            if Status /= 0 or else Ada.Strings.Fixed.Index (Output, "Not found") > 0 then
-               Append (Missing, " " & Name);
-            end if;
-         end;
-      end loop;
-      if Length (Missing) = 0 then
-         Report ("P16-02 release dependencies resolve to native crates of the configured indexes", True);
-      else
-         Report_Pending ("P16-02 release dependencies resolve to native crates of the configured indexes;"
-                         & " not in any index:" & To_String (Missing) & " (release blocked, ROADMAP B7)",
-                         "not published");
-      end if;
    end Check_Release_Manifest;
 
    --  B8: ada_quality's TST-03 reads coverage/gcov-summary.txt, check_coverage's line counts bound to
@@ -445,71 +470,77 @@ procedure Check_All is
          end loop;
          return False;
       end Allowed_Unit;
-   begin
-      if not Ada.Directories.Exists (Binder) then
-         Report ("P01-05 dependency link closure (binder file missing; run after alr test)", False);
-         return;
-      end if;
-      declare
-         Text : constant String := Project_Tools.Files.Read_Raw_File (Binder);
-         Pos  : Natural := Text'First;
+
+      --  Counts in Bad (and reports) each unit of the binder file Text outside the allowed hierarchies.
+      procedure Check_Binder_Units (Text : String) is
+         Pos : Natural := Text'First;
       begin
          --  Elaboration comments in the binder file read "   --  <Unit> (spec|body)".
          loop
             Pos := Ada.Strings.Fixed.Index (Text (Pos .. Text'Last), "--  ");
             exit when Pos = 0;
             declare
-               Line_End : Natural := Ada.Strings.Fixed.Index (Text (Pos .. Text'Last), [1 => ASCII.LF]);
+               Found    : constant Natural := Ada.Strings.Fixed.Index (Text (Pos .. Text'Last), [1 => ASCII.LF]);
+               Line_End : constant Positive := (if Found = 0 then Text'Last + 1 else Found);
+               Line     : constant String := Text (Pos + 4 .. Line_End - 1);
             begin
-               if Line_End = 0 then
-                  Line_End := Text'Last + 1;
+               if Ada.Strings.Fixed.Index (Line, " (spec)") > 0 or else Ada.Strings.Fixed.Index (Line, " (body)") > 0
+               then
+                  declare
+                     Name : constant String := Line (Line'First .. Ada.Strings.Fixed.Index (Line, " (") - 1);
+                  begin
+                     if not Allowed_Unit (Name) then
+                        Ada.Text_IO.Put_Line ("  unexpected linked unit: " & Name);
+                        Bad := Bad + 1;
+                     end if;
+                  end;
                end if;
-               declare
-                  Line : constant String := Text (Pos + 4 .. Line_End - 1);
-               begin
-                  if Ada.Strings.Fixed.Index (Line, " (spec)") > 0 or else Ada.Strings.Fixed.Index (Line, " (body)") > 0
-                  then
-                     declare
-                        Name : constant String := Line (Line'First .. Ada.Strings.Fixed.Index (Line, " (") - 1);
-                     begin
-                        if not Allowed_Unit (Name) then
-                           Ada.Text_IO.Put_Line ("  unexpected linked unit: " & Name);
-                           Bad := Bad + 1;
-                        end if;
-                     end;
-                  end if;
-               end;
                Pos := Line_End;
                exit when Pos >= Text'Last;
             end;
          end loop;
-      end;
+      end Check_Binder_Units;
+
+      --  True when Name is an allowlisted external.
+      function Allowed_External (Name : String) return Boolean is
+         Found : Boolean := False;
+      begin
+         for Ext of Allowed_Externals loop
+            Found := Found or else To_String (Ext) = Name;
+         end loop;
+         return Found;
+      end Allowed_External;
+
+      --  Counts in Bad (and reports) each External_Name of the source file Source that is not allowlisted.
+      procedure Check_Externals (Source : String) is
+         Text : constant String := Project_Tools.Files.Read_Raw_File (Source);
+         Pos  : Natural := Text'First;
+      begin
+         loop
+            Pos := Ada.Strings.Fixed.Index (Text (Pos .. Text'Last), "External_Name => """);
+            exit when Pos = 0;
+            declare
+               First : constant Positive := Pos + 18;
+               Last  : constant Natural := Ada.Strings.Fixed.Index (Text (First .. Text'Last), """") - 1;
+               Name  : constant String := Text (First .. Last);
+            begin
+               if not Allowed_External (Name) then
+                  Ada.Text_IO.Put_Line ("  foreign entry point " & Name & " in " & Source);
+                  Bad := Bad + 1;
+               end if;
+               Pos := Last + 1;
+            end;
+         end loop;
+      end Check_Externals;
+   begin
+      if not Ada.Directories.Exists (Binder) then
+         Report ("P01-05 dependency link closure (binder file missing; run after alr test)", False);
+         return;
+      end if;
+      Check_Binder_Units (Project_Tools.Files.Read_Raw_File (Binder));
       for Dir of Dependency_Sources loop
          for Source of Project_Tools.Files.List_Tree (To_String (Dir), "*.adb") loop
-            declare
-               Text : constant String := Project_Tools.Files.Read_Raw_File (To_String (Source));
-               Pos  : Natural := Text'First;
-            begin
-               loop
-                  Pos := Ada.Strings.Fixed.Index (Text (Pos .. Text'Last), "External_Name => """);
-                  exit when Pos = 0;
-                  declare
-                     First : constant Positive := Pos + 18;
-                     Last  : constant Natural := Ada.Strings.Fixed.Index (Text (First .. Text'Last), """") - 1;
-                     Name  : constant String := Text (First .. Last);
-                     Found : Boolean := False;
-                  begin
-                     for Ext of Allowed_Externals loop
-                        Found := Found or else To_String (Ext) = Name;
-                     end loop;
-                     if not Found then
-                        Ada.Text_IO.Put_Line ("  foreign entry point " & Name & " in " & To_String (Source));
-                        Bad := Bad + 1;
-                     end if;
-                     Pos := Last + 1;
-                  end;
-               end loop;
-            end;
+            Check_Externals (To_String (Source));
          end loop;
       end loop;
       Report ("P01-05 dependency link closure is native Ada (OS file primitives allowlisted)", Bad = 0);
