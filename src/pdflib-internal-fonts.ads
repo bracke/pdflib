@@ -92,6 +92,19 @@ package Pdflib.Internal.Fonts is
    --  @return Whether it is a composite font with a vertical CMap (WMode 1).
    function Vertical (Item : Font) return Boolean;
 
+   --  What of a language matters to a loaded font (SPECIFICATION D31): for
+   --  a CJK substitute whose collection the language rules chose, the
+   --  language's collection (and, in vertical writing, whether it is of
+   --  Hong Kong); for a CNS1 substitute in vertical writing, whether the
+   --  language is that of Hong Kong; for every other font nothing. A font
+   --  loaded with Settings of one language looks the same under another
+   --  exactly when their keys are equal.
+   --  @param Item A loaded font.
+   --  @param Language A language.
+   --  @return Its key: No_Language when nothing of it matters.
+   function Language_Key
+     (Item : Font; Language : Font_Substitutes.Language_Choice) return Font_Substitutes.Language_Choice;
+
    --  @param Item A loaded font.
    --  @return Whether it is a composite font.
    function Is_Composite (Item : Font) return Boolean;
@@ -301,6 +314,9 @@ private
    --  The Adobe collections with a bundled collection-to-Unicode map.
    type Ordering is (No_Ordering, GB1, CNS1, Japan1, Korea1);
 
+   --  What of the language a font depends on: see Language_Key.
+   type Language_Dependence is (Independent, By_Region, By_Language);
+
    function To_Ordering (Registry, Name : String) return Ordering is
      (if Registry /= "Adobe" then No_Ordering
       elsif Name = "GB1" then GB1 elsif Name = "CNS1" then CNS1 elsif Name = "Japan1" then Japan1
@@ -348,6 +364,8 @@ private
       Has_Collection : Boolean := False;
       Ordering_Name : Ordering := No_Ordering;
       CJK_Substitute : Boolean := False;   --  a CID font drawn with the caller's CJK font (D31)
+      Language_Use  : Language_Dependence := Independent;   --  what of the language chose it (D31)
+      Vertical_Language : String (1 .. 4) := "dflt";   --  the substitute's OpenType language system
       Collection_Glyphs : Boolean := False;   --  Collection is loaded for glyphs only, not for text
       Inverse       : Integer_Vectors.Vector;   --  glyph to scalar; -1 none, -2 several
       Has_Inverse   : Boolean := False;

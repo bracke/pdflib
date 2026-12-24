@@ -212,8 +212,26 @@ package body Pdflib.Testing.Font_Builder is
         & Scripts & Features & Lookups;
    end Vertical_GSUB;
 
+   --  GSUB: script DFLT's default language system names 'vert' feature 0
+   --  (glyph 2 by glyph 1), its JAN language system 'vert' feature 1 (glyph
+   --  2 by glyph 4) and its ZHH language system 'vert' feature 2 (glyph 2
+   --  by glyph 3).
+   function Language_GSUB return String is
+      function Single (Delta_Value : Natural) return String is
+        (U16 (1) & U16 (0) & U16 (1) & U16 (8) & U16 (1) & U16 (6) & U16 (Delta_Value) & U16 (1) & U16 (1) & U16 (2));
+      function System (Feature : Natural) return String is (U16 (0) & U16 (16#FFFF#) & U16 (1) & U16 (Feature));
+      Scripts  : constant String := U16 (1) & "DFLT" & U16 (8)
+        & U16 (16) & U16 (2) & "JAN " & U16 (24) & "ZHH " & U16 (32) & System (0) & System (1) & System (2);
+      Features : constant String := U16 (3) & "vert" & U16 (20) & "vert" & U16 (26) & "vert" & U16 (32)
+        & U16 (0) & U16 (1) & U16 (0) & U16 (0) & U16 (1) & U16 (1) & U16 (0) & U16 (1) & U16 (2);
+      Lookups  : constant String := U16 (3) & U16 (8) & U16 (28) & U16 (48) & Single (65_535) & Single (2) & Single (1);
+   begin
+      return U16 (1) & U16 (0) & U16 (10) & U16 (10 + Scripts'Length) & U16 (10 + Scripts'Length + Features'Length)
+        & Scripts & Features & Lookups;
+   end Language_GSUB;
+
    function TrueType (Maps : Cmap_Kind := Unicode_And_Mac; Corrupt_Glyph : Natural := 0;
-                      Vertical_Forms : Boolean := False) return String is
+                      Vertical_Forms : Boolean := False; Language_Forms : Boolean := False) return String is
       Glyph_Data : constant array (0 .. 5) of Unbounded_String :=
         [To_Unbounded_String (""),
          To_Unbounded_String (Simple ([(100, 0, True), (600, 0, True), (600, 500, True), (100, 500, True)],
@@ -234,7 +252,9 @@ package body Pdflib.Testing.Font_Builder is
            [Make ("head", Head), Make ("hhea", Hhea (6)), Make ("maxp", U32 (16#0000_5000#) & U16 (6)),
             Make ("hmtx", Hmtx), Make ("loca", To_String (Loca)), Make ("glyf", To_String (Glyf))];
       begin
-         if Vertical_Forms and then Maps /= No_Cmap then
+         if Language_Forms and then Maps /= No_Cmap then
+            return Sfnt (U32 (16#0001_0000#), Common & Make ("cmap", Cmap (Maps)) & Make ("GSUB", Language_GSUB));
+         elsif Vertical_Forms and then Maps /= No_Cmap then
             return Sfnt (U32 (16#0001_0000#), Common & Make ("cmap", Cmap (Maps)) & Make ("GSUB", Vertical_GSUB));
          elsif Maps = No_Cmap then
             return Sfnt (U32 (16#0001_0000#), Common);

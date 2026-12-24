@@ -147,6 +147,10 @@ package body Pdflib.Internal.Content is
    --  @field Outcome Success, or why loading failed.
    --  @field Reason The failure's diagnostic code.
    --  @field Reported Whether the failure was reported (Best_Effort).
+   --  @field Language The language in effect where it was loaded.
+   --  @field Variant_Of 0, or the entry of the same dictionary that Tf
+   --  selects, of which this is the font loaded under another language
+   --  (SPECIFICATION D31); Tf never selects a variant itself.
    type Font_Entry is record
       Number     : Objects.Object_Number := 0;
       Dictionary : Objects.Object;
@@ -155,6 +159,8 @@ package body Pdflib.Internal.Content is
       Outcome    : Status := Success;
       Reason     : Diag.Code := Diag.Font_Invalid;
       Reported   : Boolean := False;
+      Language   : Font_Substitutes.Language_Choice;
+      Variant_Of : Natural := 0;
    end record;
 
    package Font_Vectors is new Ada.Containers.Vectors (Positive, Font_Entry);
@@ -182,11 +188,13 @@ package body Pdflib.Internal.Content is
       Item.Items.Clear;
    end Finalize;
 
-   --  One open marked-content sequence: its MCID (-1: none) and the
-   --  ActualText span it begins (0: none).
+   --  One open marked-content sequence: its MCID (-1: none), the ActualText
+   --  span it begins (0: none) and the language in effect inside it (its
+   --  /Lang, else the enclosing one; SPECIFICATION D31).
    type Mark is record
       Marked_Id : Integer := -1;
       Span      : Natural := 0;
+      Language  : Font_Substitutes.Language_Choice;
    end record;
 
    package Mark_Vectors is new Ada.Containers.Vectors (Positive, Mark);
@@ -263,7 +271,7 @@ package body Pdflib.Internal.Content is
       Op : constant not null access Budgets.Operation := Walk.Op;
       C  : Compiler;
       OI : aliased Output_Intents.Selection;   --  DeviceCMYK's profile, when Found (SPECIFICATION D30)
-      Font_Settings : Font_Substitutes.Settings := Substitutes;   --  with the document's language (D31)
+      Catalog_Language : Font_Substitutes.Language_Choice;   --  the catalog's /Lang, when a CJK font is set (D31)
 
       ------------------------------------------------------------------
       --  Failures and accounting
@@ -1234,10 +1242,70 @@ package body Pdflib.Internal.Content is
             C.Text_Matrix);
       end Advance;
 
+      --  The language in effect (SPECIFICATION D31): that of the innermost
+      --  open marked-content sequence, else the catalog's.
+      function Current_Language return Font_Substitutes.Language_Choice is
+        (if C.Marks.Is_Empty then Catalog_Language else C.Marks.Last_Element.Language);
+
+      --  Loads font entry K on its first use, with the language in effect;
+      --  Index is K, or 0 when it is not usable (Best_Effort, reported).
+      procedure Load_Entry (K : Positive; Index : out Natural) is
+         E : Font_Entry renames C.Font_Set.Items.Reference (K);
+      begin
+         Index := 0;
+         Result := Success;
+         if not E.Tried then
+            E.Tried := True;
+            E.Language := Current_Language;
+            declare
+               Saved    : constant Diag.Diagnostic_List := Op.Messages.all;
+               Outcome  : Status;
+               Settings : Font_Substitutes.Settings := Substitutes;
+            begin
+               Settings.Language := E.Language;
+               E.Font := new Fonts.Font;
+               Fonts.Load (Walk, E.Dictionary, Settings, E.Font.all, Outcome);
+               if Outcome /= Success then
+                  Free (E.Font);
+                  E.Outcome := Outcome;
+                  for J in reverse 1 .. Op.Messages.Length loop
+                     if Op.Messages.Element (J).Level = Diag.Error then
+                        E.Reason := Op.Messages.Element (J).Id;
+                        exit;
+                     end if;
+                  end loop;
+                  if C.Mode = Strict or else Outcome not in Unsupported_Feature | Invalid_Document then
+                     Result := Outcome;
+                     return;
+                  end if;
+                  Op.Messages.all := Saved;   --  reported below as a warning
+               end if;
+            end;
+         end if;
+         if E.Outcome /= Success then
+            if C.Mode = Strict then
+               Fail (E.Reason, E.Outcome);
+               return;
+            end if;
+            if not E.Reported then
+               E.Reported := True;
+               Op.Note (E.Reason, Diag.Warning, Local_Offset);
+               Op.Messages.Flag (Diag.Unsupported_Visible_Content);
+            end if;
+            C.Complete := False;
+            return;
+         end if;
+         Index := K;
+      end Load_Entry;
+
       --  The loaded font of the current text state, loading it on first use.
-      --  Index is 0 when there is none usable (Best_Effort, reported).
+      --  Index is 0 when there is none usable (Best_Effort, reported). A
+      --  font that another language would choose differently (a CJK
+      --  substitute, Fonts.Language_Key) is loaded once per such language
+      --  in effect where it is shown: a variant entry of the same dictionary.
       procedure Current_Font (Index : out Natural) is
          Entry_Index : constant Natural := C.GS.Text.Font_Entry;
+         Variant     : Natural := 0;
       begin
          Index := 0;
          Result := Success;
@@ -1251,49 +1319,44 @@ package body Pdflib.Internal.Content is
             end if;
             return;
          end if;
+         Load_Entry (Entry_Index, Index);
+         if Index = 0 then
+            return;
+         end if;
          declare
-            E : Font_Entry renames C.Font_Set.Items.Reference (Entry_Index);
+            use type Font_Substitutes.Language_Choice;
+            Language : constant Font_Substitutes.Language_Choice := Current_Language;
+            F        : Fonts.Font renames C.Font_Set.Items (Entry_Index).Font.all;
+            Key      : constant Font_Substitutes.Language_Choice := Fonts.Language_Key (F, Language);
          begin
-            if not E.Tried then
-               E.Tried := True;
-               declare
-                  Saved   : constant Diag.Diagnostic_List := Op.Messages.all;
-                  Outcome : Status;
-               begin
-                  E.Font := new Fonts.Font;
-                  Fonts.Load (Walk, E.Dictionary, Font_Settings, E.Font.all, Outcome);
-                  if Outcome /= Success then
-                     Free (E.Font);
-                     E.Outcome := Outcome;
-                     for K in reverse 1 .. Op.Messages.Length loop
-                        if Op.Messages.Element (K).Level = Diag.Error then
-                           E.Reason := Op.Messages.Element (K).Id;
-                           exit;
-                        end if;
-                     end loop;
-                     if C.Mode = Strict or else Outcome not in Unsupported_Feature | Invalid_Document then
-                        Result := Outcome;
-                        return;
-                     end if;
-                     Op.Messages.all := Saved;   --  reported below as a warning
-                  end if;
-               end;
-            end if;
-            if E.Outcome /= Success then
-               if C.Mode = Strict then
-                  Fail (E.Reason, E.Outcome);
-                  return;
-               end if;
-               if not E.Reported then
-                  E.Reported := True;
-                  Op.Note (E.Reason, Diag.Warning, Local_Offset);
-                  Op.Messages.Flag (Diag.Unsupported_Visible_Content);
-               end if;
-               C.Complete := False;
+            if Key = Fonts.Language_Key (F, C.Font_Set.Items (Entry_Index).Language) then
                return;
             end if;
+            for K in Entry_Index + 1 .. Natural (C.Font_Set.Items.Length) loop
+               if C.Font_Set.Items (K).Variant_Of = Entry_Index
+                 and then Fonts.Language_Key (F, C.Font_Set.Items (K).Language) = Key
+               then
+                  Variant := K;
+                  exit;
+               end if;
+            end loop;
          end;
-         Index := Entry_Index;
+         if Variant = 0 then
+            if Natural (C.Font_Set.Items.Length) >= Natural (Op.Profile.Font_Count) then
+               Fail (Diag.Limit_Exceeded, Resource_Limit_Exceeded);
+               Index := 0;
+               return;
+            end if;
+            declare
+               --  Copied first: the vector must not be referenced while it grows.
+               Added : constant Font_Entry :=
+                 (Dictionary => C.Font_Set.Items (Entry_Index).Dictionary, Variant_Of => Entry_Index, others => <>);
+            begin
+               C.Font_Set.Items.Append (Added);
+            end;
+            Variant := Natural (C.Font_Set.Items.Length);
+         end if;
+         Load_Entry (Variant, Index);
       end Current_Font;
 
       --  Stores Path in the snapshot.
@@ -1307,9 +1370,10 @@ package body Pdflib.Internal.Content is
       end Store_Segments;
 
       --  Opens the marked-content sequence of a BDC with Properties: its
-      --  /MCID and, outside any other, its /ActualText span.
+      --  /MCID, its /Lang (a text string: the language inside it; another
+      --  value is ignored) and, outside any other, its /ActualText span.
       procedure Open_Mark (Properties : Objects.Object) is
-         M     : Mark;
+         M     : Mark := (Language => Current_Language, others => <>);
          Value : Objects.Object;
       begin
          Result := Success;
@@ -1321,6 +1385,24 @@ package body Pdflib.Internal.Content is
             if Objects.Kind (Value) = Objects.Integer_Object and then Objects.Integer_Value (Value) in 0 .. 2 ** 31 - 1
             then
                M.Marked_Id := Integer (Objects.Integer_Value (Value));
+            end if;
+            --  /Lang matters only to the choice of a CJK substitute.
+            if Font_Substitutes.Has_CJK (Substitutes) and then Objects.Has_Key (Properties, "Lang") then
+               Walk.Direct (Objects.Get (Properties, "Lang"), Value, Result);
+               if Result /= Success then
+                  return;
+               end if;
+               if Objects.Kind (Value) = Objects.String_Object then
+                  declare
+                     Valid    : Boolean;
+                     Language : Font_Substitutes.Language_Choice;
+                  begin
+                     Font_Substitutes.Decode_Language (Objects.Bytes (Value), Valid, Language);
+                     if Valid then
+                        M.Language := Language;
+                     end if;
+                  end;
+               end if;
             end if;
             Walk.Direct (Objects.Get (Properties, "ActualText"), Value, Result);
             if Result /= Success then
@@ -3178,7 +3260,7 @@ package body Pdflib.Internal.Content is
                      return;
                   end if;
                   C.Marked := C.Marked + 1;
-                  C.Marks.Append (Mark'(others => <>));
+                  C.Marks.Append (Mark'(Language => Current_Language, others => <>));
                end if;
                declare
                   Item : DC.Command :=
@@ -4190,18 +4272,15 @@ package body Pdflib.Internal.Content is
          end loop;
       end Compile_Annotations;
 
-      --  The catalog's /Lang, when a CJK substitute is set: the collection it
-      --  names for fonts of other orderings (SPECIFICATION D31). A value that
-      --  is no text string, or names no CJK language, is ignored.
+      --  The catalog's /Lang, when a CJK substitute is set: the language in
+      --  effect outside marked content with its own (SPECIFICATION D31). A
+      --  value that is no text string, or names no CJK language, is none.
       procedure Read_Language is
-         use type Ada.Strings.Unbounded.Unbounded_String;
-         Lang : Objects.Object;
-         Any  : Boolean := False;
+         Lang  : Objects.Object;
+         Valid : Boolean;
       begin
-         for Role of Substitutes.CJK loop
-            Any := Any or else Role.Path /= Ada.Strings.Unbounded.Null_Unbounded_String;
-         end loop;
-         if not Any or else Objects.Kind (Catalog) /= Objects.Dictionary_Object
+         Catalog_Language := Font_Substitutes.No_Language;
+         if not Font_Substitutes.Has_CJK (Substitutes) or else Objects.Kind (Catalog) /= Objects.Dictionary_Object
            or else not Objects.Has_Key (Catalog, "Lang")
          then
             return;
@@ -4210,32 +4289,7 @@ package body Pdflib.Internal.Content is
          if Result /= Success or else Objects.Kind (Lang) /= Objects.String_Object then
             return;
          end if;
-         declare
-            Raw   : constant Byte_Array := Objects.Bytes (Lang);
-            Tag   : String (1 .. 64);
-            Last  : Natural := 0;
-            First : Natural := Raw'First;
-            Step  : Positive := 1;
-         begin
-            if Raw'Length >= 2 and then Raw (Raw'First) = 16#FE# and then Raw (Raw'First + 1) = 16#FF# then
-               First := Raw'First + 3;   --  UTF-16BE: the low byte of each unit (the tag is ASCII)
-               Step := 2;
-            elsif Raw'Length >= 3 and then Raw (Raw'First) = 16#EF# and then Raw (Raw'First + 1) = 16#BB#
-              and then Raw (Raw'First + 2) = 16#BF#
-            then
-               First := Raw'First + 3;   --  UTF-8
-            end if;
-            while First <= Raw'Last and then Last < Tag'Last loop
-               if Step = 2 and then Raw (First - 1) /= 0 then
-                  return;   --  not an ASCII tag
-               end if;
-               Last := Last + 1;
-               Tag (Last) := Character'Val (Raw (First));
-               First := First + Step;
-            end loop;
-            Font_Substitutes.Language_Collection (Tag (1 .. Last), Font_Settings.Has_Language,
-                                                  Font_Settings.Language);
-         end;
+         Font_Substitutes.Decode_Language (Objects.Bytes (Lang), Valid, Catalog_Language);
       end Read_Language;
 
       Data   : Byte_Buffers.Owned;

@@ -131,3 +131,10 @@
   its collection from well-known family names in its names, then the script of its /ToUnicode values
   (Hangul, kana), then the catalog's /Lang, before the fixed order Japan1, GB1, CNS1, Korea1, so Chinese
   text is no longer drawn with a Japanese font merely because one is set (SPECIFICATION D31).
+- CJK substitutes follow the language of the text: a marked-content /Lang (BDC with an inline or
+  /Properties dictionary, nested, any tag) takes the place of the catalog's in choosing the collection of
+  an Adobe-Identity font, per text-showing operation (one font resource drawn in a Japanese and a Chinese
+  span uses each collection's font). Vertical forms come from the collection's OpenType language system
+  (JAN, ZHS, ZHT, or ZHH for zh-HK/zh-MO, KOR) through textrender 11375a1. Family-name hints match whole
+  tokens of the name (MS|Mincho, Koz|Min|Pr|6|N), so Osakana, Samsung, Booksong or Heidelberg hint nothing
+  (SPECIFICATION D31, D31-06 to D31-08).

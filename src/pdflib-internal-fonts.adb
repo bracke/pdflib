@@ -42,6 +42,25 @@ package body Pdflib.Internal.Fonts is
    function Vertical (Item : Font) return Boolean is
      (Item.Composite and then CMaps.Writing_Mode (Item.Encoding) = 1);
 
+   function Language_Key
+     (Item : Font; Language : Font_Substitutes.Language_Choice) return Font_Substitutes.Language_Choice
+   is
+      use type Font_Substitutes.Collection;
+      Hong_Kong : constant Boolean :=
+        Language.Found and then Language.Item = Font_Substitutes.CNS1 and then Language.Hong_Kong;
+   begin
+      case Item.Language_Use is
+         when Independent =>
+            return Font_Substitutes.No_Language;
+         when By_Region =>
+            return (Found => False, Item => Font_Substitutes.Japan1, Hong_Kong => Hong_Kong);
+         when By_Language =>
+            return (if Language.Found
+                    then (Found => True, Item => Language.Item, Hong_Kong => Hong_Kong and then Vertical (Item))
+                    else Font_Substitutes.No_Language);
+      end case;
+   end Language_Key;
+
    function Is_Composite (Item : Font) return Boolean is (Item.Composite);
 
    function Has_Program (Item : Font) return Boolean is (Item.Kind /= No_Program);
@@ -1484,6 +1503,7 @@ package body Pdflib.Internal.Fonts is
       procedure Load_CJK_Substitute (CID_Font, Descriptor : Objects.Object) is
          package FS renames Font_Substitutes;
          use type Ada.Strings.Unbounded.Unbounded_String;
+         use type FS.Collection;
          Base_Font : constant Objects.Object := Get (CID_Font, "BaseFont");
          Flags     : constant Objects.Object := Get (Descriptor, "Flags");
          Name      : constant String :=
@@ -1498,6 +1518,7 @@ package body Pdflib.Internal.Fonts is
            or else Contains (Lower, "ryumin") or else Contains (Name, "Min");
          Chosen    : FS.Collection := FS.Japan1;
          Found     : Boolean := True;
+         Language_Decides : Boolean := False;
          Before    : constant Diag.Diagnostic_List := Op.Messages.all;
          Data      : Byte_Buffers.Owned;
 
@@ -1561,8 +1582,11 @@ package body Pdflib.Internal.Fonts is
                   end if;
                end;
             end if;
-            if not Decided and then Substitutes.Has_Language then
-               Try (Substitutes.Language);
+            if not Decided then
+               Language_Decides := True;   --  rules 3 and 4: another language may choose otherwise
+            end if;
+            if not Decided and then Substitutes.Language.Found then
+               Try (Substitutes.Language.Item);
             end if;
             for C in FS.Collection loop
                Try (C);
@@ -1586,6 +1610,16 @@ package body Pdflib.Internal.Fonts is
                   end if;
                end if;
          end case;
+         --  What another language could change (SPECIFICATION D31): the
+         --  collection, else for CNS1 in vertical writing the language
+         --  system of the vertical forms (ZHT or ZHH).
+         Item.Language_Use :=
+           (if Language_Decides then By_Language
+            elsif Found and then Chosen = FS.CNS1 and then Vertical (Item) then By_Region
+            else Independent);
+         Item.Vertical_Language := FS.OpenType_Language
+           (Chosen, Substitutes.Language.Found and then Substitutes.Language.Item = FS.CNS1
+                    and then Substitutes.Language.Hong_Kong);
          if not Found or else not Has (Chosen) then
             return;
          end if;
@@ -1621,6 +1655,9 @@ package body Pdflib.Internal.Fonts is
                return;
             end if;
             Item.Collection_Glyphs := True;
+         end if;
+         if Vertical (Item) then
+            TF.Prepare_Vertical_Forms (Item.Program.Face, Item.Vertical_Language);
          end if;
          Item.CJK_Substitute := True;
          Item.Substitute := True;
@@ -1942,7 +1979,7 @@ package body Pdflib.Internal.Fonts is
             G := (if Matched then CJK_Glyph (Item, Glyph.Code, Glyph.Length, CID) else 0);
             --  Vertical writing: the substitute's vertical form (GSUB vrt2 or vert).
             if G /= 0 and then Vertical (Item) then
-               G := TF.Vertical_Glyph (Item.Program.Face, G);
+               G := TF.Vertical_Glyph (Item.Program.Face, G, Item.Vertical_Language);
             end if;
          elsif Item.CID_Keyed then
             if not TF.Glyph_Of_CID (Item.Program.Face, CID, G) then
