@@ -30,6 +30,9 @@
   patches, with or without Function, Indexed vertex colours) for `sh` and shading patterns, patches subdivided
   adaptively; new limit `Shading_Pieces` (default 4,000,000 triangles and patch pieces per render pass);
   damaged mesh data drawn up to the damage in Best_Effort (SPECIFICATION D29).
+- Mesh shading edges (types 4–7) and the Domain boundary of type 1 are antialiased on the render's sample
+  grid; interior pixels are unchanged, shared triangle edges leave no seams, and the pinholes that cracks
+  between patch pieces of different subdivision depth left are closed (SPECIFICATION D29).
 - Diagnostics now fill their location fields: page, object number and generation of the object being
   parsed, decoded or run, the content operator, offsets local to that object, and per-code arguments
   (`docs/ERRORS.md`).

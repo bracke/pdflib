@@ -459,6 +459,10 @@ during implementation that refine it.
     a Function of two inputs, one with as many outputs as the colour space has components or that many
     one-output functions; only Type 0 sampled functions take two inputs (Type 4 stays prohibited). The
     colour is evaluated at pixel centres through the inverse of Matrix; nothing is painted outside Domain.
+    With more than one sample per pixel the coverage is that of the Domain's parallelogram in device space
+    on the ordinary sample grid (the scan converter's half-open rule), and a pixel whose centre lies
+    outside Domain but some of whose samples lie inside takes the colour at its centre with the Domain
+    coordinates clamped to Domain; at one sample per pixel the centre decides as before.
   - Types 4–7 are streams; BitsPerCoordinate (1, 2, 4, 8, 12, 16, 24, 32), BitsPerComponent (1, 2, 4, 8,
     12, 16), BitsPerFlag (2, 4, 8; the low two bits are the flag), VerticesPerRow (type 5, at least 2) and
     Decode (4 + 2 per value, exactly) are required and checked (`Pattern_Invalid`). Bit packing: values are
@@ -483,8 +487,33 @@ during implementation that refine it.
     reserved as work) at pixel centres, triangles in stream order, later over earlier, values interpolated
     barycentrically (centres on an edge belong to both triangles; the later wins); then each pixel is
     composited once through the existing clip, coverage, soft mask, alpha and blend path, Background
-    filling the rest in patterns as for the other types, never for `sh`. BBox is tested at pixel centres;
-    AntiAlias is ignored, so mesh edges are aliased while clips stay antialiased (MuPDF behaves the same).
+    filling the rest in patterns as for the other types, never for `sh`.
+  - Mesh edges are antialiased on the render's sample grid (1, 4, 16 or 64 samples at the global positions
+    of `Pdflib.Internal.Scan`). Each triangle also reports the samples it covers: per sample row the span
+    between its edges' crossings, ends included, each crossing computed from the edge's end points in a
+    fixed order (lower y, then lower x, first), so the two triangles sharing an edge compute the same
+    crossing, a sample on it is covered by both and shared edges leave no seam; with BBox each covered
+    sample is also tested against it. The buffer keeps their union per pixel. A pixel's colour is that of the last
+    triangle covering its centre, exactly as without antialiasing; a pixel whose centre no triangle covers
+    but some of whose samples one does takes the colour of the last such triangle at the centre with the
+    barycentric weights clamped (negative weights set to 0, the rest renormalised), which is deterministic
+    and stays within that triangle's colours. The coverage is the share of the painted samples the mesh
+    covers; in a pattern with Background the pixel's colour is the mesh colour and Background mixed by that
+    share. Two rules keep the interior exactly as before: a pixel whose centre and whose eight neighbours'
+    centres are covered is fully covered (an outer edge through a pixel always leaves a neighbour's centre
+    outside, so only gaps narrower than about a pixel are closed, as the centre rule already did), and for
+    patches the samples inside each patch's outline are added to every coloured pixel: the four boundary
+    curves flattened at parameters k / N, N fixed by each curve's own control points (at most 0.02 device
+    pixel of error, at most 1,024 steps, counted against Path_Segments) and the terms summed in an order
+    reversal keeps, so a curve shared by two patches gives both the same points, scan converted together
+    (nonzero), BBox tested per added sample. This closes the cracks the chords of adjacent pieces of
+    different depth leave (before, pixel centres in them stayed unpainted); folded parts outside an
+    outline's nonzero region rely on the triangles. The buffer has a ring of one pixel around the painted
+    block so tiles equal whole renders, and the sample buffer (8 bytes a pixel) and the outline mask are
+    reserved as operation work like the colour buffer; the sample work is charged (Grid units per pixel
+    a triangle touches). At one sample per
+    pixel all of this reduces to the centre rule. AntiAlias is ignored (it is a hint, and MuPDF 1.23.10 and
+    Poppler 24.02 ignore it too; both draw mesh edges aliased, at pixel centres).
     Patches are transformed to device space and subdivided adaptively, depth first, lower parameters
     first: a piece is split along u (v) when a row (column) of its control points departs more than 0.5
     device pixel from evenly spaced points on its chord, or, when both are within that, along its longer

@@ -1,4 +1,5 @@
 with Ada.Containers.Vectors;
+with Interfaces;
 with Pdflib.Display_Commands;
 with Pdflib.Geometry;
 with Pdflib.Internal.Budgets;
@@ -48,9 +49,10 @@ with Pdflib.Internal.Resolver;
 --  interpolate the two circles and s is limited to [0, 1] unless extended; a
 --  point no circle covers is not painted.
 --
---  Rasterize paints a mesh in device space at pixel centres: triangles in
---  stream order, later ones over earlier ones, colours (or t, then the
---  Function) interpolated barycentrically; patches are subdivided adaptively
+--  Rasterize paints a mesh in device space: triangles in stream order, later
+--  ones over earlier ones, colours (or t, then the Function) interpolated
+--  barycentrically at pixel centres, and the samples of the antialiasing grid
+--  each triangle covers reported per pixel; patches are subdivided adaptively
 --  until each piece is within Flatness device pixels of the two triangles
 --  drawn for it and its bilinear colour within 1/255 of each component's
 --  Decode range of the linear one (or the piece is at most a pixel across),
@@ -132,13 +134,16 @@ package Pdflib.Internal.Shadings is
       Keep_Partial : Boolean := False);
 
    --  The colour at Point (shading space) of a shading of type 1 .. 3;
-   --  Defined is False where the shading paints nothing.
+   --  Defined is False where the shading paints nothing. With Clamp, a
+   --  type 1 point outside the Domain takes the colour of the nearest
+   --  Domain point (its coordinates clamped to the Domain) instead.
    procedure Colour_At
      (Item    : Shading;
       Store   : Functions.Store;
       Point   : Geometry.Point;
       Colour  : out DC.Colour;
-      Defined : out Boolean)
+      Defined : out Boolean;
+      Clamp   : Boolean := False)
    with Pre => not Is_Mesh (Item);
 
    --  Device bounds of every mesh point of Item under M (the control points
@@ -147,10 +152,18 @@ package Pdflib.Internal.Shadings is
    with Pre => Is_Mesh (Item);
 
    --  Paints a mesh shading into a block of device pixels.
-   --  Paint receives each pixel (Column, Row of the block) whose centre
-   --  (X0 + Column + 0.5, Y0 + Row + 0.5) the mesh covers, inside BBox, in
-   --  painting order; a pixel may be painted more than once, the last colour
-   --  being the one shown.
+   --  For each triangle in painting order and each pixel (Column, Row of the
+   --  block) it touches: Cover receives the samples of the Grid x Grid
+   --  lattice of Scan (global positions) the triangle covers inside BBox,
+   --  edges included (crossings of each sample row computed from the edge's
+   --  end points in a fixed order, the same for both triangles sharing the
+   --  edge), unless the pixel's samples are all covered already
+   --  (Covered) and its centre painted (Centre_Painted); then Paint receives
+   --  the colour at the centre (X0 + Column + 0.5, Y0 + Row + 0.5) with
+   --  Centre True when the triangle covers the centre, or, when it covers
+   --  only samples and no centre colour is painted yet, the colour at the
+   --  centre with the barycentric weights clamped to the triangle and
+   --  Centre False. A pixel may be painted more than once.
    --  @param Item A mesh shading.
    --  @param Store Its functions.
    --  @param M Shading space to device space.
@@ -158,13 +171,17 @@ package Pdflib.Internal.Shadings is
    --  @param Y0 Device row of the block's first row.
    --  @param Columns Columns of the block.
    --  @param Rows Rows of the block.
+   --  @param Grid Samples per pixel axis (as Scan.Grid_Size).
    --  @param Flatness Geometric tolerance of patch pieces, device pixels.
    --  @param Max_Depth Subdivisions of a patch along each parameter at most.
    --  @param Pieces Triangles and patch pieces of the render so far.
    --  @param Op Accounting: Shading_Pieces bounds Pieces; work is charged.
    --  @param Result Success, Resource_Limit_Exceeded or Cancelled.
    generic
-      with procedure Paint (Column, Row : Natural; Colour : DC.Colour);
+      with function Covered (Column, Row : Natural) return Interfaces.Unsigned_64;
+      with function Centre_Painted (Column, Row : Natural) return Boolean;
+      with procedure Cover (Column, Row : Natural; Samples : Interfaces.Unsigned_64);
+      with procedure Paint (Column, Row : Natural; Colour : DC.Colour; Centre : Boolean);
    procedure Rasterize
      (Item      : Shading;
       Store     : Functions.Store;
@@ -172,11 +189,12 @@ package Pdflib.Internal.Shadings is
       X0, Y0    : Integer;
       Columns   : Positive;
       Rows      : Positive;
+      Grid      : Positive;
       Flatness  : Long_Float;
       Max_Depth : Natural;
       Pieces    : in out Long_Long_Integer;
       Op        : in out Budgets.Operation;
       Result    : out Status)
-   with Pre => Is_Mesh (Item);
+   with Pre => Is_Mesh (Item) and then Grid <= 8;
 
 end Pdflib.Internal.Shadings;
