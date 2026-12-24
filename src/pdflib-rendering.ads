@@ -75,7 +75,7 @@ package Pdflib.Rendering is
    --  (the default) leaves them in sRGB. The background is given in sRGB.
    --  @field Simulate_Overprint Whether a page that overprints (graphics
    --  state OP or op true, ISO 32000-2 8.6.7) is composited on simulated ink
-   --  plates, CMYK and up to eight spot colorants, then shown in RGB
+   --  plates, CMYK and up to 32 spot colorants, then shown in RGB
    --  (SPECIFICATION D33; flags Approximate_Colour). False paints every
    --  object as if overprint were off (knockout). Pages that do not
    --  overprint render alike either way.

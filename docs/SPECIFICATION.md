@@ -899,13 +899,18 @@ during implementation that refine it.
   - Colorants (8.6.6.4, 8.6.6.5, 11.7.3): every colour space a list resolves records, per tint
     component, the plate it marks: Cyan, Magenta, Yellow and Black are the process plates; /All marks
     every plate in use; /None marks nothing (and still never paints, as before); any other name is a spot
-    colorant. The first eight distinct spot names of a display list get a plate each
-    (`Functions.Max_Spots`, in the list's function store) with an appearance: the colour of that tint
+    colorant. The first 32 distinct spot names of a display list get a plate each
+    (`Functions.Max_Spots`, in the list's function store; eight before the follow-up of D33-11) with an
+    appearance: the colour of that tint
     alone, every other component 0, through the space's tint transform and alternate, sampled at 256 tints
     (as the renderer shows it in sRGB; a second definition of a name does not replace the first). A
-    colour with a spot colorant beyond the eighth is painted as the process colour its alternate gives,
+    colour with a spot colorant beyond the 32nd is painted as the process colour its alternate gives,
     with `Approximate_Colour` (the user asked for a reasonable, documented rule; dropping such pages to
-    knockout would also lose the overprint of everything else on them).
+    knockout would also lose the overprint of everything else on them). The limit is a constant, not a
+    `Limits` field: what a spot plate costs is bounded by the existing limits, its appearance 4 KiB
+    charged to the list's pool and every three plates one more pass over the list, each charged against
+    `Work_Bytes` like the first; the two plate buffers do not grow with the plates. 32 spots make 36
+    plates in 12 passes (Ghostscript 10.02.1 simulates 28 spots, below).
   - Paint (11.7.4.5 Table 146): the compiler gives each painting command an ink (`Command.Ink`, an
     identifier into the list's inks; 0 for the default, so lists without overprint or spots store none):
     the tints it puts on each plate and the plates it keeps. Without overprint every plate is painted,
@@ -955,7 +960,7 @@ during implementation that refine it.
   - Compositing (11.3, 11.7.4.3): plates hold additive values (1 - tint), so the ordinary compositing
     formulas, groups, knockout and backdrop removal apply per plate, and only one shape and opacity are
     kept per pixel (11.7.3). The renderer runs the display list once per three plates (two passes for
-    CMYK and up to two spots, at most four), each pass the same engine with the plate values in place of
+    CMYK and up to two spots, at most twelve: `Render_Engine.Max_Passes`), each pass the same engine with the plate values in place of
     red, green and blue, into two accounted buffers of 16 bytes per pixel (reserved before allocation;
     work charged per pass). The compatible overprint blend mode: B (Cb, Cs) = Cb on a kept plate, and the
     unspecified source value there is 1 (11.7.3). Under a blend mode other than Normal the object is
@@ -1008,7 +1013,7 @@ during implementation that refine it.
     Separation or DeviceN space with a colorant beyond the spot plates and those of a first list kept
     after the second compilation failed (a stencil mask paints the current colour's ink exactly);
     shadings in the other spaces paint their colour as process colour, as do Separation and DeviceN
-    shadings with a colorant beyond the spot plates; a ninth spot colorant; the group /CS rule above.
+    shadings with a colorant beyond the spot plates; a 33rd spot colorant; the group /CS rule above.
   - Reference comparison (10 x 10 pt test pages of D33-01..05 at 72 dpi; pdflib naive, Ghostscript
     10.02.1 `-sDEVICE=ppmraw -dOverprint=/simulate` (its default CMYK ICC profile except on pages with a
     blend mode, where `-dUseFastColor=true` takes effect), MuPDF 1.23.10 `mutool draw -c rgb` (built
@@ -1055,6 +1060,13 @@ during implementation that refine it.
     paint the type 1 shading of D33-10 (a sampled function of two inputs over [0 10] x [0 10]), without
     overprint either; pdflib and MuPDF do. MuPDF 1.23.10 paints every spot shading as its alternate
     process colour, erasing the cyan (255 210 102), as pdflib did before.
+  - Reference comparison of many spots (the page of D33-11: 33 Separation spaces, each spot shown as
+    yellow): spot 0.6 over cyan 0.4 with OPM 1 keeps the cyan in pdflib (153 255 102) for the 1st, 20th
+    and 32nd spot; Ghostscript 10.02.1 (`-dOverprint=/simulate`, and `tiffsep -dMaxSpots=40`, whose
+    separations show C 0.4 and the spot 0.6) agrees up to the 28th spot (32 colorants) and paints
+    nothing at all for the 29th and later ones (the cyan alone); pdflib's 33rd spot erases the cyan and
+    shows its alternate (255 255 102). MuPDF 1.23.10 does not render these pages with its simulation
+    on ("Ignoring error during interpretation", a blank page); with `-O 0` it draws the knockout.
   - Tests D33-01 to D33-08 (`Pdflib.Testing.Test_Overprint`, exact pixels unless noted): DeviceCMYK in
     OPM 0 and 1 over a CMYK backdrop, all-zero CMYK, K, DeviceGray, DeviceRGB, Indexed CMYK, the option
     off (knockout, no Unsupported report), the flag (01); Separation of a process name, spot over
@@ -1062,8 +1074,7 @@ during implementation that refine it.
     for strokes, op for fills, op defaulting to OP (03); an image, a stencil mask in nonzero mode,
     shadings and Type 3 text (04); non-isolated and isolated groups, Multiply, Screen, constant alpha,
     combined fill and stroke (05); identical bytes with the option on and off for a page with spots,
-    CMYK and transparency but no overprint and for overprint without effect, a ninth spot without a
-    plate, an eighth with one, and a CMYK output intent where paint that does not overprint looks the
+    CMYK and transparency but no overprint and for overprint without effect, and a CMYK output intent where paint that does not overprint looks the
     same within one level (06); Luminosity and Hue on plates, K from the source and from the backdrop
     (07); an inverting transfer function on a plate page, with the option on and off (08); CMYK images
     keeping their K under a later overprint, the option off, nonzero mode not applying to images, a CMYK
@@ -1072,4 +1083,7 @@ during implementation that refine it.
     cache, and a page of CMYK and spot images without overprint byte-identical with the option off (09);
     axial, radial, function-based and mesh shadings in a spot colour by `sh`, with and without overprint,
     shading patterns filled and stroked, a DeviceN pattern, a pattern's /Background, a DeviceCMYK shading
-    under an output intent shown as a CMYK fill, and spot shadings without overprint byte-identical (10).
+    under an output intent shown as a CMYK fill, and spot shadings without overprint byte-identical (10);
+    33 spot colorants on a page: the first, the 20th and the 32nd keep the cyan under them, process
+    magenta keeps the 32nd, the 33rd and an image in it are their alternate's process colour with
+    `Approximate_Colour` (11).

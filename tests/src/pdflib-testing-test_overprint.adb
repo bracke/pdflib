@@ -310,22 +310,6 @@ package body Pdflib.Testing.Test_Overprint is
       pragma Unreferenced (T);
       Mixed : constant String :=
         Cyan_Backdrop & "/Gold cs 0.6 scn 0 0 5 5 re f 1 0 0 rg 5 5 5 5 re f /Hn gs 0 0.2 0 0.1 k 2 2 6 6 re f";
-
-      --  Nine spot colorants, each painting a pixel; the ninth has no plate.
-      function Nine return String is
-         Text  : Unbounded_String;
-         Names : Unbounded_String;
-      begin
-         for K in 1 .. 9 loop
-            Append (Names, " /S" & Character'Val (48 + K) & " [/Separation /N" & Character'Val (48 + K)
-                    & " /DeviceCMYK << /FunctionType 2 /Domain [0 1] /C0 [0 0 0 0] /C1 [0 0 1 0] /N 1 >>]");
-            Append (Text, "/S" & Character'Val (48 + K) & " cs 1 scn" & K'Image & " 0 1 1 re f ");
-         end loop;
-         return "/ColorSpace <<" & To_String (Names) & " >> " & To_String (Text);
-      end Nine;
-
-      Spots : constant String := Nine;
-      Split : constant Natural := Ada.Strings.Unbounded.Index (To_Unbounded_String (Spots), ">> ");
    begin
       --  A page that does not overprint renders alike either way; so does mode 0 CMYK without spots.
       Assert (Run (File (Mixed)).Bytes = Run (File (Mixed), Simulate => False).Bytes, "no overprint: unchanged");
@@ -335,11 +319,6 @@ package body Pdflib.Testing.Test_Overprint is
       Assert (Run (File (Mixed & " /O1 gs 0 0 1 0 k 0 0 10 10 re f")).Bytes
               /= Run (File (Mixed & " /O1 gs 0 0 1 0 k 0 0 10 10 re f"), Simulate => False).Bytes,
               "overprint: simulated");
-      --  More than eight spot colorants: the ninth shows through its alternate as a process colour.
-      Expect (File (Spots (Split + 3 .. Spots'Last) & Cyan_Backdrop & "/O1 gs /S9 cs 0.6 scn 0 0 10 10 re f",
-                    States & " " & Spots (1 .. Split + 1)), 255, 255, 102, "ninth spot: no plate");
-      Expect (File (Spots (Split + 3 .. Spots'Last) & Cyan_Backdrop & "/O1 gs /S8 cs 0.6 scn 0 0 10 10 re f",
-                    States & " " & Spots (1 .. Split + 1)), 153, 255, 102, "eighth spot: a plate");
       --  With a CMYK output intent: process plates through its profile; paint that does not
       --  overprint looks as without the simulation.
       declare
@@ -405,6 +384,12 @@ package body Pdflib.Testing.Test_Overprint is
    --  radial, function-based and mesh shadings, by sh and as patterns.
    procedure Sampled_Shadings (T : in out AUnit.Test_Cases.Test_Case'Class) is separate;
 
+   ------------------------------------------------------------------
+   --  D33-11
+
+   --  Thirty-two spot plates; a 33rd spot colorant shows as its alternate's process colour.
+   procedure Many_Spots (T : in out AUnit.Test_Cases.Test_Case'Class) is separate;
+
    overriding procedure Register_Tests (T : in out Test) is
       use AUnit.Test_Cases.Registration;
    begin
@@ -417,13 +402,14 @@ package body Pdflib.Testing.Test_Overprint is
       Register_Routine (T, Transparency'Access,
                         "D33-05 transparency groups, blend modes, alpha, fill and stroke as one object");
       Register_Routine (T, Unchanged_And_Limits'Access,
-                        "D33-06 pages without overprint unchanged; more than eight spots; output intent");
+                        "D33-06 pages without overprint unchanged; output intent");
       Register_Routine (T, Nonseparable_Modes'Access, "D33-07 non-separable blend modes on plates");
       Register_Routine (T, Transfer_On_Plates'Access, "D33-08 transfer functions on plate pages");
       Register_Routine (T, Sampled_Images'Access,
                         "D33-09 CMYK, Separation and DeviceN images on their plates; Decode, masks, JPEG, cache");
       Register_Routine (T, Sampled_Shadings'Access,
                         "D33-10 Separation, DeviceN and CMYK shadings on their plates, by sh and as patterns");
+      Register_Routine (T, Many_Spots'Access, "D33-11 32 spot plates; the 33rd spot without a plate");
    end Register_Tests;
 
 end Pdflib.Testing.Test_Overprint;

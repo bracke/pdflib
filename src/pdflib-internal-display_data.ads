@@ -215,7 +215,7 @@ package Pdflib.Internal.Display_Data is
    Cluster_Bytes : constant := 256;
    Scalar_Bytes  : constant := 4;
    Span_Bytes    : constant := 64;
-   Ink_Bytes     : constant := 128;
+   Ink_Bytes     : constant := 512;   --  two inks of Plate_Count tints and flags
    Transfer_Bytes : constant := 3 * (Transfer_Steps + 1) * 4 + 64;
 
    type Snapshot is new Pdflib.Snapshot_Core with record

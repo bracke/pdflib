@@ -131,8 +131,9 @@ package Pdflib.Internal.Functions is
    --  @return The profile DeviceCMYK is converted with, or No_Profile.
    function Device_CMYK (Source : Store) return Profile_Id;
 
-   --  Most spot colorants with a plate of their own.
-   Max_Spots : constant := 8;
+   --  Most spot colorants with a plate of their own (SPECIFICATION D33):
+   --  every three plates cost the renderer a pass over the display list.
+   Max_Spots : constant := 32;
 
    --  Steps of a sampled spot appearance: tint K / Appearance_Steps for K in 0 .. Appearance_Steps.
    Appearance_Steps : constant := 255;

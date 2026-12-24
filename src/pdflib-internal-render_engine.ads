@@ -46,6 +46,9 @@ package Pdflib.Internal.Render_Engine is
 
    procedure Free (Item : in out Transfer_Map_Access);
 
+   --  Passes of the overprint simulation: three plates each (Display_Data.Plate).
+   Max_Passes : constant := (Display_Data.Plate_Count + 2) / 3;
+
    --  Renders Data into Pixels (pre-filled by the caller with Background is
    --  not required: Execute fills it).
    --  @param Data The snapshot.
@@ -60,7 +63,7 @@ package Pdflib.Internal.Render_Engine is
    --  image SMask, in groups that are so too), else 0.
    --  @param Op Accounting, cancellation and diagnostics.
    --  @param Result Success, Cancelled, Resource_Limit_Exceeded or Invalid_Argument.
-   --  @param Pass 0 renders RGB; 1 .. 4 render the plates 3 * Pass - 2 ..
+   --  @param Pass 0 renders RGB; 1 .. Max_Passes render the plates 3 * Pass - 2 ..
    --  3 * Pass of the overprint simulation (Display_Data.Plate) as additive
    --  values in place of red, green and blue (Execute_Plates).
    procedure Execute
@@ -74,7 +77,7 @@ package Pdflib.Internal.Render_Engine is
       Op         : in out Budgets.Operation;
       Result     : out Status;
       Pass       : Natural := 0)
-   with Pre => Pass <= 4;
+   with Pre => Pass <= Max_Passes;
 
    --  Renders Data as Execute does, but composited on ink plates: the
    --  process colorants and the spot plates of its store (SPECIFICATION

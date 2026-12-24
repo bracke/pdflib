@@ -183,3 +183,5 @@
   applying to images); a page that overprints and draws such an image is compiled a second time with an extra
   plane per image, which the image cache keys apart (`Image_Cache.Key.Tints`) (D33-09). Shadings of every
   type in those spaces put their colour values on the plates too, by `sh` and as shading patterns (D33-10).
+  A page may use 32 spot plates (was eight); the 33rd spot colorant is drawn through its alternate as before
+  (D33-11).
