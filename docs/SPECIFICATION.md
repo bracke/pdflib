@@ -936,6 +936,16 @@ during implementation that refine it.
     tint transform gives it). `Image_Cache.Key.Tints` keeps the two decodes of an image apart. Should the
     second compilation fail on a limit, the first list is kept (its images as below); a cancellation
     cancels the build.
+  - Shadings (8.7.4.5, Table 146): a shading whose space is DeviceCMYK (also ICCBased CMYK, DeviceCMYK
+    under an output intent and the base of an Indexed mesh), or Separation or DeviceN with a plate for
+    every colorant, puts its colour values on the plates like such an image, wherever the renderer
+    evaluates its colour (`Shadings.Colour_At` and `Rasterize` with a `Colour_Spaces.Plates.Plate_View`:
+    the function's output, or the mesh's interpolated values, before the tint transform and any profile):
+    types 1 to 7, painted by `sh` or as a shading pattern for fills, strokes and text, its /Background
+    (kept as values too) included. The plates the shading's components do not name are kept when
+    overprinting, painted with tint 0 otherwise; nonzero mode does not apply (8.6.7). The compiler gives
+    `sh` and paints in a shading pattern the shading's ink (`Command.Ink`, `Sampled`), so no second
+    compilation is needed.
   - Which pages: a list whose inks keep at least one plate (`Display_Data.Snapshot.Overprint`) is
     rendered on plates when `Render_Options.Simulate_Overprint` is True (the default); every other list,
     and every list with the option False, takes the RGB path, unchanged in pixels and cost. Overprint
@@ -996,9 +1006,9 @@ during implementation that refine it.
     DeviceRGB, calibrated, Lab, ICCBased gray and RGB, a JPX image's own space) paint the complements of
     their RGB samples as process colour (a gray image on C, M and Y rather than K), as do images of a
     Separation or DeviceN space with a colorant beyond the spot plates and those of a first list kept
-    after the second compilation failed (a stencil mask paints the current colour's ink exactly); shadings paint their colour as process colour (exact for DeviceCMYK
-    without an output intent, the alternate for Separation and DeviceN shadings); a ninth spot colorant;
-    the group /CS rule above.
+    after the second compilation failed (a stencil mask paints the current colour's ink exactly);
+    shadings in the other spaces paint their colour as process colour, as do Separation and DeviceN
+    shadings with a colorant beyond the spot plates; a ninth spot colorant; the group /CS rule above.
   - Reference comparison (10 x 10 pt test pages of D33-01..05 at 72 dpi; pdflib naive, Ghostscript
     10.02.1 `-sDEVICE=ppmraw -dOverprint=/simulate` (its default CMYK ICC profile except on pages with a
     blend mode, where `-dUseFastColor=true` takes effect), MuPDF 1.23.10 `mutool draw -c rgb` (built
@@ -1036,6 +1046,15 @@ during implementation that refine it.
     then the magenta: C 0.2, M 0.2, K 0.251. MuPDF 1.23.10 keeps no image plates (the later magenta
     erases the image: 255 204 255) and does not draw the Separation and DeviceN images at all (it exits
     with status 1 after rendering).
+  - Reference comparison of shadings (the pages of D33-10, 72 dpi, Ghostscript `tiffsep` as above): gold
+    0.6 by `sh` over cyan 0.4 with OPM 1 keeps the cyan (C 0.4, Gold 0.6; pdflib 153 209 102, before this
+    change 255 209 102) for axial, radial and type 4 mesh shadings, a shading pattern fill and stroke,
+    and erases it without overprint, in Ghostscript and pdflib alike; a DeviceN [Magenta Gold] pattern
+    0.4 0.7 over C 0.5 K 0.2 gives C 0.498 M 0.4 K 0.2 Gold 0.702 in both; the /Background 0.3 of an
+    unextended axial pattern keeps the cyan with Gold 0.298 (pdflib 153 233 178). Ghostscript does not
+    paint the type 1 shading of D33-10 (a sampled function of two inputs over [0 10] x [0 10]), without
+    overprint either; pdflib and MuPDF do. MuPDF 1.23.10 paints every spot shading as its alternate
+    process colour, erasing the cyan (255 210 102), as pdflib did before.
   - Tests D33-01 to D33-08 (`Pdflib.Testing.Test_Overprint`, exact pixels unless noted): DeviceCMYK in
     OPM 0 and 1 over a CMYK backdrop, all-zero CMYK, K, DeviceGray, DeviceRGB, Indexed CMYK, the option
     off (knockout, no Unsupported report), the flag (01); Separation of a process name, spot over
@@ -1050,4 +1069,7 @@ during implementation that refine it.
     keeping their K under a later overprint, the option off, nonzero mode not applying to images, a CMYK
     image over a spot, Decode, Indexed CMYK, Separation images with and without overprint, a DeviceN
     image, /All, an SMask, /Interpolate, an inverted CMYK JPEG, two pages sharing an image through the
-    cache, and a page of CMYK and spot images without overprint byte-identical with the option off (09).
+    cache, and a page of CMYK and spot images without overprint byte-identical with the option off (09);
+    axial, radial, function-based and mesh shadings in a spot colour by `sh`, with and without overprint,
+    shading patterns filled and stroked, a DeviceN pattern, a pattern's /Background, a DeviceCMYK shading
+    under an output intent shown as a CMYK fill, and spot shadings without overprint byte-identical (10).

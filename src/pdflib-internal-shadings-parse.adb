@@ -675,6 +675,8 @@ is
          Item.Background := CS.Lookup_Colour
            (Item.Space, Store,
             Natural (Long_Float'Max (0.0, Long_Float'Min (255.0, Long_Float'Rounding (Values (1))))));
+         Item.Background_Values := CS.Index_Values
+           (Item.Space, Natural (Long_Float'Max (0.0, Long_Float'Min (255.0, Long_Float'Rounding (Values (1))))));
       else
          if not Number_Array ("Background", N, Values) then
             return;
@@ -686,6 +688,7 @@ is
                Colour_Values (K) := Values (K);
             end loop;
             Item.Background := CS.To_Colour (Item.Space, Store, Colour_Values);
+            Item.Background_Values := Colour_Values;
          end;
       end if;
       Item.Has_Background := not Item.Space.No_Marks;

@@ -5,7 +5,8 @@ procedure Paint_Function_Based
 is
    Clip       : constant Scan.Mask_Access := Clips.Last_Element;
    Background : constant Boolean := Use_Background and then S.Has_Background;
-   Back       : constant RGB := (if Background then To_Rgb (S.Background) else (0.0, 0.0, 0.0));
+   View       : constant CP.Plate_View := Sampled_View;   --  on the plates, the shading's values (D33)
+   Back       : constant RGB := (if Background then Background_Rgb (S, View) else (0.0, 0.0, 0.0));
    Inv        : Geometry.Matrix;
    Matrix     : Geometry.Matrix;
    Valid      : Boolean;
@@ -18,11 +19,11 @@ is
    function Over_Background (C : DC.Colour; Inner, Bits : Unsigned_64) return RGB is
    begin
       if Inner = Bits then
-         return To_Rgb (C);
+         return View_Rgb (C, View);
       else
          declare
             F : constant Float := Float (Scan.Population (Inner)) / Float (Scan.Population (Bits));
-            V : constant RGB := To_Rgb (C);
+            V : constant RGB := View_Rgb (C, View);
          begin
             return (F * V.R + (1.0 - F) * Back.R, F * V.G + (1.0 - F) * Back.G,
                     F * V.B + (1.0 - F) * Back.B);
@@ -47,13 +48,13 @@ is
             Shape, Opacity : Float;
          begin
             if Inner /= 0 then
-               Shadings.Colour_At (S, Data.Functions, P, C, Defined, Clamp => True);
+               Shadings.Colour_At (S, Data.Functions, P, C, Defined, Clamp => True, View => View);
             end if;
             if not Background then
                if Defined then
                   Split (Float (Scan.Population (Inner)) / Samples, Alpha, Mask_Value (Mask, Index), AIS,
                          Shape, Opacity);
-                  Composite (Index, Shape, Opacity, To_Rgb (C), Mode);
+                  Composite (Index, Shape, Opacity, View_Rgb (C, View), Mode);
                end if;
             else
                --  The shading over its Background, by the share of the painted samples it covers.

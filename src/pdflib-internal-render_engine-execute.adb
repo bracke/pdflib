@@ -194,6 +194,12 @@ is
      (if View.First > 0 then (Float (C.Components (1)), Float (C.Components (2)), Float (C.Components (3)))
       else To_Rgb (C));
 
+   --  The Background of shading S as seen in View.
+   function Background_Rgb (S : Shadings.Shading; View : CP.Plate_View) return RGB is
+     (if View.First > 0
+      then View_Rgb (CP.Plate_Colour (View, S.Background_Values, Colour_Spaces.Value_Components (S.Space)), View)
+      else To_Rgb (S.Background));
+
    --  Selects the fill or stroke ink of Item for the next paint.
    procedure Select_Ink (Item : DC.Command; Stroking : Boolean) is
    begin

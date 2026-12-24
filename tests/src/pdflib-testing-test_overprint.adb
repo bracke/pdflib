@@ -398,6 +398,13 @@ package body Pdflib.Testing.Test_Overprint is
    --  with its black, Separation and DeviceN on the colorants' plates.
    procedure Sampled_Images (T : in out AUnit.Test_Cases.Test_Case'Class) is separate;
 
+   ------------------------------------------------------------------
+   --  D33-10
+
+   --  Shadings whose components mark plates paint their own values: axial,
+   --  radial, function-based and mesh shadings, by sh and as patterns.
+   procedure Sampled_Shadings (T : in out AUnit.Test_Cases.Test_Case'Class) is separate;
+
    overriding procedure Register_Tests (T : in out Test) is
       use AUnit.Test_Cases.Registration;
    begin
@@ -415,6 +422,8 @@ package body Pdflib.Testing.Test_Overprint is
       Register_Routine (T, Transfer_On_Plates'Access, "D33-08 transfer functions on plate pages");
       Register_Routine (T, Sampled_Images'Access,
                         "D33-09 CMYK, Separation and DeviceN images on their plates; Decode, masks, JPEG, cache");
+      Register_Routine (T, Sampled_Shadings'Access,
+                        "D33-10 Separation, DeviceN and CMYK shadings on their plates, by sh and as patterns");
    end Register_Tests;
 
 end Pdflib.Testing.Test_Overprint;

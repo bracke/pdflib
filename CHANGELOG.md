@@ -181,4 +181,5 @@
 - Overprint simulation follow-ups (SPECIFICATION D33): DeviceCMYK, ICCBased CMYK, Separation and DeviceN
   images put their own samples on the ink plates (their black and spot colorants kept apart, nonzero mode not
   applying to images); a page that overprints and draws such an image is compiled a second time with an extra
-  plane per image, which the image cache keys apart (`Image_Cache.Key.Tints`) (D33-09).
+  plane per image, which the image cache keys apart (`Image_Cache.Key.Tints`) (D33-09). Shadings of every
+  type in those spaces put their colour values on the plates too, by `sh` and as shading patterns (D33-10).

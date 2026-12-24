@@ -4,6 +4,7 @@ procedure Paint_Shaded
    AIS : Boolean; Use_Background : Boolean; Whole_Clip : Boolean)
 is
    Clip  : constant Scan.Mask_Access := Clips.Last_Element;
+   View  : constant CP.Plate_View := Sampled_View;   --  on the plates, the shading's values (D33)
    Inv   : Geometry.Matrix;
    Valid : Boolean;
    Y0, Y1, X0, X1 : Integer;
@@ -22,15 +23,12 @@ is
             Defined : Boolean;
             Shape, Opacity : Float;
          begin
-            Shadings.Colour_At (S, Data.Functions, P, C, Defined);
-            if not Defined and then Use_Background and then S.Has_Background then
-               C := S.Background;
-               Defined := True;
-            end if;
-            if Defined then
+            Shadings.Colour_At (S, Data.Functions, P, C, Defined, View => View);
+            if Defined or else (Use_Background and then S.Has_Background) then
                Split (Float (Scan.Population (Bits)) / Samples, Alpha, Mask_Value (Mask, Index), AIS,
                       Shape, Opacity);
-               Composite (Index, Shape, Opacity, To_Rgb (C), Mode);
+               Composite (Index, Shape, Opacity, (if Defined then View_Rgb (C, View) else Background_Rgb (S, View)),
+                          Mode);
             end if;
          end;
       end if;

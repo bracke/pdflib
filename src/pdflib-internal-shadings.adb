@@ -93,6 +93,7 @@ package body Pdflib.Internal.Shadings is
       Store   : Functions.Store;
       Point   : Geometry.Point;
       Clamp   : Boolean;
+      View    : CS.Plates.Plate_View;
       Colour  : in out DC.Colour;
       Defined : in out Boolean)
    is
@@ -107,7 +108,7 @@ package body Pdflib.Internal.Shadings is
          P := (Long_Float'Max (Item.Coords (1), Long_Float'Min (Item.Coords (2), P.X)),
                Long_Float'Max (Item.Coords (3), Long_Float'Min (Item.Coords (4), P.Y)));
       end if;
-      Colour := CS.To_Colour (Item.Space, Store, Function_Values (Item, Store, [P.X, P.Y]));
+      Colour := Convert (Item, Store, Function_Values (Item, Store, [P.X, P.Y]), View);
       Defined := True;
    end Function_Based_Colour;
 
@@ -199,13 +200,20 @@ package body Pdflib.Internal.Shadings is
       end if;
    end Radial_Parameter;
 
+   function Convert
+     (Item : Shading; Store : Functions.Store; Values : CS.Value_Array; View : CS.Plates.Plate_View)
+      return DC.Colour is
+     (if View.First > 0 then CS.Plates.Plate_Colour (View, Values, CS.Value_Components (Item.Space))
+      else CS.To_Colour (Item.Space, Store, Values));
+
    procedure Colour_At
      (Item    : Shading;
       Store   : Functions.Store;
       Point   : Geometry.Point;
       Colour  : out DC.Colour;
       Defined : out Boolean;
-      Clamp   : Boolean := False)
+      Clamp   : Boolean := False;
+      View    : CS.Plates.Plate_View := CS.Plates.No_Plates)
    is
       S     : Long_Float := 0.0;   --  parameter in [0, 1] (or beyond when extended)
       Found : Boolean;
@@ -220,7 +228,7 @@ package body Pdflib.Internal.Shadings is
       end if;
       case Item.Kind is
          when Function_Based =>
-            Function_Based_Colour (Item, Store, Point, Clamp, Colour, Defined);
+            Function_Based_Colour (Item, Store, Point, Clamp, View, Colour, Defined);
             return;
          when Axial =>
             Axial_Parameter (Item, Point, S, Found);
@@ -232,8 +240,7 @@ package body Pdflib.Internal.Shadings is
       if not Found then
          return;
       end if;
-      Colour := CS.To_Colour
-        (Item.Space, Store, Function_Values (Item, Store, [1 => Item.T0 + S * (Item.T1 - Item.T0)]));
+      Colour := Convert (Item, Store, Function_Values (Item, Store, [1 => Item.T0 + S * (Item.T1 - Item.T0)]), View);
       Defined := True;
    end Colour_At;
 
@@ -274,6 +281,7 @@ package body Pdflib.Internal.Shadings is
       Max_Depth : Natural;
       Pieces    : in out Long_Long_Integer;
       Op        : in out Budgets.Operation;
-      Result    : out Status) is separate;
+      Result    : out Status;
+      View      : CS.Plates.Plate_View := CS.Plates.No_Plates) is separate;
 
 end Pdflib.Internal.Shadings;

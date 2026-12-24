@@ -11,7 +11,8 @@ procedure Rasterize
    Max_Depth : Natural;
    Pieces    : in out Long_Long_Integer;
    Op        : in out Budgets.Operation;
-   Result    : out Status)
+   Result    : out Status;
+   View      : CS.Plates.Plate_View := CS.Plates.No_Plates)
 is
    Max_Pieces : constant Long_Long_Integer := Long_Long_Integer (Op.Profile.Shading_Pieces);
    Count      : constant Positive := Item.Values;
@@ -33,8 +34,8 @@ is
    end Count_Piece;
 
    function Colour_Of (Values : CS.Value_Array) return DC.Colour is
-     (CS.To_Colour (Item.Space, Store,
-                    (if Item.Parametric then Function_Values (Item, Store, [1 => Values (1)]) else Values)));
+     (Convert (Item, Store, (if Item.Parametric then Function_Values (Item, Store, [1 => Values (1)]) else Values),
+               View));
 
    --  Paints the pixels whose centres lie in triangle A B C (edges included)
    --  and reports the samples it covers.

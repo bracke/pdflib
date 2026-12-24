@@ -5,6 +5,7 @@ procedure Assign_Ink (Item : in out DC.Command) is
    use type CS.Family_Kind;
    use type CS.Colorant_Code;
    use type Images.Appearance_Access;
+   use type DD.Pattern_Kind;
 
    function Unit (Value : Long_Float) return Float is (Float (Long_Float'Max (0.0, Long_Float'Min (1.0, Value))));
 
@@ -155,6 +156,16 @@ procedure Assign_Ink (Item : in out DC.Command) is
       return Result_Ink;
    end Sampled_Ink;
 
+   --  A shading in Space: its values on their plates when every component's plate is known.
+   function Shading_Ink (Space : CS.Space; Overprint : Boolean) return DD.Ink is
+      Channels : CS.Plates.Channel_Plates;
+      Known    : Boolean;
+   begin
+      CS.Plates.Find_Plates (Space, Channels, Known);
+      return (if Known then Sampled_Ink (Channels, CS.Value_Components (Space), Overprint)
+              else Process_Ink (Overprint));
+   end Shading_Ink;
+
    --  The plate of the spot colorant of an image named Name, registered (with
    --  its appearance Look when new to the list) when a plate is free; 0 otherwise.
    function Image_Spot (Name : String; Look : Images.Appearance_Access) return Natural is
@@ -203,11 +214,20 @@ procedure Assign_Ink (Item : in out DC.Command) is
       return Sampled_Ink (Channels, Image.Tint_Count, Overprint);
    end Image_Ink;
 
+   --  The ink of a paint in the current colour, or in the shading pattern Pattern (0: none).
+   function Paint_Ink
+     (Space : CS.Space; Source : Colour_Source; Colour : DC.Colour; Overprint : Boolean; Pattern : Natural)
+      return DD.Ink is
+     (if Pattern /= 0 and then Target.Patterns (Pattern).Kind = DD.Shaded
+      then Shading_Ink (Target.Shadings (Target.Patterns (Pattern).Shading).Space, Overprint)
+      else Current_Ink (Space, Source, Colour, Overprint));
+
    function Fill_Ink return DD.Ink is
-     (Current_Ink (C.GS.Fill_Space, C.GS.Fill_Source, C.GS.Fill_Colour, C.GS.Fill_Overprint));
+     (Paint_Ink (C.GS.Fill_Space, C.GS.Fill_Source, C.GS.Fill_Colour, C.GS.Fill_Overprint, Item.Fill_Pattern));
 
    function Stroke_Ink return DD.Ink is
-     (Current_Ink (C.GS.Stroke_Space, C.GS.Stroke_Source, C.GS.Stroke_Colour, C.GS.Stroke_Overprint));
+     (Paint_Ink (C.GS.Stroke_Space, C.GS.Stroke_Source, C.GS.Stroke_Colour, C.GS.Stroke_Overprint,
+                 Item.Stroke_Pattern));
 
    function Keeps (Paint : DD.Ink) return Boolean is (for some K of Paint.Keep => K);
 
@@ -245,7 +265,7 @@ begin
            (if Image_Cache.Get (Target.Images (Item.Image)).Stencil then Fill_Ink
             else Image_Ink (Image_Cache.Get (Target.Images (Item.Image)).all, C.GS.Fill_Overprint));
       when DC.Paint_Shading =>
-         Pair.Fill := Process_Ink (C.GS.Fill_Overprint);
+         Pair.Fill := Shading_Ink (Target.Shadings (Item.Shading).Space, C.GS.Fill_Overprint);
       when others =>
          return;
    end case;

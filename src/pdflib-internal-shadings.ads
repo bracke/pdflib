@@ -3,7 +3,7 @@ with Interfaces;
 with Pdflib.Display_Commands;
 with Pdflib.Geometry;
 with Pdflib.Internal.Budgets;
-with Pdflib.Internal.Colour_Spaces;
+with Pdflib.Internal.Colour_Spaces.Plates;
 with Pdflib.Internal.Functions;
 with Pdflib.Internal.ICC;
 with Pdflib.Internal.Objects;
@@ -103,6 +103,7 @@ package Pdflib.Internal.Shadings is
       BBox           : Geometry.Rectangle;
       Has_Background : Boolean := False;
       Background     : DC.Colour := DC.Black;
+      Background_Values : Colour_Spaces.Value_Array := [others => 0.0];   --  its values in Space (base of Indexed)
    end record;
 
    --  Floats in a mesh triangle and in a mesh patch of Item.
@@ -139,15 +140,29 @@ package Pdflib.Internal.Shadings is
    --  The colour at Point (shading space) of a shading of type 1 .. 3;
    --  Defined is False where the shading paints nothing. With Clamp, a
    --  type 1 point outside the Domain takes the colour of the nearest
-   --  Domain point (its coordinates clamped to the Domain) instead.
+   --  Domain point (its coordinates clamped to the Domain) instead. With a
+   --  View other than No_Plates, Colour is the values as the plates of View
+   --  (Colour_Spaces.Plates.Plate_Colour) instead of the converted colour.
    procedure Colour_At
      (Item    : Shading;
       Store   : Functions.Store;
       Point   : Geometry.Point;
       Colour  : out DC.Colour;
       Defined : out Boolean;
-      Clamp   : Boolean := False)
+      Clamp   : Boolean := False;
+      View    : Colour_Spaces.Plates.Plate_View := Colour_Spaces.Plates.No_Plates)
    with Pre => not Is_Mesh (Item);
+
+   --  The colour of values Values of Item's space (the parametric t of a mesh
+   --  with a Function already evaluated): converted, or as the plates of View.
+   --  @param Item The shading.
+   --  @param Store Its functions.
+   --  @param Values The colour values.
+   --  @param View No_Plates, or the plates wanted.
+   --  @return The colour.
+   function Convert
+     (Item : Shading; Store : Functions.Store; Values : Colour_Spaces.Value_Array;
+      View : Colour_Spaces.Plates.Plate_View) return DC.Colour;
 
    --  Device bounds of every mesh point of Item under M (the control points
    --  of a patch bound it); X0 > X1 when the mesh is empty.
@@ -180,6 +195,7 @@ package Pdflib.Internal.Shadings is
    --  @param Pieces Triangles and patch cells of the render so far.
    --  @param Op Accounting: Shading_Pieces bounds Pieces; work is charged.
    --  @param Result Success, Resource_Limit_Exceeded or Cancelled.
+   --  @param View No_Plates, or the plates Paint receives the colours as (as for Colour_At).
    generic
       with function Covered (Column, Row : Natural) return Interfaces.Unsigned_64;
       with function Centre_Painted (Column, Row : Natural) return Boolean;
@@ -197,7 +213,8 @@ package Pdflib.Internal.Shadings is
       Max_Depth : Natural;
       Pieces    : in out Long_Long_Integer;
       Op        : in out Budgets.Operation;
-      Result    : out Status)
+      Result    : out Status;
+      View      : Colour_Spaces.Plates.Plate_View := Colour_Spaces.Plates.No_Plates)
    with Pre => Is_Mesh (Item) and then Grid <= 8;
 
 end Pdflib.Internal.Shadings;

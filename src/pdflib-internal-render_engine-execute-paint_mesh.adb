@@ -4,6 +4,7 @@ procedure Paint_Mesh
    AIS : Boolean; Use_Background : Boolean; Whole_Clip : Boolean; X0, Y0, X1, Y1 : Integer)
 is
    Clip       : constant Scan.Mask_Access := Clips.Last_Element;
+   View       : constant CP.Plate_View := Sampled_View;   --  on the plates, the shading's values (D33)
    Background : constant Boolean := Use_Background and then S.Has_Background;
    BX0        : Integer := X0;
    BY0        : Integer := Y0;
@@ -57,7 +58,7 @@ is
 
       procedure Put (Column, Row : Natural; C : DC.Colour; Centre : Boolean) is
          Base : constant Natural := 4 * (Row * Columns + Column);
-         V    : constant RGB := To_Rgb (C);
+         V    : constant RGB := View_Rgb (C, View);
       begin
          Buffer (Base) := Clip_Unit (V.R);
          Buffer (Base + 1) := Clip_Unit (V.G);
@@ -256,14 +257,14 @@ is
       function Over_Background (Base : Natural; State : Float; Mesh_Bits, Bits : Unsigned_64) return RGB is
       begin
          if State = 0.0 or else Mesh_Bits = 0 then
-            return To_Rgb (S.Background);
+            return Background_Rgb (S, View);
          elsif Mesh_Bits = Bits then
             return (Buffer (Base), Buffer (Base + 1), Buffer (Base + 2));
          else
             declare
                F    : constant Float :=
                  Float (Scan.Population (Mesh_Bits)) / Float (Scan.Population (Bits));
-               Back : constant RGB := To_Rgb (S.Background);
+               Back : constant RGB := Background_Rgb (S, View);
             begin
                return (F * Buffer (Base) + (1.0 - F) * Clip_Unit (Back.R),
                        F * Buffer (Base + 1) + (1.0 - F) * Clip_Unit (Back.G),
@@ -324,7 +325,7 @@ is
       Reserved := Reserved + Cover_Bytes;
       Covers := new Scan.Mask_Array'(0 .. Columns * Rows - 1 => 0);
       Draw (S, Data.Functions, M, Area.X0 + BX0 - 1, Area.Y0 + BY0 - 1, Columns, Rows, Grid, 0.5, Depth,
-            Pieces_Used, Op, Result);
+            Pieces_Used, Op, Result, View);
       if Result = Success and then S.Kind in Shadings.Patches and then Grid > 1 then
          Outline_Coverage;
       end if;
