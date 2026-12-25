@@ -4,24 +4,21 @@ procedure Draw_Stream (Raw : Objects.Object; Stream : Objects.Object; Appearance
 
    type Corner_Array is array (1 .. 4) of Long_Float;
 
-   --  Proceed is False when the stream's optional content hides it or its
-   --  visibility cannot be decided (Result tells which).
+   Saved_Condition : constant Natural := C.Condition;
+
+   --  Proceed is False when the stream's optional content hides it (Result
+   --  tells whether that is a failure); content that usage application
+   --  decides is drawn under its condition (SPECIFICATION D34).
    procedure Stream_Visible (Proceed : out Boolean) is
-      Visible : Boolean;
+      Outcome : Optional_Content.Decision;
    begin
       Proceed := True;
       if Objects.Has_Key (Dict, "OC") then
-         Optional_Content.Is_Visible (Walk, C.Visibility, Objects.Get (Dict, "OC"), Visible, Result);
-         if Result /= Success then
-            if Result = Unsupported_Feature and then C.Mode = Best_Effort then
-               Later_Phase (Diag.Optional_Content_Unsupported);
-            end if;
-            Proceed := False;
-            return;
-         end if;
-         if not Visible then
-            Proceed := False;
-            return;
+         Decide_Visibility (Objects.Get (Dict, "OC"), Outcome);
+         Proceed := Result = Success and then Outcome.Kind /= Optional_Content.Hidden;
+         if Proceed and then Outcome.Kind = Optional_Content.Depends then
+            Enter_Condition (Outcome.Condition);
+            Proceed := Result = Success;
          end if;
       end if;
    end Stream_Visible;
@@ -441,24 +438,28 @@ procedure Draw_Stream (Raw : Objects.Object; Stream : Objects.Object; Appearance
       Leave_Form (Number, Is_Group, Saved_Context);
    end Draw_Form;
 
+   --  Draws the stream once it is known to be visible.
+   procedure Draw_Visible is
+   begin
+      if not Appearance and then Objects.Is_Name (Objects.Get (Dict, "Subtype"), "Image") then
+         Draw_Image_XObject;
+      elsif Objects.Is_Name (Objects.Get (Dict, "Subtype"), "PS") then
+         --  PostScript XObjects are never executed (§5).
+         Op.Note (Diag.Active_Content_Present, Diag.Warning, Local_Offset);
+         Op.Messages.Flag (Diag.Active_Content_Ignored);
+         Result := Success;
+      elsif not Appearance and then not Objects.Is_Name (Objects.Get (Dict, "Subtype"), "Form") then
+         Fail (Diag.Resource_Invalid);
+      else
+         Draw_Form;
+      end if;
+   end Draw_Visible;
+
    Proceed : Boolean;
 begin
    Stream_Visible (Proceed);
-   if not Proceed then
-      return;
+   if Proceed then
+      Draw_Visible;
    end if;
-   if not Appearance and then Objects.Is_Name (Objects.Get (Dict, "Subtype"), "Image") then
-      Draw_Image_XObject;
-      return;
-   elsif Objects.Is_Name (Objects.Get (Dict, "Subtype"), "PS") then
-      --  PostScript XObjects are never executed (§5).
-      Op.Note (Diag.Active_Content_Present, Diag.Warning, Local_Offset);
-      Op.Messages.Flag (Diag.Active_Content_Ignored);
-      Result := Success;
-      return;
-   elsif not Appearance and then not Objects.Is_Name (Objects.Get (Dict, "Subtype"), "Form") then
-      Fail (Diag.Resource_Invalid);
-      return;
-   end if;
-   Draw_Form;
+   C.Condition := Saved_Condition;
 end Draw_Stream;

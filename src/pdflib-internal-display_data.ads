@@ -6,6 +6,7 @@ with Pdflib.Internal.Budgets;
 with Pdflib.Internal.Colour_Spaces.Plates;
 with Pdflib.Internal.Functions;
 with Pdflib.Internal.Image_Cache;
+with Pdflib.Internal.Optional_Content_States;
 with Pdflib.Internal.Shadings;
 with Pdflib.Limits;
 
@@ -156,6 +157,8 @@ package Pdflib.Internal.Display_Data is
    --  @field Has_Ink Whether the outline was drawn (Ink is valid).
    --  @field Visible Whether the glyph paints (render mode 3 and 7 do not).
    --  @field Hidden Whether it lies in hidden optional content.
+   --  @field Condition The optional-content condition that shows it
+   --  (Layers.Nodes; 0: always), when it is not Hidden.
    --  @field In_Program Whether it lies in a pattern cell or soft-mask group.
    --  @field Vertical Whether the font writes vertically.
    --  @field Marked_Id The MCID of the innermost marked content with one, or -1.
@@ -179,6 +182,7 @@ package Pdflib.Internal.Display_Data is
       Has_Ink     : Boolean := False;
       Visible     : Boolean := True;
       Hidden      : Boolean := False;
+      Condition   : Natural := 0;
       In_Program  : Boolean := False;
       Vertical    : Boolean := False;
       Marked_Id   : Integer := -1;
@@ -193,6 +197,7 @@ package Pdflib.Internal.Display_Data is
    --  @field Valid Whether the string decoded without replacement.
    --  @field Before Clusters shown before the span began.
    --  @field Hidden Whether it began in hidden optional content.
+   --  @field Condition The optional-content condition it began in (0: none).
    --  @field In_Program Whether it began in a pattern cell or soft-mask group.
    type Span is record
       Text_First : Positive := 1;
@@ -200,6 +205,7 @@ package Pdflib.Internal.Display_Data is
       Valid      : Boolean := True;
       Before     : Natural := 0;
       Hidden     : Boolean := False;
+      Condition  : Natural := 0;
       In_Program : Boolean := False;
    end record;
 
@@ -240,6 +246,8 @@ package Pdflib.Internal.Display_Data is
       Overprint   : Boolean := False;       --  an ink keeps a plate: the page uses overprint (D33)
       Wants_Tints : Boolean := False;       --  an image marking plates was drawn without its tint plane (D33)
       Functions   : Pdflib.Internal.Functions.Store;
+      Layers      : Optional_Content_States.Table;   --  usage-dependent optional content (D34)
+      Built_Event : Optional_Content_States.Event_Kind := Optional_Content_States.View;   --  the build intent's
       Complete    : Boolean := False;
       Page_Index  : Positive := 1;
       Page_Width  : Long_Float := 0.0;

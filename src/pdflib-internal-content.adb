@@ -21,6 +21,7 @@ with Pdflib.Internal.Images;
 with Pdflib.Internal.Shadings;
 with Pdflib.Internal.Lexer;
 with Pdflib.Internal.Name_Trees;
+with Pdflib.Internal.Optional_Content_States;
 with Pdflib.Internal.Parser;
 with Pdflib.Internal.Sources;
 with Pdflib.Metadata;
@@ -31,6 +32,7 @@ package body Pdflib.Internal.Content is
    use type Interfaces.Unsigned_8;
    use type Lexer.Token_Kind;
    use type Optional_Content.Intent_Kind;
+   use type Optional_Content.Decision_Kind;
    use type Display_Commands.Colour_Space_Kind;
    use type Ada.Containers.Count_Type;
    use type Interfaces.Unsigned_32;
@@ -204,10 +206,14 @@ package body Pdflib.Internal.Content is
    --  One open marked-content sequence: its MCID (-1: none), the ActualText
    --  span it begins (0: none) and the language in effect inside it (its
    --  /Lang, else the enclosing one; SPECIFICATION D31).
+   --  @field Restores Whether the sequence set C.Condition (its /OC depends
+   --  on usage application), so EMC restores Saved_Condition.
    type Mark is record
       Marked_Id : Integer := -1;
       Span      : Natural := 0;
       Language  : Font_Substitutes.Language_Choice;
+      Restores  : Boolean := False;
+      Saved_Condition : Natural := 0;
    end record;
 
    package Mark_Vectors is new Ada.Containers.Vectors (Positive, Mark);
@@ -235,6 +241,7 @@ package body Pdflib.Internal.Content is
       Marked       : Natural := 0;
       Marks        : Mark_Vectors.Vector;   --  one per open marked-content sequence (BMC/BDC)
       Hidden_At    : Natural := 0;     --  marked-content level that hid content, 0: visible
+      Condition    : Natural := 0;     --  condition of usage-dependent optional content (D34), 0: none
       Visibility   : Optional_Content.Configuration;
       Compat       : Natural := 0;
       Form         : Natural := 0;

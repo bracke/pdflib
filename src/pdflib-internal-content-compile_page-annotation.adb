@@ -81,25 +81,21 @@ procedure Annotation (Position : Positive; Value : Objects.Object) is
                and then not (Objects.Kind (Kind_Name) = Objects.Name_Object
                              and then Is_Standard (Objects.Name_Text (Kind_Name)))));
 
-   --  Proceed is False when the annotation's optional content hides it or
-   --  its visibility cannot be decided (Result tells which).
+   --  Proceed is False when the annotation's optional content hides it
+   --  (Result tells whether that is a failure); an annotation that usage
+   --  application decides is painted under its condition (SPECIFICATION D34).
    procedure Annotation_Visible (Proceed : out Boolean) is
-      Visible : Boolean;
+      Outcome : Optional_Content.Decision;
    begin
-      Proceed := False;
+      Proceed := True;
       if Objects.Has_Key (Dict, "OC") then
-         Optional_Content.Is_Visible (Walk, C.Visibility, Objects.Get (Dict, "OC"), Visible, Result);
-         if Result /= Success then
-            if Result = Unsupported_Feature and then C.Mode = Best_Effort then
-               Later_Phase (Diag.Optional_Content_Unsupported);
-            end if;
-            return;
-         end if;
-         if not Visible then
-            return;
+         Decide_Visibility (Objects.Get (Dict, "OC"), Outcome);
+         Proceed := Result = Success and then Outcome.Kind /= Optional_Content.Hidden;
+         if Proceed and then Outcome.Kind = Optional_Content.Depends then
+            Enter_Condition (Outcome.Condition);
+            Proceed := Result = Success;
          end if;
       end if;
-      Proceed := True;
    end Annotation_Visible;
 
    --  The normal appearance, selected by /AS when it is a state dictionary.
@@ -356,7 +352,27 @@ procedure Annotation (Position : Positive; Value : Objects.Object) is
       end if;
    end Paint_Appearance;
 
-   Proceed : Boolean;
+   --  Paints the annotation once its optional content shows it.
+   procedure Paint_Visible is
+      Proceed : Boolean;
+   begin
+      Select_Appearance (Proceed);
+      if not Proceed then
+         return;
+      end if;
+      Synthetic :=
+        Objects.Kind (Stream) /= Objects.Stream_Object or else Objects.Kind (Raw) /= Objects.Reference_Object;
+      if Synthetic then
+         Synthesize (Proceed);
+         if not Proceed then
+            return;
+         end if;
+      end if;
+      Paint_Appearance;
+   end Paint_Visible;
+
+   Saved_Condition : constant Natural := C.Condition;
+   Proceed         : Boolean;
 begin
    Read_Annotation (Proceed);
    if not Proceed then
@@ -367,20 +383,8 @@ begin
       return;
    end if;
    Annotation_Visible (Proceed);
-   if not Proceed then
-      return;
+   if Proceed then
+      Paint_Visible;
    end if;
-   Select_Appearance (Proceed);
-   if not Proceed then
-      return;
-   end if;
-   Synthetic :=
-     Objects.Kind (Stream) /= Objects.Stream_Object or else Objects.Kind (Raw) /= Objects.Reference_Object;
-   if Synthetic then
-      Synthesize (Proceed);
-      if not Proceed then
-         return;
-      end if;
-   end if;
-   Paint_Appearance;
+   C.Condition := Saved_Condition;
 end Annotation;

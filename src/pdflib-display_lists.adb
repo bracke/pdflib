@@ -7,6 +7,7 @@ with Pdflib.Internal.Image_Cache;
 with Pdflib.Internal.Images;
 with Pdflib.Internal.Objects;
 with Pdflib.Internal.Optional_Content;
+with Pdflib.Internal.Optional_Content_States;
 with Pdflib.Internal.Page_Tree;
 with Pdflib.Internal.Resolver;
 with Pdflib.Pages;
@@ -132,6 +133,28 @@ package body Pdflib.Display_Lists is
    function Data (List : Display_List) return DD.Snapshot_Access is (DD.Get (List));
 
    function Is_Built (List : Display_List) return Boolean is (DD.Get (List) /= null);
+
+   function Is_Shown
+     (List     : Display_List;
+      Item     : DC.Command;
+      Settings : Optional_Content.Usage_Settings := Optional_Content.Default_Settings) return Boolean
+   is
+      package States renames Internal.Optional_Content_States;
+      Data  : constant DD.Snapshot_Access := DD.Get (List);
+      Used  : Optional_Content.Usage_Settings := Settings;
+      Shown : States.Flags_Access;
+   begin
+      if Item.Visibility = 0 then
+         return True;
+      end if;
+      if Used.Zoom = 0.0 then
+         Used.Zoom := 1.0;
+      end if;
+      States.Evaluate (Data.Layers, Used, States.Event_Of (Used.Event, Data.Built_Event), Shown);
+      return Answer : constant Boolean := States.Is_Shown (Shown, Item.Visibility) do
+         States.Free (Shown);
+      end return;
+   end Is_Shown;
 
    function Is_Complete (List : Display_List) return Boolean is (Data (List).Complete);
 

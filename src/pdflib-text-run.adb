@@ -26,8 +26,12 @@ is
       Op.Fail (Id, Value, Result);
    end Fail;
 
+   --  The conditions of usage-dependent optional content that hold for Options (SPECIFICATION D34).
+   Shown : Internal.Optional_Content_States.Flags_Access;
+
    function Eligible (C : DD.Cluster) return Boolean is
-     (not C.In_Program and then not C.Hidden and then (C.Visible or else Options.Include_Invisible));
+     (not C.In_Program and then not C.Hidden and then Internal.Optional_Content_States.Is_Shown (Shown, C.Condition)
+      and then (C.Visible or else Options.Include_Invisible));
 
    function Selected (C : DD.Cluster) return Boolean is
      (not Use_Region
@@ -340,9 +344,30 @@ is
          Reading_Layout;
       end if;
    end Layout;
+   --  Decides the conditions of optional content for the options' usage settings (zoom 0.0: 1.0).
+   procedure Decide_Conditions is
+      Settings : Pdflib.Optional_Content.Usage_Settings := Options.Optional_Content;
+   begin
+      if Settings.Zoom = 0.0 then
+         Settings.Zoom := 1.0;
+      end if;
+      Op.Reserve_Work (Internal.Optional_Content_States.Work_Bytes (Data.Layers), Result);
+      if Result /= Success then
+         Fail (Diag.Limit_Exceeded, Resource_Limit_Exceeded);
+         return;
+      end if;
+      Internal.Optional_Content_States.Evaluate
+        (Data.Layers, Settings,
+         Internal.Optional_Content_States.Event_Of (Settings.Event, Data.Built_Event), Shown);
+   end Decide_Conditions;
 begin
    Clear (Target);
    Messages.Clear;
+   if not Options.Optional_Content.Zoom'Valid or else Options.Optional_Content.Zoom < 0.0 then
+      Messages.Add (Diag.Invalid_Argument_Value, Diag.Error);
+      Result := Invalid_Argument;
+      return;
+   end if;
    Op.Start (Data.Session, Data.Profile, Cancel, Result => Result);
    if Result /= Success then
       Messages := Op.Messages.all;
@@ -358,7 +383,12 @@ begin
    if Options.Max_Characters > 0 then
       Cap := Natural'Min (Cap, Options.Max_Characters);
    end if;
-   Build_Items;
+   Decide_Conditions;
+   if Result = Success then
+      Build_Items;
+      Internal.Optional_Content_States.Free (Shown);
+      Op.Release_Work (Internal.Optional_Content_States.Work_Bytes (Data.Layers));
+   end if;
    if Result = Success then
       Layout;
    end if;

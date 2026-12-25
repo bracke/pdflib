@@ -26,7 +26,7 @@ procedure Build_Items is
             Sp : constant DD.Span := Data.Spans (Next_Span);
          begin
             if Span_Glyphs (Next_Span) = 0 and then not Use_Region and then not Sp.Hidden
-              and then not Sp.In_Program
+              and then Internal.Optional_Content_States.Is_Shown (Shown, Sp.Condition) and then not Sp.In_Program
             then
                Add_Text_Only (Next_Span);
                Last_Span := 0;

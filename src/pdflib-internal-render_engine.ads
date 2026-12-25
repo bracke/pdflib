@@ -1,6 +1,7 @@
 with Pdflib.Geometry;
 with Pdflib.Internal.Budgets;
 with Pdflib.Internal.Display_Data;
+with Pdflib.Internal.Optional_Content_States;
 with Pdflib.Internal.Scan;
 
 --  @summary
@@ -61,6 +62,9 @@ package Pdflib.Internal.Render_Engine is
    --  for every pixel the transfer set of the topmost elementary object
    --  painted there if it is fully opaque (alpha 1, Normal, no soft mask, no
    --  image SMask, in groups that are so too), else 0.
+   --  @param Conditions The conditions of usage-dependent optional content that
+   --  hold (Optional_Content_States.Evaluate): a painting command whose
+   --  Visibility does not hold is skipped.
    --  @param Op Accounting, cancellation and diagnostics.
    --  @param Result Success, Cancelled, Resource_Limit_Exceeded or Invalid_Argument.
    --  @param Pass 0 renders RGB; 1 .. Max_Passes render the plates 3 * Pass - 2 ..
@@ -74,6 +78,7 @@ package Pdflib.Internal.Render_Engine is
       Background : Colour;
       Pixels     : in out Float_Array;
       Transfers  : Transfer_Map_Access;
+      Conditions : Optional_Content_States.Flags_Access;
       Op         : in out Budgets.Operation;
       Result     : out Status;
       Pass       : Natural := 0)
@@ -96,6 +101,7 @@ package Pdflib.Internal.Render_Engine is
    --  @param Background Initial premultiplied pixel value.
    --  @param Pixels 4 * Width * Height values.
    --  @param Transfers As for Execute.
+   --  @param Conditions As for Execute.
    --  @param Op Accounting, cancellation and diagnostics.
    --  @param Result Success, Cancelled, Resource_Limit_Exceeded or Invalid_Argument.
    procedure Execute_Plates
@@ -106,6 +112,7 @@ package Pdflib.Internal.Render_Engine is
       Background : Colour;
       Pixels     : in out Float_Array;
       Transfers  : Transfer_Map_Access;
+      Conditions : Optional_Content_States.Flags_Access;
       Op         : in out Budgets.Operation;
       Result     : out Status);
 

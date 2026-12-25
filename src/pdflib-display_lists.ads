@@ -3,6 +3,7 @@ with Pdflib.Diagnostics;
 with Pdflib.Display_Commands;
 with Pdflib.Documents;
 with Pdflib.Geometry;
+with Pdflib.Optional_Content;
 
 package Pdflib.Display_Lists is
 
@@ -215,6 +216,22 @@ package Pdflib.Display_Lists is
    --  @param Self The visitor.
    procedure Visit (List : Display_List; Self : in out Visitor'Class)
    with Pre => Is_Built (List);
+
+   --  Whether a command is shown under usage settings: True unless it is a
+   --  painting command of optional content whose groups usage application
+   --  manages and the settings hide it (its Visibility; SPECIFICATION D34).
+   --  The renderer and text extraction decide this themselves; a visitor
+   --  calls it to see what they show. Each call evaluates the list's
+   --  conditions, in time and memory linear in their number.
+   --  @param List A built list.
+   --  @param Item A command of the list.
+   --  @param Settings The usage settings; a zoom of 0.0 is 1.0.
+   --  @return Whether the command is shown.
+   function Is_Shown
+     (List     : Display_List;
+      Item     : DC.Command;
+      Settings : Optional_Content.Usage_Settings := Optional_Content.Default_Settings) return Boolean
+   with Pre => Is_Built (List) and then Settings.Zoom'Valid and then Settings.Zoom >= 0.0;
 
    --  Point in a command's user space mapped to canonical page space.
    --  @param Item A command.

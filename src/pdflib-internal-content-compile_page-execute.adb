@@ -538,35 +538,41 @@ procedure Execute (Code : Operator) is
       end;
    end Marked_Without_Properties;
 
-   --  Decides Visible for an optional content BDC with the properties Raw.
-   --  Result /= Success when the operator fails; undecidable visibility in
-   --  Best_Effort hides the content and leaves Result = Success.
-   procedure Check_Visibility (Code : Marked_Operator; Raw : Objects.Object; Visible : in out Boolean) is
+   --  Decides the visibility of an optional content BDC with the properties Raw.
+   --  Result /= Success when the operator fails.
+   procedure Check_Visibility (Code : Marked_Operator; Raw : Objects.Object; Outcome : out Optional_Content.Decision)
+   is
    begin
+      Outcome := (Optional_Content.Shown, 0);
       if Objects.Is_Name (Arg (1), "OC") and then Code = Op_BDC and then C.Hidden_At = 0 then
-         Optional_Content.Is_Visible (Walk, C.Visibility, Raw, Visible, Result);
-         if Result /= Success then
-            if Result = Unsupported_Feature and then C.Mode = Best_Effort then
-               --  Undecidable visibility: the content is omitted, never shown by default.
-               Later_Phase (Diag.Optional_Content_Unsupported);
-               Visible := False;
-            end if;
-         end if;
+         Decide_Visibility (Raw, Outcome);
       end if;
    end Check_Visibility;
 
-   --  Opens the marked-content sequence of a BDC with the given properties.
-   procedure Begin_Properties (Properties : Objects.Object; Visible : Boolean) is
+   --  Opens the marked-content sequence of a BDC with the given properties:
+   --  hidden content paints nothing up to its EMC, and content that usage
+   --  application decides is painted under its condition (SPECIFICATION D34).
+   procedure Begin_Properties (Properties : Objects.Object; Outcome : Optional_Content.Decision) is
+      Saved : constant Natural := C.Condition;
    begin
       if C.Marked >= Natural (Op.Profile.Marked_Content_Depth) then
          Fail (Diag.Limit_Exceeded, Resource_Limit_Exceeded);
          return;
       end if;
       C.Marked := C.Marked + 1;
-      if not Visible then
+      if Outcome.Kind = Optional_Content.Hidden then
          C.Hidden_At := C.Marked;
+      elsif Outcome.Kind = Optional_Content.Depends then
+         Enter_Condition (Outcome.Condition);
+         if Result /= Success then
+            return;
+         end if;
       end if;
       Open_Mark (Properties);
+      if Result = Success and then Outcome.Kind = Optional_Content.Depends and then not C.Marks.Is_Empty then
+         C.Marks.Reference (C.Marks.Last_Index).Restores := True;
+         C.Marks.Reference (C.Marks.Last_Index).Saved_Condition := Saved;
+      end if;
    end Begin_Properties;
 
    --  BDC and DP.
@@ -581,7 +587,7 @@ procedure Execute (Code : Operator) is
       declare
          Properties : Objects.Object := Arg (2);
          Raw        : Objects.Object := Arg (2);
-         Visible    : Boolean := True;
+         Visible    : Optional_Content.Decision;
       begin
          if Objects.Kind (Arg (2)) = Objects.Name_Object then
             Resource ("Properties", Arg (2), Properties, Raw);
@@ -625,6 +631,9 @@ procedure Execute (Code : Operator) is
       end if;
       C.Marked := C.Marked - 1;
       if not C.Marks.Is_Empty then
+         if C.Marks.Last_Element.Restores then
+            C.Condition := C.Marks.Last_Element.Saved_Condition;
+         end if;
          C.Marks.Delete_Last;
       end if;
       Emit (Base_Command (DC.End_Marked_Content));

@@ -1,5 +1,7 @@
+with Ada.Numerics.Long_Elementary_Functions;
 with Ada.Unchecked_Deallocation;
 with Pdflib.Internal.Display_Data;
+with Pdflib.Internal.Optional_Content_States;
 with Pdflib.Internal.Render_Engine;
 with Pdflib.Internal.Scan;
 
@@ -112,6 +114,7 @@ package body Pdflib.Rendering is
    begin
       if Region.Width = 0 or else Region.Height = 0
         or else (Options.Format = RGB8 and then Options.Background = Transparent)
+        or else not Options.Optional_Content.Zoom'Valid or else Options.Optional_Content.Zoom < 0.0
       then
          return Invalid_Argument;
       end if;
@@ -174,15 +177,32 @@ package body Pdflib.Rendering is
       Back    : Engine.Colour;
       Band    : in out Engine.Float_Array;
       Map     : Engine.Transfer_Map_Access;
+      Shown   : Internal.Optional_Content_States.Flags_Access;
       Op      : in out Internal.Budgets.Operation;
       Result  : out Status) is
    begin
       if Options.Simulate_Overprint and then Data.Overprint then
-         Engine.Execute_Plates (Data, Device, Area, Grid_Of (Options.Samples), Back, Band, Map, Op, Result);
+         Engine.Execute_Plates (Data, Device, Area, Grid_Of (Options.Samples), Back, Band, Map, Shown, Op, Result);
       else
-         Engine.Execute (Data, Device, Area, Grid_Of (Options.Samples), Back, Band, Map, Op, Result);
+         Engine.Execute (Data, Device, Area, Grid_Of (Options.Samples), Back, Band, Map, Shown, Op, Result);
       end if;
    end Execute_Band;
+
+   --  The usage settings of a render under Device: a zoom of 0.0 is the
+   --  device pixels per canonical unit (SPECIFICATION D34).
+   function Settings_For (Options : Render_Options; Device : Geometry.Matrix)
+     return Pdflib.Optional_Content.Usage_Settings is
+      use Ada.Numerics.Long_Elementary_Functions;
+      Item : Pdflib.Optional_Content.Usage_Settings := Options.Optional_Content;
+   begin
+      if Item.Zoom = 0.0 then
+         Item.Zoom := Sqrt (abs (Device.A * Device.D - Device.B * Device.C));
+         if not Item.Zoom'Valid then
+            Item.Zoom := Long_Float'Last;   --  the determinant overflowed
+         end if;
+      end if;
+      return Item;
+   end Settings_For;
 
    function Background_Of (Options : Render_Options) return Engine.Colour is
      (case Options.Background is
@@ -244,6 +264,7 @@ package body Pdflib.Rendering is
       Floats : Engine.Float_Access;
       Map    : Engine.Transfer_Map_Access;   --  only when the page sets transfer functions
       Back   : Engine.Colour;
+      Shown  : Internal.Optional_Content_States.Flags_Access;   --  conditions of optional content that hold
    begin
       Output := null;
       Messages.Clear;
@@ -280,12 +301,16 @@ package body Pdflib.Rendering is
 
          Row : Natural := 0;
       begin
-         Op.Reserve_Work (Byte_Count (Cells) * Byte_Count (Bpp) + Band_Bytes, Result);
+         Op.Reserve_Work (Byte_Count (Cells) * Byte_Count (Bpp) + Band_Bytes
+                          + Internal.Optional_Content_States.Work_Bytes (Data.Layers), Result);
          if Result /= Success then
             Op.Fail (Diagnostics.Limit_Exceeded, Resource_Limit_Exceeded, Result);
             Messages := Op.Messages.all;
             return;
          end if;
+         Internal.Optional_Content_States.Evaluate
+           (Data.Layers, Settings_For (Options, Device),
+            Internal.Optional_Content_States.Event_Of (Options.Optional_Content.Event, Data.Built_Event), Shown);
          Output := new Byte_Array (1 .. Natural (Cells) * Bpp);
          Floats := new Engine.Float_Array (0 .. Region.Width * Band_Rows * 4 - 1);
          Map := New_Map (Data, Region.Width * Band_Rows);
@@ -296,7 +321,7 @@ package body Pdflib.Rendering is
             begin
                Execute_Band
                  (Data, Device, (X0 => Region.X, Y0 => Region.Y + Row, Width => Region.Width, Height => Rows),
-                  Options, Back, Band, Map, Op, Result);
+                  Options, Back, Band, Map, Shown, Op, Result);
                exit when Result /= Success;
                Finish_Band (Data, Band, Map, Options, Op, Result);
                exit when Result /= Success;
@@ -318,6 +343,7 @@ package body Pdflib.Rendering is
       end;
       Engine.Free (Floats);
       Engine.Free (Map);
+      Internal.Optional_Content_States.Free (Shown);
       Messages := Op.Messages.all;
    end Compose;
 

@@ -239,6 +239,7 @@ procedure Show (Bytes : Byte_Array; Adjustment : Long_Float) is
              Has_Ink     => False,
              Visible     => Paint,
              Hidden      => C.Hidden_At > 0,
+             Condition   => C.Condition,
              In_Program  => not C.Sub.Is_Empty or else C.In_Glyph > 0,
              Vertical    => Vertical,
              Marked_Id   => Marked_Id,

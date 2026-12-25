@@ -89,7 +89,8 @@ is
       --  reference.
       Object_Missing,
       --  A reference chain revisits an object; an error (Invalid_Document) in name trees, colour
-      --  spaces and content, a warning where the walk can stop (outlines, form fields).
+      --  spaces, content and optional-content visibility expressions, a warning where the walk
+      --  can stop (outlines, form fields).
       Object_Cycle,
       --  The lexer met a malformed token (Invalid_Document).
       Token_Malformed,
@@ -215,9 +216,10 @@ is
       --  An annotation's appearance is unavailable: an error (Unsupported_Feature) in Strict
       --  mode, a warning with Unavailable_Static_Appearance in Best_Effort mode.
       Annotation_Appearance_Missing,
-      --  Optional content is malformed (Invalid_Document) or needs an unsupported
-      --  configuration (Unsupported_Feature); Information when content is marked optional but
-      --  the document has no /OCProperties, so it is shown.
+      --  Optional content is malformed (Invalid_Document); Information when content is marked
+      --  optional but the document has no /OCProperties, so it is shown. Unsupported_Feature is
+      --  no longer produced with it: visibility expressions and every usage category are
+      --  decided (SPECIFICATION D34).
       Optional_Content_Unsupported,
       --  Actions, scripts or PostScript XObjects are present and were not run; a warning with
       --  the Active_Content_Ignored flag. For an annotation, argument 1 is its 1-based position

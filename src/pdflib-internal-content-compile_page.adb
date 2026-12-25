@@ -97,14 +97,42 @@ is
    --  Sets the Ink of a painting command from the graphics state (SPECIFICATION D33).
    procedure Assign_Ink (Item : in out DC.Command) is separate;
 
+   --  The visibility of content with the optional-content entry Item
+   --  (SPECIFICATION D34); the table's new nodes are reserved.
+   procedure Decide_Visibility (Item : Objects.Object; Outcome : out Optional_Content.Decision) is
+      Nodes    : constant Natural := Natural (Target.Layers.Nodes.Length);
+      Children : constant Natural := Natural (Target.Layers.Children.Length);
+   begin
+      Optional_Content.Decide (Walk, C.Visibility, Target.Layers, Item, Outcome, Result);
+      if Result = Success then
+         Reserve (Optional_Content_States.Node_Bytes * Byte_Count (Natural (Target.Layers.Nodes.Length) - Nodes)
+                  + Optional_Content_States.Index_Bytes
+                    * Byte_Count (Natural (Target.Layers.Children.Length) - Children));
+      end if;
+   end Decide_Visibility;
+
+   --  Content from here on is shown under Inner as well as the current condition.
+   procedure Enter_Condition (Inner : Positive) is
+      Combined : Positive;
+   begin
+      Optional_Content.Conjoin (Target.Layers, C.Condition, Inner, Combined);
+      if Combined /= Inner then
+         Reserve (Optional_Content_States.Node_Bytes + 2 * Optional_Content_States.Index_Bytes);
+      end if;
+      C.Condition := Combined;
+   end Enter_Condition;
+
    procedure Emit (Item : DC.Command) is
       Inked : DC.Command := Item;
    begin
-      if C.Hidden_At > 0 and then Item.Kind in DC.Fill_Path | DC.Stroke_Path | DC.Fill_And_Stroke_Path
-        | DC.Draw_Image | DC.Paint_Shading | DC.Text_Run
+      if Item.Kind in DC.Fill_Path | DC.Stroke_Path | DC.Fill_And_Stroke_Path | DC.Draw_Image | DC.Paint_Shading
+        | DC.Text_Run
       then
-         Result := Success;   --  hidden optional content paints nothing
-         return;
+         if C.Hidden_At > 0 then
+            Result := Success;   --  hidden optional content paints nothing
+            return;
+         end if;
+         Inked.Visibility := C.Condition;
       end if;
       Assign_Ink (Inked);
       if Result /= Success then
@@ -876,7 +904,12 @@ is
 begin
    Complete := False;
    C.Mode := Mode;
-   Optional_Content.Load (Walk, Catalog, Intent, C.Visibility, Result);
+   Target.Built_Event :=
+     (if Intent = Optional_Content.View then Optional_Content_States.View else Optional_Content_States.Print);
+   Optional_Content.Load (Walk, Catalog, C.Visibility, Target.Layers, Result);
+   if Result = Success then
+      Reserve (Optional_Content_States.Footprint (Target.Layers));
+   end if;
    if Result /= Success then
       return;
    end if;

@@ -276,6 +276,7 @@ package body Pdflib.Internal.Render_Engine is
       Background : Colour;
       Pixels     : in out Float_Array;
       Transfers  : Transfer_Map_Access;
+      Conditions : Optional_Content_States.Flags_Access;
       Op         : in out Budgets.Operation;
       Result     : out Status;
       Pass       : Natural := 0) is separate;
@@ -288,6 +289,7 @@ package body Pdflib.Internal.Render_Engine is
       Background : Colour;
       Pixels     : in out Float_Array;
       Transfers  : Transfer_Map_Access;
+      Conditions : Optional_Content_States.Flags_Access;
       Op         : in out Budgets.Operation;
       Result     : out Status) is separate;
 
