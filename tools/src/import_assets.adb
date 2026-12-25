@@ -13,6 +13,11 @@ with Generated_Units;
 --  * src/pdflib-internal-unicode_data.ads from the Unicode Character
 --    Database (case folding, canonical decomposition and composition,
 --    combining classes, word characters, White_Space).
+--  * src/pdflib-internal-word_break_data.ads from the Unicode Character
+--    Database (Word_Break, Extended_Pictographic, the Line_Break=SA
+--    characters of Thai, Lao, Khmer and Myanmar) and
+--    src/pdflib-internal-dictionary_data.ads from ICU's Thai, Lao, Khmer
+--    and Burmese word lists (Word_Breaks).
 --
 --  Each data unit keeps the names its users refer to; its large constants
 --  are assembled from pieces in the generated part packages
@@ -42,12 +47,16 @@ procedure Import_Assets is
    --  Generates the Unicode data unit.
    procedure Unicode_Tables is separate;
 
+   --  Generates the word break and dictionary data units.
+   procedure Word_Breaks is separate;
+
 begin
    Verify_Manifest;
    Glyph_List;
    Standard_Fonts;
    Predefined_CMaps;
    Unicode_Tables;
+   Word_Breaks;
    if Generated_Units.Failed then
       Ada.Command_Line.Set_Exit_Status (Ada.Command_Line.Failure);
    end if;

@@ -32,12 +32,18 @@ SHA-256 values below, and `tools/bin/import_assets --check` verifies that the ge
 | `share/data/cmap-resources` | 24 predefined CJK CMaps (H and V of UniGB/UniCNS/UniJIS/UniKS -UCS2 and -UTF16, GB-EUC, B5pc, 90ms-RKSJ, KSC-EUC), `LICENSE.md`, `VERSIONS.txt` | https://github.com/adobe-type-tools/cmap-resources (obtained from TeX Live 2024 `fonts/cmap/adobemapping/cmap-resources`); collections Adobe-GB1-5, Adobe-CNS1-7, Adobe-Japan1-7, Adobe-Korea1-2 | BSD-3-Clause (`LICENSE.md`) | `pdflib-internal-predefined_cmap_data.ads` |
 | `share/data/mapping-resources-pdf` | The four collection-to-Unicode maps `pdf2unicode/Adobe-GB1-UCS2`, `Adobe-CNS1-UCS2`, `Adobe-Japan1-UCS2`, `Adobe-Korea1-UCS2` (CID to Unicode for text extraction), `LICENSE.txt`, `README.md` | https://github.com/adobe-type-tools/mapping-resources-pdf (obtained from TeX Live 2024 `fonts/cmap/adobemapping/mapping-resources-pdf`) | BSD-3-Clause (`LICENSE.txt`) | `pdflib-internal-predefined_cmap_data.ads` |
 | `share/data/unicode` | Unicode Character Database 17.0.0: `UnicodeData.txt`, `CompositionExclusions.txt`, `CaseFolding.txt`, `PropList.txt`; `LICENSE.txt` (https://www.unicode.org/license.txt) | https://www.unicode.org/Public/17.0.0/ucd/ (identical to the pinned copy in the i18n project, `cldr/upstream/ucd`) | Unicode License v3 (`LICENSE.txt`) | `pdflib-internal-unicode_data.ads` |
+| `share/data/unicode` (word boundaries) | Unicode Character Database 17.0.0: `auxiliary/WordBreakProperty.txt`, `emoji/emoji-data.txt` (Extended_Pictographic), `LineBreak.txt` and `Scripts.txt` (the Line_Break=SA characters of Thai, Lao, Khmer and Myanmar), with `UnicodeData.txt` (General_Category M) | https://www.unicode.org/Public/17.0.0/ucd/ (downloaded 2026-12-25; the first three are identical to the i18n project's `cldr/upstream/ucd`) | Unicode License v3 (`LICENSE.txt`) | `pdflib-internal-word_break_data.ads` |
+| `share/data/icu` | ICU's word lists `thaidict.txt`, `laodict.txt`, `khmerdict.txt`, `burmesedict.txt` (`icu4c/source/data/brkitr/dictionaries/`) and ICU's `LICENSE`, unmodified | https://github.com/unicode-org/icu, tag `release-79.1` (the latest release, 2026-10-22), downloaded from `https://raw.githubusercontent.com/unicode-org/icu/release-79.1/<path>` on 2026-12-25; the lists last changed in 2022 | Unicode License v3 with the third-party notices in `LICENSE` (the Lao and Burmese lists' BSD-style notices are also in their headers) | `pdflib-internal-dictionary_data.ads` |
 
 Each generated unit keeps its data in part packages of at most 1,000 lines, so that no source file exceeds
 ada_quality's SRC-06 limit: `pdflib-internal-glyph_list_parts*.ads`, `pdflib-internal-standard_font_parts*.ads`,
 `pdflib-internal-predefined_cmap_parts*.ads` and `pdflib-internal-unicode_parts*.ads`. The unit named above joins
-them under the names the library uses. `import_assets` writes all of them, deletes part files it no longer
-writes, and `--check` fails on a missing, changed or left-over one.
+them under the names the library uses. `pdflib-internal-word_break_parts*.ads` follow the same scheme.
+`pdflib-internal-dictionary_parts-part_*.ads` hold the dictionaries' automaton (293,376 arcs of five characters,
+about 1.47 MB of constant strings, 18,000 arcs a part); `pdflib-internal-dictionary_data.ads` does not join
+them but refers to each through an access value, so the data is not copied.
+`import_assets` writes all of them, deletes part files it no longer writes, and `--check` fails on a
+missing, changed or left-over one.
 
 ## Checksums (SHA-256)
 
@@ -91,11 +97,20 @@ writes, and `--check` fails on a missing, changed or left-over one.
 | `data/core14-afm/Times-Italic.afm` | `6cae69b92329193fd85082f0c89ad7a318df8fb5c939d7efe5343f88ab09473c` |
 | `data/core14-afm/Times-Roman.afm` | `86136b527a5acee0c3283d56a6b68fc6a3d60982eb3bb0fb6cc54e83ecc8d77a` |
 | `data/core14-afm/ZapfDingbats.afm` | `66e3a6b7d19c2a87e374eabc92a84f86d00884ec242f6ad3253999c408c56a40` |
+| `data/icu/burmesedict.txt` | `61d8abc3d9102b2f9bf0c9f44db0d7ab89b18172d8cd26832e4c83174bd8673b` |
+| `data/icu/khmerdict.txt` | `87bee2d17cd5148aa36957eb05409eefc124de8ad519b81b789298ef3e60b5d9` |
+| `data/icu/laodict.txt` | `3c876934a3fa81031d2333525eafaca6a7c9f842e3b98f18c38880420afb5d36` |
+| `data/icu/LICENSE` | `e09827667e0bb3c808b2a463548ba814a5e6249b67353234d70c8dfc2bcc417d` |
+| `data/icu/thaidict.txt` | `3166abde40c0f44ab91c28f5ce96d7d1472cb7882e1c0bda0a72f8f69dba4274` |
 | `data/unicode/CaseFolding.txt` | `ff8d8fefbf123574205085d6714c36149eb946d717a0c585c27f0f4ef58c4183` |
 | `data/unicode/CompositionExclusions.txt` | `2f239196ef3b5b61db5cc476e9bd80f534d15aa1b74e1be1dea5d042a344c85f` |
 | `data/unicode/LICENSE.txt` | `e7a93b009565cfce55919a381437ac4db883e9da2126fa28b91d12732bc53d96` |
+| `data/unicode/LineBreak.txt` | `e6a18fa91f8f6a6f8e534b1d3f128c21ada45bfe152eb6b1bcc5e15fd8ac92e6` |
 | `data/unicode/PropList.txt` | `130dcddcaadaf071008bdfce1e7743e04fdfbc910886f017d9f9ac931d8c64dd` |
+| `data/unicode/Scripts.txt` | `9f5e50d3abaee7d6ce09480f325c706f485ae3240912527e651954d2d6b035bf` |
 | `data/unicode/UnicodeData.txt` | `2e1efc1dcb59c575eedf5ccae60f95229f706ee6d031835247d843c11d96470c` |
+| `data/unicode/WordBreakProperty.txt` | `72274cac1e6b919507db35655c3e175aa27274668a1ece95c28d2069f2ad9852` |
+| `data/unicode/emoji-data.txt` | `2cb2bb9455cda83e8481541ecf5b6dfda66a3bb89efa3fa7c5297eccf607b72b` |
 | `fonts/urw-base35/COPYRIGHT.debian` | `1315a62758a603a3e6e87a79b8389563789c59c1740b9db8bc2b20e2e2145458` |
 | `fonts/urw-base35/D050000L.otf` | `a7bd946b69ae526328f26b5339fb31057dd40950d7b60598f36b2bd06542f105` |
 | `fonts/urw-base35/NimbusMonoPS-BoldItalic.otf` | `a67ed9e364c933c79fc3ce88e17a0265334697c184b065407e754d43cbbf6d0a` |
