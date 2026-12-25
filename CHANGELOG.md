@@ -209,6 +209,12 @@
   own plates; a DeviceGray page group blends the page in gray. `Display_Commands.Command.Group_Space` carries the
   space. Calibrated and ICC group spaces blend in the matching device space (approximate); a non-isolated group's
   /CS is ignored as the standard says.
+- Signature validation (SPECIFICATION D40): `Pdflib.Signatures.Get_Signatures` checks each signature and
+  document time stamp: the /ByteRange and the CMS signature (adbe.pkcs7.detached, ETSI.CAdES.detached, the
+  legacy adbe.pkcs7.sha1 and adbe.x509.rsa_sha1, reported as weak) or RFC 3161 token, signature time stamps,
+  a certification path to anchors the caller trusts, offline revocation from the caller's and the document's
+  CRLs and OCSP responses, and the changes later revisions make against DocMDP and FieldMDP. Nothing is fetched.
+  `Diagnostics.Signature_Present` is now emitted.
 - Word segmentation for whole-word search (SPECIFICATION D36): `Search_Options.Whole_Word` now accepts a match
   that starts and ends on a UAX #29 word boundary (Unicode 17.0.0, every line of WordBreakTest.txt passes) of
   the original page text and covers its characters wholly; runs of Thai, Lao, Khmer and Myanmar are divided

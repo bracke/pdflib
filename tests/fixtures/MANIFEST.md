@@ -306,3 +306,13 @@ seeds; "P10-05 frozen codec seeds" checks them against these files.
 | jbig2/text-huffman-variant-0.expected | 6fde75738128d7236d2ac52ddde1f3f16727702856baf7f7aa43cbb01db67ebe |
 | jbig2/text-huffman-variant-0.globals | bfeebdf0ee60bcc5ad5fe05c56e812fce66492a23ff9c8f42a2a84ea84dbdc5e |
 | jbig2/text-huffman-variant-0.jb2 | e1eb1c7e29c33bddf83c07e64fccafffd69860476ab2f19b0516035a7dc8feaa |
+
+## Signatures (SPECIFICATION D40)
+
+No fixture files. The signed documents are built in memory by the test signer
+`tests/src/shared/pdflib-testing-signing.adb`, which also builds their test PKI in DER and signs it with
+CryptoLib: a root, an unrelated root, a signer, a revoked signer, a time-stamping authority (critical sole
+timeStamping usage) and an RSA signer, valid 2026-01-01 to 2056-01-01, and the root's CRL of 2026-06-01 that
+revokes the revoked signer. The Ed25519 keys are derived from fixed labels (SHA-256 of "pdflib test key
+<NAME>"); the 2048-bit RSA key was generated once with `CryptoLib.RSA.Generate_Keypair` (2026-12-25) and is
+held there as constants. These keys protect nothing. No external tool made any of it.

@@ -1456,3 +1456,64 @@ during implementation that refine it.
     Group_Space and DeviceGray without approximation (05). Run against the source before D39, each part fails
     at its first check. P11-04 and P11-05 now expect a Lab group space to be a warning and a non-isolated group's
     /CS to be ignored.
+- D40 (after phase 16, 2026-12-25, at the user's request to add signature validation): digital signatures and
+  document time stamps are validated as inert data by `Pdflib.Signatures.Get_Signatures` (ISO 32000-2 12.8),
+  each part reported separately in a `Signature_Info`. Nothing is fetched: there is no network access and no
+  document-originated I/O (5.1); revocation data and certificates come from the document or the caller.
+  - Signatures are the signature fields (/FT /Sig, inherited) of /AcroForm /Fields whose /V is a dictionary, in
+    field-tree order, at most 256; a /V that does not parse is reported as `Malformed` with a warning, and does
+    not fail the call.
+  - Integrity: /ByteRange must be four integers, the first range starting at 0, the second after the first and
+    inside the file, and the gap between them exactly the /Contents hexadecimal string (else
+    `Invalid_Byte_Range`); the ranges are hashed through the source in 64 KiB chunks, charged and cancellable.
+    /SubFilter adbe.pkcs7.detached and ETSI.CAdES.detached: the CMS SignedData (`CryptoLib.CMS`, zero padding
+    allowed) is verified with its first signer over the digest of the ranges (`Altered` when the signed digest
+    differs, `Invalid_Signature` when the signature does not verify). adbe.pkcs7.sha1: the encapsulated content
+    must be the SHA-1 digest of the ranges. adbe.x509.rsa_sha1: /Contents is an OCTET STRING holding a PKCS #1
+    v1.5 SHA-1 signature, the signer's certificate the first of /Cert. ETSI.RFC3161: an RFC 3161 token
+    (`CryptoLib.Timestamps`) whose imprint is the digest of the ranges, its authority's certificate required to
+    carry the critical sole timeStamping extended key usage. The two legacy formats, and any SHA-1 digest, are
+    reported as `Weak`; another /SubFilter is `Unsupported`. An Ed25519 signer must name SHA-512 (RFC 8419 3.1).
+  - Coverage: `Whole_Document` when only white space follows the signed bytes, else `Earlier_Revision`.
+  - Changes after signing (12.8.2.2, 12.8.2.4): the file up to the signed revision's end is opened as a second,
+    read-only view and its cross-reference index compared with the document's. Every object added, replaced or
+    freed is classified: cross-reference and object streams are structure; the catalog may change only
+    /AcroForm and /DSS; a page only /Annots; an indirect array only by appended annotations or fields; objects
+    reachable from /DSS are `Security_Data_Added`; new signature dictionaries `Signature_Added`, or
+    `Timestamp_Added` for /DocTimeStamp or ETSI.RFC3161; fields and widgets `Form_Filled` (signature fields as
+    signatures); other annotations `Annotations_Changed`; the appearance streams of changed annotations and
+    objects that did not exist are neutral (only what references them can matter); a replaced signature
+    dictionary, a freed object, a changed /Info or /Root and everything else `Other_Changes`. The certification
+    signature's DocMDP /P (the signature /Perms /DocMDP names, or the only one with a DocMDP transform; 3 when
+    there is none) then decides: security data and document time stamps always; form filling and signing from
+    P 2; annotations at P 3; never `Other_Changes` or a field a FieldMDP transform or a signature field's /Lock
+    locks (`Locked_Field_Changed`: All, Include or Exclude over full names and their descendants; signature
+    fields are not locked against signing). An encrypted or repaired document, or one whose signed revision does
+    not load, is `Not_Checked`.
+  - Trust: a certification path from the signer (its certificate found in the SignedData or the pool by issuer
+    and serial or key identifier) through the caller's certificates, the SignedData's and /DSS /Certs, to a
+    trust anchor of the caller's `Trust_Store` (`CryptoLib.X509.Path_Building`), validated at the validation
+    time (`CryptoLib.X509.Validation`, RSA keys of at least `Minimum_RSA_Bits`, 2048). No anchors: `Unknown`.
+  - Revocation, for a trusted path only: each certificate below the anchor is checked against the CRLs and OCSP
+    responses of the store, /DSS /CRLs and /OCSPs, the SignedData's CRLs and the signer's
+    adbe-revocationInfoArchival attribute (the document's sources unless `Use_Document_Revocation` is False):
+    `Revoked` as soon as one says so, `Good` when every certificate is covered, else `Unknown`.
+  - Time: the signer's signingTime, else /M; a signature time stamp (the unsigned timeStampToken attribute, its
+    imprint over the signature value) is verified like a document time stamp, with its own integrity and trust,
+    and its time is then the signing time. The validation time is that signing time by default
+    (`Time_Policy`), else the current time or a time the caller gives.
+  - Not done: public-key security handlers, fetching revocation data or certificates, ETSI long-term policies,
+    and comparing a signature's appearance with what it signs. `Signature_Present` is emitted as information.
+  - Tests: D40-01..08 (`Pdflib.Testing.Test_Signatures`) on documents the test signer
+    (`Pdflib.Testing.Signing`) builds in incremental updates: a test PKI encoded in DER there and signed with
+    CryptoLib (Ed25519 keys derived from fixed labels, one RSA key generated once with
+    `CryptoLib.RSA.Generate_Keypair`), CMS values and tokens likewise; no external tool. An unsigned field (01);
+    an approval signature's integrity, coverage, names, time, trust with and without anchors and against another
+    root (02); a wrong digest, a flipped signature bit, a changed signed byte, a byte range not starting at 0,
+    an unknown format (03); CAdES, RSA PKCS #1, adbe.pkcs7.sha1, adbe.x509.rsa_sha1 and document time stamps
+    (04); a signature time stamp (05); revocation from the store's CRL and from the archived CRL, and with the
+    document's data ignored (06); form filling, signing, document time stamps, /DSS, annotations, page content
+    and FieldMDP All under approval and DocMDP P 1 and 2, and two signatures (07); undecodable values, a
+    non-hexadecimal /Contents, a missing /ByteRange and a field cycle (08). The RSA documents were checked with
+    Poppler's pdfsig 24.02.0: valid, invalid with the flipped bit, CAdES valid, and "not total document signed"
+    after a form fill (pdfsig does not read adbe.x509.rsa_sha1). OpenSSL 3.0 cannot make or check Ed25519 CMS.

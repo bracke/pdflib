@@ -65,7 +65,7 @@ package Pdflib.Forms is
    --  @field Value /V, inherited.
    --  @field Default_Value /DV, inherited.
    --  @field Widgets Number of widget annotations of the field.
-   --  @field Signed Signature field with a signature value (never verified).
+   --  @field Signed Signature field with a signature value; Pdflib.Signatures validates it.
    type Field_Info is record
       Full_Name     : Unbounded_Wide_Wide_String;
       Partial_Name  : Unbounded_Wide_Wide_String;

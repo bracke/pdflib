@@ -228,7 +228,8 @@ is
       --  The document has embedded files or an annotation is a file attachment; a warning. For an
       --  annotation, argument 1 is its 1-based position in the page's /Annots.
       Attachment_Present,
-      --  Reserved: never emitted.
+      --  Signatures.Get_Signatures found signatures or document time stamps;
+      --  information. Argument 1 is how many (SPECIFICATION D40).
       Signature_Present,
       --  Repair (Documents.Open_File and Open_Memory with Repair => True, SPECIFICATION D28): the
       --  cross-reference data could not be used, so the index was rebuilt by scanning the file for

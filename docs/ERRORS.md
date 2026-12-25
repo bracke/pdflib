@@ -34,9 +34,10 @@ operator) otherwise:
 
 Caller errors (invalid arguments, admission refusals, call limits) usually carry no location. An
 annotation appearance failure that Best_Effort turns into a warning keeps its location inside the
-appearance and adds the annotation's `/Annots` position as argument 1. Six codes are reserved and
+appearance and adds the annotation's `/Annots` position as argument 1. Five codes are reserved and
 never emitted: `Invalid_Call_State`, `Source_Short_Read`, `Source_Length_Changed`,
-`Colour_Approximated`, `Transparency_Unsupported`, `Signature_Present`. The `Pdflib.Diagnostics`
+`Colour_Approximated`, `Transparency_Unsupported`. `Signature_Present` is information from
+`Signatures.Get_Signatures` (SPECIFICATION D40). The `Pdflib.Diagnostics`
 specification describes when each code is emitted.
 
 ## Repair
