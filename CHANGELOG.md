@@ -186,3 +186,8 @@
   A page may use 32 spot plates (was eight); the 33rd spot colorant is drawn through its alternate as before
   (D33-11). The transfer function of an object painting a tiling pattern applies only when every object of
   the pattern's cell is fully opaque too (ISO 32000-2 11.7.5.2; `Display_Data.Pattern.Opaque`).
+- Search compares compatibility-equivalent text on request (`Search_Options.Normalize_NFKC`, UAX #15 NFKC for
+  Unicode 17.0.0; with `Case_Fold` compatibility caseless matching, Unicode §3.13 D146): ligatures such as ﬁ,
+  full-width and superscript forms, compatibility jamo and squared units such as ㎏ match their plain letters,
+  every match keeping the original characters and quads. `Search_Options.Turkic_Folding` folds I to ı and İ (or
+  I + U+0307) to i with `Case_Fold` (CaseFolding status T). Both off by default (SPECIFICATION D35, D35-01..05).

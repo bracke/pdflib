@@ -7,11 +7,12 @@ during implementation that refine it.
   folding and bidi); search folding/NFC will use a narrowly scoped internal implementation with pinned
   Unicode data (see DEPENDENCIES.md).
 - D1a (phase 13): implemented as `Pdflib.Internal.Unicode`: canonical decomposition (Hangul
-  algorithmic), full case folding (status C and F, no Turkic T), canonical ordering and composition
-  with the full composition exclusions, White_Space and word-character (L, M, N, Pc) classes. Search
-  compares NFD → fold → NFC → white-space-collapsed text; every normalized scalar keeps the range of
-  original characters it came from, so matches map back to clusters. Conformance: all of
-  NormalizationTest-17.0.0 (P13-01).
+  algorithmic), full case folding (status C and F; the Turkic status T entries on request since D35),
+  canonical ordering and composition with the full composition exclusions, White_Space and
+  word-character (L, M, N, Pc) classes. Search compares NFD → fold → NFC → white-space-collapsed text;
+  every normalized scalar keeps the range of original characters it came from, so matches map back to
+  clusters. Conformance: all of NormalizationTest-17.0.0 (P13-01). Compatibility decomposition and NFKC
+  were added by D35.
 - D2 (phase 1): `gnat_native = "=15.2.1"`; its gnatls reports `15.2.0`, which check_all accepts.
 - D3 (phase 1): tools are a separate `tools/` crate (`pdflib_tools`) as §6 specifies.
 - D4 (phase 4): hybrid files (ISO 32000-1 §7.5.8.4). A /XRefStm stream belongs to the same revision
@@ -1094,3 +1095,56 @@ during implementation that refine it.
     33 spot colorants on a page: the first, the 20th and the 32nd keep the cyan under them, process
     magenta keeps the 32nd, the 33rd and an image in it are their alternate's process colour with
     `Approximate_Colour` (11).
+- D35 (after phase 16, 2026-12-25, at the user's decision: search options, off by default): search compares
+  compatibility-equivalent text and folds case for Turkic languages on request. ISO 32000-2 leaves the text of
+  a glyph to its ToUnicode map (9.10.2, 9.10.3) or ActualText (14.9.4): the 9.10.3 example maps ligature
+  glyphs to their letters, but files equally map them to U+FB01 and the like, write full-width or
+  superscript forms, or compatibility jamo, so a canonical comparison misses them. pdflib's extracted text is
+  unchanged; only the comparison changes.
+  - `Search_Options.Normalize_NFKC` (default False): UAX #15 compatibility equivalence for Unicode 17.0.0.
+    Compatibility decompositions are the `<tag>` forms of UnicodeData.txt field 5, applied recursively with
+    the canonical ones (Hangul algorithmically, as before), then canonical ordering and canonical composition
+    with the existing Full_Composition_Exclusion set; the comparison is on NFKC. Normalize_NFKC includes
+    everything Normalize_NFC does (NFKC is canonical composition of NFKD), so Normalize_NFC is then
+    irrelevant. With `Case_Fold` it is compatibility caseless matching as Unicode §3.13 D146 defines it:
+    NFKD (toCasefold (NFKD (toCasefold (NFD (X))))), then canonical composition, which keeps equality since
+    composition is injective on canonically decomposed text. The second folding matters: U+3371 SQUARE HPA
+    decomposes to h P a. (This is D146, not ICU's NFKC_Casefold, which also removes default ignorables.)
+    With Normalize_NFC and Case_Fold the comparison stays D145, NFD (toCasefold (NFD (X))), as before.
+  - `Search_Options.Turkic_Folding` (default False): with `Case_Fold`, the CaseFolding.txt status T entries
+    replace the C and F entries of the same code points (U+0049 → U+0131, U+0130 → U+0069), as the file's
+    header specifies for Turkish and Azerbaijani; without `Case_Fold` it has no effect. The header warns
+    that T alone does not keep canonical equivalence (U+0130 is I + U+0307 canonically), so pdflib adds the
+    rule of the Turkic lowercase mapping in SpecialCasing.txt (Unicode §3.13 Table 3-17, Before_Dot): an
+    I followed by U+0307 with no intervening character of combining class 0 or 230 folds to i and the
+    dot is dropped, the i covering both characters. So İ, I + U+0307 and their NFD all fold to i, I to ı.
+  - Source ranges: every step maps one scalar to scalars carrying its source range (an expansion such as
+    ﬁ → f i or ㎏ → k g gives each part the ligature's range, so a match of "i" alone reports the whole
+    ligature), and every contraction (composition, as ㄱ ㅏ → 가 from two compatibility jamo, the Turkic
+    I + U+0307, white-space runs) gives the result the union of its parts' ranges. Whole_Word, KMP
+    matching, ordering and bounds are unchanged and see the normalized scalars.
+  - Data: tools/import_assets (`import_assets-unicode_tables.adb`) now also emits, from the pinned
+    UnicodeData.txt and CaseFolding.txt (no new files; checksums in share/ASSETS.md), the compatibility
+    decompositions, one level: those to one code point as 1,249 runs of consecutive code points mapping to
+    consecutive targets (2,685 code points in 3 × 1,249 numbers), the 1,148 longer ones as code, offset and
+    target arrays (2,928 targets); and the two T entries. The data unit gained a third part package; every
+    generated file stays under 1,000 lines.
+  - Resources: a character expands to at most 18 scalars under every transformation (U+FDFA; the tests
+    check every code point). Search reserves three units of work per character before normalizing a page,
+    as before, and now reserves the rest of what normalization produced when it is longer, failing with
+    Resource_Limit_Exceeded under `Operation_Work_Bytes` (`limit_exceeded`) otherwise.
+  - Verified: the whole NormalizationTest-17.0.0 (tests/fixtures/unicode, checksum identical to
+    https://www.unicode.org/Public/17.0.0/ucd/NormalizationTest.txt, downloaded and compared on
+    2026-12-25): for every line c4 = NFKC (c1..c5) and c5 = NFKD (c1..c5), and the NFD columns; every
+    code point outside part 1 is its own NFKC and NFKD; every code point's D146 form, D145 form and
+    Turkic D146 form is closed (normalizing it again changes nothing). Against references, for every code
+    point assigned in Unicode 15.0 (286,719; their decompositions are stable, Unicode's normalization
+    stability policy): pdflib's NFKC and NFKD of each equal ICU 74.2 (`uconv -x Any-NFKC`, `Any-NFKD`;
+    286,709 compared, the line terminators left out) and Python 3.12 unicodedata 15.0.0 with no
+    difference, and pdflib's NFKC with Case_Fold equals D146 computed with Python's `str.casefold` and
+    `unicodedata.normalize` (NFC of NFKD (casefold (NFKD (casefold (NFD (X)))))) with no difference.
+    Tests D35-01 (conformance, every code point, closure), D35-02 (expansions, contractions and origins,
+    full-width, superscripts, U+3371, Turkic folding and the Before_Dot rule), D35-03 (search through ﬁ,
+    full-width letters, ², ㎏ and compatibility jamo with ranges and quads; Whole_Word), D35-04 (İSTANBUL
+    finds istanbul only with Turkic_Folding, with NFC and NFKC too; I and ı; no effect without
+    Case_Fold), D35-05 (a page of 2,000 U+FDFA fails under a work limit that the literal search fits).
