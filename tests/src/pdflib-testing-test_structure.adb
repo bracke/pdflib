@@ -796,9 +796,12 @@ package body Pdflib.Testing.Test_Structure is
       end loop;
    end Frozen_Fixtures;
 
+   procedure Checked_Input (T : in out AUnit.Test_Cases.Test_Case'Class) is separate;
+
    overriding procedure Register_Tests (T : in out Test) is
       use AUnit.Test_Cases.Registration;
    begin
+      Register_Routine (T, Checked_Input'Access, "P04 checked input ownership, mutation and digest");
       Register_Routine (T, Classic_And_Streams'Access,
                         "P04-01 classic, object and xref streams, W default type, Index, hybrid");
       Register_Routine (T, Revisions_And_Rejections'Access,

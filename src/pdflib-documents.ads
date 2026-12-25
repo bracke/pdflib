@@ -1,3 +1,4 @@
+with Pdflib.Inputs;
 with Pdflib.Cancellation;
 with Pdflib.Contexts;
 with Pdflib.Diagnostics;
@@ -68,6 +69,43 @@ package Pdflib.Documents is
       Cancel   : Cancellation.Token_Access := null;
       Password : String := "";
       Repair   : Boolean := True);
+
+   --  Open a borrowed, version-checked reader under a shared context.
+   --  @param Item Closed document. Close it before releasing Input.
+   --  @param Input Caller-owned reader satisfying Pdflib.Inputs.
+   --  @param Context Shared resource account.
+   --  @param Result As for Open_File, including IO_Error for a stale source.
+   --  @param Cancel Optional cooperative cancellation.
+   --  @param Password UTF-8 password as for Open_File.
+   --  @param Repair Permit bounded structural repair.
+   procedure Open_Source
+     (Item     : in out Document;
+      Input    : not null Inputs.Reader_Access;
+      Context  : Contexts.Context;
+      Result   : out Status;
+      Cancel   : Cancellation.Token_Access := null;
+      Password : String := "";
+      Repair   : Boolean := True);
+
+   --  Check before and after each operation, including use of cached data.
+   --  On failure discard results, close and require explicit reopen.
+   --  @param Item Document to check.
+   --  @return True for an owned memory source or a current Open_Source
+   --  reader. False for closed documents and untracked Open_File sources.
+   function Source_Current (Item : Document) return Boolean;
+
+   --  Raw SHA-256 digest of the original bytes, before any decryption or repair.
+   subtype Source_Digest is Byte_Array (1 .. 32);
+
+   --  Hash in bounded chunks using the same source as the parser.
+   --  @param Item Document opened by Open_Memory or Open_Source.
+   --  @param Digest SHA-256 on success, all zero on failure.
+   --  @param Result Success, Invalid_State for closed or untracked documents,
+   --  IO_Error on change or read error, Cancelled or Resource_Limit_Exceeded.
+   --  @param Cancel Optional cooperative cancellation.
+   procedure Fingerprint
+     (Item : Document; Digest : out Source_Digest; Result : out Status;
+      Cancel : Cancellation.Token_Access := null);
 
    --  Opens a caller-supplied file with a private context.
    --  @param Item A closed document.

@@ -61,3 +61,19 @@ Subsystems are added to this table as they are implemented; a subsystem is not e
 ## Reporting
 
 Report vulnerabilities privately to the maintainer listed in `alire.toml`.
+
+### Checked reader boundary
+
+Open_Source borrows a trusted, caller-selected reader. Its only inputs from the
+parser are a bounded offset and an output slice of at most 65536 bytes. The
+provider owns its synchronization and stable file handle. It must fail closed
+on a short read, an unverifiable revision or a changed source. It must outlive
+the document and never reenter it. Open checks currency before and after parsing.
+Queries check currency at admission. A caller must check again before accepting
+results because mutation can occur during work or a cache hit. Version metadata
+cannot guarantee a snapshot against hostile concurrent writes.
+
+Fingerprint charges one work unit per 64 input bytes rounded up, reserves its
+4096-byte buffer and SHA-256 state against the query budget, and polls at each
+chunk. It hashes the held bytes including encryption and damage, returns no
+partial digest and refuses untracked file sources.

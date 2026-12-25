@@ -29,6 +29,9 @@ package body Pdflib.Internal.Document_State is
    is
    begin
       Op.Start (Item.Session, Item.Settings, Cancel, Result => Result);
+      if Result = Success and then Item.Store.Source.Tracked and then not Item.Store.Source.Current then
+         Result := IO_Error;
+      end if;
       if Result = Success and then Page > 0 then
          Op.Set_Page (Page);   --  every diagnostic of a page query names its page
       end if;

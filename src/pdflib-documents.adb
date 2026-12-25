@@ -1,3 +1,5 @@
+with Ada.Streams;
+with CryptoLib.Hashes;
 with Ada.Directories;
 with Ada.Unchecked_Deallocation;
 with Pdflib.Internal.Budgets;
@@ -27,7 +29,7 @@ package body Pdflib.Documents is
    --  Accounted size of one index entry (map node and record).
    Index_Entry_Bytes : constant := 96;
 
-   type Input_Kind is (File_Input, Memory_Input);
+   type Input_Kind is (File_Input, Memory_Input, Reader_Input);
 
    procedure Open
      (Item     : in out Document;
@@ -39,7 +41,8 @@ package body Pdflib.Documents is
       Cancel   : Cancellation.Token_Access;
       Password : String;
       Repair   : Boolean;
-      Result   : out Status)
+      Result   : out Status;
+      Input    : Inputs.Reader_Access := null)
    is
       use type Diagnostics.Code;
       package XRef renames Internal.Cross_References;
@@ -425,6 +428,11 @@ package body Pdflib.Documents is
       State.Set_Repair (Repair);
       Internal.Image_Cache.Configure (Doc.Images, Session, Profile.Cache_Bytes);
       case Kind is
+         when Reader_Input =>
+            State.Source.Attach (Input, Profile.Input_File_Bytes, Result);
+            if Result /= Success then
+               Op.Fail (Diagnostics.Source_Open_Failed, Result, Result);
+            end if;
          when File_Input =>
             State.Source.Open_File (Path, Profile.Input_File_Bytes, Result);
             if Result /= Success then
@@ -455,6 +463,11 @@ package body Pdflib.Documents is
          Abandon;
          return;
       end if;
+      if Kind = Reader_Input and then not State.Source.Current then
+         Op.Fail (Diagnostics.Source_Open_Failed, IO_Error, Result);
+         Abandon;
+         return;
+      end if;
       Doc.Session := Session;
       Doc.Settings := Profile;
       Doc.Repaired := Repaired or else Op.Messages.Contains (Diagnostics.Stream_Length_Repaired);
@@ -471,7 +484,8 @@ package body Pdflib.Documents is
       Cancel  : Cancellation.Token_Access;
       Password : String;
       Repair   : Boolean;
-      Result  : out Status)
+      Result  : out Status;
+      Input   : Inputs.Reader_Access := null)
    is
    begin
       Item.Messages.Clear;
@@ -483,7 +497,7 @@ package body Pdflib.Documents is
          Result := Invalid_Argument;
          return;
       end if;
-      Open (Item, Kind, Path, Data, Context.Session, Context.Profile, Cancel, Password, Repair, Result);
+      Open (Item, Kind, Path, Data, Context.Session, Context.Profile, Cancel, Password, Repair, Result, Input);
    end Shared_Open;
 
    procedure Private_Open
@@ -637,6 +651,87 @@ package body Pdflib.Documents is
 
    function Store (Item : Document) return not null access Resolver.Store is
      (State_Of.Get (Item).Store'Access);
+
+   procedure Open_Source
+     (Item     : in out Document;
+      Input    : not null Inputs.Reader_Access;
+      Context  : Contexts.Context;
+      Result   : out Status;
+      Cancel   : Cancellation.Token_Access := null;
+      Password : String := "";
+      Repair   : Boolean := True)
+   is
+   begin
+      Shared_Open (Item, Reader_Input, "", [], Context, Cancel, Password, Repair, Result, Input);
+   end Open_Source;
+
+   function Source_Current (Item : Document) return Boolean is
+     (Item.Is_Open and then State_Of.Get (Item).Store.Source.Current);
+
+   procedure Fingerprint
+     (Item : Document; Digest : out Source_Digest; Result : out Status;
+      Cancel : Cancellation.Token_Access := null)
+   is
+      package Hash renames CryptoLib.Hashes;
+      Op : Budgets.Operation;
+      Context : Hash.SHA256_Context;
+      Offset : Byte_Count := 0;
+      Chunk : Byte_Array (1 .. 4096);
+      Source : access Internal.Sources.Source;
+   begin
+      Digest := [others => 0];
+      if not Item.Is_Open then
+         Result := Invalid_State;
+         return;
+      end if;
+      Source := State_Of.Get (Item).Store.Source;
+      if not Source.Tracked then
+         Result := Invalid_State;
+         return;
+      end if;
+      State_Of.Begin_Query (State_Of.Get (Item), Op, Cancel, Result);
+      if Result /= Success then
+         return;
+      end if;
+      Op.Reserve_Work (Chunk'Length + (Hash.SHA256_Context'Size + 7) / 8, Result);
+      if Result /= Success then
+         return;
+      end if;
+      Hash.Initialize_SHA256 (Context);
+      while Offset < Source.Length loop
+         declare
+            Part : Byte_Array renames Chunk (1 .. Natural (Byte_Count'Min (Chunk'Length, Source.Length - Offset)));
+            Raw : Ada.Streams.Stream_Element_Array (1 .. Part'Length) with Import, Address => Part'Address;
+         begin
+            --  One unit per SHA-256 block and an explicit poll at every read.
+            Op.Charge ((Part'Length + 63) / 64, Result);
+            if Result = Success then
+               Result := Op.Poll;
+            end if;
+            if Result /= Success then
+               return;
+            end if;
+            Source.Read_At (Offset, Part, Result);
+            if Result /= Success then
+               return;
+            end if;
+            Hash.Update (Context, Raw);
+            Offset := Offset + Part'Length;
+         end;
+      end loop;
+      if not Source.Current then
+         Result := IO_Error;
+      else
+         Result := Op.Poll;
+         if Result = Success then
+            declare
+               Value : constant Hash.SHA256_Digest := Hash.Finalize (Context);
+            begin
+               Digest := [for B of Value => Byte (B)];
+            end;
+         end if;
+      end if;
+   end Fingerprint;
 
    function Major_Version (Item : Document) return Natural is (Store (Item).Index.Version.Major);
 
