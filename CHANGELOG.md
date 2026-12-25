@@ -186,3 +186,12 @@
   A page may use 32 spot plates (was eight); the 33rd spot colorant is drawn through its alternate as before
   (D33-11). The transfer function of an object painting a tiling pattern applies only when every object of
   the pattern's cell is fully opaque too (ISO 32000-2 11.7.5.2; `Display_Data.Pattern.Opaque`).
+- Optional content decided completely (SPECIFICATION D34): visibility expressions (/VE with And, Or, Not,
+  nested, cycles and a 32-level bound reported) and usage application of /D /AS for the View, Print and
+  Export events with every category (View, Print, Export, Zoom, User, Language). New public package
+  `Pdflib.Optional_Content` (`Usage_Settings`: event, zoom, user identifications, language, `Apply_Usage`),
+  the `Optional_Content` field of `Rendering.Render_Options` and `Text.Extraction_Options`,
+  `Display_Commands.Command.Visibility` and `Display_Lists.Is_Shown`. Display lists keep content whose
+  visibility depends on these settings under a condition, so one list renders at any zoom; the zoom
+  defaults to the render's scale (DPI / 72). `Optional_Content_Unsupported` is no longer produced with
+  Unsupported_Feature.

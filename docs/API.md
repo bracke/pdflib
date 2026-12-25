@@ -14,18 +14,34 @@ A compiled walkthrough is `docs/QUICKSTART.md`. Public packages:
 | `Pdflib.Geometry` | `Point`, `Rectangle`, `Matrix` (PDF convention), `Multiply` (first, then second), `Invert`, `Transform_Bounds` |
 | `Pdflib.Pages` | `Count`, `Get` (`Page_Descriptor`: boxes, rotation, UserUnit, canonical size and transforms), `Device_Transform`, `Pixel_Size` |
 | `Pdflib.Metadata` | `Get_Info` (text strings, dates, Trapped), `Parse_Date`, `Decode_Text`, raw `XMP`, `Effective_Version` |
-| `Pdflib.Display_Commands` | typed display commands: paths, clips, forms, images, shadings, transparency groups, text runs, marked content; colours, stroke styles, blend modes, soft-mask and pattern references; `Command.Ink`, the plate colours of the overprint simulation (SPECIFICATION D33) |
-| `Pdflib.Display_Lists` | `Build` (Strict / Best_Effort, intent View / Print, annotations on or off, `Image_Resolution` for reduced JPEG 2000 decoding, `Use_Output_Intent` for DeviceCMYK through the document's CMYK output intent, on by default, D30), `Is_Complete`, `Length`, `Element`, `Segments`, `Dash_Lengths`, `Text_Bytes`, `Name`, `Image_Count`, `Image` (size, stencil, alpha, interpolation), `Visit`, `Clear`; snapshots survive `Close` |
-| `Pdflib.Rendering` | `Render` (DPI), `Render_Tile` (device matrix + pixel rectangle), `Render_Into` (caller buffer and stride), `Thumbnail`, `Thumbnail_Resolution`, `Page_Transform`, `Page_Region`; `Surface` with `Pixel`, `Bytes`; formats RGBA8_Premultiplied/RGB8; antialiasing grids; `Render_Options.Output` output profile; `Render_Options.Simulate_Overprint` (default True, SPECIFICATION D33) |
+| `Pdflib.Display_Commands` | typed display commands: paths, clips, forms, images, shadings, transparency groups, text runs, marked content; colours, stroke styles, blend modes, soft-mask and pattern references; `Command.Ink`, the plate colours of the overprint simulation (SPECIFICATION D33); `Command.Visibility`, the optional-content condition of a painting command (D34) |
+| `Pdflib.Display_Lists` | `Build` (Strict / Best_Effort, intent View / Print, annotations on or off, `Image_Resolution` for reduced JPEG 2000 decoding, `Use_Output_Intent` for DeviceCMYK through the document's CMYK output intent, on by default, D30), `Is_Complete`, `Length`, `Element`, `Segments`, `Dash_Lengths`, `Text_Bytes`, `Name`, `Image_Count`, `Image` (size, stencil, alpha, interpolation), `Visit`, `Is_Shown` (a command under `Optional_Content.Usage_Settings`, D34), `Clear`; snapshots survive `Close` |
+| `Pdflib.Rendering` | `Render` (DPI), `Render_Tile` (device matrix + pixel rectangle), `Render_Into` (caller buffer and stride), `Thumbnail`, `Thumbnail_Resolution`, `Page_Transform`, `Page_Region`; `Surface` with `Pixel`, `Bytes`; formats RGBA8_Premultiplied/RGB8; antialiasing grids; `Render_Options.Output` output profile; `Render_Options.Simulate_Overprint` (default True, SPECIFICATION D33); `Render_Options.Optional_Content` usage settings (D34) |
+| `Pdflib.Optional_Content` | `Usage_Settings` for optional-content usage application (D34): `Event` (From_Intent, View, Print, Export), `Zoom` (0.0: from the render's device matrix), `Users` (`User_Identity`: Individual / Title / Organisation and a name), `Language` (BCP 47), `Apply_Usage`; `Bounded_Text` with `To_Text` and `To_String` |
 | `Pdflib.Colour_Profiles` | `Output_Profile`: `Load` (an RGB ICC profile for a `Rendering_Intent`), `No_Profile` (sRGB), `Is_Set`, `Intent`, `Convert` |
 | `Pdflib.Navigation` | (all queries take an optional cancellation token) `Find_Destination`, `Get_Outline`, `Get_Page_Label`, `Get_Links` (canonical rects and quads), `Get_Features` (active content and attachments, never run); inert `Destination` and `Link_Target` values |
 | `Pdflib.Annotations` | `Get_Annotations`: subtype, canonical rectangle, flags, text, appearance state, actions |
 | `Pdflib.Forms` | `Get_Fields`: AcroForm hierarchy, inherited type/flags/values (passwords withheld), widget counts, signature presence; `Form_Info` |
-| `Pdflib.Text` | `Extract`, `Extract_Region` (Intersecting / Center_Inside): `Extracted_Text` with `Text`, `UTF_8`, `Cluster_Count`/`Cluster` (quad, baseline, advance, ink, code, font, glyph, mapping source, visibility, right-to-left, MCID), `Cluster_Of`, `Is_Inserted`, `Line`s, `Word`s, `Is_Complete` |
+| `Pdflib.Text` | `Extract`, `Extract_Region` (Intersecting / Center_Inside): `Extracted_Text` with `Text`, `UTF_8`, `Cluster_Count`/`Cluster` (quad, baseline, advance, ink, code, font, glyph, mapping source, visibility, right-to-left, MCID), `Cluster_Of`, `Is_Inserted`, `Line`s, `Word`s, `Is_Complete`; `Extraction_Options.Optional_Content` usage settings (D34) |
 | `Pdflib.Search` | `Find` (document page range or display list): `Search_Options` (case fold, NFC, white space, whole word, order, invisible text, bound), `Search_Result` with `Match_Count`, `Get`, `Matched_Text`, `Quad_Count`/`Quad`/`Cluster_Index`, `Truncated`/`Next`, `Is_Complete` |
 | `Pdflib.Selection` | `Hit_Test` (cluster, distance, side, caret position), `Bounds`, `Range_Text`, `Range_Clusters`, `Range_Quads` |
 | `Pdflib.Security` | `Info`: `Security_Info` (revision, string and stream ciphers, key bits, owner access, metadata encryption, `Permissions` of /P, reported and never enforced) |
 | `Pdflib.Documents` | `Document`: `Open_File`, `Open_Memory` (shared context or private limits, `Password` for encrypted documents, `Repair` for damaged files, on by default), `Close`, `Set_Standard_Font_Directory`, `Set_CJK_Font` (`CJK_Collection`, `CJK_Style`), version, revisions, `Was_Repaired`, open diagnostics, live bytes |
+
+## Optional content (SPECIFICATION D34)
+
+- A group's state is its default configuration's (/D BaseState, ON, OFF), adjusted by the usage application
+  dictionaries of /D /AS for one event; visibility expressions (/VE) and the policies of /P combine group states.
+  /Configs is never applied.
+- The event, zoom, user and language are settings of each render (`Render_Options.Optional_Content`) and
+  extraction (`Extraction_Options.Optional_Content`), not of the build: a display list keeps the content that
+  these settings decide under a condition, so the same list can be rendered at every zoom and for every event.
+  Content that no setting can change is decided once, at build.
+- Defaults: the event of the list's build intent (View, or Print for a list built with `Intent => Print`); the
+  zoom of the render's device matrix (DPI / 72 for `Render`; 1.0 in extraction); no user and no language (those
+  categories then give no recommendation). `Apply_Usage => False` shows the default configuration's states.
+- Search (`Pdflib.Search`) extracts with the default settings. A visitor of a list decides a command with
+  `Display_Lists.Is_Shown`.
 
 ## Search and selection (phase 13)
 
@@ -57,7 +73,8 @@ A compiled walkthrough is `docs/QUICKSTART.md`. Public packages:
   heuristics (`Is_Inserted`); a ligature or an ActualText span is one group, so selection takes it whole.
 - `Reading_Order` (the default) is heuristic and flagged `Heuristic_Reading_Order`; `Source_Order` keeps
   the content stream's order. The heuristics are documented in the `Pdflib.Text` specification.
-- Hidden optional content and pattern/soft-mask text are never extracted; invisible text (render modes 3
+- Hidden optional content (for the options' usage settings, D34) and pattern/soft-mask text are never
+  extracted; invisible text (render modes 3
   and 7, OCR layers) is, unless `Include_Invisible` is False. Results stay valid after `Close`.
 
 ## Fonts and text (phase 8)

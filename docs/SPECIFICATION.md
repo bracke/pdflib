@@ -1094,3 +1094,101 @@ during implementation that refine it.
     33 spot colorants on a page: the first, the 20th and the 32nd keep the cyan under them, process
     magenta keeps the 32nd, the 33rd and an image in it are their alternate's process colour with
     `Approximate_Colour` (11).
+- D34 (after phase 16, 2026-12-25, at the user's decisions: visibility expressions, and usage application
+  applied with the render options): optional content is decided completely. Until now a visibility
+  expression and the Zoom, User and Language categories were Unsupported_Feature (Strict) or omitted
+  content (Best_Effort), and usage application was decided once, at build, for the build intent's event.
+  - Visibility expressions (ISO 32000-2 8.11.2.2, Table 97): an OCMD's /VE, when present and not null, is
+    used in preference to /OCGs and /P. An expression is an array whose first element is And, Or or Not
+    followed by groups and expressions, direct or by reference; Not has exactly one operand, And and Or at
+    least one; a group's ON is true. A null operand and a reference to a missing object are ignored, as
+    the clause prescribes for /OCGs ("Null values or references to deleted objects shall be ignored"); an
+    And or Or left without operands, or Not of nothing, has no value, and an expression without value has
+    no effect (the content is visible), as an OCMD without groups (Table 97). A group outside the
+    configuration's /Intent or not listed in /OCProperties /OCGs has no effect and counts as ON, as it
+    already did for /P. Malformed expressions (another first element, a wrong number of operands, an
+    operand that is neither group, array nor null, /VE not an array) are `Optional_Content_Unsupported`
+    with Invalid_Document in both modes, as malformed memberships already were (an annotation with one
+    is dropped in Best_Effort, as for any failing annotation). An array reached again through a reference
+    on its own path is `Object_Cycle` (Invalid_Document); expressions nest at most
+    `Optional_Content.Max_Expression_Depth` = 32 levels (deeper: `Limit_Exceeded`,
+    Resource_Limit_Exceeded); every operand is charged to the operation's work.
+  - Usage application (8.11.4.3 /AS, 8.11.4.4 Tables 100 and 101, 8.11.4.5): the usage application
+    dictionaries of the default configuration /D /AS apply, for the events View, Print and Export; those
+    of the alternate configurations in /Configs never do (pdflib applies no configuration but /D), and an
+    /AS entry with another /Event is ignored. Each application names the categories (/Category) to
+    consult for the groups it lists (/OCGs); only listed groups are affected. Each category of a group's
+    /Usage gives a recommendation: View its ViewState, Print its PrintState (absent: the state is "left
+    unchanged", no recommendation; Subtype does not matter), Export its ExportState; Zoom ON when the
+    magnification is at least min (default 0) and below max (default infinity), else OFF; User ON when one
+    of the caller's identifications has the entry's Type (Ind, Ttl, Org) and exactly equals one of its
+    Name strings (a text string or an array of them, compared in UTF-8), else OFF; Language ON for a group
+    whose Lang equals the caller's language (ASCII case-insensitive), and, when no group of the same
+    application matches exactly, for a group with Preferred ON whose primary subtag matches ("the
+    language matches but not the locale"), else OFF. A category the group's /Usage has no entry for (as
+    object 4 of the clause's example under Zoom), a category name outside Table 100 (CreatorInfo,
+    PageElement, any other) and a malformed User or Language entry (a warning, `Object_Malformed`) give
+    no recommendation. A group's state is ON when every recommendation of every application of the event
+    that lists it is ON, OFF when one is OFF (8.11.4.4: "If all the entries yield a recommended state of
+    ON, the group's state shall be set to ON; otherwise, its state shall be set to OFF"; "ON only if all
+    categories in all the usage application dictionaries it appears in have a state of ON"), and its
+    initial /D state (BaseState, ON, OFF) when it receives none. Print and Export are applied over the
+    initial states, not over those of the View event: a library render is a printing or exporting
+    application, not an interactive viewer whose View adjustments are current (8.11.4.5).
+  - Settings (`Pdflib.Optional_Content.Usage_Settings`, the `Optional_Content` field of
+    `Rendering.Render_Options` and `Text.Extraction_Options`): `Event` (From_Intent, the default: View or
+    Print as the list's build intent; View, Print, Export); `Zoom` (0.0, the default: when rendering, the
+    device matrix's pixels per canonical unit, the square root of the absolute value of its determinant,
+    DPI / 72 for `Render`, so 72 dpi is 1.0 = 100 %; in extraction and `Display_Lists.Is_Shown` 1.0; a
+    negative or non-finite zoom is Invalid_Argument); `Users` (up to 8 identifications of a kind and a
+    UTF-8 name of at most 128 bytes; none, the default: the User category gives no recommendation, since
+    the clause matches "the user's identification" and there is none); `Language` (a BCP 47 tag of at most
+    128 bytes; empty, the default: the Language category gives no recommendation, the clause's rule
+    presupposing an application language); `Apply_Usage` (True; False keeps every group at its initial
+    /D state, the state 8.11.4.5 calls "the initial state used by all PDF processors" and that NOTE 2
+    offers as a preview without automatic adjustment). With the defaults nothing is unsupported: the
+    View event (or Print for a list built for printing) applies with the zoom of the render.
+  - Display lists: groups listed in any /D /AS application are managed. The compiler folds every /OC
+    decision it can: content whose visibility no setting can change is shown or hidden at build as before
+    (hidden content still updates the graphics state and is not compiled into paint). Content that a
+    managed group decides is compiled and its painting commands (fills, strokes, images, shadings, text
+    runs and their glyphs) and glyph clusters carry a condition (`Display_Commands.Command.Visibility`,
+    from 1; 0 always shown): a node of the list's `Optional_Content_States` table (a group, And, Or, Not),
+    nested content the conjunction of its enclosing conditions, a pattern cell or mask group none of its
+    own (the command using it carries it). The table holds the managed groups' initial states and
+    usage entries and the applications, and is reserved in the list's pool (192 bytes per group, 32 per
+    node, 8 per index, names by length). A render evaluates the conditions once for its settings and
+    device matrix (working memory reserved) and skips painting commands whose condition does not hold;
+    extraction skips glyphs and ActualText spans likewise; `Display_Lists.Is_Shown` gives a visitor the
+    same answer. Search builds and extracts with the defaults. The build intent still selects annotations
+    by their flags (NoView, Print).
+  - Diagnostics: `Optional_Content_Unsupported` remains for malformed optional content (Invalid_Document)
+    and the information note for /OC without /OCProperties; it is no longer produced with
+    Unsupported_Feature.
+  - Tests D34-01 to D34-10 (`Pdflib.Testing.Test_Optional_Content`, rendered pixels): expressions And, Or,
+    Not, nested, VE over OCGs and P, null and missing operands, an expression without groups, indirect
+    arrays, a null /VE (01); seven malformed expressions in both modes, a self-referencing and a
+    two-array cycle, 31, 32 and 33 levels (02); View, Print and Export for each event, a category applied
+    for another event, PrintState absent, an initially OFF group set ON, the build intent's event and a
+    list built for printing rendered for viewing (03); zoom at 72, 108 (the min boundary), 144 and 216 dpi,
+    explicit, under a tile's matrix, for the Print event and a negative zoom (04); user kinds, an array of
+    names, a UTF-16 name, exact comparison, two identifications, an invalid Type (05); language exact,
+    case-insensitive, preferred partial, the language alone, per application, no match (06);
+    `Apply_Usage` False (07); /Configs not applied (08); categories and applications combining, unknown
+    categories and events (09); extraction for View and Print, a form, an image, nested conditions and an
+    annotation following the zoom and event, a visitor with `Is_Shown`, an invalid extraction zoom (10).
+    P06-02, P12-02 and P12-04 now expect the expressions and the zoom usage to be decided.
+  - Compared (not committed tests) with MuPDF 1.23.10 (`mutool draw`), Poppler 24.02 (`pdftoppm`) and
+    Ghostscript 10.02.1 (`ppmraw`, also `-dPrinted` and `-dPrinted=false`) at 72 and 144 dpi, red squares
+    shown (r) or not (w). A page of ten expressions with A ON, B OFF, C ON ([And A C], [And A B], [Or B A],
+    [Not B], [Not A], [Or [And A B] [Not [Or B [And B C]]]], VE [Not A] over /OCGs [A] /P /AllOn,
+    [And A null], [And B missing], [Or B missing]): pdflib rwrrwrwrww; Poppler rwrrwrwrwr, which differs
+    only in the last, counting a reference to a missing object as true where pdflib ignores it as the
+    clause says for /OCGs; MuPDF and Ghostscript show all ten (rrrrrrrrrr: neither evaluates /VE, and an
+    OCMD without /OCGs has no effect). A page of nine groups in a View application of [Zoom View User
+    Language] (max 1.5, min 1.5, ViewState OFF, PrintState OFF, ExportState OFF, a user, en-US, en-GB
+    preferred, de) plus Print and Export applications: pdflib rwwrrrrrr at 72 dpi and wrwrrrrrr at 144
+    dpi; MuPDF rrwrrrrrr at both (it applies ViewState, not Zoom; with no user or language set it shows
+    those groups as pdflib does); Poppler and Ghostscript rrrrrrrrr at both (no usage application; also
+    with `-dPrinted`, which leaves the PrintState OFF group shown). None of the three applies Print or
+    Export usage from a command line, so those follow the clause alone.
