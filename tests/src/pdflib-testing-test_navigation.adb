@@ -388,7 +388,7 @@ package body Pdflib.Testing.Test_Navigation is
       Usage      : String := "/AS [<< /Event /Print /Category [/Print] /OCGs [7 0 R] >>]";
       Extra_Res  : String := "";
       More       : Item_List := [1 .. 0 => Missing]) return Byte_Array
-   is (File (Item_List'[1 => O ("<< /Type /Catalog /Pages 2 0 R /OCProperties << /OCGs [5 0 R 6 0 R 7 0 R]"
+   is (File (Item_List'[1 => O ("<< /Type /Catalog /Pages 2 0 R /OCProperties << /OCGs [5 0 R 6 0 R 7 0 R 13 0 R]"
                                 & " /D << " & Default & " " & Usage & " >> >> >>"),
               2 => O ("<< /Type /Pages /Kids [3 0 R] /Count 1 >>"),
               3 => O ("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /Resources << /Properties << /On 5 0 R"
@@ -469,22 +469,23 @@ package body Pdflib.Testing.Test_Navigation is
          Pdflib.Text.Extract (List, Extracted, Messages, Result);
          Assert (Result = Success and then Pdflib.Text.Text (Extracted) = "A", "print usage hides text");
       end;
-      --  Undecidable visibility is explicit and never shown by default.
-      Expect_Build (OC_Page (Square ("VE", 0)), Unsupported_Feature, Diagnostics.Optional_Content_Unsupported, "VE");
-      Expect_Build (OC_Page (Square ("Zoom", 0), "/BaseState /ON", "/AS [<< /Event /View /Category [/Zoom]"
-                             & " /OCGs [13 0 R] >>]"),
-                    Unsupported_Feature, Diagnostics.Optional_Content_Unsupported, "zoom usage");
+      --  A visibility expression and the zoom usage are decided (SPECIFICATION D34): [/And on off]
+      --  hides; the group shown from magnification 2 is hidden at 72 dpi and shown at 144 dpi.
+      Draw (OC_Page (Square ("VE", 0) & "0 0 1 rg 50 50 10 10 re f"), Surface, "VE");
+      Assert (At_Point (Surface, 5, 15) = 'w' and then At_Point (Surface, 55, 55) = 'b', "VE And hides");
       declare
+         Data     : constant Byte_Array :=
+           OC_Page (Square ("Zoom", 0), "/BaseState /ON", "/AS [<< /Event /View /Category [/Zoom] /OCGs [13 0 R] >>]");
          List     : DL.Display_List;
          Messages : Diagnostics.Diagnostic_List;
          Result   : Status;
       begin
-         Build (OC_Page (Square ("VE", 0) & "0 0 1 rg 50 50 10 10 re f"), List, Messages, Result,
-                Mode => DL.Best_Effort);
-         Assert (Result = Incomplete_Rendering, "VE best effort");
+         Build (Data, List, Messages, Result);
+         Assert (Result = Success and then DL.Is_Complete (List), "zoom usage: " & Result'Image);
          R.Render (List, 72.0, Surface, Messages, Result);
-         Assert (At_Point (Surface, 5, 15) = 'w' and then At_Point (Surface, 55, 55) = 'b',
-                 "undecidable content omitted, the rest drawn");
+         Assert (At_Point (Surface, 5, 15) = 'w', "zoom 1: below min 2");
+         R.Render (List, 144.0, Surface, Messages, Result);
+         Assert (Result = Success and then At_Point (Surface, 10, 30, H => 200) = 'r', "zoom 2: shown");
       end;
       Expect_Build (OC_Page ("/OC /Nope BDC EMC"), Invalid_Document, Diagnostics.Resource_Missing, "unknown name");
    end Optional_Content;
@@ -678,10 +679,9 @@ package body Pdflib.Testing.Test_Navigation is
          --  Invisible hides only nonstandard annotation types.
          (A ("/Subtype /Foo /Rect [0 0 10 10] /F 1 /AP << /N 9 0 R >>"), St, Success, None, False),
          (A ("/Subtype /Square /Rect [0 0 10 10] /F 1 /AP << /N 9 0 R >>"), St, Success, None, True),
-         (A ("/Subtype /Square /Rect [0 0 10 10] /OC 8 0 R /AP << /N 9 0 R >>"), St, Unsupported_Feature,
-          Diagnostics.Optional_Content_Unsupported, False),
-         (A ("/Subtype /Square /Rect [0 0 10 10] /OC 8 0 R /AP << /N 9 0 R >>"), BE, Incomplete_Rendering,
-          Diagnostics.Optional_Content_Unsupported, False),
+         --  The visibility expression [/Not g] hides it: g is ON (SPECIFICATION D34).
+         (A ("/Subtype /Square /Rect [0 0 10 10] /OC 8 0 R /AP << /N 9 0 R >>"), St, Success, None, False),
+         (A ("/Subtype /Square /Rect [0 0 10 10] /OC 8 0 R /AP << /N 9 0 R >>"), BE, Success, None, False),
          (A ("/Subtype /Square /Rect [0 0 10 10] /AP 99 0 R"), St, Invalid_Document, Mal, False),
          (A ("/Subtype /Widget /Rect [0 0 10 10] /AS 99 0 R /AP << /N << /On 9 0 R >> >>"), St, Invalid_Document,
           Mal, False),
@@ -744,7 +744,7 @@ package body Pdflib.Testing.Test_Navigation is
       Register_Routine (T, Form_Fields'Access,
                         "P12-03 field hierarchy and values, password withheld, signatures unverified, nothing filled");
       Register_Routine (T, Optional_Content'Access,
-                        "P12-04 BaseState/ON/OFF, usage, four OCMD policies, hidden state, VE/zoom explicit");
+                        "P12-04 BaseState/ON/OFF, usage, four OCMD policies, hidden state, VE and zoom decided");
       Register_Routine (T, Optional_Content_Edges'Access,
                         "P12-04 unreadable configurations and memberships, OCMD member forms, a direct group");
       Register_Routine (T, Visible_Image_OC'Access, "P12-04 a visible image XObject with /OC is drawn");

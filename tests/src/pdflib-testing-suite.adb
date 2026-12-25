@@ -21,6 +21,7 @@ with Pdflib.Testing.Test_Annotation_Text;
 with Pdflib.Testing.Test_Tasking;
 with Pdflib.Testing.Test_Transparency;
 with Pdflib.Testing.Test_Repair;
+with Pdflib.Testing.Test_Optional_Content;
 with Pdflib.Testing.Test_Output_Intents;
 with Pdflib.Testing.Test_Overprint;
 
@@ -55,6 +56,7 @@ package body Pdflib.Testing.Suite is
       Add (Result, new Pdflib.Testing.Test_Output_Intents.Test);
       Add (Result, new Pdflib.Testing.Test_Overprint.Test);
       Add (Result, new Pdflib.Testing.Test_Navigation.Test);
+      Add (Result, new Pdflib.Testing.Test_Optional_Content.Test);
       Add (Result, new Pdflib.Testing.Test_Annotation_Text.Test);
       Add (Result, new Pdflib.Testing.Test_Tasking.Test);
       if Ada.Environment_Variables.Value (Test_Foundation.Demonstration_Variable, "")
