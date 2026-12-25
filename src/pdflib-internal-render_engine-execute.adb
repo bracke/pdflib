@@ -7,6 +7,7 @@ procedure Execute
    Background : Colour;
    Pixels     : in out Float_Array;
    Transfers  : Transfer_Map_Access;
+   Conditions : Optional_Content_States.Flags_Access;
    Op         : in out Budgets.Operation;
    Result     : out Status;
    Pass       : Natural := 0)
@@ -722,8 +723,14 @@ is
       for K in First .. First + Count - 1 loop
          Op.Charge (16, Result);
          exit when Result /= Success;
-         Command ((if From_Main then Data.Commands (K) else Data.Programs (K)), From_Main, Clip_Depth, Override,
-                  Override_Colour);
+         declare
+            Item : constant DC.Command := (if From_Main then Data.Commands (K) else Data.Programs (K));
+         begin
+            --  Optional content that the usage settings hide is skipped (SPECIFICATION D34).
+            if Optional_Content_States.Is_Shown (Conditions, Item.Visibility) then
+               Command (Item, From_Main, Clip_Depth, Override, Override_Colour);
+            end if;
+         end;
          exit when Result /= Success;
       end loop;
       while Result = Success and then Natural (Clips.Length) > Clip_Depth loop

@@ -216,10 +216,10 @@ procedure Malformed_Operands_And_Resources (T : in out AUnit.Test_Cases.Test_Cas
       (S ("/T /An BDC EMC"), OK, Mal, others => <>),
       --  Hidden optional content draws nothing, even images and forms.
       (S ("/OC /Hd BDC /Hid Do /X31 Do BI /W 1 /H 1 /BPC 8 /CS /G ID x EI EMC"), OK, Diag.No_Code, others => <>),
-      (S ("/OC /Oc BDC EMC"), UF, Diag.Optional_Content_Unsupported, others => <>),
-      (S ("/OC /Oc BDC EMC"), Incomplete_Rendering, Diag.Optional_Content_Unsupported, BE),
-      (S ("/Hid Do"), UF, Diag.Optional_Content_Unsupported, others => <>),
-      (S ("/Hid Do"), Incomplete_Rendering, Diag.Optional_Content_Unsupported, BE),
+      --  A visibility expression is decided (SPECIFICATION D34).
+      (S ("/OC /Oc BDC EMC"), OK, Diag.No_Code, others => <>),
+      (S ("/OC /Oc BDC EMC"), OK, Diag.No_Code, BE),
+      (S ("/Hid Do"), OK, Diag.No_Code, others => <>),
       --  Unknown ExtGState keys warn; blend arrays skip non-names.
       (S ("/Unk gs /BMa gs 0 0 1 1 re f"), OK, Res, others => <>),
       (S ("BT (a) Tj ET"), Incomplete_Rendering, Diag.Font_Invalid, BE),

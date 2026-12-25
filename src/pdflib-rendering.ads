@@ -3,6 +3,7 @@ with Pdflib.Colour_Profiles;
 with Pdflib.Diagnostics;
 with Pdflib.Display_Lists;
 with Pdflib.Geometry;
+with Pdflib.Optional_Content;
 with Pdflib.Pages;
 private with Ada.Finalization;
 private with Pdflib.Internal.Budgets;
@@ -79,6 +80,12 @@ package Pdflib.Rendering is
    --  (SPECIFICATION D33; flags Approximate_Colour). False paints every
    --  object as if overprint were off (knockout). Pages that do not
    --  overprint render alike either way.
+   --  @field Optional_Content How usage application sets the state of the
+   --  optional content groups it manages (ISO 32000-2 8.11.4.4; SPECIFICATION
+   --  D34): the event (by default that of the list's build intent), the zoom
+   --  (by default the device matrix's pixels per canonical unit, DPI / 72 for
+   --  Render), the user and the language. A negative or non-finite zoom is
+   --  Invalid_Argument.
    type Render_Options is record
       Format           : Pixel_Format := RGBA8_Premultiplied;
       Background       : Background_Kind := Opaque_White;
@@ -88,6 +95,7 @@ package Pdflib.Rendering is
       Samples          : Antialiasing := Grid_4x4;
       Output           : Colour_Profiles.Output_Profile := Colour_Profiles.No_Profile;
       Simulate_Overprint : Boolean := True;
+      Optional_Content : Pdflib.Optional_Content.Usage_Settings := Pdflib.Optional_Content.Default_Settings;
    end record;
 
    --  RGBA8_Premultiplied sRGB on opaque white with Grid_4x4 antialiasing.

@@ -197,3 +197,12 @@
   into words as ICU 79.1's dictionary break engines do, with ICU's word lists (pinned in `share/data/icu`,
   1.47 MB compiled; boundaries equal ICU's on 20,107 test texts); Han and kana are a word per character,
   Katakana runs one word. "can't", "3.14" and "foo.bar" are now single words.
+- Optional content decided completely (SPECIFICATION D34): visibility expressions (/VE with And, Or, Not,
+  nested, cycles and a 32-level bound reported) and usage application of /D /AS for the View, Print and
+  Export events with every category (View, Print, Export, Zoom, User, Language). New public package
+  `Pdflib.Optional_Content` (`Usage_Settings`: event, zoom, user identifications, language, `Apply_Usage`),
+  the `Optional_Content` field of `Rendering.Render_Options` and `Text.Extraction_Options`,
+  `Display_Commands.Command.Visibility` and `Display_Lists.Is_Shown`. Display lists keep content whose
+  visibility depends on these settings under a condition, so one list renders at any zoom; the zoom
+  defaults to the render's scale (DPI / 72). `Optional_Content_Unsupported` is no longer produced with
+  Unsupported_Feature.

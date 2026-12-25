@@ -65,6 +65,7 @@ procedure Open_Mark (Properties : Objects.Object) is
                         Valid      => Text.Valid,
                         Before     => Natural (Target.Clusters.Length),
                         Hidden     => C.Hidden_At > 0,
+                        Condition  => C.Condition,
                         In_Program => not C.Sub.Is_Empty or else C.In_Glyph > 0));
             for Ch of Wide loop
                Target.Scalars.Append (Wide_Wide_Character'Pos (Ch));

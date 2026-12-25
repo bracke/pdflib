@@ -57,6 +57,7 @@ with Pdflib.Cancellation;
 with Pdflib.Diagnostics;
 with Pdflib.Display_Lists;
 with Pdflib.Geometry;
+with Pdflib.Optional_Content;
 private with Ada.Containers.Vectors;
 private with Ada.Finalization;
 private with Pdflib.Internal.Budgets;
@@ -93,12 +94,18 @@ package Pdflib.Text is
    --  between lines (otherwise a space, when Insert_Spaces holds).
    --  @field Max_Characters The most characters accepted, 0 for the
    --  profile's Extracted_Characters (a larger value is capped by it).
+   --  @field Optional_Content How usage application sets the state of the
+   --  optional content groups it manages (SPECIFICATION D34), as for
+   --  Rendering.Render_Options; a zoom of 0.0 (the default) is 1.0. Text of
+   --  optional content these settings hide is not extracted. A negative or
+   --  non-finite zoom is Invalid_Argument.
    type Extraction_Options is record
       Order              : Text_Order := Reading_Order;
       Include_Invisible  : Boolean := True;
       Insert_Spaces      : Boolean := True;
       Insert_Line_Breaks : Boolean := True;
       Max_Characters     : Natural := 0;
+      Optional_Content   : Pdflib.Optional_Content.Usage_Settings := Pdflib.Optional_Content.Default_Settings;
    end record;
 
    --  Reading order, invisible text included, spaces and line breaks

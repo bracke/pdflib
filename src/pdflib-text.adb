@@ -1,6 +1,7 @@
 with Ada.Numerics.Long_Elementary_Functions;
 with Ada.Strings.UTF_Encoding.Wide_Wide_Strings;
 with Pdflib.Internal.Display_Data;
+with Pdflib.Internal.Optional_Content_States;
 
 package body Pdflib.Text is
 

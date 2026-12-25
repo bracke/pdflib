@@ -23,6 +23,7 @@ is
    Saved_Space : constant Geometry.Matrix := C.Default_Space;
    Saved_Off   : constant Byte_Count := C.Offset;
    Saved_Hidden : constant Natural := C.Hidden_At;
+   Saved_Condition : constant Natural := C.Condition;
    Saved_Marked : constant Natural := C.Marked;
    Saved_Marks  : constant Mark_Vectors.Vector := C.Marks;
    Saved_Struct : constant Objects.Object := Struct_Parents;
@@ -83,6 +84,7 @@ begin
    C.Matrix_Known := True;
    C.Default_Space := Initial;
    C.Hidden_At := 0;   --  a program is drawn wherever it is used
+   C.Condition := 0;   --  and shown under the condition of the command that uses it
    C.Marked := 0;
    C.Marks.Clear;
    Read_Struct_Parents;
@@ -130,6 +132,7 @@ begin
    C.Default_Space := Saved_Space;
    C.Offset := Saved_Off;
    C.Hidden_At := Saved_Hidden;
+   C.Condition := Saved_Condition;
    C.Marked := Saved_Marked;
    C.Marks := Saved_Marks;
    Struct_Parents := Saved_Struct;

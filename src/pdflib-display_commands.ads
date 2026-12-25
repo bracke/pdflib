@@ -231,6 +231,11 @@ is
    --  of the display list from 1; 0 is the identity (also for /Identity and
    --  /Default). The renderer applies it per pixel in the output device's
    --  RGB space, using the set of the topmost fully opaque object (11.7.5.2).
+   --  @field Visibility Painting commands (Fill_Path, Stroke_Path,
+   --  Fill_And_Stroke_Path, Draw_Image, Paint_Shading, Text_Run) of optional
+   --  content whose visibility depends on usage application: the condition
+   --  that shows them, decided by Display_Lists.Is_Shown for a set of
+   --  Optional_Content.Usage_Settings (SPECIFICATION D34); 0: always shown.
    type Command is record
       Kind          : Command_Kind := Fill_Path;
       Offset        : Byte_Count := 0;
@@ -260,6 +265,7 @@ is
       Anchor        : Geometry.Point;
       Ink           : Natural := 0;
       Transfer      : Natural := 0;
+      Visibility    : Natural := 0;
    end record;
 
 end Pdflib.Display_Commands;
