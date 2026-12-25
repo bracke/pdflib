@@ -1612,6 +1612,12 @@ during implementation that refine it.
     curves inside the box, a line as one stroked segment with, for an arrow, two sides three line widths and
     four points long at half a radian from it, and free text as the D42 text appearance of the box's width and height (one Helvetica
     font object per update; a character WinAnsiEncoding cannot hold is shown as '?').
+  - An ink markup may be a marker, as a highlighter pen draws: its annotation carries /CA 0.5 and its
+    appearance sets an ExtGState of /BM /Multiply first, so the page's text shows through the stroke where a
+    reader draws the appearance and where it builds its own. A marker of any other kind is refused.
+  - Evidence (D44-05): a marker across a black square on a white page reopens strictly with /CA 0.5 and
+    /BM /Multiply; its page draws the stroke yellow over white and the square still black; a marker line is
+    refused.
   - Evidence (D44-01..04): an upright and a turned page whose copies reopen strictly with the four annotations,
     their rectangles in canonical space and their appearances, and whose pages draw in Strict mode with the
     stroke, both shapes' sides, hollow insides and the text where they were placed; refused drawings emit

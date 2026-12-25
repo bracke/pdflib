@@ -203,6 +203,52 @@ package body Pdflib.Testing.Test_Drawings is
       Assert (Copy (Original, Items, Invalid_Argument)'Length = 0, "a line shorter than a point");
    end Test_Line;
 
+   --  A highlighter stroke across a black square: half opaque, and multiplied so the square stays black.
+   procedure Test_Marker (T : in out AUnit.Test_Cases.Test_Case'Class) is
+      pragma Unreferenced (T);
+      W : Writer.Writer;
+      Items : Copies.Markup_Vectors.Vector;
+      Stroke : Copies.Point_Vectors.Vector;
+      Doc : Documents.Document;
+      Messages : Diagnostics.Diagnostic_List;
+      Result : Status;
+      Page : DL.Display_List;
+      Picture : R.Surface;
+      function At_Point (X, Y : Natural) return R.Pixel_Value is (R.Pixel (Picture, X, R.Height (Picture) - 1 - Y));
+   begin
+      W.Header;
+      W.Object (1, "<< /Type /Catalog /Pages 2 0 R >>");
+      W.Object (2, "<< /Type /Pages /Kids [3 0 R] /Count 1 /MediaBox [0 0 200 100] >>");
+      W.Object (3, "<< /Type /Page /Parent 2 0 R /Resources << >> /Contents 4 0 R >>");
+      W.Stream (4, "", "0 g 20 40 40 20 re f");
+      W.Classic_Xref ("<< /Size 5 /Root 1 0 R >>");
+      Stroke.Append (Geometry.Point'(10.0, 50.0));
+      Stroke.Append (Geometry.Point'(190.0, 50.0));
+      Items.Append (Copies.Markup'(Kind => Copies.Ink, Line_Width => 12.0, Marker => True,
+                                   Colour => (1.0, 1.0, 0.0), others => <>));
+      Items (1).Strokes.Append (Stroke);
+      declare
+         Original : constant Byte_Array := W.Bytes;
+         Data : constant Byte_Array := Copy (Original, Items);
+         Update : constant String := [for I in Original'Length + 1 .. Data'Length => Character'Val (Data (I))];
+      begin
+         Assert (Ada.Strings.Fixed.Index (Update, "/CA 0.5") > 0
+                 and then Ada.Strings.Fixed.Index (Update, "/BM/Multiply") > 0, "half opaque and multiplied");
+         Documents.Open_Memory (Doc, Data, Limits.Default_Profile, Result, Repair => False);
+         Assert (Result = Success, "opens strictly " & Result'Image);
+      end;
+      DL.Build (Page, Doc, 1, Messages, Result, DL.Strict);
+      Assert (Result = Success, "page builds strictly " & Result'Image);
+      R.Render (Page, 72.0, Picture, Messages, Result, (others => <>));
+      Assert (Result = Success and then At_Point (100, 50).R > 200 and then At_Point (100, 50).G > 200
+              and then At_Point (100, 50).B < 100, "yellow over the white page");
+      Assert (At_Point (40, 50).R < 60 and then At_Point (40, 50).G < 60, "the black square shows through");
+      Items (1).Kind := Copies.Line;
+      Items (1).Line_End := (190.0, 50.0);
+      Assert (Copy (W.Bytes, Items, Invalid_Argument)'Length = 0,
+              "only ink is a highlighter");
+   end Test_Marker;
+
    procedure Test_Refusals (T : in out AUnit.Test_Cases.Test_Case'Class) is
       pragma Unreferenced (T);
       Items : Copies.Markup_Vectors.Vector;
@@ -234,6 +280,7 @@ package body Pdflib.Testing.Test_Drawings is
       Register_Routine (T, Test_Turned'Access, "D44-02 drawings on a turned page");
       Register_Routine (T, Test_Refusals'Access, "D44-03 refused drawings");
       Register_Routine (T, Test_Line'Access, "D44-04 a line with an arrowhead");
+      Register_Routine (T, Test_Marker'Access, "D44-05 a highlighter stroke");
    end Register_Tests;
 
 end Pdflib.Testing.Test_Drawings;

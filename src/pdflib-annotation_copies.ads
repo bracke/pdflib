@@ -68,6 +68,8 @@ package Pdflib.Annotation_Copies is
    --  @field Line_End A line's end in canonical page space, at least a point from Anchor.
    --  @field Arrow Whether a line ends in an open arrowhead (/LE /OpenArrow).
    --  @field Line_Width Stroke width in points for ink, rectangles, ellipses and lines.
+   --  @field Marker Ink drawn like a highlighter pen: half opaque (/CA 0.5) and, in its appearance,
+   --  multiplied over the page so text shows through. Only for ink.
    --  @field Font_Size The free text's size in points.
    --  @field Colour Annotation colour (/C).
    --  @field Contents UTF-8 text (/Contents); empty for none.
@@ -83,6 +85,7 @@ package Pdflib.Annotation_Copies is
       Line_End : Geometry.Point := (0.0, 0.0);
       Arrow    : Boolean := False;
       Line_Width : Long_Float := 1.0;
+      Marker     : Boolean := False;
       Font_Size  : Long_Float := 12.0;
       Colour   : Annotation_Copies.Colour := (others => <>);
       Contents : Ada.Strings.Unbounded.Unbounded_String;

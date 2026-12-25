@@ -235,7 +235,8 @@ is
          Transform : constant Geometry.Matrix := Transforms (M.Page);
          Box : constant Geometry.Rectangle := Internal.Drawings.Bounds (M);
          Shown : constant Geometry.Rectangle := Geometry.Transform_Bounds (Transform, Box);
-         Content : constant String := Internal.Drawings.Content (M, Box);
+         Content : constant String :=
+           (if M.Marker then "/G0 gs" & LF else "") & Internal.Drawings.Content (M, Box);
       begin
          Allocate (Look);
          if M.Kind = Free_Text and then Font = 0 then
@@ -253,7 +254,7 @@ is
             Put_Colour (M.Colour);
             Output.Put ("/BS<</W ");
             Output.Put_Real (M.Line_Width);
-            Output.Put (">>");
+            Output.Put (">>" & (if M.Marker then "/CA 0.5" else ""));
          end if;
          if M.Kind = Line then
             Output.Put ("/L[");
@@ -298,6 +299,8 @@ is
             Output.Put ("/Resources<</Font<</Helv");
             Put_Reference (Font);
             Output.Put (">>>>");
+         elsif M.Marker then
+            Output.Put ("/Resources<</ExtGState<</G0<</Type/ExtGState/BM/Multiply>>>>>>");
          end if;
          Output.Put ("/Length ");
          Output.Put_Integer (Long_Long_Integer (Content'Length));

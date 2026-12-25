@@ -137,7 +137,7 @@ package body Pdflib.Annotation_Copies is
                         and then Valid_Span (Item.Anchor, Item.Line_End));
 
    function Valid_Markup (Item : Markup; Pages_In_Document : Natural) return Boolean is
-     (Item.Page <= Pages_In_Document and then Valid_Shape (Item)
+     (Item.Page <= Pages_In_Document and then Valid_Shape (Item) and then (Item.Kind = Ink or else not Item.Marker)
       and then Valid_Text (Item.Contents) and then Valid_Text (Item.Name)
       and then ((for all C of Item.Modified => C = ' ') or else (for all C of Item.Modified => C in '0' .. '9')));
 
