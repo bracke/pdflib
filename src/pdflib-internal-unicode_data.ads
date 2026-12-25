@@ -8,6 +8,7 @@
 
 with Pdflib.Internal.Unicode_Parts.Part_1;
 with Pdflib.Internal.Unicode_Parts.Part_2;
+with Pdflib.Internal.Unicode_Parts.Part_3;
 
 --  The constants generated from the sources named above.
 private package Pdflib.Internal.Unicode_Data is
@@ -40,34 +41,63 @@ private package Pdflib.Internal.Unicode_Data is
      Pdflib.Internal.Unicode_Parts.Part_1.Decomposition_Targets_1
      & Pdflib.Internal.Unicode_Parts.Part_2.Decomposition_Targets_2;
 
+   --  Compatibility decompositions to one code point (one level): runs, ascending.
+   Compatibility_Run_First : Natural_Array renames Pdflib.Internal.Unicode_Parts.Part_2.Compatibility_Run_First_1;
+
+   --  Last code point of each run.
+   Compatibility_Run_Last : Natural_Array renames Pdflib.Internal.Unicode_Parts.Part_2.Compatibility_Run_Last_1;
+
+   --  The decomposition of each run's first code point; the next ones follow consecutively.
+   Compatibility_Run_Target : Natural_Array renames Pdflib.Internal.Unicode_Parts.Part_2.Compatibility_Run_Target_1;
+
+   --  Compatibility decompositions to several code points (one level): code points, ascending.
+   Compatibility_Codes : Natural_Array renames Pdflib.Internal.Unicode_Parts.Part_2.Compatibility_Codes_1;
+
+   --  As Fold_Offsets, into Compatibility_Targets.
+   Compatibility_Offsets : Natural_Array renames Pdflib.Internal.Unicode_Parts.Part_2.Compatibility_Offsets_1;
+
+   --  The decompositions, concatenated.
+   Compatibility_Targets : constant Natural_Array (1 .. 2928) :=
+     Pdflib.Internal.Unicode_Parts.Part_2.Compatibility_Targets_1
+     & Pdflib.Internal.Unicode_Parts.Part_3.Compatibility_Targets_2;
+
+   --  Turkic case folding (CaseFolding status T): code points, ascending.
+   Turkic_Codes : Natural_Array renames Pdflib.Internal.Unicode_Parts.Part_3.Turkic_Codes_1;
+
+   --  As Fold_Offsets, into Turkic_Targets.
+   Turkic_Offsets : Natural_Array renames Pdflib.Internal.Unicode_Parts.Part_3.Turkic_Offsets_1;
+
+   --  The foldings, concatenated.
+   Turkic_Targets : Natural_Array renames Pdflib.Internal.Unicode_Parts.Part_3.Turkic_Targets_1;
+
    --  Canonical combining classes other than 0: ranges, ascending.
-   Class_First : Natural_Array renames Pdflib.Internal.Unicode_Parts.Part_2.Class_First_1;
+   Class_First : Natural_Array renames Pdflib.Internal.Unicode_Parts.Part_3.Class_First_1;
 
    --  Last code point of each range.
-   Class_Last : Natural_Array renames Pdflib.Internal.Unicode_Parts.Part_2.Class_Last_1;
+   Class_Last : Natural_Array renames Pdflib.Internal.Unicode_Parts.Part_3.Class_Last_1;
 
    --  The class of each range.
-   Class_Value : Natural_Array renames Pdflib.Internal.Unicode_Parts.Part_2.Class_Value_1;
+   Class_Value : Natural_Array renames Pdflib.Internal.Unicode_Parts.Part_3.Class_Value_1;
 
    --  Primary composites (not Full_Composition_Exclusion): starters, ascending.
-   Compose_First : Natural_Array renames Pdflib.Internal.Unicode_Parts.Part_2.Compose_First_1;
+   Compose_First : Natural_Array renames Pdflib.Internal.Unicode_Parts.Part_3.Compose_First_1;
 
    --  The second code point (ascending for each starter).
-   Compose_Second : Natural_Array renames Pdflib.Internal.Unicode_Parts.Part_2.Compose_Second_1;
+   Compose_Second : Natural_Array renames Pdflib.Internal.Unicode_Parts.Part_3.Compose_Second_1;
 
    --  The composite.
-   Compose_Result : Natural_Array renames Pdflib.Internal.Unicode_Parts.Part_2.Compose_Result_1;
+   Compose_Result : Natural_Array renames Pdflib.Internal.Unicode_Parts.Part_3.Compose_Result_1;
 
    --  Word characters (General_Category L*, M*, N* and Pc): ranges, ascending.
-   Word_First : Natural_Array renames Pdflib.Internal.Unicode_Parts.Part_2.Word_First_1;
+   Word_First : Natural_Array renames Pdflib.Internal.Unicode_Parts.Part_3.Word_First_1;
 
    --  Last code point of each range.
-   Word_Last : Natural_Array renames Pdflib.Internal.Unicode_Parts.Part_2.Word_Last_1;
+   Word_Last : Natural_Array renames Pdflib.Internal.Unicode_Parts.Part_3.Word_Last_1;
 
    --  White_Space (PropList): ranges, ascending.
-   White_First : Natural_Array renames Pdflib.Internal.Unicode_Parts.Part_2.White_First_1;
+   White_First : Natural_Array renames Pdflib.Internal.Unicode_Parts.Part_3.White_First_1;
 
    --  Last code point of each range.
-   White_Last : Natural_Array renames Pdflib.Internal.Unicode_Parts.Part_2.White_Last_1;
+   White_Last : Natural_Array renames Pdflib.Internal.Unicode_Parts.Part_3.White_Last_1;
 
 end Pdflib.Internal.Unicode_Data;

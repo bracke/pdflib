@@ -24,8 +24,10 @@ procedure Unicode_Tables is
    Category : constant Category_Access := new Category_Table'[others => "Cn"];
    Classes  : constant Natural_Access := new Natural_Table'[others => 0];
    Decomp   : constant Vector_Access := new Vector_Table;   --  canonical, one level
+   Compat   : constant Vector_Access := new Vector_Table;   --  compatibility (<tag> forms), one level
    Excluded : constant Boolean_Access := new Boolean_Table'[others => False];
    Folds    : constant Vector_Access := new Vector_Table;
+   Turkic   : constant Vector_Access := new Vector_Table;   --  CaseFolding status T
    White    : constant Boolean_Access := new Boolean_Table'[others => False];
 
    --  The value of the hexadecimal digits Text.
@@ -115,7 +117,8 @@ procedure Unicode_Tables is
    function Ends_With (Name, Suffix : String) return Boolean is
      (Name'Length > Suffix'Length and then Name (Name'Last - Suffix'Length + 1 .. Name'Last) = Suffix);
 
-   --  Reads UnicodeData.txt: general categories, combining classes, canonical decompositions.
+   --  Reads UnicodeData.txt: general categories, combining classes, canonical and compatibility
+   --  decompositions.
    procedure Load_Unicode_Data (Text : String) is
       Range_Start : Natural := 0;
    begin
@@ -144,6 +147,8 @@ procedure Unicode_Tables is
                      end if;
                      if Dec'Length > 0 and then Dec (Dec'First) /= '<' then
                         Decomp (Code) := Codes (Dec);
+                     elsif Dec'Length > 0 then
+                        Compat (Code) := Codes (Dec (Ada.Strings.Fixed.Index (Dec, ">") + 1 .. Dec'Last));
                      end if;
                   end if;
                end;
@@ -179,7 +184,7 @@ procedure Unicode_Tables is
       end loop;
    end Load_Exclusions;
 
-   --  Reads CaseFolding.txt (status C and F).
+   --  Reads CaseFolding.txt (status C and F; status T apart).
    procedure Load_Folding (Text : String) is
    begin
       for Line of Lines (Text) loop
@@ -188,6 +193,8 @@ procedure Unicode_Tables is
          begin
             if Natural (F.Length) >= 3 and then To_String (F (2)) in "C" | "F" then
                Folds (Hex (To_String (F (1)))) := Codes (To_String (F (3)));
+            elsif Natural (F.Length) >= 3 and then To_String (F (2)) = "T" then
+               Turkic (Hex (To_String (F (1)))) := Codes (To_String (F (3)));
             end if;
          end;
       end loop;
@@ -226,12 +233,14 @@ procedure Unicode_Tables is
    end Put_Array;
 
    --  Appends the code points with a nonempty entry in Table (Prefix_Codes), the offsets of their entries
-   --  (Prefix_Offsets) and the entries concatenated (Prefix_Targets), after the given comments.
-   procedure Put_Mapping (Table : Vector_Table; Prefix, Codes_Comment, Offsets_Comment, Targets_Comment : String) is
+   --  (Prefix_Offsets) and the entries concatenated (Prefix_Targets), after the given comments. Only entries
+   --  of at least Min_Length code points are included.
+   procedure Put_Mapping (Table : Vector_Table; Prefix, Codes_Comment, Offsets_Comment, Targets_Comment : String;
+                          Min_Length : Positive := 1) is
       Codes_Out, Offsets, Targets : Nat_Vectors.Vector;
    begin
       for C in Table'Range loop
-         if not Table (C).Is_Empty then
+         if Natural (Table (C).Length) >= Min_Length then
             Codes_Out.Append (C);
             Offsets.Append (Natural (Targets.Length) + 1);
             Targets.Append_Vector (Table (C));
@@ -242,6 +251,35 @@ procedure Unicode_Tables is
       Put_Array (Prefix & "_Offsets", Offsets_Comment, Offsets);
       Put_Array (Prefix & "_Targets", Targets_Comment, Targets);
    end Put_Mapping;
+
+   --  Appends the compatibility decompositions: those to one code point as runs First .. Last mapped to
+   --  Target .. Target + (Last - First) (Compatibility_Run_*), the others as a mapping (Compatibility_*).
+   procedure Put_Compatibility is
+      Firsts, Lasts, Starts : Nat_Vectors.Vector;
+   begin
+      for C in Compat'Range loop
+         if Natural (Compat (C).Length) = 1 then
+            if not Lasts.Is_Empty and then Lasts.Last_Element = C - 1
+              and then Starts.Last_Element + (C - Firsts.Last_Element) = Compat (C).First_Element
+            then
+               Lasts.Replace_Element (Lasts.Last_Index, C);
+            else
+               Firsts.Append (C);
+               Lasts.Append (C);
+               Starts.Append (Compat (C).First_Element);
+            end if;
+         end if;
+      end loop;
+      Put_Array ("Compatibility_Run_First",
+                 "Compatibility decompositions to one code point (one level): runs, ascending.", Firsts);
+      Put_Array ("Compatibility_Run_Last", "Last code point of each run.", Lasts);
+      Put_Array ("Compatibility_Run_Target", "The decomposition of each run's first code point; the next ones "
+                 & "follow consecutively.", Starts);
+      Put_Mapping (Compat.all, "Compatibility",
+                   "Compatibility decompositions to several code points (one level): code points, ascending.",
+                   "As Fold_Offsets, into Compatibility_Targets.", "The decompositions, concatenated.",
+                   Min_Length => 2);
+   end Put_Compatibility;
 
    --  Appends the ranges of equal nonzero canonical combining classes.
    procedure Put_Classes is
@@ -341,6 +379,9 @@ begin
                 "The foldings, concatenated.");
    Put_Mapping (Decomp.all, "Decomposition", "Canonical decompositions (one level, Hangul syllables excluded).",
                 "As Fold_Offsets, into Decomposition_Targets.", "The decompositions, concatenated.");
+   Put_Compatibility;
+   Put_Mapping (Turkic.all, "Turkic", "Turkic case folding (CaseFolding status T): code points, ascending.",
+                "As Fold_Offsets, into Turkic_Targets.", "The foldings, concatenated.");
    Put_Classes;
    Put_Compositions;
    Put_Ranges (Is_Word'Access, "Word", "Word characters (General_Category L*, M*, N* and Pc): ranges, ascending.");

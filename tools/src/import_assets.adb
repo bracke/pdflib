@@ -11,8 +11,9 @@ with Generated_Units;
 --  * src/pdflib-internal-predefined_cmap_data.ads from the predefined CJK
 --    CMaps (comment lines removed, deflated, Base64 text);
 --  * src/pdflib-internal-unicode_data.ads from the Unicode Character
---    Database (case folding, canonical decomposition and composition,
---    combining classes, word characters, White_Space).
+--    Database (case folding with the Turkic entries apart, canonical and
+--    compatibility decomposition, canonical composition, combining classes,
+--    word characters, White_Space).
 --
 --  Each data unit keeps the names its users refer to; its large constants
 --  are assembled from pieces in the generated part packages
