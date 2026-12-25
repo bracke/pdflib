@@ -191,3 +191,9 @@
   full-width and superscript forms, compatibility jamo and squared units such as ㎏ match their plain letters,
   every match keeping the original characters and quads. `Search_Options.Turkic_Folding` folds I to ı and İ (or
   I + U+0307) to i with `Case_Fold` (CaseFolding status T). Both off by default (SPECIFICATION D35, D35-01..05).
+- Word segmentation for whole-word search (SPECIFICATION D36): `Search_Options.Whole_Word` now accepts a match
+  that starts and ends on a UAX #29 word boundary (Unicode 17.0.0, every line of WordBreakTest.txt passes) of
+  the original page text and covers its characters wholly; runs of Thai, Lao, Khmer and Myanmar are divided
+  into words as ICU 79.1's dictionary break engines do, with ICU's word lists (pinned in `share/data/icu`,
+  1.47 MB compiled; boundaries equal ICU's on 20,107 test texts); Han and kana are a word per character,
+  Katakana runs one word. "can't", "3.14" and "foo.bar" are now single words.

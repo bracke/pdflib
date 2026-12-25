@@ -1,6 +1,7 @@
 with Pdflib.Internal.Display_Data;
 with Pdflib.Internal.Document_State;
 with Pdflib.Internal.Unicode;
+with Pdflib.Internal.Word_Breaks;
 with Pdflib.Limits;
 with Pdflib.Pages;
 
@@ -9,6 +10,7 @@ package body Pdflib.Search is
    package DD renames Pdflib.Internal.Display_Data;
    package Diag renames Pdflib.Diagnostics;
    package UC renames Pdflib.Internal.Unicode;
+   package WB renames Pdflib.Internal.Word_Breaks;
 
    --  Bytes accounted per stored item.
    Match_Bytes : constant Byte_Count := 64;
@@ -100,6 +102,48 @@ package body Pdflib.Search is
          end if;
       end return;
    end Prepare;
+
+   --  The last index of the word boundaries of a page text of Length characters (0 without Whole_Word).
+   function Boundary_Count (Options : Search_Options; Length : Natural) return Natural is
+     (if Options.Whole_Word then Length else 0);
+
+   --  Whether unit J of Units comes from none of the source characters F .. L.
+   function Outside (Units : UC.Unit_Vectors.Vector; J : Natural; F, L : Positive) return Boolean is
+     (J = 0 or else J > Natural (Units.Length) or else Units (J).Last < F or else Units (J).First > L);
+
+   --  Whether the match of Units S .. K, covering the source characters F .. L of a text whose first index
+   --  is First and whose word boundaries are Breaks, is a whole-word match: it starts and ends at word
+   --  boundaries and covers its source characters wholly (no unit next to it comes from them).
+   function On_Boundaries
+     (Breaks : WB.Boundary_Array; First : Positive; Units : UC.Unit_Vectors.Vector; S, K : Positive;
+      F, L : Positive) return Boolean
+   is (Breaks (F - First) and then Breaks (L - First + 1) and then Outside (Units, S - 1, F, L)
+       and then Outside (Units, K + 1, F, L));
+
+   --  Whether the match satisfies the whole-word option (see On_Boundaries).
+   function Whole_Enough
+     (Options : Search_Options; Breaks : WB.Boundary_Array; First : Positive; Units : UC.Unit_Vectors.Vector;
+      S, K : Positive; F, L : Positive) return Boolean
+   is (not Options.Whole_Word or else On_Boundaries (Breaks, First, Units, S, K, F, L));
+
+   --  With Whole_Word, computes the word boundaries of Source into Breaks, charged as normalization is;
+   --  on failure releases Work.
+   procedure Segment
+     (Op : in out Internal.Budgets.Operation; Options : Search_Options; Source : Wide_Wide_String;
+      Breaks : out WB.Boundary_Array; Work : Byte_Count; Result : out Status)
+   is
+   begin
+      Breaks := [others => False];
+      Result := Success;
+      if Options.Whole_Word then
+         Op.Charge (Byte_Count (Source'Length) / 16 + 1, Result);
+         if Result = Success then
+            WB.Find_Boundaries (Source, Breaks);
+         else
+            Op.Release_Work (Work);
+         end if;
+      end if;
+   end Segment;
 
    --  Searches one page's extracted text, appending to Target.
    --  Room: matches still allowed. Cut: a further match exists past Room.
@@ -199,12 +243,13 @@ package body Pdflib.Search is
          end loop;
       end Collect_Clusters;
 
-      --  Whether the match of units S .. K (of N) satisfies the whole-word option.
-      function Is_Whole (S, K, N : Positive) return Boolean is
-        (not Options.Whole_Word
-         or else ((S = 1 or else not UC.Is_Word (P.Values (1)) or else not UC.Is_Word (Units (S - 1).Value))
-                  and then (K = N or else not UC.Is_Word (P.Values (P.Length))
-                            or else not UC.Is_Word (Units (K + 1).Value))));
+      --  Word boundaries of the page text, when whole words are asked for.
+      Breaks : WB.Boundary_Array (0 .. Boundary_Count (Options, Source'Length));
+
+      --  Whether the match of units S .. K, covering source characters F .. L, satisfies the whole-word
+      --  option.
+      function Is_Whole (S, K : Positive; F, L : Positive) return Boolean is
+        (Whole_Enough (Options, Breaks, Source'First, Units, S, K, F, L));
 
       --  The source characters F .. L covered by units S .. K.
       procedure Span_Of (S, K : Positive; F, L : out Positive) is
@@ -221,7 +266,7 @@ package body Pdflib.Search is
       --  longer than the estimate reserved (up to 18 scalars per character, U+FDFA); on failure releases
       --  everything reserved.
       procedure Reserve_Expansion is
-         Needed : constant Byte_Count := Unit_Bytes * Byte_Count (Units.Length);
+         Needed : constant Byte_Count := Unit_Bytes * Byte_Count (Units.Length) + Byte_Count (Breaks'Length);
       begin
          if Needed > Work then
             Op.Reserve_Work (Needed - Work, Result);
@@ -242,7 +287,7 @@ package body Pdflib.Search is
       if Result /= Success then
          return;
       end if;
-      Work := Unit_Bytes * Byte_Count (Source'Length) * 3;
+      Work := Unit_Bytes * Byte_Count (Source'Length) * 3 + Byte_Count (Breaks'Length);
       Op.Reserve_Work (Work, Result);
       if Result /= Success then
          Op.Fail (Diag.Limit_Exceeded, Resource_Limit_Exceeded, Result);
@@ -250,6 +295,10 @@ package body Pdflib.Search is
       end if;
       UC.Normalize (Source, Transform_Of (Options), Units);
       Reserve_Expansion;
+      if Result /= Success then
+         return;
+      end if;
+      Segment (Op, Options, Source, Breaks, Work, Result);
       if Result /= Success then
          return;
       end if;
@@ -273,23 +322,20 @@ package body Pdflib.Search is
             if Q = P.Length then
                declare
                   S : constant Positive := K - P.Length + 1;
+                  F : Positive;
+                  L : Positive;
                begin
-                  if Is_Whole (S, K, N) then
-                     declare
-                        F : Positive;
-                        L : Positive;
-                     begin
-                        Span_Of (S, K, F, L);
-                        if F > After then
-                           if Room = 0 then
-                              Cut := True;
-                              exit;
-                           end if;
-                           Record_Match (F, L);
-                           Room := Room - 1;
-                           Last := L;
+                  Span_Of (S, K, F, L);
+                  if Is_Whole (S, K, F, L) then
+                     if F > After then
+                        if Room = 0 then
+                           Cut := True;
+                           exit;
                         end if;
-                     end;
+                        Record_Match (F, L);
+                        Room := Room - 1;
+                        Last := L;
+                     end if;
                      Q := 0;   --  non-overlapping
                   else
                      Q := P.Failure (Q);

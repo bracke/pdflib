@@ -1148,3 +1148,78 @@ during implementation that refine it.
     full-width letters, ², ㎏ and compatibility jamo with ranges and quads; Whole_Word), D35-04 (İSTANBUL
     finds istanbul only with Turkic_Folding, with NFC and NFKC too; I and ı; no effect without
     Case_Fold), D35-05 (a page of 2,000 U+FDFA fails under a work limit that the literal search fits).
+- D36 (after phase 16, 2026-12-25, extends the plan's §14 search at the user's decisions: UAX #29 for all
+  scripts, ICU's Thai, Lao, Khmer and Burmese dictionaries, per-character boundaries for Chinese and
+  Japanese, no new option): `Search_Options.Whole_Word` accepts a match only when it starts and ends on a
+  word boundary of the page's original text and covers its original characters wholly. Before, a match
+  edge that was a word character (General_Category L, M, N, Pc) had to be next to a non-word character.
+  - Boundaries (`Pdflib.Internal.Word_Breaks`): the default word boundary rules WB1 .. WB999 of UAX #29
+    revision 47 (Unicode 17.0.0), with WB3c (ZWJ before Extended_Pictographic), WB3d, WB4 (Extend,
+    Format and ZWJ belong to the element before them except after sot, CR, LF and Newline; the rules
+    after WB4 see the elements, with one element of lookahead and two of lookbehind) and WB15/WB16
+    (regional indicator pairs), in one pass with a fixed state. Data: `WordBreakProperty.txt`,
+    `emoji-data.txt` (Extended_Pictographic), `Scripts.txt`, `LineBreak.txt` and General_Category from
+    `UnicodeData.txt`, all Unicode 17.0.0, pinned in `share/data/unicode` and compiled into
+    `pdflib-internal-word_break_data.ads` (1,294 ranges of equal class).
+  - Dictionary scripts, as ICU 79.1 (tag `release-79.1`, `icu4c/source/common/dictbe.cpp`,
+    `dictionarydata.cpp`, `rbbi_cache.cpp`, `data/brkitr/rules/word.txt`): ICU's sets
+    [[:Thai:]&[:LineBreak=SA:]], [[:Laoo:]&[:LineBreak=SA:]], [[:Khmr:]&[:LineBreak=SA:]] and
+    [[:Mymr:]&[:LineBreak=SA:]] (Script, not Script_Extensions). First ICU's word rule tailoring applies
+    to them: such a character other than Extend/Format/ZWJ counts as ALetter (ICU's `$ALetterPlus`), so
+    a run, with letters, digits and marks joined to it, is one segment. Then each maximal run of one
+    set's characters inside one segment (ICU's dictionary range: leading marks attached to a space or
+    standing at the start are not in it) loses its inner boundaries and gets the breaks of
+    `divideUpDictionaryRange` of ICU's ThaiBreakEngine, LaoBreakEngine, KhmerBreakEngine or
+    BurmeseBreakEngine, ported statement by statement: PossibleWord with up to 20 candidates and the
+    longest-prefix count of `BytesDictionaryMatcher::matches` (including its count of the failing
+    character, its stop at a final value and at the range end); three words of lookahead (the first
+    candidate followed by two dictionary words, else the last followed by one, else the longest); a
+    non-word is combined with a preceding word of fewer than 3 characters whose position shares fewer
+    than 3 characters with a dictionary word, scanning to the next end-of-word/begin-of-word pair
+    followed by a dictionary word (ICU's fEndWordSet and fBeginWordSet per script); never a break before
+    a combining mark (the set's General_Category M and U+0020); Thai's PAIYANNOI and MAIYAMOK suffix rule;
+    no breaks in a run of 4 characters or fewer (Thai) or 3 or fewer (the others); no break at the run's
+    end. ICU's byte transform is kept: U+200D is 16#FF#, U+200C 16#FE#, a character outside base .. base
+    + 16#FD# becomes U_SENTINEL, which BytesTrie reads as 16#FF#.
+  - Dictionaries: `thaidict.txt` (26,383 words), `laodict.txt` (30,550), `khmerdict.txt` (81,028) and
+    `burmesedict.txt` (41,120) of ICU `release-79.1`, pinned with ICU's `LICENSE` (Unicode License v3 and
+    the lists' own notices) in `share/data/icu` (URLs and SHA-256 in `share/ASSETS.md`), read as ICU's
+    gendict reads them and compiled by `import_assets` (`Word_Breaks`, `Dictionaries`) into one minimal
+    acyclic automaton per list: 293,376 arcs of 32 bits, five base-92 characters each, in 17 constant
+    string parts of at most 18,000 arcs (`pdflib-internal-dictionary_parts-part_*.ads`, 1.47 MB of
+    read-only data, not copied at elaboration). A lookup follows at most one arc list per character.
+  - Chinese and Japanese: no tailoring. The UAX #29 rules put a boundary around every Han ideograph and
+    Hiragana character (WB999) and keep Katakana runs together (WB13, WB13a/b); Hangul syllables are
+    ALetter (Korean is written with spaces).
+  - Search: the boundaries are computed on the page's extracted text (before case folding, NFC and white
+    space normalization). A match of normalized units S .. K covers the source characters F .. L (the
+    union of its units' origins); it is whole when there is a boundary before F and after L and neither
+    unit S - 1 nor unit K + 1 comes from a character in F .. L (half of a folded ß, or one character of
+    a decomposition, is not whole). A normalized white-space unit covers its whole run, so a query edge
+    at a space falls on the boundary before or after the run.
+  - Behaviour changes for space-separated text, all as UAX #29 specifies: "can't" and "l'objectif",
+    "3.14" and "3,456", "e.g", "foo.bar" and "a_b" are single words, so "can", "3" or "foo" no longer
+    match inside them; hyphens, slashes, other punctuation and white space still separate words; a query
+    that begins or ends with a space needs a boundary there (WB3d keeps a run of spaces together); emoji
+    sequences (ZWJ, flags) are not split. Han and kana now give whole-word matches at every character.
+  - Deviations from ICU (each where UAX #29 decides instead): SA characters of scripts without a
+    dictionary (Tai Tham, Tai Viet, Tai Le, New Tai Lue, Ahom and others) keep the default rules, a
+    boundary around each base character, where ICU makes the whole run one word; ICU's other tailorings
+    of its word rules (Hangul syllable runs, Kana-Kanji runs passed to its CJK dictionary, rule status
+    values) are not applied; the Unicode data is 17.0.0 also for the sets. Bounded: the rules keep a fixed
+    state; a run is divided with three fixed lists of 20 candidates and lookups of at most the longest
+    word (33 characters), so time and memory are linear in the page text, charged with the normalization
+    (16 characters per step) and the boundary array (one byte per character) reserved as work.
+  - Reference comparison (ICU 74.2 through PyICU 2.12, `BreakIterator.createWordInstance` for th, lo, km,
+    my; same word lists and engines as 79.1, see `tests/fixtures/MANIFEST.md`): equal boundaries on all
+    20,107 texts of a scratch run (5,000 random texts per language and the ICU test texts), all 12,107 of
+    a run with Latin letters, digits, punctuation, line ends and U+200B mixed in, and all 347 lines kept as
+    `tests/fixtures/unicode/IcuWordBreaks.txt`. Without the tailoring and the dictionary ranges inside
+    segments, 60 of 1,307 texts differed (leading marks, Thai digits between Thai words, ZWJ between
+    Khmer runs). 176,659 Thai characters of dictionary words take 0.06 s.
+  - Tests (`Pdflib.Testing.Test_Word_Breaks`): all 1,944 lines of Unicode 17.0.0's WordBreakTest.txt with
+    and without dictionaries (D36-01); the 347 ICU reference lines, a Thai sentence, MAIYAMOK, a short
+    run, Khmer, Lao and Myanmar sentences, and Thai without dictionaries (D36-02); whole-word search for a
+    Thai dictionary word inside a run, two words, the last word, no match across a word boundary or for
+    a word's prefix, one ideograph, ideographs with kana, a Katakana run whole and not in part, "can't",
+    "3.14", "foo.bar", "e.g", a hyphen, white space at match ends, and half of a folded ß (D36-03).

@@ -11,6 +11,7 @@ with Pdflib.Testing.Test_Robustness;
 with Pdflib.Testing.Test_Search;
 with Pdflib.Testing.Test_Search_Compat;
 with Pdflib.Testing.Test_Text;
+with Pdflib.Testing.Test_Word_Breaks;
 with Pdflib.Testing.Test_Structure;
 with Pdflib.Testing.Test_Encryption;
 with Pdflib.Testing.Test_Pages;
@@ -49,6 +50,7 @@ package body Pdflib.Testing.Suite is
       Add (Result, new Pdflib.Testing.Test_Text.Test);
       Add (Result, new Pdflib.Testing.Test_Search.Test);
       Add (Result, new Pdflib.Testing.Test_Search_Compat.Test);
+      Add (Result, new Pdflib.Testing.Test_Word_Breaks.Test);
       Add (Result, new Pdflib.Testing.Test_Robustness.Test);
       Add (Result, new Pdflib.Testing.Test_Boundaries.Test);
       Add (Result, new Pdflib.Testing.Test_Corpus.Test);
