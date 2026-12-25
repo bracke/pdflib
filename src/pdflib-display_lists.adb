@@ -83,7 +83,9 @@ package body Pdflib.Display_Lists is
          end if;
          Before := Op.Messages.all;
          Compile (Snapshot, False, Complete, Result);
-         if Result = Success and then DD.Uses_Plates (Snapshot.all, True) and then Snapshot.Wants_Tints then
+         if Result = Success and then (DD.Uses_Plates (Snapshot.all, True) or else Snapshot.CMYK_Groups)
+           and then Snapshot.Wants_Tints
+         then
             --  The page overprints and draws images whose components mark plates: compile it
             --  again with their tint planes (SPECIFICATION D33). Should that fail on a limit,
             --  the first list, whose images paint process complements, is kept.

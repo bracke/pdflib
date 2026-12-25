@@ -37,6 +37,23 @@ is
    Black       : Natural := 0;   --  its BG and UCR set (Data.Blacks), 0: none (SPECIFICATION D37)
    Marking     : Boolean := False;            --  painting records Mark_Id in Transfers (11.7.5.2)
    Mark_Id     : Natural := 0;                --  transfer set of the elementary object painted, 0: default
+   In_Converted : Natural := 0;   --  depth of RGB sub-runs of groups on the plates (Rgb_Group)
+
+   --  The blending space of the page (SPECIFICATION D39): the plates' CMYK,
+   --  else gray for a DeviceGray page group, else RGB.
+   Root_Space : constant DC.Blending_Space :=
+     (if Pass > 0 then DC.Blend_CMYK elsif Data.Gray_Group then DC.Blend_Gray else DC.Blend_RGB);
+
+   --  The blending space of the layer painted into.
+   function Space_Of_Target return DC.Blending_Space is
+     (if Layers.Is_Empty then Root_Space else Layers (Layers.Last_Index).Space);
+
+   --  C converted to gray (ISO 32000-2 10.4.2.2), as three equal components.
+   function Gray_Of (C : RGB) return RGB is
+      G : constant Float := Clip_Unit (0.3 * C.R + 0.59 * C.G + 0.11 * C.B);
+   begin
+      return (G, G, G);
+   end Gray_Of;
 
    ------------------------------------------------------------------
    --  Accounted buffers
@@ -107,6 +124,7 @@ is
             Free_Floats (Item.Pixels);
             Free_Floats (Item.Initial);
             Free_Floats (Item.Group_Alpha);
+            Free_Floats (Item.Converted);
          end;
       end loop;
       Layers.Clear;
@@ -187,7 +205,11 @@ is
    --  The colour of the current paint in C: on the plates, its ink.
    function Paint_Rgb (C : DC.Colour) return RGB is
    begin
-      if Plate_Pass = 0 then
+      if Plate_Pass = 0 and then In_Converted > 0 and then Paint.Process then
+         --  In an RGB group on the plates: only the paint's process part, its
+         --  spot colorants being on their own plates (SPECIFICATION D39).
+         return Shown_Process (Data, [Paint.Tints (1), Paint.Tints (2), Paint.Tints (3), Paint.Tints (4)]);
+      elsif Plate_Pass = 0 then
          return To_Rgb (C);
       end if;
       declare
@@ -236,6 +258,9 @@ is
       if not Overprint then
          Paint.Keep := [others => False];   --  plates without the overprint simulation: knockout
       end if;
+      if In_Converted > 0 and then Paint.Sampled then
+         Approximate := True;   --  an image or shading marking plates in an RGB group: its RGB samples
+      end if;
    end Select_Ink;
 
    ------------------------------------------------------------------
@@ -259,9 +284,13 @@ is
    --  opacity Opacity at pixel Index of the top layer with Mode.
    procedure Composite (Index : Natural; Shape, Opacity : Float; Source : RGB; Mode : DC.Blend_Mode) is
 
+      --  In a gray group, colours are converted to gray when painted (11.6.6).
+      Colour : constant RGB :=
+        (if Plate_Pass = 0 and then Space_Of_Target = DC.Blend_Gray then Gray_Of (Source) else Source);
+
       procedure Into (T : in out Float_Array; Init : Float_Access; Group : Float_Access; Knock : Boolean) is
          Base : constant Natural := Index * 4;
-         S    : constant Channels := [Source.R, Source.G, Source.B];
+         S    : constant Channels := [Colour.R, Colour.G, Colour.B];
 
          --  The straight colour of premultiplied P at Base with alpha A.
          function Straight (P : Float_Array; A : Float) return Channels is
@@ -347,10 +376,16 @@ is
       end if;
    end Split;
 
-   procedure Push_Layer (Isolated, Knockout : Boolean; Alpha : Float; Mode : DC.Blend_Mode; Mask : Float_Access)
+   procedure Push_Layer
+     (Isolated, Knockout : Boolean;
+      Alpha              : Float;
+      Mode               : DC.Blend_Mode;
+      Mask               : Float_Access;
+      Space              : DC.Blending_Space := DC.Inherited)
    is
       L : Layer;
    begin
+      L.Space := (if Space = DC.Inherited then Space_Of_Target else Space);
       if Natural (Layers.Length) >= Natural (Op.Profile.Transparency_Group_Depth) then
          Limit;
          return;
@@ -681,13 +716,65 @@ is
       end if;
    end Shading_Command;
 
-   --  Begin_Group: a transparency group layer.
-   procedure Group_Command (Item : DC.Command) is
-      Mask : Float_Access;
+   --  The index of the End_Group closing the group begun at Index (past the
+   --  program's end when it is not closed).
+   function Group_End (From_Main : Boolean; Index : Natural) return Natural is separate;
+
+   --  Removes the top layer, its pixels moved to Into.
+   procedure Take_Layer (Into : out Float_Access) is
+      L : Layer := Layers.Last_Element;
    begin
+      Layers.Delete_Last;
+      Into := L.Pixels;
+      Dispose (L.Initial);
+      Dispose (L.Group_Alpha);
+      Dispose (L.Converted);
+   end Take_Layer;
+
+   --  On the plates, a group blending in RGB or gray inside CMYK: the group
+   --  composited in its own space (Converted), its process plates taken from
+   --  it when it ends (SPECIFICATION D39).
+   procedure Rgb_Group
+     (Item : DC.Command; From_Main : Boolean; Index : Natural; Override : Boolean; Override_Colour : RGB;
+      Converted : out Float_Access) is separate;
+
+   --  In RGB or gray, a group blending in CMYK: composited on its own process
+   --  and spot plates, shown in RGB and painted as one object (SPECIFICATION
+   --  D39); Next is the command after its End_Group.
+   procedure Plated_Group
+     (Item : DC.Command; From_Main : Boolean; Index : Natural; Override : Boolean; Override_Colour : RGB;
+      Next : out Natural) is separate;
+
+   --  Begin_Group: a transparency group layer, in its blending space.
+   procedure Group_Command
+     (Item : DC.Command; From_Main : Boolean; Index : Natural; Override : Boolean; Override_Colour : RGB;
+      Next : in out Natural)
+   is
+      Mask      : Float_Access;
+      Wanted    : constant DC.Blending_Space := Item.Group_Space;
+      Now       : constant DC.Blending_Space := Space_Of_Target;
+      Converted : Float_Access;
+   begin
+      if Plate_Pass = 0 and then Wanted = DC.Blend_CMYK and then Now /= DC.Blend_CMYK then
+         Plated_Group (Item, From_Main, Index, Override, Override_Colour, Next);
+         return;
+      end if;
+      if Plate_Pass > 0 and then Wanted in DC.Blend_Gray | DC.Blend_RGB and then Now = DC.Blend_CMYK then
+         Rgb_Group (Item, From_Main, Index, Override, Override_Colour, Converted);
+         if Result /= Success then
+            Dispose (Converted);
+            return;
+         end if;
+      end if;
       Mask_For (Item.Soft_Mask, Mask);
       if Result = Success then
-         Push_Layer (Item.Isolated, Item.Knockout, Float (Item.Fill_Alpha), Item.Blend, Mask);
+         Push_Layer (Item.Isolated, Item.Knockout, Float (Item.Fill_Alpha), Item.Blend, Mask, Wanted);
+      end if;
+      if Result = Success and then Converted /= null then
+         Layers (Layers.Last_Index).Converted := Converted;
+         Layers (Layers.Last_Index).Black := Item.Black_Generation;
+      else
+         Dispose (Converted);
       end if;
    end Group_Command;
 
@@ -707,7 +794,13 @@ is
 
    --  Executes one command of a program entered at clip depth Clip_Depth.
    procedure Command
-     (Item : DC.Command; From_Main : Boolean; Clip_Depth : Natural; Override : Boolean; Override_Colour : RGB) is
+     (Item       : DC.Command;
+      From_Main  : Boolean;
+      Index      : Natural;
+      Clip_Depth : Natural;
+      Override   : Boolean;
+      Override_Colour : RGB;
+      Next       : in out Natural) is
    begin
       if From_Main then
          --  Page content: an elementary object records its transfer set;
@@ -731,7 +824,7 @@ is
             Select_Ink (Item, False);
             Shading_Command (Item);
          when DC.Begin_Group =>
-            Group_Command (Item);
+            Group_Command (Item, From_Main, Index, Override, Override_Colour, Next);
          when DC.End_Group =>
             Pop_Layer;
          when DC.Begin_Annotation =>
@@ -747,17 +840,20 @@ is
 
    procedure Run (From_Main : Boolean; First, Count : Natural; Override : Boolean; Override_Colour : RGB) is
       Clip_Depth : constant Natural := Natural (Clips.Length);
+      K          : Natural := First;
    begin
-      for K in First .. First + Count - 1 loop
+      while K <= First + Count - 1 loop
          Op.Charge (16, Result);
          exit when Result /= Success;
          declare
             Item : constant DC.Command := (if From_Main then Data.Commands (K) else Data.Programs (K));
+            Next : Natural := K + 1;
          begin
             --  Optional content that the usage settings hide is skipped (SPECIFICATION D34).
             if Optional_Content_States.Is_Shown (Conditions, Item.Visibility) then
-               Command (Item, From_Main, Clip_Depth, Override, Override_Colour);
+               Command (Item, From_Main, K, Clip_Depth, Override, Override_Colour, Next);
             end if;
+            K := Natural'Max (K + 1, Next);
          end;
          exit when Result /= Success;
       end loop;

@@ -261,6 +261,8 @@ package Pdflib.Internal.Display_Data is
       Overprint   : Boolean := False;       --  an ink keeps a plate: the page uses overprint (D33)
       Wants_Tints : Boolean := False;       --  an image marking plates was drawn without its tint plane (D33)
       CMYK_Group  : Boolean := False;       --  the page group blends in DeviceCMYK (D37)
+      Gray_Group  : Boolean := False;       --  the page group blends in DeviceGray (D39)
+      CMYK_Groups : Boolean := False;       --  an isolated group blends in DeviceCMYK (D39)
       Transparent : Boolean := False;       --  a paint uses transparency: an alpha, blend mode, mask (D37)
       Functions   : Pdflib.Internal.Functions.Store;
       Layers      : Optional_Content_States.Table;   --  usage-dependent optional content (D34)

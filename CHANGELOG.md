@@ -203,6 +203,12 @@
   images; text-field values held in text streams; form text in Type3 and horizontal Type0 /DR fonts. 3D, RichMedia,
   Watermark, PrinterMark, TrapNet, Projection, unknown subtypes and a Movie without a poster stream stay
   reported as having no static appearance.
+- Group colour spaces (SPECIFICATION D39): an isolated transparency group with /CS blends in its own gray, RGB or
+  CMYK space, nested to any depth: gray groups convert their colours to gray, RGB and gray groups on the plates
+  composite in RGB with their process plates converted at their end, CMYK groups on RGB pages composite on their
+  own plates; a DeviceGray page group blends the page in gray. `Display_Commands.Command.Group_Space` carries the
+  space. Calibrated and ICC group spaces blend in the matching device space (approximate); a non-isolated group's
+  /CS is ignored as the standard says.
 - Word segmentation for whole-word search (SPECIFICATION D36): `Search_Options.Whole_Word` now accepts a match
   that starts and ends on a UAX #29 word boundary (Unicode 17.0.0, every line of WordBreakTest.txt passes) of
   the original page text and covers its characters wholly; runs of Thai, Lao, Khmer and Myanmar are divided

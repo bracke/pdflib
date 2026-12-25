@@ -1418,3 +1418,41 @@ during implementation that refine it.
     The earlier checks that expected these to be missing now use a 3D annotation, or expect the drawing. Run
     against the source before D38, each part (Redact, push buttons, Screen and Movie, stream values, Type0, Type3)
     fails at its first check; breaking the glyph preference or scaling Type3 widths twice fails D38-04.
+- D39 (after phase 16, 2026-12-25, at the user's request to add nested group colour spaces): every isolated
+  transparency group with /CS composites in its own blending space (ISO 32000-2 11.3.4, 11.6.6), which was
+  approximated (`Approximate_Colour`) when it differed from the page's, and Unsupported_Feature for calibrated
+  spaces.
+  - The compiler records the space on the group's Begin_Group command (`Display_Commands.Command.Group_Space`,
+    `Blending_Space`): DeviceGray, DeviceRGB and DeviceCMYK exactly; CalGray, CalRGB and ICC-based spaces in the
+    device space of as many components (`Approximate_Colour`); Lab, which 11.3.4 excludes, as a warning
+    (`Resource_Invalid`) with the parent's space. A non-isolated group's /CS is ignored, as 11.6.6 says; such a
+    group always inherits. A DeviceGray (or one-component) page group makes the whole page blend in gray.
+  - Gray: every colour painted into a gray group is converted to gray (0.3 R + 0.59 G + 0.11 B, 10.4.2.2) and
+    composited as three equal components; the group is painted into its parent as that gray.
+  - An RGB or gray group inside CMYK (a CMYK page group, the overprint plates, or a CMYK group): on each plate pass
+    its content runs once more in RGB from a transparent backdrop (it is isolated); its spot colorants are left to
+    their own plates (a paint's process part only, a spot paint white there). When the group ends, the process
+    plates of the pass are replaced by that RGB result converted to CMYK, with the BG and UCR in effect at Do
+    (D37; the device default is no black generation), gray as black alone (10.4.2.3); its spot plates and alpha
+    stay as composited. An image or shading marking plates inside such a group is drawn from its RGB samples
+    (`Approximate_Colour`).
+  - A CMYK group inside RGB or gray: its content is composited on process and spot plates of its own (every pass
+    of D33), shown in sRGB through the CMYK output intent or naively as plate pages are (`Approximate_Colour`),
+    and that result is painted into the parent as one object with the alpha, blend mode and soft mask in effect at
+    Do. A page with such a group is compiled again with image tint planes, as overprinting pages are.
+  - Nesting alternates these two mechanisms; each level runs its group's content once more per pass, bounded by
+    Transparency_Group_Depth and the work budget. Soft-mask groups are still computed in RGB.
+  - Compared with MuPDF 1.23.10 on 10 x 10 pages (red, then black at alpha 0.5): a gray group 77 (MuPDF 76); a
+    CMYK group on an RGB page C 0, M 0.5, Y 0.5, K 0.5 in both, shown 128 64 64 (MuPDF 129 1 1 with
+    1 - min (1, c + k), the difference recorded under D37); an RGB group on a CMYK page 128 0 0 in both; a gray
+    group on a CMYK page 38 in both; a spot colour in an RGB group on a CMYK page 255 204 51 in both. An RGB
+    group inside a CMYK group on an RGB page, black at half alpha over it in the CMYK group: pdflib 96 64 64,
+    MuPDF 65 1 1, since MuPDF converts the RGB result to CMYK with full black generation (K 0.5) where pdflib's
+    device default generates none (D37). Ghostscript converts through its ICC profiles (a gray group 130).
+  - Tests: D39-01..05 (`Pdflib.Testing.Test_Transparency`, Group_Spaces) gray groups, a gray page group, a
+    non-isolated group's ignored /CS and an RGB group (01); a CMYK group on an RGB page, painted at half alpha,
+    and a tile equal to the whole (02); RGB and gray groups on a CMYK page, an isolated group without /CS, and a
+    spot colour in an RGB group (03); an RGB group in a CMYK group in an RGB page (04); CalGray, the recorded
+    Group_Space and DeviceGray without approximation (05). Run against the source before D39, each part fails
+    at its first check. P11-04 and P11-05 now expect a Lab group space to be a warning and a non-isolated group's
+    /CS to be ignored.

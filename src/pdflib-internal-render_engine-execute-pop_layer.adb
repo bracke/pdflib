@@ -2,9 +2,53 @@ separate (Pdflib.Internal.Render_Engine.Execute)
 procedure Pop_Layer (Paint : Boolean := True) is
    L     : Layer := Layers.Last_Element;
    Saved : constant DD.Ink := Execute.Paint;
+
+   --  The process plates of this pass from the group composited in RGB or
+   --  gray (SPECIFICATION D39): its colour converted to CMYK, DeviceGray
+   --  as black only (10.4.2.3), RGB with the BG and UCR in effect at Do
+   --  (10.4.2.4); the spot plates and the alpha stay as composited here.
+   procedure Take_Process (Item : in out Layer) is
+      First       : constant DD.Plate := 3 * (Plate_Pass - 1) + 1;
+      Saved_Black : constant Natural := Black;
+   begin
+      Black := Item.Black;
+      for Y in 0 .. Area.Height - 1 loop
+         Op.Charge (Byte_Count (Area.Width), Result);
+         exit when Result /= Success;
+         for I in Y * Area.Width .. Y * Area.Width + Area.Width - 1 loop
+            declare
+               A       : constant Float := Item.Pixels (4 * I + 3);
+               Ac      : constant Float := Item.Converted (4 * I + 3);
+               R, G, B : Float := 1.0;
+            begin
+               if A > 0.0 then
+                  if Ac > 0.0 then
+                     R := Clip_Unit (Item.Converted (4 * I) / Ac);
+                     G := Clip_Unit (Item.Converted (4 * I + 1) / Ac);
+                     B := Clip_Unit (Item.Converted (4 * I + 2) / Ac);
+                  end if;
+                  declare
+                     Tints : constant DD.Plate_Tints :=
+                       (if Item.Space = DC.Blend_Gray then [4 => 1.0 - R, others => 0.0] else Rgb_Tints (R, G, B));
+                  begin
+                     for K in 0 .. 2 loop
+                        if First + K <= 4 then
+                           Item.Pixels (4 * I + K) := (1.0 - Tints (First + K)) * A;
+                        end if;
+                     end loop;
+                  end;
+               end if;
+            end;
+         end loop;
+      end loop;
+      Black := Saved_Black;
+   end Take_Process;
 begin
    Layers.Delete_Last;
    Execute.Paint := DD.Default_Ink;   --  a group paints every plate (ISO 32000-2 Table 146)
+   if L.Converted /= null and then Plate_Pass > 0 and then Paint then
+      Take_Process (L);
+   end if;
    if Paint then
       for Y in 0 .. Area.Height - 1 loop
          Op.Charge (Byte_Count (Area.Width), Result);
@@ -51,6 +95,7 @@ begin
       end loop;
    end if;
    Execute.Paint := Saved;
+   Dispose (L.Converted);
    Dispose (L.Pixels);
    Dispose (L.Initial);
    Dispose (L.Group_Alpha);

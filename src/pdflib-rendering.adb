@@ -185,7 +185,8 @@ package body Pdflib.Rendering is
          Engine.Execute_Plates (Data, Device, Area, Grid_Of (Options.Samples), Back, Band, Map, Shown, Op, Result,
                                 Overprint => Options.Simulate_Overprint);
       else
-         Engine.Execute (Data, Device, Area, Grid_Of (Options.Samples), Back, Band, Map, Shown, Op, Result);
+         Engine.Execute (Data, Device, Area, Grid_Of (Options.Samples), Back, Band, Map, Shown, Op, Result,
+                         Overprint => Options.Simulate_Overprint);
       end if;
    end Execute_Band;
 

@@ -1,5 +1,3 @@
-with Pdflib.Internal.Colour_Spaces;
-
 separate (Pdflib.Internal.Render_Engine)
 procedure Execute_Plates
   (Data       : Display_Data.Snapshot;
@@ -14,8 +12,6 @@ procedure Execute_Plates
    Result     : out Status;
    Overprint  : Boolean := True)
 is
-   package CS renames Pdflib.Internal.Colour_Spaces;
-   use type Functions.Profile_Id;
 
    Cells    : constant Natural := Area.Width * Area.Height;
    Spots    : constant Natural := Functions.Spots (Data.Functions);
@@ -26,22 +22,10 @@ is
    Rest     : Float_Access;   --  plates 4 .. 6, then those of the later passes
    Reserved : Byte_Count := 0;
 
-   --  DeviceCMYK as the compiler converts it: the store's profile, if any.
-   CMYK : constant CS.Space :=
-     (Family => CS.Device, Device => DC.Device_CMYK, Profile => Functions.Device_CMYK (Data.Functions),
-      others => <>);
-
-   type Tint_Values is array (1 .. 4) of Float;
+   subtype Tint_Values is Process_Values;
 
    Last_Tints : Tint_Values := [others => -1.0];   --  the last converted process tints
    Last_Shown : RGB;
-
-   --  sRGB component to linear light and back (IEC 61966-2-1).
-   function Linear (V : Float) return Float is
-     (if V <= 0.04045 then V / 12.92 else Math."**" ((V + 0.055) / 1.055, 2.4));
-
-   function Encoded (V : Float) return Float is
-     (if V <= 0.0031308 then V * 12.92 else 1.055 * Math."**" (V, 1.0 / 2.4) - 0.055);
 
    --  The tint of plate value P (premultiplied, additive) at alpha A.
    function Tint (P, A : Float) return Float is (1.0 - Clip_Unit (P / A));
@@ -52,19 +36,7 @@ is
       if Tints = Last_Tints then
          return Last_Shown;
       end if;
-      if Functions.Device_CMYK (Data.Functions) = Functions.No_Profile then
-         Last_Shown := ((1.0 - Tints (1)) * (1.0 - Tints (4)), (1.0 - Tints (2)) * (1.0 - Tints (4)),
-                        (1.0 - Tints (3)) * (1.0 - Tints (4)));
-      else
-         declare
-            C : constant DC.Colour :=
-              CS.To_Colour (CMYK, Data.Functions,
-                            [Long_Float (Tints (1)), Long_Float (Tints (2)), Long_Float (Tints (3)),
-                             Long_Float (Tints (4)), others => 0.0]);
-         begin
-            Last_Shown := (Float (C.Components (1)), Float (C.Components (2)), Float (C.Components (3)));
-         end;
-      end if;
+      Last_Shown := Shown_Process (Data, Tints);
       Last_Tints := Tints;
       return Last_Shown;
    end Shown;
@@ -119,10 +91,9 @@ is
 
    --  Multiplies pixel I in linear light by colour (R, G, B).
    procedure Multiply (I : Natural; R, G, B : Float) is
+      C : constant RGB := Times ((Pixels (4 * I), Pixels (4 * I + 1), Pixels (4 * I + 2)), R, G, B);
    begin
-      Pixels (4 * I) := Encoded (Linear (Pixels (4 * I)) * Linear (R));
-      Pixels (4 * I + 1) := Encoded (Linear (Pixels (4 * I + 1)) * Linear (G));
-      Pixels (4 * I + 2) := Encoded (Linear (Pixels (4 * I + 2)) * Linear (B));
+      Pixels (4 * I .. 4 * I + 2) := [C.R, C.G, C.B];
    end Multiply;
 
    --  Multiplies in the spot plates of pass Pass (rendered into Rest).

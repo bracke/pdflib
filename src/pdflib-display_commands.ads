@@ -39,6 +39,16 @@ is
    --  A list built with a usable output intent holds none: that profile converts DeviceCMYK to DeviceRGB.
    type Colour_Space_Kind is (Device_Gray, Device_RGB, Device_CMYK);
 
+   --  The blending colour space of a transparency group (ISO 32000-2 11.6.6).
+   --  @enum Inherited The group composites in its parent's space: a non-isolated
+   --  group, or an isolated one without /CS.
+   --  @enum Blend_Gray An isolated group with a one-component /CS: colours painted
+   --  into it are converted to gray.
+   --  @enum Blend_RGB An isolated group with a three-component /CS.
+   --  @enum Blend_CMYK An isolated group with a four-component /CS, composited on
+   --  the process plates.
+   type Blending_Space is (Inherited, Blend_Gray, Blend_RGB, Blend_CMYK);
+
    --  Colour components; Colour.Count says how many are used.
    type Component_Array is array (1 .. 4) of Long_Float;
 
@@ -216,6 +226,9 @@ is
    --  @field Shading Shading identifier (Paint_Shading).
    --  @field Isolated Whether the group is isolated (Begin_Group).
    --  @field Knockout Whether the group is a knockout group (Begin_Group).
+   --  @field Group_Space The blending colour space of the group (Begin_Group,
+   --  SPECIFICATION D39); a calibrated or ICC-based /CS blends in the device
+   --  space of as many components.
    --  @field Annotation Annotation position in /Annots (Begin/End_Annotation).
    --  @field Fixed_Size Begin_Annotation of a NoZoom annotation: its
    --  appearance keeps its size at every magnification, scaled about Anchor
@@ -266,6 +279,7 @@ is
       Shading       : Natural := 0;
       Isolated      : Boolean := False;
       Knockout      : Boolean := False;
+      Group_Space   : Blending_Space := Inherited;
       Annotation    : Natural := 0;
       Fixed_Size    : Boolean := False;
       Anchor        : Geometry.Point;

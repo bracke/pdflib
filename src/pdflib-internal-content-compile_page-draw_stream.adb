@@ -2,6 +2,9 @@ separate (Pdflib.Internal.Content.Compile_Page)
 procedure Draw_Stream (Raw : Objects.Object; Stream : Objects.Object; Appearance : Boolean := False) is
    Dict : constant Objects.Object := Objects.Stream_Dictionary (Stream);
 
+   --  The blending colour space of the form's group, from its /CS (SPECIFICATION D39).
+   Group_Blending : DC.Blending_Space := DC.Inherited;
+
    type Corner_Array is array (1 .. 4) of Long_Float;
 
    Saved_Condition : constant Natural := C.Condition;
@@ -155,27 +158,42 @@ procedure Draw_Stream (Raw : Objects.Object; Stream : Objects.Object; Appearance
       end loop;
    end Read_Group_Flags;
 
-   --  Checks the /CS entry of the transparency group G.
-   procedure Check_Group_Space (G : Objects.Object) is
+   --  The /CS entry of the transparency group G (ISO 32000-2 11.6.6): an
+   --  isolated group blends in it, a non-isolated one in its parent's space
+   --  (the entry is then ignored). Device spaces are exact; a calibrated or
+   --  ICC-based space blends in the device space of as many components
+   --  (Approximate_Colour); Lab, which 11.3.4 excludes, is a warning and the
+   --  group inherits (SPECIFICATION D39).
+   procedure Check_Group_Space (G : Objects.Object; Isolated : Boolean) is
+      use type Functions.Profile_Id;
+      use type DC.Blending_Space;
       Space : CS.Space;
    begin
-      if Objects.Has_Key (G, "CS") then
-         --  Blending happens in the page's space (RGB, or DeviceCMYK for a CMYK
-         --  page group: SPECIFICATION D37); other group spaces are approximated.
-         Resolve_Space (Objects.Get (G, "CS"), Space);
-         if Result /= Success then
-            return;
-         end if;
-         if CS.Is_Special (Space) then
-            Fail (Diag.Resource_Invalid);
-            return;
-         end if;
-         if CS."/=" (Space.Family, CS.Device) then
-            --  Calibrated blending spaces are not supported in V1.
-            Later_Phase (Diag.Colour_Space_Unsupported);
-         elsif Space.Device /= (if Target.CMYK_Group then DC.Device_CMYK else DC.Device_RGB) then
-            Op.Messages.Flag (Diag.Approximate_Colour);
-         end if;
+      if not Objects.Has_Key (G, "CS") then
+         return;
+      end if;
+      Resolve_Space (Objects.Get (G, "CS"), Space);
+      if Result /= Success then
+         return;
+      end if;
+      if CS.Is_Special (Space) then
+         Fail (Diag.Resource_Invalid);
+         return;
+      end if;
+      if CS."=" (Space.Family, CS.Lab) then
+         Op.Note (Diag.Resource_Invalid, Diag.Warning, 0);
+         return;
+      end if;
+      if not Isolated then
+         return;
+      end if;
+      if CS."/=" (Space.Family, CS.Device) or else Space.Profile /= Functions.No_Profile then
+         Op.Messages.Flag (Diag.Approximate_Colour);
+      end if;
+      Group_Blending := (case CS.Base_Components (Space) is
+                            when 1 => DC.Blend_Gray, when 3 => DC.Blend_RGB, when others => DC.Blend_CMYK);
+      if Group_Blending = DC.Blend_CMYK then
+         Target.CMYK_Groups := True;
       end if;
    end Check_Group_Space;
 
@@ -198,7 +216,7 @@ procedure Draw_Stream (Raw : Objects.Object; Stream : Objects.Object; Appearance
             if Result /= Success then
                return;
             end if;
-            Check_Group_Space (G);
+            Check_Group_Space (G, Isolated);
          elsif not Objects.Has_Key (G, "S") then
             Fail (Diag.Resource_Invalid);
          end if;
@@ -302,6 +320,7 @@ procedure Draw_Stream (Raw : Objects.Object; Stream : Objects.Object; Appearance
             begin
                Group.Isolated := Isolated;
                Group.Knockout := Knockout;
+               Group.Group_Space := Group_Blending;
                Emit (Group);
                if Result /= Success then
                   return;

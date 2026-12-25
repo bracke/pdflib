@@ -23,6 +23,10 @@ begin
          --  ISO 32000-2 11.4.7, 11.6.6: the page group's colour space is the
          --  blending space of the page (DeviceCMYK, or an ICC space of four components).
          Target.CMYK_Group := True;
+      elsif Result = Success and then not CS.Is_Special (Space) and then Space.Family /= CS.Lab
+        and then CS.Base_Components (Space) = 1
+      then
+         Target.Gray_Group := True;   --  every colour of the page is converted to gray (SPECIFICATION D39)
       end if;
    end if;
    if Result in Invalid_Document | Unsupported_Feature then

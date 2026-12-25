@@ -19,6 +19,7 @@ package body Pdflib.Internal.Render_Engine is
    use type Pdflib.Display_Commands.Colour_Space_Kind;
    use type Pdflib.Display_Commands.Line_Join;
    use type Pdflib.Display_Commands.Blend_Mode;
+   use type Pdflib.Display_Commands.Blending_Space;
    use type Pdflib.Internal.Display_Data.Pattern_Kind;
    use type Pdflib.Internal.Display_Data.Mask_Kind;
    use type Pdflib.Internal.Functions.Function_Id;
@@ -75,6 +76,42 @@ package body Pdflib.Internal.Render_Engine is
    end record;
 
    function Clip_Unit (V : Float) return Float is (Float'Max (0.0, Float'Min (1.0, V)));
+
+   --  sRGB component to linear light and back (IEC 61966-2-1).
+   function Linear (V : Float) return Float is
+     (if V <= 0.04045 then V / 12.92 else Math."**" ((V + 0.055) / 1.055, 2.4));
+
+   function Encoded (V : Float) return Float is
+     (if V <= 0.0031308 then V * 12.92 else 1.055 * Math."**" (V, 1.0 / 2.4) - 0.055);
+
+   --  Cyan, magenta, yellow and black tints.
+   type Process_Values is array (1 .. 4) of Float;
+
+   --  The sRGB colour of process tints: through Data's DeviceCMYK profile,
+   --  else naively, (1 - c) (1 - k) for red and likewise.
+   function Shown_Process (Data : Display_Data.Snapshot; Tints : Process_Values) return RGB is
+      use type Functions.Profile_Id;
+   begin
+      if Functions.Device_CMYK (Data.Functions) = Functions.No_Profile then
+         return ((1.0 - Tints (1)) * (1.0 - Tints (4)), (1.0 - Tints (2)) * (1.0 - Tints (4)),
+                 (1.0 - Tints (3)) * (1.0 - Tints (4)));
+      end if;
+      declare
+         CMYK : constant Colour_Spaces.Space :=
+           (Family => Colour_Spaces.Device, Device => DC.Device_CMYK,
+            Profile => Functions.Device_CMYK (Data.Functions), others => <>);
+         C    : constant DC.Colour :=
+           Colour_Spaces.To_Colour (CMYK, Data.Functions,
+                                    [Long_Float (Tints (1)), Long_Float (Tints (2)), Long_Float (Tints (3)),
+                                     Long_Float (Tints (4)), others => 0.0]);
+      begin
+         return (Float (C.Components (1)), Float (C.Components (2)), Float (C.Components (3)));
+      end;
+   end Shown_Process;
+
+   --  C multiplied in linear light by spot colour (R, G, B).
+   function Times (C : RGB; R, G, B : Float) return RGB is
+     ((Encoded (Linear (C.R) * Linear (R)), Encoded (Linear (C.G) * Linear (G)), Encoded (Linear (C.B) * Linear (B))));
 
    --  Red, green and blue of a straight colour.
    type Channels is array (0 .. 2) of Float;
@@ -256,6 +293,9 @@ package body Pdflib.Internal.Render_Engine is
       Alpha       : Float := 1.0;
       Mode        : DC.Blend_Mode := DC.Normal;
       Mask        : Float_Access;   --  borrowed from the mask cache
+      Space       : DC.Blending_Space := DC.Inherited;   --  the space composited in (SPECIFICATION D39)
+      Converted   : Float_Access;   --  on the plates: the group composited in RGB, for its process plates
+      Black       : Natural := 0;   --  the BG and UCR set converting Converted to CMYK
    end record;
 
    package Layer_Vectors is new Ada.Containers.Vectors (Positive, Layer);

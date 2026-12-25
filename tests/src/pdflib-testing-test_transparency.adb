@@ -4,6 +4,7 @@ with Interfaces;
 with AUnit.Assertions;
 with Pdflib.Colour_Profiles;
 with Pdflib.Diagnostics;
+with Pdflib.Display_Commands;
 with Pdflib.Display_Lists;
 with Pdflib.Documents;
 with Pdflib.Geometry;
@@ -463,6 +464,9 @@ package body Pdflib.Testing.Test_Transparency is
    --  Colour and painting rules that were unsupported before SPECIFICATION D37.
    procedure Painting_Gaps (T : in out AUnit.Test_Cases.Test_Case'Class) is separate;
 
+   --  SPECIFICATION D39: isolated groups blending in their own gray, RGB or CMYK space.
+   procedure Group_Spaces (T : in out AUnit.Test_Cases.Test_Case'Class) is separate;
+
    ------------------------------------------------------------------
    --  P11-02 function-based and mesh shadings (SPECIFICATION D29)
 
@@ -615,7 +619,7 @@ package body Pdflib.Testing.Test_Transparency is
       Expect_Failure (File ("/Fm Do", 1, 1, "/XObject << /Fm 5 0 R >>",
                             [Str ("/Type /XObject /Subtype /Form /BBox [0 0 1 1] /Group << /S /Transparency"
                                   & " /CS [/Lab << /WhitePoint [0.9505 1 1.089] >>] >>", "0 0 1 1 re f")]),
-                      Unsupported_Feature, Diagnostics.Colour_Space_Unsupported, "calibrated group space");
+                      Success, Diagnostics.Resource_Invalid, "a Lab group space: excluded (11.3.4), inherited (D39)");
       Expect_Failure (State ("/OPM 3"), Invalid_Document, Diagnostics.Resource_Invalid, "OPM domain");
       Expect_Failure (State ("/AIS 1"), Invalid_Document, Diagnostics.Resource_Invalid, "AIS type");
       --  Type 4 in a soft-mask transfer.
@@ -731,8 +735,8 @@ package body Pdflib.Testing.Test_Transparency is
             end loop;
          end;
       end loop;
-      --  A CMYK group blends in RGB: flagged approximate.
-      Assert (Flags_Of (Data) (Diagnostics.Approximate_Colour), "approximation flag for a non-RGB group space");
+      --  The knockout group is not isolated: its /CS is ignored, the group blends in the page's space (11.6.6, D39).
+      Assert (not Flags_Of (Data) (Diagnostics.Approximate_Colour), "a non-isolated group's /CS is not approximated");
       --  Some content of each feature is visible.
       declare
          S : R.Surface;
@@ -855,6 +859,8 @@ package body Pdflib.Testing.Test_Transparency is
                         & "opacity rule, output profile, tiles, invalid and Type 4 functions");
       Register_Routine (T, Transfer_Tiling'Access,
                         "D32 TR on a tiling pattern only when every object of the cell is fully opaque (11.7.5.2)");
+      Register_Routine (T, Group_Spaces'Access,
+                        "D39-01 D39-02 D39-03 D39-04 D39-05 gray, RGB and CMYK group spaces, nested and on the plates");
       Register_Routine (T, Policies_And_Bounds'Access,
                         "P11-04 overprint/halftone policy, cycles, tile and group bounds");
       Register_Routine (T, Combined'Access,
