@@ -285,6 +285,9 @@ is
    --  pending clip, then clears the path.
    type Paint_Kind is (None, Fill, Stroke, Fill_Stroke);
 
+   procedure Enter_Pattern_State (Fills, Strokes : Boolean; Saved : out Graphics_State);
+   procedure Leave_Pattern_State (Saved : Graphics_State);
+
    procedure Finish_Path (Requested : Paint_Kind; Rule : DC.Fill_Rule; Close : Boolean) is separate;
 
    ------------------------------------------------------------------
@@ -523,7 +526,39 @@ is
       Result := Success;
    end Select_Font;
 
+   --  Which entries of an ExtGState dictionary apply: all of them (gs), or those
+   --  that affect how a shading pattern paints a fill or a stroke.
+   type State_Entries is (All_Entries, Fill_Paint, Stroke_Paint);
+
+   --  Applies the entries of the graphics state parameter dictionary Dict.
+   procedure Apply_State_Dictionary (Dict : Objects.Object; Entries : State_Entries := All_Entries) is separate;
+
    procedure Apply_Graphics_State is separate;
+
+   --  Puts the ExtGState of the current shading patterns into effect for one
+   --  painting operation (ISO 32000-2 8.7.4.2 Table 76): the fill pattern's when
+   --  Fills, then the stroke pattern's when Strokes. Saved holds the graphics
+   --  state to restore with Leave_Pattern_State.
+   procedure Enter_Pattern_State (Fills, Strokes : Boolean; Saved : out Graphics_State) is
+   begin
+      Saved := C.GS;
+      Result := Success;
+      if Fills and then not Objects.Is_Null (C.GS.Fill_Pattern_State) then
+         Apply_State_Dictionary (C.GS.Fill_Pattern_State, Fill_Paint);
+      end if;
+      if Result = Success and then Strokes and then not Objects.Is_Null (C.GS.Stroke_Pattern_State) then
+         Apply_State_Dictionary (C.GS.Stroke_Pattern_State, Stroke_Paint);
+      end if;
+   end Enter_Pattern_State;
+
+   --  Restores the graphics state saved by Enter_Pattern_State, keeping what
+   --  painting itself changed: the clip count.
+   procedure Leave_Pattern_State (Saved : Graphics_State) is
+      Clips : constant Natural := C.GS.Clips;
+   begin
+      C.GS := Saved;
+      C.GS.Clips := Clips;
+   end Leave_Pattern_State;
 
    ------------------------------------------------------------------
    --  Text

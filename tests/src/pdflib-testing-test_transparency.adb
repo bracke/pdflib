@@ -456,6 +456,12 @@ package body Pdflib.Testing.Test_Transparency is
 
    procedure Functions_Shadings_Patterns (T : in out AUnit.Test_Cases.Test_Case'Class) is separate;
 
+   --  Type 0 functions with /Order 3.
+   procedure Cubic_Functions (T : in out AUnit.Test_Cases.Test_Case'Class) is separate;
+
+   --  Colour and painting rules that were unsupported before SPECIFICATION D37.
+   procedure Painting_Gaps (T : in out AUnit.Test_Cases.Test_Case'Class) is separate;
+
    ------------------------------------------------------------------
    --  P11-02 function-based and mesh shadings (SPECIFICATION D29)
 
@@ -582,7 +588,6 @@ package body Pdflib.Testing.Test_Transparency is
    begin
       --  Visible-output features that are not simulated fail in Strict
       --  and make Best_Effort lists incomplete.
-      Expect_Failure (State ("/BM /Unknown"), Unsupported_Feature, Diagnostics.Feature_Unsupported, "unknown mode");
       Expect_Failure (State ("/HT << /HalftoneType 1 >>"), Unsupported_Feature, Diagnostics.Feature_Unsupported,
                       "halftone");
       declare
@@ -828,6 +833,8 @@ package body Pdflib.Testing.Test_Transparency is
                         "P11-01 Separation and DeviceN through tint transforms, /None, images, shadings, limits");
       Register_Routine (T, Functions_Shadings_Patterns'Access,
                         "P11-02 functions 0/2/3, axial/radial Extend, tiling and shading patterns, clipping");
+      Register_Routine (T, Cubic_Functions'Access, "D37-01 type 0 functions with Order 3 (cubic spline)");
+      Register_Routine (T, Painting_Gaps'Access, "D37-02.. blend modes, BG/UCR, stencil patterns, shading ExtGState");
       Register_Routine (T, Mesh_Shadings'Access,
                         "P11-02 shading types 1 and 4-7: meshes, patches, flags, Function, Indexed, damage, pieces");
       Register_Routine (T, Shading_Edges'Access,

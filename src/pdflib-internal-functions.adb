@@ -426,7 +426,7 @@ package body Pdflib.Internal.Functions is
             end if;
          end Read_Sizes;
 
-         --  Type 0 /BitsPerSample and /Order (linear only).
+         --  Type 0 /BitsPerSample and /Order.
          procedure Read_Sample_Format (BPS : out Objects.Object) is
             Order : Objects.Object;
          begin
@@ -451,9 +451,7 @@ package body Pdflib.Internal.Functions is
                   Bad;
                   return;
                end if;
-               if Objects.Integer_Value (Order) = 3 then
-                  Op.Fail (Diagnostics.Function_Invalid, Unsupported_Feature, Result);   --  cubic: not V1
-               end if;
+               Item.Cubic := Objects.Integer_Value (Order) = 3 and then Item.M <= Max_Cubic_Inputs;
             end if;
          end Read_Sample_Format;
 
@@ -665,12 +663,17 @@ package body Pdflib.Internal.Functions is
          end;
       end Stitched_Value;
 
-      --  Type 0: multilinear interpolation in the sample grid.
+      --  Type 0: multilinear interpolation in the sample grid, or with /Order 3 a
+      --  separable cubic spline (Catmull-Rom: the curve through the samples whose
+      --  tangent at a sample is half the difference of its neighbours; an end sample
+      --  is its own outer neighbour) in every dimension with at least 4 samples.
       procedure Sampled_Value is
          E     : Input_Array := [others => 0.0];
          Lo    : array (1 .. Max_Inputs) of Natural := [others => 0];
          Frac  : Input_Array := [others => 0.0];
          Value : Range_Array := [others => 0.0];
+         --  Per dimension the weights of the samples Lo - 1 .. Lo + 2 (offsets -1 .. 2).
+         W     : array (1 .. Max_Inputs, -1 .. 2) of Long_Float := [others => [others => 0.0]];
 
          function Sample_At (Indices : Size_Array; Channel : Positive) return Long_Float is
             Offset : Natural := 0;
@@ -683,32 +686,58 @@ package body Pdflib.Internal.Functions is
             return Source.Floats (Item.First + Offset * Item.N + Channel - 1);
          end Sample_At;
 
-         --  Output J: the weighted sum over the 2^M neighbours, decoded.
-         function Channel_Value (J : Positive) return Long_Float is
-            Sum : Long_Float := 0.0;
+         --  Neighbours per dimension: 4 (offsets -1 .. 2) for a cubic function, else 2
+         --  (offsets 0 .. 1).
+         Base  : constant Positive := (if Item.Cubic then 4 else 2);
+         Shift : constant Natural := (if Item.Cubic then 1 else 0);
+
+         --  The weight and the 1-based sample indices of one neighbour; Corner
+         --  holds a base-Base digit per dimension, offset D - Shift for digit D.
+         procedure Neighbour (Corner : Natural; Weight : out Long_Float; Indices : out Size_Array) is
+            Rest : Natural := Corner;
          begin
-            --  Multilinear interpolation over the 2^M neighbours.
-            for Corner in 0 .. 2 ** Item.M - 1 loop
+            Weight := 1.0;
+            Indices := [others => 1];
+            for K in 1 .. Item.M loop
                declare
-                  Weight  : Long_Float := 1.0;
-                  Indices : Size_Array := [others => 1];
+                  Offset : constant Integer := Rest mod Base - Shift;
                begin
-                  for K in 1 .. Item.M loop
-                     if (Corner / 2 ** (K - 1)) mod 2 = 1 then
-                        Weight := Weight * Frac (K);
-                        Indices (K) := Natural'Min (Lo (K) + 1, Item.Size (K) - 1) + 1;
-                     else
-                        Weight := Weight * (1.0 - Frac (K));
-                        Indices (K) := Lo (K) + 1;
-                     end if;
-                  end loop;
-                  if Weight /= 0.0 then
-                     Sum := Sum + Weight * Sample_At (Indices, J);
-                  end if;
+                  Weight := Weight * W (K, Offset);
+                  Indices (K) := Integer'Max (0, Integer'Min (Lo (K) + Offset, Item.Size (K) - 1)) + 1;
                end;
+               Rest := Rest / Base;
+            end loop;
+         end Neighbour;
+
+         --  Output J: the weighted sum over the Base^M neighbours (in a linear
+         --  dimension of a cubic function two of the four weights are zero), decoded.
+         function Channel_Value (J : Positive) return Long_Float is
+            Sum     : Long_Float := 0.0;
+            Weight  : Long_Float;
+            Indices : Size_Array;
+         begin
+            for Corner in 0 .. Base ** Item.M - 1 loop
+               Neighbour (Corner, Weight, Indices);
+               if Weight /= 0.0 then
+                  Sum := Sum + Weight * Sample_At (Indices, J);
+               end if;
             end loop;
             return Interpolate (Sum, 0.0, Item.Max_Sample, Item.Decode_Lo (J), Item.Decode_Hi (J));
          end Channel_Value;
+
+         --  The weights of dimension K at fraction T.
+         procedure Set_Weights (K : Positive; T : Long_Float) is
+         begin
+            if Item.Cubic and then Item.Size (K) >= 4 then
+               W (K, -1) := (-T * T * T + 2.0 * T * T - T) / 2.0;
+               W (K, 0) := (3.0 * T * T * T - 5.0 * T * T + 2.0) / 2.0;
+               W (K, 1) := (-3.0 * T * T * T + 4.0 * T * T + T) / 2.0;
+               W (K, 2) := (T * T * T - T * T) / 2.0;
+            else
+               W (K, 0) := 1.0 - T;
+               W (K, 1) := T;
+            end if;
+         end Set_Weights;
       begin
          for K in 1 .. Item.M loop
             E (K) := Clip (Interpolate (X (K), Item.Domain_Lo (K), Item.Domain_Hi (K), Item.Encode_Lo (K),
@@ -723,6 +752,7 @@ package body Pdflib.Internal.Functions is
                Lo (K) := 0;
                Frac (K) := 0.0;
             end if;
+            Set_Weights (K, Frac (K));
          end loop;
          for J in 1 .. Item.N loop
             Value (J) := Channel_Value (J);

@@ -129,6 +129,7 @@ procedure Show (Bytes : Byte_Array; Adjustment : Long_Float) is
             C.GS.Fill_Source := Saved.Stroke_Source;
             C.GS.Fill_Alpha := Saved.Stroke_Alpha;
             C.GS.Fill_Pattern := Saved.Stroke_Pattern;
+            C.GS.Fill_Pattern_State := Saved.Stroke_Pattern_State;
             C.GS.Fill_Overprint := Saved.Stroke_Overprint;
          end if;
          Paint_Image (Id);
@@ -426,11 +427,19 @@ procedure Show (Bytes : Byte_Array; Adjustment : Long_Float) is
            T.Render_Mode in 1 | 2 | 5 | 6 and then not C.GS.Stroke_Space.No_Marks;
       begin
          if Fills or else Strokes then
-            Item := Base_Command ((if Fills and then Strokes then DC.Fill_And_Stroke_Path
-                                   elsif Fills then DC.Fill_Path else DC.Stroke_Path));
-            Item.Path := Stored;
-            Item.Rule := DC.Nonzero;
-            Emit (Item);
+            declare
+               Saved : Graphics_State;
+            begin
+               Enter_Pattern_State (Fills, Strokes, Saved);
+               if Result = Success then
+                  Item := Base_Command ((if Fills and then Strokes then DC.Fill_And_Stroke_Path
+                                         elsif Fills then DC.Fill_Path else DC.Stroke_Path));
+                  Item.Path := Stored;
+                  Item.Rule := DC.Nonzero;
+                  Emit (Item);
+               end if;
+               Leave_Pattern_State (Saved);
+            end;
          end if;
       end;
    end Paint_Glyph_Path;

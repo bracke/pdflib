@@ -36,13 +36,21 @@ begin
       return;
    end if;
    if Paint /= None then
-      Item := Base_Command (Paint_Command (Paint));
-      Item.Path := Stored;
-      Item.Rule := Rule;
-      Emit (Item);
-      if Result /= Success then
-         return;
-      end if;
+      declare
+         Saved : Graphics_State;
+      begin
+         Enter_Pattern_State (Paint in Fill | Fill_Stroke, Paint in Stroke | Fill_Stroke, Saved);
+         if Result = Success then
+            Item := Base_Command (Paint_Command (Paint));
+            Item.Path := Stored;
+            Item.Rule := Rule;
+            Emit (Item);
+         end if;
+         Leave_Pattern_State (Saved);
+         if Result /= Success then
+            return;
+         end if;
+      end;
    end if;
    if C.Pending /= No_Clip then
       Item := Base_Command (DC.Push_Clip);
