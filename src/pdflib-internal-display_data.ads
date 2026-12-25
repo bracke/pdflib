@@ -123,8 +123,21 @@ package Pdflib.Internal.Display_Data is
    --  The value of Curve at Input (clipped to [0, 1]).
    function Apply (Curve : Transfer_Curve; Input : Float) return Float;
 
+   --  A black-generation and undercolour-removal pair of the graphics state
+   --  (BG, BG2, UCR, UCR2; ISO 32000-2 10.4.2.4), each sampled like a transfer
+   --  curve. A function No_Function is pdflib's device default: no black
+   --  generation (0) and no undercolour removal (0). Removal is in [-1, 1].
+   type Black_Functions is array (1 .. 2) of Functions.Function_Id;   --  BG, UCR
+
+   type Black_Set is record
+      Functions : Black_Functions := [others => Pdflib.Internal.Functions.No_Function];
+      Black     : Transfer_Curve := [others => 0.0];
+      Removal   : Transfer_Curve := [others => 0.0];
+   end record;
+
    package Pattern_Vectors is new Ada.Containers.Vectors (Positive, Pattern);
    package Transfer_Vectors is new Ada.Containers.Vectors (Positive, Transfer_Set);
+   package Black_Vectors is new Ada.Containers.Vectors (Positive, Black_Set);
    package Mask_Vectors is new Ada.Containers.Vectors (Positive, Soft_Mask);
    package Shading_Vectors is new Ada.Containers.Vectors (Positive, Shadings.Shading, Shadings."=");
 
@@ -224,6 +237,7 @@ package Pdflib.Internal.Display_Data is
    Span_Bytes    : constant := 64;
    Ink_Bytes     : constant := 512;   --  two inks of Plate_Count tints and flags
    Transfer_Bytes : constant := 3 * (Transfer_Steps + 1) * 4 + 64;
+   Black_Bytes    : constant := 2 * (Transfer_Steps + 1) * 4 + 64;
 
    type Snapshot is new Pdflib.Snapshot_Core with record
       Pool        : Budgets.Pool;
@@ -238,6 +252,7 @@ package Pdflib.Internal.Display_Data is
       Masks       : Mask_Vectors.Vector;
       Shadings    : Shading_Vectors.Vector;
       Transfers   : Transfer_Vectors.Vector;  --  transfer function sets (DC.Command.Transfer)
+      Blacks      : Black_Vectors.Vector;     --  BG and UCR pairs (DC.Command.Black_Generation)
       Clusters    : Cluster_Vectors.Vector; --  shown glyphs in order
       Scalars     : Scalar_Vectors.Vector;  --  their text, and ActualText
       Spans       : Span_Vectors.Vector;

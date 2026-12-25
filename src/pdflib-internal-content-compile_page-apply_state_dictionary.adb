@@ -114,8 +114,9 @@ procedure Apply_State_Dictionary (Dict : Objects.Object; Entries : State_Entries
 
    --  /OP and /op: the overprint parameters, simulated by the renderer
    --  (SPECIFICATION D33); /op defaults to /OP when absent (ISO 32000-2
-   --  Table 57). /HT, /BG, /BG2, /UCR, /UCR2: only their neutral values are
-   --  supported; /TR and /TR2 set the transfer function.
+   --  Table 57). /HT: only its default is neutral. /BG, /BG2, /UCR, /UCR2 set
+   --  black generation and undercolour removal (BG2 and UCR2 take precedence);
+   --  /TR and /TR2 set the transfer function.
    procedure Output_Entry (Key : String; Value : Objects.Object) is
    begin
       if Key in "OP" | "op" then
@@ -131,12 +132,13 @@ procedure Apply_State_Dictionary (Dict : Objects.Object; Entries : State_Entries
                C.GS.Fill_Overprint := Objects.Boolean_Value (Value);
             end if;
          end if;
-      elsif Key in "HT" | "BG" | "BG2" | "UCR" | "UCR2" then
-         --  Halftones, black generation and undercolour removal:
-         --  only their defaults are neutral here.
+      elsif Key = "HT" then
+         --  Halftones: only the default is neutral here.
          if not Objects.Is_Name (Value, "Default") then
             Later_Phase;
          end if;
+      elsif Key in "BG2" | "UCR2" or else (Key in "BG" | "UCR" and then not Objects.Has_Key (Dict, Key & "2")) then
+         Set_Black_Generation (Key (Key'First) = 'U', Objects.Get (Dict, Key));
       elsif Key = "TR2" or else not Objects.Has_Key (Dict, "TR2") then
          --  Transfer functions (SPECIFICATION D32); TR2 takes precedence over TR.
          Set_Transfer (Objects.Get (Dict, Key));

@@ -140,6 +140,10 @@ package body Pdflib.Internal.Content is
       --  Table 76), null when the colour is not such a pattern or it has none.
       Fill_Pattern_State   : Objects.Object := Objects.Null_Value;
       Stroke_Pattern_State : Objects.Object := Objects.Null_Value;
+      --  BG/BG2 and UCR/UCR2 (No_Function: the device default) and their set of
+      --  Target.Blacks (0: both default).
+      Black_Functions  : DD.Black_Functions := [others => Functions.No_Function];
+      Black_Generation : Natural := 0;
    end record;
 
    package State_Vectors is new Ada.Containers.Vectors (Positive, Graphics_State);

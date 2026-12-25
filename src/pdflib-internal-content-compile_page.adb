@@ -177,6 +177,7 @@ is
        Fill_Pattern  => C.GS.Fill_Pattern,
        Stroke_Pattern => C.GS.Stroke_Pattern,
        Transfer      => C.GS.Transfer,
+       Black_Generation => C.GS.Black_Generation,
        others        => <>));
 
    ------------------------------------------------------------------
@@ -496,6 +497,10 @@ is
    --  current transfer function set.
    procedure Set_Transfer (Raw : Objects.Object) is separate;
 
+   --  Sets the black-generation (Removal False: BG, BG2) or undercolour-removal
+   --  (UCR, UCR2) function of the graphics state to Raw (SPECIFICATION D37).
+   procedure Set_Black_Generation (Removal : Boolean; Raw : Objects.Object) is separate;
+
    --  SMask dictionary of an ExtGState (body after Run).
    procedure Set_Soft_Mask (Value : Objects.Object);
 
@@ -539,26 +544,11 @@ is
    --  painting operation (ISO 32000-2 8.7.4.2 Table 76): the fill pattern's when
    --  Fills, then the stroke pattern's when Strokes. Saved holds the graphics
    --  state to restore with Leave_Pattern_State.
-   procedure Enter_Pattern_State (Fills, Strokes : Boolean; Saved : out Graphics_State) is
-   begin
-      Saved := C.GS;
-      Result := Success;
-      if Fills and then not Objects.Is_Null (C.GS.Fill_Pattern_State) then
-         Apply_State_Dictionary (C.GS.Fill_Pattern_State, Fill_Paint);
-      end if;
-      if Result = Success and then Strokes and then not Objects.Is_Null (C.GS.Stroke_Pattern_State) then
-         Apply_State_Dictionary (C.GS.Stroke_Pattern_State, Stroke_Paint);
-      end if;
-   end Enter_Pattern_State;
+   procedure Enter_Pattern_State (Fills, Strokes : Boolean; Saved : out Graphics_State) is separate;
 
    --  Restores the graphics state saved by Enter_Pattern_State, keeping what
    --  painting itself changed: the clip count.
-   procedure Leave_Pattern_State (Saved : Graphics_State) is
-      Clips : constant Natural := C.GS.Clips;
-   begin
-      C.GS := Saved;
-      C.GS.Clips := Clips;
-   end Leave_Pattern_State;
+   procedure Leave_Pattern_State (Saved : Graphics_State) is separate;
 
    ------------------------------------------------------------------
    --  Text

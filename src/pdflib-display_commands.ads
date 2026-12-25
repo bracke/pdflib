@@ -231,6 +231,12 @@ is
    --  of the display list from 1; 0 is the identity (also for /Identity and
    --  /Default). The renderer applies it per pixel in the output device's
    --  RGB space, using the set of the topmost fully opaque object (11.7.5.2).
+   --  @field Black_Generation Black-generation and undercolour-removal
+   --  functions of the graphics state (BG/BG2, UCR/UCR2, ISO 32000-2
+   --  10.4.2.4) in effect for a painting command, an identifier of the display
+   --  list from 1; 0 is the device default, no black generation and no
+   --  undercolour removal (also for /Default). They apply only where an RGB
+   --  colour is converted to CMYK: on the plates of the overprint simulation.
    --  @field Visibility Painting commands (Fill_Path, Stroke_Path,
    --  Fill_And_Stroke_Path, Draw_Image, Paint_Shading, Text_Run) of optional
    --  content whose visibility depends on usage application: the condition
@@ -265,6 +271,7 @@ is
       Anchor        : Geometry.Point;
       Ink           : Natural := 0;
       Transfer      : Natural := 0;
+      Black_Generation : Natural := 0;
       Visibility    : Natural := 0;
    end record;
 

@@ -115,33 +115,8 @@ procedure Draw_Image (Item : DC.Command; Override : Boolean; Override_Colour : R
          A := A * Sample (Image.Mask, Image.Mask_Width, Image.Mask_Height, 1, 1, U, V, Image.Mask_Interpolate);
       end if;
    end Sample_Pixel;
-begin
-   if not Finite (M) then
-      Limit;
-      return;
-   end if;
-   Geometry.Invert (M, Inv, Valid);
-   if not Valid then
-      return;   --  a singular image matrix paints nothing
-   end if;
-   Mask_For (Item.Soft_Mask, Mask);
-   if Result /= Success then
-      return;
-   end if;
-   Cover_Box (M, 0.0, 0.0, 1.0, 1.0);
-   if Result /= Success or else Touched.Empty then
-      return;
-   end if;
-   if Image.Stencil and then Item.Fill_Pattern /= 0 then
-      --  A stencil mask painted with a pattern (ISO 32000-2 8.9.6.2): the
-      --  pattern paints where the mask marks, as a path fill paints its shape.
-      Stencil_Coverage;
-      if Result = Success then
-         Paint_Path (Item, False, Override, Override_Colour, Covered => True);
-      end if;
-      return;
-   end if;
-   declare
+   --  Composites the image's samples over the pixels of Scratch and the clip.
+   procedure Composite_Samples is
       Clip : constant Scan.Mask_Access := Clips.Last_Element;
    begin
       for Y in Touched.Y0 .. Touched.Y1 loop
@@ -173,5 +148,33 @@ begin
             end;
          end loop;
       end loop;
-   end;
+   end Composite_Samples;
+
+begin
+   if not Finite (M) then
+      Limit;
+      return;
+   end if;
+   Geometry.Invert (M, Inv, Valid);
+   if not Valid then
+      return;   --  a singular image matrix paints nothing
+   end if;
+   Mask_For (Item.Soft_Mask, Mask);
+   if Result /= Success then
+      return;
+   end if;
+   Cover_Box (M, 0.0, 0.0, 1.0, 1.0);
+   if Result /= Success or else Touched.Empty then
+      return;
+   end if;
+   if Image.Stencil and then Item.Fill_Pattern /= 0 then
+      --  A stencil mask painted with a pattern (ISO 32000-2 8.9.6.2): the
+      --  pattern paints where the mask marks, as a path fill paints its shape.
+      Stencil_Coverage;
+      if Result = Success then
+         Paint_Path (Item, False, Override, Override_Colour, Covered => True);
+      end if;
+      return;
+   end if;
+   Composite_Samples;
 end Draw_Image;

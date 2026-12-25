@@ -47,7 +47,33 @@ procedure Painting_Gaps (T : in out AUnit.Test_Cases.Test_Case'Class) is
    Stripes : constant Extra :=
      Str ("/PatternType 1 /PaintType 1 /TilingType 1 /BBox [0 0 4 4] /XStep 4 /YStep 4 /Resources << >>",
           "0 1 0 rg 0 0 2 4 re f");
+   --  A 20 x 10 overprinting page (its right half keeps cyan, magenta and
+   --  yellow under OPM 1) whose left half is RGB 0.2 0.4 0.6 painted with the
+   --  ExtGState entries Black: on the plates c, m, y = 0.8, 0.6, 0.4 and k 0.4.
+   function Black_Page (Black : String) return Byte_Array is
+     (File ("/G gs 0.2 0.4 0.6 rg 0 0 10 10 re f 0 0 0 0.5 k 10 0 10 10 re f", 20, 10,
+            "/ExtGState << /G << /OP true /op true /OPM 1 " & Black & " >> >>"));
+
+   Identity : constant String := "<< /FunctionType 2 /Domain [0 1] /C0 [0] /C1 [1] /N 1 >>";
+   Half     : constant String := "<< /FunctionType 2 /Domain [0 1] /C0 [0] /C1 [0.5] /N 1 >>";
 begin
+   --  D37-05: black generation and undercolour removal (ISO 32000-2 10.4.2.4)
+   --  where RGB is converted to CMYK, on the plates; equal to Ghostscript's
+   --  separations with -dUseFastColor. RGB of the plates: (1 - c) (1 - k).
+   Draw (Black_Page (""), S, "device default");
+   Check_Pixel (S, 5, 5, 51, 102, 153, 1, "default: no black generation, no removal");
+   Draw (Black_Page ("/BG " & Identity & " /UCR " & Half), S, "BG and UCR");
+   Check_Pixel (S, 5, 5, 61, 92, 122, 1, "BG k, UCR k / 2");
+   Draw (Black_Page ("/BG " & Identity & " /UCR " & Identity), S, "full removal");
+   Check_Pixel (S, 5, 5, 92, 122, 153, 1, "BG k, UCR k");
+   Draw (Black_Page ("/BG " & Identity & " /BG2 /Default /UCR " & Half), S, "BG2 Default");
+   Check_Pixel (S, 5, 5, 102, 153, 204, 1, "BG2 /Default wins over BG: no black, removal k / 2");
+   Draw (Black_Page ("/UCR << /FunctionType 2 /Domain [0 1] /C0 [0] /C1 [-1] /N 1 >>"), S, "negative UCR");
+   Check_Pixel (S, 5, 5, 0, 0, 51, 1, "negative removal adds colourant, clipped at 1");
+   Draw (File ("/G gs 0.2 0.4 0.6 rg 0 0 10 10 re f", 10, 10, "/ExtGState << /G << /BG " & Identity
+               & " /UCR " & Identity & " >> >>"), S, "RGB page");
+   Check_Pixel (S, 5, 5, 51, 102, 153, 1, "without plates no conversion to CMYK: BG and UCR unused");
+
    --  D37-04: a stencil mask painted with a pattern (ISO 32000-2 8.9.6.2) paints
    --  the pattern where the mask marks; compared with Ghostscript, MuPDF, Poppler.
    Draw (Stencil_Page (Red_To_Blue), S, "stencil shading");

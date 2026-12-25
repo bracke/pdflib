@@ -760,10 +760,15 @@ package body Pdflib.Testing.Test_Content is
 
       P : Limits.Limit_Profile := Limits.Default_Profile;
    begin
-      Expect ("/Pattern cs /P scn /Mask Do", DL.Strict, Unsupported_Feature, Diagnostics.Feature_Unsupported,
-              "stencil mask with a pattern, Strict");
-      Expect ("/Pattern cs /P scn /Mask Do 0 0 1 1 re f", DL.Best_Effort, Incomplete_Rendering,
-              Diagnostics.Feature_Unsupported, "stencil mask with a pattern, Best_Effort");
+      --  A stencil mask painted with a pattern is drawn (SPECIFICATION D37).
+      declare
+         List     : DL.Display_List;
+         Messages : Diagnostics.Diagnostic_List;
+         R        : Status;
+      begin
+         FF.Build (FF.File ("/Pattern cs /P scn /Mask Do", "", Objects, Resources), List, Messages, R, DL.Strict);
+         Assert (R = Success and then DL.Is_Complete (List), "stencil mask with a pattern: " & R'Image);
+      end;
       Expect (Scale & Scale & Scale & Scale & "/Scaled Do", DL.Strict, Resource_Limit_Exceeded,
               Diagnostics.Limit_Exceeded, "pattern matrix past the ceiling");
       P.Nested_Forms := 1;

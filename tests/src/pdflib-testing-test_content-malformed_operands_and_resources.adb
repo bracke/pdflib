@@ -110,7 +110,6 @@ procedure Malformed_Operands_And_Resources (T : in out AUnit.Test_Cases.Test_Cas
 
    OK : constant Status := Success;
    ID : constant Status := Invalid_Document;
-   UF : constant Status := Unsupported_Feature;
    RL : constant Status := Resource_Limit_Exceeded;
    BE : constant DL.Build_Mode := DL.Best_Effort;
    Ops : constant Diag.Code := Diag.Operator_Operands_Invalid;
@@ -176,7 +175,7 @@ procedure Malformed_Operands_And_Resources (T : in out AUnit.Test_Cases.Test_Cas
       (S ("/CSP cs 1 0 0 /U12 scn"), ID, Pat, others => <>),
       (S ("/CSP cs 1 0 0 /U13 scn"), ID, Pat, others => <>),
       --  Malformed patterns.
-      (S ("/Pattern cs /P14 scn"), UF, Diag.Feature_Unsupported, others => <>),
+      (S ("/Pattern cs /P14 scn"), OK, Diag.No_Code, others => <>),   --  ExtGState applies when painting (D37)
       (S ("/Pattern cs /P15 scn"), ID, Pat, others => <>),
       (S ("/Pattern cs /P16 scn"), ID, Pat, others => <>),
       (S ("/Pattern cs /P17 scn"), ID, Res, others => <>),
@@ -192,7 +191,7 @@ procedure Malformed_Operands_And_Resources (T : in out AUnit.Test_Cases.Test_Cas
       (S ("/Pattern cs /P27 scn"), ID, Mal, others => <>),
       (S ("/Pattern cs /P28 scn"), ID, Mal, others => <>),
       (S ("/Pattern cs /P29 scn"), ID, Pat, others => <>),
-      (S ("/Pattern cs /P14 scn 0 0 1 1 re f"), Incomplete_Rendering, Diag.Feature_Unsupported, BE),
+      (S ("/Pattern cs /P14 scn 0 0 1 1 re f"), OK, Diag.No_Code, BE),
       (S ("/Pattern cs /P18 scn BI /IM true /W 1 /H 1 ID x EI"), ID, Pat, others => <>),
       --  Forms.
       (S ("/X30 Do"), ID, Mal, others => <>),

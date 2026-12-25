@@ -33,6 +33,7 @@ is
    In_Fixed    : Boolean := False;            --  inside a NoZoom appearance
    Plate_Pass  : Natural := Pass;             --  0: RGB; else the plates rendered (D33), 0 inside soft masks
    Paint       : DD.Ink := DD.Default_Ink;    --  the ink of the paint being composited
+   Black       : Natural := 0;   --  its BG and UCR set (Data.Blacks), 0: none (SPECIFICATION D37)
    Marking     : Boolean := False;            --  painting records Mark_Id in Transfers (11.7.5.2)
    Mark_Id     : Natural := 0;                --  transfer set of the elementary object painted, 0: default
 
@@ -127,13 +128,32 @@ is
        X1 => Long_Float (Area.X0) + Long_Float (Area.Width) + Margin,
        Y1 => Long_Float (Area.Y0) + Long_Float (Area.Height) + Margin));
 
+   --  The process tints of RGB colour R, G, B (ISO 32000-2 10.4.2.4): the
+   --  complements, with the black generation and undercolour removal of the
+   --  current paint's set Black; without one, no black and no removal.
+   function Rgb_Tints (R, G, B : Float) return DD.Plate_Tints is
+      Cyan    : constant Float := 1.0 - R;
+      Magenta : constant Float := 1.0 - G;
+      Yellow  : constant Float := 1.0 - B;
+      K       : constant Float := Float'Min (Cyan, Float'Min (Magenta, Yellow));
+      Removal : Float := 0.0;
+      Key     : Float := 0.0;
+
+      function Unit (Value : Float) return Float is (Float'Min (1.0, Float'Max (0.0, Value)));
+   begin
+      if Black /= 0 then
+         Removal := DD.Apply (Data.Blacks (Black).Removal, K);
+         Key := DD.Apply (Data.Blacks (Black).Black, K);
+      end if;
+      return [Unit (Cyan - Removal), Unit (Magenta - Removal), Unit (Yellow - Removal), Unit (Key), others => 0.0];
+   end Rgb_Tints;
+
    --  The subtractive process tints a colour stands for on the plates (SPECIFICATION D33).
    function Process_Tints (C : DC.Colour) return DD.Plate_Tints is
      (case C.Space is
          when DC.Device_Gray => [4 => 1.0 - Float (C.Components (1)), others => 0.0],
          when DC.Device_RGB  =>
-           [1.0 - Float (C.Components (1)), 1.0 - Float (C.Components (2)), 1.0 - Float (C.Components (3)),
-            others => 0.0],
+           Rgb_Tints (Float (C.Components (1)), Float (C.Components (2)), Float (C.Components (3))),
          when DC.Device_CMYK =>
            [Float (C.Components (1)), Float (C.Components (2)), Float (C.Components (3)),
             Float (C.Components (4)), others => 0.0]);
@@ -179,9 +199,9 @@ is
       end;
    end Paint_Rgb;
 
-   --  An image sample of RGB colour C: on the plates, its complements (no black, no spots).
+   --  An image sample of RGB colour C: on the plates, its process tints (no spots).
    function Sample_Rgb (C : RGB) return RGB is
-     (if Plate_Pass <= 1 then C else (1.0, 1.0, 1.0));
+     (if Plate_Pass = 0 then C else Pass_Values (Rgb_Tints (C.R, C.G, C.B)));
 
    --  The plates of the current pass for an image or shading whose ink
    --  gives its colour values per pixel (Paint.Sampled); else No_Plates.
@@ -204,6 +224,7 @@ is
    --  Selects the fill or stroke ink of Item for the next paint.
    procedure Select_Ink (Item : DC.Command; Stroking : Boolean) is
    begin
+      Black := Item.Black_Generation;
       if Item.Ink = 0 then
          Paint := DD.Default_Ink;
       elsif Stroking then
