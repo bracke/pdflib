@@ -102,6 +102,11 @@ package body Pdflib.Annotation_Copies is
       return Valid;
    end Valid_Text;
 
+   --  Ends at least a point apart one way and at most 14 400 points apart both ways.
+   function Valid_Span (A, B : Geometry.Point) return Boolean is
+     (abs (A.X - B.X) <= 14_400.0 and then abs (A.Y - B.Y) <= 14_400.0
+      and then abs (A.X - B.X) + abs (A.Y - B.Y) >= 1.0);
+
    function Valid_Box (Box : Geometry.Rectangle) return Boolean is
      (Finite (Box.Lower_Left) and then Finite (Box.Upper_Right)
       and then Geometry.Width (Box) in 1.0 .. 14_400.0 and then Geometry.Height (Box) in 1.0 .. 14_400.0);
@@ -127,7 +132,9 @@ package body Pdflib.Annotation_Copies is
          when Note => Finite (Item.Anchor),
          when Ink => Valid_Ink (Item) and then Item.Line_Width in Line_Widths,
          when Square | Circle => Valid_Box (Item.Box) and then Item.Line_Width in Line_Widths,
-         when Free_Text => Valid_Box (Item.Box) and then Item.Font_Size in Font_Sizes);
+         when Free_Text => Valid_Box (Item.Box) and then Item.Font_Size in Font_Sizes,
+         when Line => Finite (Item.Anchor) and then Finite (Item.Line_End) and then Item.Line_Width in Line_Widths
+                        and then Valid_Span (Item.Anchor, Item.Line_End));
 
    function Valid_Markup (Item : Markup; Pages_In_Document : Natural) return Boolean is
      (Item.Page <= Pages_In_Document and then Valid_Shape (Item)

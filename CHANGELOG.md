@@ -219,7 +219,8 @@
   an open document followed by one incremental update that adds highlight and note annotations; encrypted and
   repaired documents are refused. pdflib still writes no file and never changes a source.
 - Drawing copies (SPECIFICATION D44): `Annotation_Copies.Write` also adds ink, rectangle (/Square), ellipse
-  (/Circle) and free text annotations with appearance streams in the same appended update.
+  (/Circle), free text and line annotations, a line optionally ending in an open arrowhead, with appearance
+  streams in the same appended update.
 - Attachments (SPECIFICATION D43): `Pdflib.Attachments.Get_Attachments` lists the files attached through the
   /EmbeddedFiles name tree, /AF and FileAttachment annotations, with an annotation's place on its page;
   `Read_Attachment` decodes one for the caller.

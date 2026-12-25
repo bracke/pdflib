@@ -5,15 +5,23 @@ with Pdflib.Geometry;
 --  that Annotation_Copies adds (SPECIFICATION D44), drawn in canonical page space.
 package Pdflib.Internal.Drawings is
 
-   subtype Drawn_Kind is Annotation_Copies.Markup_Kind range Annotation_Copies.Ink .. Annotation_Copies.Free_Text;
+   subtype Drawn_Kind is Annotation_Copies.Markup_Kind range Annotation_Copies.Ink .. Annotation_Copies.Line;
+
+   --  The two outer points of a line's open arrowhead, behind its end.
+   type Head is array (1 .. 2) of Geometry.Point;
+
+   --  The arrowhead of a line: sides three line widths and four points long, half a radian from the line.
+   --  @param Item A valid line markup.
+   --  @return Its outer points.
+   function Arrowhead (Item : Annotation_Copies.Markup) return Head;
 
    --  The annotation subtype name.
    --  @param Kind A drawn kind.
-   --  @return Ink, Square, Circle or FreeText.
+   --  @return Ink, Square, Circle, FreeText or Line.
    function Subtype_Name (Kind : Drawn_Kind) return String;
 
-   --  The drawing's extent in canonical page space: the box, or the strokes'
-   --  bounds widened by half the line width and a point.
+   --  The drawing's extent in canonical page space: the box, or the bounds of
+   --  the strokes or of the line and its arrowhead, widened by half the line width and a point.
    --  @param Item A valid drawn markup.
    --  @return The extent.
    function Bounds (Item : Annotation_Copies.Markup) return Geometry.Rectangle

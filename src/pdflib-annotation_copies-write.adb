@@ -255,6 +255,12 @@ is
             Output.Put_Real (M.Line_Width);
             Output.Put (">>");
          end if;
+         if M.Kind = Line then
+            Output.Put ("/L[");
+            Put_Point (Geometry.Apply (Transform, M.Anchor));
+            Put_Point (Geometry.Apply (Transform, M.Line_End));
+            Output.Put ("]" & (if M.Arrow then "/LE[/None/OpenArrow]" else ""));
+         end if;
          if M.Kind = Ink then
             Output.Put ("/InkList[");
             for S of M.Strokes loop
@@ -493,7 +499,7 @@ is
             case M.Kind is
                when Highlight => Put_Highlight (Number, M);
                when Note => Put_Note (Number, M);
-               when Ink | Square | Circle | Free_Text => Put_Drawing (Number, M);
+               when Ink | Square | Circle | Free_Text | Line => Put_Drawing (Number, M);
             end case;
          end loop;
       end Put_Annotations;

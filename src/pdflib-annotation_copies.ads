@@ -33,7 +33,8 @@ package Pdflib.Annotation_Copies is
    --  @enum Square A /Square annotation: a rectangle drawn just inside Box.
    --  @enum Circle A /Circle annotation: an ellipse drawn just inside Box.
    --  @enum Free_Text A /FreeText annotation: Contents set in Helvetica inside Box.
-   type Markup_Kind is (Highlight, Note, Ink, Square, Circle, Free_Text);
+   --  @enum Line A /Line annotation from Anchor to Line_End, with an open arrowhead at the end when Arrow is set.
+   type Markup_Kind is (Highlight, Note, Ink, Square, Circle, Free_Text, Line);
 
    --  A quadrilateral in canonical page space, in the order of Pdflib.Text.Quad:
    --  (1) origin on the descent line, (2) end on the descent line, (3) end on the
@@ -61,10 +62,12 @@ package Pdflib.Annotation_Copies is
    --  @field Kind Highlight or note.
    --  @field Page 1-based page number.
    --  @field Quads Highlight areas in canonical page space; only for highlights.
-   --  @field Anchor Note position in canonical page space; only for notes.
+   --  @field Anchor Note position, or a line's start, in canonical page space.
    --  @field Strokes Ink strokes; only for ink.
    --  @field Box The area of a rectangle, ellipse or free text, in canonical page space.
-   --  @field Line_Width Stroke width in points for ink, rectangles and ellipses.
+   --  @field Line_End A line's end in canonical page space, at least a point from Anchor.
+   --  @field Arrow Whether a line ends in an open arrowhead (/LE /OpenArrow).
+   --  @field Line_Width Stroke width in points for ink, rectangles, ellipses and lines.
    --  @field Font_Size The free text's size in points.
    --  @field Colour Annotation colour (/C).
    --  @field Contents UTF-8 text (/Contents); empty for none.
@@ -77,6 +80,8 @@ package Pdflib.Annotation_Copies is
       Anchor   : Geometry.Point := (0.0, 0.0);
       Strokes  : Stroke_Vectors.Vector;
       Box      : Geometry.Rectangle;
+      Line_End : Geometry.Point := (0.0, 0.0);
+      Arrow    : Boolean := False;
       Line_Width : Long_Float := 1.0;
       Font_Size  : Long_Float := 12.0;
       Colour   : Annotation_Copies.Colour := (others => <>);

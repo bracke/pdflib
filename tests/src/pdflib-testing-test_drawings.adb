@@ -166,6 +166,43 @@ package body Pdflib.Testing.Test_Drawings is
       Check (Copy (Original, Drawings), "turned");
    end Test_Turned;
 
+   --  A line with an arrowhead on a turned page: /L in default space, /LE, and the line and head drawn.
+   procedure Test_Line (T : in out AUnit.Test_Cases.Test_Case'Class) is
+      pragma Unreferenced (T);
+      Original : constant Byte_Array := Source (" /Rotate 90 /MediaBox [0 0 100 200]");
+      Items : Copies.Markup_Vectors.Vector;
+      Doc : Documents.Document;
+      List : Annotations.Annotation_List;
+      Messages : Diagnostics.Diagnostic_List;
+      Result : Status;
+      Page : DL.Display_List;
+      Picture : R.Surface;
+   begin
+      Items.Append (Copies.Markup'(Kind => Copies.Line, Anchor => (20.0, 50.0), Line_End => (180.0, 50.0),
+                                   Arrow => True, Line_Width => 2.0, Colour => (1.0, 0.0, 0.0), others => <>));
+      declare
+         Data : constant Byte_Array := Copy (Original, Items);
+         Update : constant String := [for I in Original'Length + 1 .. Data'Length => Character'Val (Data (I))];
+      begin
+         Assert (Ada.Strings.Fixed.Index (Update, "/Subtype/Line") > 0
+                 and then Ada.Strings.Fixed.Index (Update, "/L[ 50 20 50 180]") > 0
+                 and then Ada.Strings.Fixed.Index (Update, "/LE[/None/OpenArrow]") > 0, "line ends in default space");
+         Documents.Open_Memory (Doc, Data, Limits.Default_Profile, Result, Repair => False);
+         Assert (Result = Success, "opens strictly " & Result'Image);
+      end;
+      Annotations.Get_Annotations (Doc, 1, List, Messages, Result);
+      Assert (Result = Success and then List.Length = 1 and then List.Element (1).Kind = Annotations.Line
+              and then List.Element (1).Has_Appearance, "a line with an appearance");
+      Assert (Near (List.Element (1).Rect, 18.0, 43.206, 182.0, 56.794), "extent with the arrowhead");
+      DL.Build (Page, Doc, 1, Messages, Result, DL.Strict);
+      Assert (Result = Success, "page builds strictly " & Result'Image);
+      R.Render (Page, 72.0, Picture, Messages, Result, (others => <>));
+      Assert (Result = Success and then Red_At (Picture, 100, 50) and then Red_At (Picture, 175, 52)
+              and then Red_At (Picture, 175, 47) and then not Red_At (Picture, 100, 55), "the line and its head");
+      Items (1).Line_End := (20.5, 50.2);
+      Assert (Copy (Original, Items, Invalid_Argument)'Length = 0, "a line shorter than a point");
+   end Test_Line;
+
    procedure Test_Refusals (T : in out AUnit.Test_Cases.Test_Case'Class) is
       pragma Unreferenced (T);
       Items : Copies.Markup_Vectors.Vector;
@@ -196,6 +233,7 @@ package body Pdflib.Testing.Test_Drawings is
       Register_Routine (T, Test_Upright'Access, "D44-01 drawings on an upright page");
       Register_Routine (T, Test_Turned'Access, "D44-02 drawings on a turned page");
       Register_Routine (T, Test_Refusals'Access, "D44-03 refused drawings");
+      Register_Routine (T, Test_Line'Access, "D44-04 a line with an arrowhead");
    end Register_Tests;
 
 end Pdflib.Testing.Test_Drawings;

@@ -1,3 +1,4 @@
+with Ada.Numerics.Long_Elementary_Functions;
 with Ada.Strings.Unbounded;
 with Ada.Strings.UTF_Encoding.Wide_Wide_Strings;
 with Pdflib.Internal.Field_Text;
@@ -6,6 +7,7 @@ package body Pdflib.Internal.Drawings is
 
    use Ada.Strings.Unbounded;
    use type Annotation_Copies.Markup_Kind;
+   package Math renames Ada.Numerics.Long_Elementary_Functions;
 
    LF : constant Character := ASCII.LF;
 
@@ -14,20 +16,46 @@ package body Pdflib.Internal.Drawings is
    function Subtype_Name (Kind : Drawn_Kind) return String is
      (case Kind is
          when Annotation_Copies.Ink => "Ink", when Annotation_Copies.Square => "Square",
-         when Annotation_Copies.Circle => "Circle", when Annotation_Copies.Free_Text => "FreeText");
+         when Annotation_Copies.Circle => "Circle", when Annotation_Copies.Free_Text => "FreeText",
+         when Annotation_Copies.Line => "Line");
+
+   function Arrowhead (Item : Annotation_Copies.Markup) return Head is
+      DX : constant Long_Float := Item.Line_End.X - Item.Anchor.X;
+      DY : constant Long_Float := Item.Line_End.Y - Item.Anchor.Y;
+      Span : constant Long_Float := Math.Sqrt (DX * DX + DY * DY);
+      Side : constant Long_Float := 3.0 * Item.Line_Width + 4.0;
+      Along : constant Long_Float := Side * Math.Cos (0.5) / Span;
+      Across : constant Long_Float := Side * Math.Sin (0.5) / Span;
+      E : Geometry.Point renames Item.Line_End;
+   begin
+      return [(E.X - Along * DX - Across * DY, E.Y - Along * DY + Across * DX),
+              (E.X - Along * DX + Across * DY, E.Y - Along * DY - Across * DX)];
+   end Arrowhead;
 
    function Bounds (Item : Annotation_Copies.Markup) return Geometry.Rectangle is
       Half : constant Long_Float := Item.Line_Width / 2.0 + 1.0;
       Low : Geometry.Point := (Long_Float'Last, Long_Float'Last);
       High : Geometry.Point := (Long_Float'First, Long_Float'First);
+      procedure Include (P : Geometry.Point) is
+      begin
+         Low := (Long_Float'Min (Low.X, P.X), Long_Float'Min (Low.Y, P.Y));
+         High := (Long_Float'Max (High.X, P.X), Long_Float'Max (High.Y, P.Y));
+      end Include;
    begin
-      if Item.Kind /= Annotation_Copies.Ink then
+      if Item.Kind = Annotation_Copies.Line then
+         Include (Item.Anchor);
+         Include (Item.Line_End);
+         if Item.Arrow then
+            for P of Arrowhead (Item) loop
+               Include (P);
+            end loop;
+         end if;
+      elsif Item.Kind /= Annotation_Copies.Ink then
          return Item.Box;
       end if;
       for S of Item.Strokes loop
          for P of S loop
-            Low := (Long_Float'Min (Low.X, P.X), Long_Float'Min (Low.Y, P.Y));
-            High := (Long_Float'Max (High.X, P.X), Long_Float'Max (High.Y, P.Y));
+            Include (P);
          end loop;
       end loop;
       return (Lower_Left => (Low.X - Half, Low.Y - Half), Upper_Right => (High.X + Half, High.Y + Half));
@@ -79,6 +107,17 @@ package body Pdflib.Internal.Drawings is
                     & Pair (Inner_High.X - Inner_Low.X, Inner_High.Y - Inner_Low.Y) & " re S" & LF);
          when Annotation_Copies.Circle =>
             Append (Result, Pen & Ellipse (Inner_Low, Inner_High));
+         when Annotation_Copies.Line =>
+            Append (Result, Pen & Pair (Item.Anchor.X, Item.Anchor.Y) & " m " & Pair (Item.Line_End.X, Item.Line_End.Y)
+                    & " l S" & LF);
+            if Item.Arrow then
+               declare
+                  Ends : constant Head := Arrowhead (Item);
+               begin
+                  Append (Result, Pair (Ends (1).X, Ends (1).Y) & " m " & Pair (Item.Line_End.X, Item.Line_End.Y)
+                          & " l " & Pair (Ends (2).X, Ends (2).Y) & " l S" & LF);
+               end;
+            end if;
          when Annotation_Copies.Free_Text =>
             declare
                Missing : Boolean;

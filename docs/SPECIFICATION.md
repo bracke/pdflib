@@ -1597,19 +1597,23 @@ during implementation that refine it.
     associated file, an annotation file and a shared specification listed once; decoded and raw bytes and the
     refusals; malformed and cyclic trees.
 - D44 (after phase 16, 2026-12-25, at the user's request to save a PDF viewer's drawings; extends D41):
-  `Annotation_Copies.Write` also adds ink, rectangle, ellipse and free text markups, in the same appended
+  `Annotation_Copies.Write` also adds ink, rectangle, ellipse, free text and line markups, in the same appended
   update and under the same refusals as highlights and notes.
   - Ink markups are /Ink annotations with an /InkList of up to 256 strokes and 8 192 points in all, each stroke
     of at least two points; /Rect is their bounds widened by half the line width and a point. Rectangles and
     ellipses are /Square and /Circle annotations over a box of 1 to 14 400 points each way; free text markups
     are /FreeText annotations over such a box with a /DA of Helvetica at 4 to 72 points in the markup's colour.
-    Ink, squares and circles carry /C and /BS /W with a line width of 0.25 to 12 points.
+    Lines are /Line annotations whose /L holds both ends in default user space, at least a point apart one way
+    and at most 14 400 points apart both ways, with /LE [/None /OpenArrow] when the markup asks for an
+    arrowhead. Ink, squares, circles and lines carry /C and /BS /W with a line width of 0.25 to 12 points.
   - Each gets an /AP /N Form XObject drawn in canonical page space, its /BBox the extent there and its /Matrix
     the page's `From_Canonical`, so /Rect is the extent's bounds in default user space: ink as stroked lines with
     round caps and joins, a square as a rectangle stroked half a line width inside, a circle as four Bézier
-    curves inside the box, and free text as the D42 text appearance of the box's width and height (one Helvetica
+    curves inside the box, a line as one stroked segment with, for an arrow, two sides three line widths and
+    four points long at half a radian from it, and free text as the D42 text appearance of the box's width and height (one Helvetica
     font object per update; a character WinAnsiEncoding cannot hold is shown as '?').
-  - Evidence (D44-01..03): an upright and a turned page whose copies reopen strictly with the four annotations,
+  - Evidence (D44-01..04): an upright and a turned page whose copies reopen strictly with the four annotations,
     their rectangles in canonical space and their appearances, and whose pages draw in Strict mode with the
     stroke, both shapes' sides, hollow insides and the text where they were placed; refused drawings emit
-    nothing.
+    nothing; an arrowed line on a turned page with /L in default space, its extent with the head, and the
+    shaft and head drawn.

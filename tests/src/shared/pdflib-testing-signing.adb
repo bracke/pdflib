@@ -126,7 +126,6 @@ package body Pdflib.Testing.Signing is
    function SHA1 (Data : String) return String is (To_Text (Octets (CryptoLib.Hashes.SHA1 (To_Octets (Data)))));
    function SHA512 (Data : String) return String is (To_Text (Octets (CryptoLib.Hashes.SHA512 (To_Octets (Data)))));
 
-
    ---------------------------------------------------------------------------
    --  DER
    ---------------------------------------------------------------------------
@@ -147,7 +146,6 @@ package body Pdflib.Testing.Signing is
    function Small_Integer (Value : Natural) return String is (TLV (16#02#, [1 => Character'Val (Value)]));
    function Context (Number : Natural; Content : String) return String is (TLV (16#A0# + Number, Content));
    function Attribute (Hex_OID : String; Value : String) return String is (Seq (OID (Hex_OID) & Set (Value)));
-
 
    --  The attributes in SET OF order (selection sort over a joined list).
    function Sorted (Items : String_Vectors.Vector) return String is
