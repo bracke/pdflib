@@ -32,11 +32,13 @@ begin
       C.GS.Stroke_Colour := Value;
       C.GS.Stroke_Source := (Kind => From_Values, Values => Values, Index => 0);
       C.GS.Stroke_Pattern := 0;
+      C.GS.Stroke_Pattern_State := Objects.Null_Value;
    else
       C.GS.Fill_Space := Space;
       C.GS.Fill_Colour := Value;
       C.GS.Fill_Source := (Kind => From_Values, Values => Values, Index => 0);
       C.GS.Fill_Pattern := 0;
+      C.GS.Fill_Pattern_State := Objects.Null_Value;
    end if;
    Result := Success;
 end Set_Device_Colour;

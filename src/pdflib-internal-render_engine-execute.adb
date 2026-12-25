@@ -541,8 +541,11 @@ is
      (S : Shadings.Shading; M : Geometry.Matrix; Alpha : Float; Mask : Float_Access; Mode : DC.Blend_Mode;
       AIS : Boolean; Use_Background : Boolean; Whole_Clip : Boolean) is separate;
 
-   --  Fills or strokes Item in its colour or pattern.
-   procedure Paint_Path (Item : DC.Command; Stroking : Boolean; Override : Boolean; Override_Colour : RGB) is separate;
+   --  Fills or strokes Item in its colour or pattern. With Covered, Scratch and
+   --  Touched already hold the shape (a stencil mask painted with a pattern).
+   procedure Paint_Path
+     (Item : DC.Command; Stroking : Boolean; Override : Boolean; Override_Colour : RGB; Covered : Boolean := False)
+   is separate;
 
    --  Paints an image over the unit square of the command's user space.
    --  Coverage of the square uses the ordinary sample grid; the colour of

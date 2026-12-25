@@ -13,7 +13,7 @@ with Pdflib.Internal.Resolver;
 --  document access. Parsing validates every entry: Domain (2 * m numbers,
 --  ordered), Range (2 * n, ordered; required for type 0), and per type:
 --  type 0 with 1 .. 8 inputs and 1 .. 8 outputs, Size, BitsPerSample
---  (1, 2, 4, 8, 12, 16, 24, 32), Order 1 (Order 3 is Unsupported_Feature),
+--  (1, 2, 4, 8, 12, 16, 24, 32), Order 1 and 3 (cubic spline, Catmull-Rom, up to Max_Cubic_Inputs inputs),
 --  Encode, Decode and a sample table of at most Function_Samples values read
 --  through the stream filters; type 2 with C0, C1 and N (a non-integral N
 --  needs a non-negative domain, a negative N a domain excluding 0); type 3
@@ -42,6 +42,9 @@ with Pdflib.Internal.Resolver;
 package Pdflib.Internal.Functions is
 
    Max_Inputs  : constant := 8;
+   --  /Order 3 is honoured for at most this many inputs (4 ** 4 = 256 samples per
+   --  output); a sampled function with more inputs interpolates linearly.
+   Max_Cubic_Inputs : constant := 4;
    Max_Outputs : constant := 8;
 
    type Function_Id is new Natural;
@@ -207,6 +210,7 @@ private
       --  Sampled
       Size       : Size_Array := [others => 1];
       Max_Sample : Long_Float := 1.0;
+      Cubic      : Boolean := False;   --  /Order 3 (cubic spline where a dimension has 4 or more samples)
       Encode_Lo  : Input_Array := [others => 0.0];
       Encode_Hi  : Input_Array := [others => 0.0];
       Decode_Lo  : Range_Array := [others => 0.0];

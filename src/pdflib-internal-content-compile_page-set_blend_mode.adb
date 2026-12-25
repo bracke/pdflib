@@ -42,6 +42,11 @@ procedure Set_Blend_Mode (Value : Objects.Object) is
 
    Mode : DC.Blend_Mode;
 begin
+   --  ISO 32000-2 8.4.5 Table 57 and 11.3.5: an array uses the first mode it
+   --  recognises, Normal when none (silently, as the standard says). A single
+   --  name the standard does not define is not covered; pdflib uses Normal too,
+   --  as other readers do, and warns.
+   C.GS.Blend := DC.Normal;
    if Objects.Kind (Value) = Objects.Array_Object then
       for K in 1 .. Objects.Length (Value) loop
          declare
@@ -65,7 +70,8 @@ begin
    elsif Objects.Kind (Value) /= Objects.Name_Object then
       Fail (Diag.Resource_Invalid);
       return;
+   else
+      Op.Note (Diag.Resource_Invalid, Diag.Warning, Local_Offset);
    end if;
-   Later_Phase;   --  no supported mode: painting would differ visibly
-   C.GS.Blend := DC.Normal;
+   Result := Success;
 end Set_Blend_Mode;

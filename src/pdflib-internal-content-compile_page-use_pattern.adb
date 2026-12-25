@@ -6,6 +6,7 @@ procedure Use_Pattern (Name : Objects.Object; Stroking : Boolean; Values : CS.Va
    Kind    : Objects.Object;
    Item    : DD.Pattern;
    Matrix  : Geometry.Matrix;
+   State   : Objects.Object := Objects.Null_Value;   --  a shading pattern's ExtGState, null if none
    Space   : constant CS.Space := (if Stroking then C.GS.Stroke_Space else C.GS.Fill_Space);
 
    --  Looks up the pattern and reads its type and matrix. Proceed is False when it fails.
@@ -147,19 +148,20 @@ procedure Use_Pattern (Name : Objects.Object; Stroking : Boolean; Values : CS.Va
 
    --  A shading pattern: its shading is stored. Proceed is False when it fails.
    procedure Read_Shaded (Proceed : out Boolean) is
-      State : Objects.Object;
+      Entry_Value : Objects.Object;
    begin
       Proceed := False;
       Item.Kind := DD.Shaded;
-      Walk.Direct (Objects.Get (Dict, "ExtGState"), State, Result);
+      --  The pattern's ExtGState is put into effect when it paints (Enter_Pattern_State).
+      Walk.Direct (Objects.Get (Dict, "ExtGState"), Entry_Value, Result);
       if Result /= Success then
          return;
       end if;
-      if Objects.Kind (State) = Objects.Dictionary_Object and then Objects.Length (State) > 0 then
-         Later_Phase;   --  graphics state of shading patterns: not supported in V1
-         if Result /= Success then
-            return;
-         end if;
+      if Objects.Kind (Entry_Value) = Objects.Dictionary_Object then
+         State := Entry_Value;
+      elsif not Objects.Is_Null (Entry_Value) then
+         Fail (Diag.Pattern_Invalid);
+         return;
       end if;
       if not Objects.Has_Key (Dict, "Shading") then
          Fail (Diag.Pattern_Invalid);
@@ -185,10 +187,12 @@ procedure Use_Pattern (Name : Objects.Object; Stroking : Boolean; Values : CS.Va
             C.GS.Stroke_Pattern := Natural (Target.Patterns.Length);
             C.GS.Stroke_Colour := Colour;
             C.GS.Stroke_Source := (Kind => From_Pattern, Values => Values, Index => 0);
+            C.GS.Stroke_Pattern_State := State;
          else
             C.GS.Fill_Pattern := Natural (Target.Patterns.Length);
             C.GS.Fill_Colour := Colour;
             C.GS.Fill_Source := (Kind => From_Pattern, Values => Values, Index => 0);
+            C.GS.Fill_Pattern_State := State;
          end if;
       end;
       Result := Success;

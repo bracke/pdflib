@@ -61,9 +61,6 @@ begin
    --  Function validation: Type 4 is never run; bad domains and orders are explicit.
    Expect_Failure (Ramp ("5 0 R", Objects => [Str ("/FunctionType 4 /Domain [0 1] /Range [0 1]", "{ }")]),
                    Unsupported_Feature, Diagnostics.Function_Invalid, "Type 4");
-   Expect_Failure (Ramp ("5 0 R", Objects => [Str ("/FunctionType 0 /Domain [0 1] /Range [0 1] /Size [2]"
-                                                & " /BitsPerSample 8 /Order 3", "ab")]),
-                   Unsupported_Feature, Diagnostics.Function_Invalid, "cubic sampled");
    Expect_Failure (Ramp ("<< /FunctionType 2 /Domain [1 0] /C0 [0] /C1 [1] /N 1 >>"), Invalid_Document,
                    Diagnostics.Function_Invalid, "reversed domain");
    Expect_Failure (Ramp ("<< /FunctionType 2 /Domain [-1 1] /C0 [0] /C1 [1] /N 0.5 >>"), Invalid_Document,

@@ -136,6 +136,10 @@ package body Pdflib.Internal.Content is
       Fill_Overprint   : Boolean := False;   --  op
       Stroke_Overprint : Boolean := False;   --  OP
       Nonzero_Overprint : Boolean := False;  --  OPM 1
+      --  The ExtGState of the fill and stroke shading patterns (ISO 32000-2
+      --  Table 76), null when the colour is not such a pattern or it has none.
+      Fill_Pattern_State   : Objects.Object := Objects.Null_Value;
+      Stroke_Pattern_State : Objects.Object := Objects.Null_Value;
    end record;
 
    package State_Vectors is new Ada.Containers.Vectors (Positive, Graphics_State);

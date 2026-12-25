@@ -52,6 +52,45 @@ procedure Draw_Image (Item : DC.Command; Override : Boolean; Override_Colour : R
       return View_Rgb (CP.Plate_Colour (View, Values, Image.Tint_Count), View);
    end Tint_Values;
 
+   --  Keeps the samples of Scratch (the image's unit square) at which the
+   --  stencil marks: its value there, interpolated with /Interpolate, is at
+   --  least one half.
+   procedure Stencil_Coverage is
+      Box : constant Scan.Pixel_Box := Touched;
+   begin
+      for Y in Box.Y0 .. Box.Y1 loop
+         Op.Charge (Byte_Count (Box.X1 - Box.X0 + 1) * Byte_Count (Grid * Grid), Result);
+         if Result /= Success then
+            return;
+         end if;
+         for X in Box.X0 .. Box.X1 loop
+            declare
+               Index : constant Natural := Y * Area.Width + X;
+               Bits  : Unsigned_64 := Scratch (Index);
+            begin
+               for B in 0 .. Grid * Grid - 1 loop
+                  if (Bits and Shift_Left (1, B)) /= 0 then
+                     declare
+                        At_Sample : constant Geometry.Point :=
+                          Geometry.Apply (Inv, (Long_Float (Area.X0 + X) + (Long_Float (B mod Grid) + 0.5)
+                                                / Long_Float (Grid),
+                                                Long_Float (Area.Y0 + Y) + (Long_Float (B / Grid) + 0.5)
+                                                / Long_Float (Grid)));
+                     begin
+                        if Sample (Image.Alpha, Image.Width, Image.Height, 1, 1, At_Sample.X, At_Sample.Y,
+                                   Image.Interpolate) < 0.5
+                        then
+                           Bits := Bits and not Shift_Left (1, B);
+                        end if;
+                     end;
+                  end if;
+               end loop;
+               Scratch (Index) := Bits;
+            end;
+         end loop;
+      end loop;
+   end Stencil_Coverage;
+
    --  The colour C and alpha A of the image at (U, V).
    procedure Sample_Pixel (U, V : Long_Float; C : out RGB; A : out Float) is
       Smooth : constant Boolean := Image.Interpolate;
@@ -91,6 +130,15 @@ begin
    end if;
    Cover_Box (M, 0.0, 0.0, 1.0, 1.0);
    if Result /= Success or else Touched.Empty then
+      return;
+   end if;
+   if Image.Stencil and then Item.Fill_Pattern /= 0 then
+      --  A stencil mask painted with a pattern (ISO 32000-2 8.9.6.2): the
+      --  pattern paints where the mask marks, as a path fill paints its shape.
+      Stencil_Coverage;
+      if Result = Success then
+         Paint_Path (Item, False, Override, Override_Colour, Covered => True);
+      end if;
       return;
    end if;
    declare
