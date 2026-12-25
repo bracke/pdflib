@@ -53,7 +53,7 @@ Relevant ISO clauses: 7 syntax and file structure, 8 graphics, 9 text, 10 render
 |---|---|
 | PDF versions | PDF 1.0–1.7; 2.0 only within this profile, with explicit version/extension warnings where necessary. |
 | File structure | Header, EOF, startxref, classic xref tables, xref streams, hybrid xref, object streams, trailer chains, free entries and generations. |
-| Incremental updates | Read newest effective revision; never write a new revision. Deleted/replaced entries cannot become active through an older table. |
+| Incremental updates | Read newest effective revision; never write a new revision (amended by SPECIFICATION D41: `Annotation_Copies.Write` emits a copy with one appended revision to the caller, never to the source). Deleted/replaced entries cannot become active through an older table. |
 | Linearization | Read a complete local random-access file; ignore optimization hints, not partial-download support. |
 | Page tree | Catalog, ordered page traversal, inherited resources, MediaBox/CropBox/Rotate; other boxes exposed when valid. UserUnit honored. |
 | Page content | Single stream and arrays in concatenated semantic order; graphics/text state preserved across array members. |
@@ -79,7 +79,7 @@ Relevant ISO clauses: 7 syntax and file structure, 8 graphics, 9 text, 10 render
 
 Permanently prohibited: scripts, JavaScript, scripting engines, arbitrary PostScript execution, PDF Type 4 calculator functions, TrueType instruction execution, external file access or resources controlled by the document, auto-actions, process launch, RichMedia, multimedia, 3D execution, dynamic XFA, form submission, executable plugins. This does not prohibit fixed-format bounded drawing operations.
 
-Deferred, not part of V1: PDF authoring/editing, incremental save, password encryption/decryption, digital-signature validation, JPEG 2000, JBIG2, embedded legacy Type 1/PFB/PFA, Type 3 font glyphs, full ICC color management, spot-color separation output, PDF/A/X/UA conformance, full tags/tree extraction, OCR, document reflow, linearized streaming over HTTP, malformed-file cross-reference reconstruction, optional layer-state editing.
+Deferred, not part of V1 (SPECIFICATION D41 later added copies with appended annotations): PDF authoring/editing, incremental save, password encryption/decryption, digital-signature validation, JPEG 2000, JBIG2, embedded legacy Type 1/PFB/PFA, Type 3 font glyphs, full ICC color management, spot-color separation output, PDF/A/X/UA conformance, full tags/tree extraction, OCR, document reflow, linearized streaming over HTTP, malformed-file cross-reference reconstruction, optional layer-state editing.
 
 An unsupported feature used on a page must not be mistaken for an unused feature elsewhere. A file can open successfully while a selected page returns Unsupported_Feature or Incomplete_Rendering.
 

@@ -1517,3 +1517,30 @@ during implementation that refine it.
     non-hexadecimal /Contents, a missing /ByteRange and a field cycle (08). The RSA documents were checked with
     Poppler's pdfsig 24.02.0: valid, invalid with the flipped bit, CAdES valid, and "not total document signed"
     after a form fill (pdfsig does not read adbe.x509.rsa_sha1). OpenSSL 3.0 cannot make or check Ed25519 CMS.
+- D41 (after phase 16, 2026-12-25, at the user's request to save a PDF viewer's marks into PDF files; amends the
+  plan's §2 "never write a new revision" and the §1 deferral of incremental save): `Pdflib.Annotation_Copies.Write`
+  emits a copy of an open document with one appended incremental update (ISO 32000-1 7.5.6) that adds highlight
+  and note annotations. It writes no file and never touches the source: the caller receives the original bytes,
+  unchanged, through a callback in 64 KiB chunks, and then the update, and stores them where it chooses.
+  - Refused with `Unsupported_Feature`: encrypted documents (new strings would need encrypting), documents opened
+    with repair and documents whose cross-reference data was reconstructed (their newest revision cannot be
+    extended faithfully). `Invalid_State` for an untracked source; `IO_Error` when the source changed, checked
+    before building and after copying.
+  - The update holds, from the trailer's /Size on, each annotation and, for a highlight, its appearance, followed
+    by every touched page dictionary written again under its own number and generation with the new annotations
+    appended to a direct /Annots array (an indirect /Annots array is read and inlined, so an array shared between
+    pages is never changed). A newest revision ending with a cross-reference stream gets an uncompressed stream
+    (/W [1 4 2], 8 offset bytes past 4 GiB), otherwise a classic table; the trailer carries /Size, /Root, /Info,
+    /ID and /Prev, the last being the offset after the final "startxref" of the source.
+  - Highlights: /Rect is the bounds of the quads, /QuadPoints run upper left, upper right, lower left, lower right
+    per quad, and /AP /N is a Form XObject that fills the quads in Multiply blend mode. Notes are /Text
+    annotations with a 20-point /Rect centred on the anchor, /Name /Comment and /F 28 (Print, NoZoom, NoRotate).
+    Both carry /C, /F, /P and, when given, /Contents and /NM as UTF-16BE text strings and /M as a UTC date.
+    Coordinates arrive in canonical page space and are mapped with the page's `From_Canonical`.
+  - Strings are written in hexadecimal and names escape irregular bytes; reals have at most five decimals, and a
+    magnitude of 1.0E12 or more fails. The update is built in memory first, bounded by 64 MiB and charged to the
+    operation, so a refusal emits nothing.
+  - Evidence (D41-01..05): classic and stream sources reopen strictly with three annotations and their contents,
+    rotated pages with a crop box map back to the given canonical rectangles, a copy of a copy chains two
+    updates, and every refusal emits nothing. During development the copies were read by MuPDF 1.23 (mutool:
+    both annotations, `clean` without complaint) and rendered by Poppler 24.02 with the highlight and note icon.

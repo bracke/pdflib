@@ -1,0 +1,155 @@
+with Ada.Containers.Ordered_Maps;
+with Ada.Strings.UTF_Encoding.Wide_Wide_Strings;
+with Pdflib.Internal.Budgets;
+with Pdflib.Internal.Byte_Buffers;
+with Pdflib.Internal.Cross_References;
+with Pdflib.Internal.Document_State;
+with Pdflib.Internal.Object_Writer;
+with Pdflib.Internal.Objects;
+with Pdflib.Internal.Page_Tree;
+with Pdflib.Internal.Resolver;
+with Pdflib.Internal.Sources;
+with Pdflib.Pages;
+
+package body Pdflib.Annotation_Copies is
+
+   use Ada.Strings.Unbounded;
+   use type Internal.Objects.Object_Kind;
+   use type Internal.Objects.Object_Number;
+   use type Byte;
+
+   package Objects renames Internal.Objects;
+   package Writer renames Internal.Object_Writer;
+
+   --  The update is held in memory before anything is emitted.
+   Update_Ceiling : constant := 64 * 1_048_576;
+   Chunk_Bytes : constant := 65_536;
+
+   --  Where each written object starts, by number.
+   type Placed is record
+      Generation : Objects.Generation_Number := 0;
+      Offset     : Byte_Count := 0;
+   end record;
+   package Offset_Maps is new Ada.Containers.Ordered_Maps (Objects.Object_Number, Placed);
+   --  The numbers of the annotations added to each page, by page.
+   package Number_Vectors is new Ada.Containers.Vectors (Positive, Objects.Object_Number);
+   package Page_Maps is new Ada.Containers.Ordered_Maps (Positive, Number_Vectors.Vector, "=" => Number_Vectors."=");
+
+   function Finite (P : Geometry.Point) return Boolean is (Geometry.Is_Finite (P.X) and then Geometry.Is_Finite (P.Y));
+
+   --  UTF-8 Text as a PDF text string: UTF-16BE with a byte order mark; Valid is False for invalid UTF-8.
+   function Text_String (Text : String; Valid : out Boolean) return Byte_Array is
+      Decoded : Wide_Wide_String (1 .. Text'Length);
+      Last : Natural := 0;
+   begin
+      Valid := True;
+      begin
+         declare
+            Value : constant Wide_Wide_String := Ada.Strings.UTF_Encoding.Wide_Wide_Strings.Decode (Text);
+         begin
+            Last := Value'Length;
+            Decoded (1 .. Last) := Value;
+         end;
+      exception
+         when Ada.Strings.UTF_Encoding.Encoding_Error =>
+            Valid := False;
+            return [1 .. 0 => 0];
+      end;
+      declare
+         Result : Byte_Array (1 .. 2 + 4 * Last);
+         Size : Natural := 2;
+         procedure Unit (Value : Natural) is
+         begin
+            Result (Size + 1) := Byte (Value / 256);
+            Result (Size + 2) := Byte (Value mod 256);
+            Size := Size + 2;
+         end Unit;
+      begin
+         Result (1 .. 2) := [16#FE#, 16#FF#];
+         for C of Decoded (1 .. Last) loop
+            declare
+               Code : constant Natural := Wide_Wide_Character'Pos (C);
+            begin
+               if Code > 16#FFFF# then
+                  Unit (16#D800# + (Code - 16#1_0000#) / 1024);
+                  Unit (16#DC00# + (Code - 16#1_0000#) mod 1024);
+               else
+                  Unit (Code);
+               end if;
+            end;
+         end loop;
+         return Result (1 .. Size);
+      end;
+   end Text_String;
+
+   function Valid_Text (Text : Unbounded_String) return Boolean is
+      Valid : Boolean := Length (Text) <= Max_Text_Bytes;
+   begin
+      if Valid and then Length (Text) > 0 then
+         declare
+            Unused : constant Byte_Array := Text_String (To_String (Text), Valid);
+         begin
+            null;
+         end;
+      end if;
+      return Valid;
+   end Valid_Text;
+
+   function Valid_Markup (Item : Markup; Pages_In_Document : Natural) return Boolean is
+     (Item.Page <= Pages_In_Document
+      and then (if Item.Kind = Highlight
+                then Natural (Item.Quads.Length) in 1 .. Max_Quads
+                  and then (for all Q of Item.Quads => (for all P of Q => Finite (P)))
+                else Finite (Item.Anchor))
+      and then Valid_Text (Item.Contents) and then Valid_Text (Item.Name)
+      and then ((for all C of Item.Modified => C = ' ') or else (for all C of Item.Modified => C in '0' .. '9')));
+
+   --  The offset after the last "startxref" in the final kilobyte of Source.
+   procedure Last_Start
+     (Source : not null access Internal.Sources.Source; Offset : out Byte_Count; Result : out Status)
+   is
+      Tail_Length : constant Natural := Natural (Byte_Count'Min (1024, Source.Length));
+      Tail : Byte_Array (1 .. Tail_Length);
+      Keyword : constant String := "startxref";
+      At_Key : Natural := 0;
+   begin
+      Offset := 0;
+      Source.Read_At (Source.Length - Byte_Count (Tail_Length), Tail, Result);
+      if Result /= Success then
+         return;
+      end if;
+      for I in reverse 1 .. Tail_Length - Keyword'Length + 1 loop
+         if (for all J in Keyword'Range => Tail (I + J - 1) = Character'Pos (Keyword (J))) then
+            At_Key := I + Keyword'Length;
+            exit;
+         end if;
+      end loop;
+      Result := Invalid_Document;
+      if At_Key = 0 then
+         return;
+      end if;
+      while At_Key <= Tail_Length and then Tail (At_Key) in 9 | 10 | 12 | 13 | 32 loop
+         At_Key := At_Key + 1;
+      end loop;
+      while At_Key <= Tail_Length and then Tail (At_Key) in Character'Pos ('0') .. Character'Pos ('9') loop
+         if Offset > Source.Length then
+            return;
+         end if;
+         Offset := Offset * 10 + Byte_Count (Tail (At_Key) - Character'Pos ('0'));
+         At_Key := At_Key + 1;
+         Result := Success;
+      end loop;
+      if Offset >= Source.Length then
+         Result := Invalid_Document;
+      end if;
+   end Last_Start;
+
+   procedure Write
+     (Doc    : Documents.Document;
+      Items  : Markup_Vectors.Vector;
+      Emit   : not null access procedure (Data : Byte_Array);
+      Result : out Status;
+      Cancel : Cancellation.Token_Access := null)
+   is separate;
+
+end Pdflib.Annotation_Copies;

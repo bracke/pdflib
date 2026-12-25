@@ -1,0 +1,95 @@
+with Ada.Containers.Vectors;
+with Ada.Strings.Unbounded;
+with Pdflib.Cancellation;
+with Pdflib.Documents;
+with Pdflib.Geometry;
+
+package Pdflib.Annotation_Copies is
+
+   --  @summary
+   --  Copies of a document with added highlight and note annotations.
+   --
+   --  @description
+   --  Write hands the caller the original bytes of an open document, unchanged,
+   --  followed by one incremental update (ISO 32000-1 7.5.6) that adds the given
+   --  annotations to their pages (SPECIFICATION D41). The library writes no file:
+   --  the caller stores what Emit receives, normally as a new file. The update
+   --  keeps the source's cross-reference form, so a file whose newest revision ends
+   --  with a cross-reference stream gets one too. Encrypted and repaired documents
+   --  are refused, since their original revisions cannot be extended faithfully.
+
+   --  What an added annotation is.
+   --  @enum Highlight A /Highlight markup over the given quads, with an appearance stream.
+   --  @enum Note A /Text annotation (a note icon) at the anchor.
+   type Markup_Kind is (Highlight, Note);
+
+   --  A quadrilateral in canonical page space, in the order of Pdflib.Text.Quad:
+   --  (1) origin on the descent line, (2) end on the descent line, (3) end on the
+   --  ascent line, (4) origin on the ascent line.
+   type Quad is array (1 .. 4) of Geometry.Point;
+
+   --  Quads of one highlight.
+   package Quad_Vectors is new Ada.Containers.Vectors (Positive, Quad);
+
+   --  A colour in DeviceRGB.
+   --  @field Red Red component.
+   --  @field Green Green component.
+   --  @field Blue Blue component.
+   type Colour is record
+      Red, Green, Blue : Long_Float range 0.0 .. 1.0 := 1.0;
+   end record;
+
+   --  One annotation to add.
+   --  @field Kind Highlight or note.
+   --  @field Page 1-based page number.
+   --  @field Quads Highlight areas in canonical page space; ignored for notes.
+   --  @field Anchor Note position in canonical page space; ignored for highlights.
+   --  @field Colour Annotation colour (/C).
+   --  @field Contents UTF-8 text (/Contents); empty for none.
+   --  @field Name Unique name (/NM), UTF-8; empty for none.
+   --  @field Modified UTC time as 14 digits YYYYMMDDHHmmSS (/M); all spaces for none.
+   type Markup is record
+      Kind     : Markup_Kind := Note;
+      Page     : Positive := 1;
+      Quads    : Quad_Vectors.Vector;
+      Anchor   : Geometry.Point := (0.0, 0.0);
+      Colour   : Annotation_Copies.Colour := (others => <>);
+      Contents : Ada.Strings.Unbounded.Unbounded_String;
+      Name     : Ada.Strings.Unbounded.Unbounded_String;
+      Modified : String (1 .. 14) := [others => ' '];
+   end record;
+
+   --  Annotations of one call.
+   package Markup_Vectors is new Ada.Containers.Vectors (Positive, Markup);
+
+   --  At most this many annotations in one call.
+   Max_Markups : constant := 4_096;
+   --  At most this many quads in one highlight.
+   Max_Quads : constant := 4_096;
+   --  At most this many bytes of UTF-8 in Contents or Name.
+   Max_Text_Bytes : constant := 65_536;
+
+   --  Emits the document with the annotations added.
+   --  @param Doc An open document whose source pdflib can still read (Source_Current).
+   --  @param Items One or more annotations.
+   --  @param Emit Receives the copy in order, in bounded chunks: first the original
+   --  bytes, then the update. Exceptions it raises propagate; what it received is
+   --  then incomplete and must be discarded.
+   --  @param Result Success; Invalid_Argument for no items, too many, a page outside
+   --  1 .. Pages.Count, a highlight without quads or with too many, a coordinate
+   --  that is not finite, text that is not UTF-8 or too long, or a time that is not
+   --  14 digits; Invalid_State for a closed document or an untracked source;
+   --  Unsupported_Feature for an encrypted or repaired document or one whose
+   --  cross-reference data was reconstructed; IO_Error when the source changed or
+   --  cannot be read; Invalid_Document for a page or trailer that cannot be
+   --  written back; Cancelled; Resource_Limit_Exceeded. Emit has then received
+   --  nothing or an incomplete copy.
+   --  @param Cancel Optional cooperative cancellation.
+   procedure Write
+     (Doc    : Documents.Document;
+      Items  : Markup_Vectors.Vector;
+      Emit   : not null access procedure (Data : Byte_Array);
+      Result : out Status;
+      Cancel : Cancellation.Token_Access := null);
+
+end Pdflib.Annotation_Copies;

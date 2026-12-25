@@ -215,6 +215,9 @@
   a certification path to anchors the caller trusts, offline revocation from the caller's and the document's
   CRLs and OCSP responses, and the changes later revisions make against DocMDP and FieldMDP. Nothing is fetched.
   `Diagnostics.Signature_Present` is now emitted.
+- Annotation copies (SPECIFICATION D41): `Pdflib.Annotation_Copies.Write` hands the caller the original bytes of
+  an open document followed by one incremental update that adds highlight and note annotations; encrypted and
+  repaired documents are refused. pdflib still writes no file and never changes a source.
 - Word segmentation for whole-word search (SPECIFICATION D36): `Search_Options.Whole_Word` now accepts a match
   that starts and ends on a UAX #29 word boundary (Unicode 17.0.0, every line of WordBreakTest.txt passes) of
   the original page text and covers its characters wholly; runs of Thai, Lao, Khmer and Myanmar are divided
