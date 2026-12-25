@@ -41,6 +41,8 @@ is
       Added : Page_Maps.Map;
       Next : Objects.Object_Number := 0;
       Prev : Byte_Count := 0;
+      --  The Helvetica font object of this update, once made.
+      Font : Objects.Object_Number := 0;
 
       function Here return Byte_Count is (Base + Byte_Count (Update.Length));
 
@@ -225,6 +227,77 @@ is
          Output.Put (">>");
          End_Object;
       end Put_Note;
+
+      --  An ink, rectangle, ellipse or free text annotation and its appearance (D44), drawn in canonical
+      --  page space through the form's /Matrix.
+      procedure Put_Drawing (Number : Objects.Object_Number; M : Markup) is
+         Look : Objects.Object_Number;
+         Transform : constant Geometry.Matrix := Transforms (M.Page);
+         Box : constant Geometry.Rectangle := Internal.Drawings.Bounds (M);
+         Shown : constant Geometry.Rectangle := Geometry.Transform_Bounds (Transform, Box);
+         Content : constant String := Internal.Drawings.Content (M, Box);
+      begin
+         Allocate (Look);
+         if M.Kind = Free_Text and then Font = 0 then
+            Allocate (Font);
+            Begin_Object (Font);
+            Output.Put ("<</Type/Font/Subtype/Type1/BaseFont/Helvetica/Encoding/WinAnsiEncoding>>");
+            End_Object;
+         end if;
+         Begin_Object (Number);
+         Output.Put ("<</Type/Annot/Subtype/" & Internal.Drawings.Subtype_Name (M.Kind));
+         Put_Rect (Shown.Lower_Left, Shown.Upper_Right);
+         if M.Kind = Free_Text then
+            Output.Put ("/DA" & Internal.Field_Text.Literal (Internal.Drawings.DA (M)));
+         else
+            Put_Colour (M.Colour);
+            Output.Put ("/BS<</W ");
+            Output.Put_Real (M.Line_Width);
+            Output.Put (">>");
+         end if;
+         if M.Kind = Ink then
+            Output.Put ("/InkList[");
+            for S of M.Strokes loop
+               Output.Put ("[");
+               for P of S loop
+                  Put_Point (Geometry.Apply (Transform, P));
+               end loop;
+               Output.Put ("]");
+            end loop;
+            Output.Put ("]");
+         end if;
+         Output.Put ("/F 4/AP<</N");
+         Put_Reference (Look);
+         Output.Put (">>");
+         Put_Common (M);
+         Output.Put (">>");
+         End_Object;
+         Begin_Object (Look);
+         Output.Put ("<</Type/XObject/Subtype/Form/BBox[");
+         Put_Point (Box.Lower_Left);
+         Put_Point (Box.Upper_Right);
+         Output.Put ("]/Matrix[");
+         declare
+            type Numbers is array (1 .. 6) of Long_Float;
+            Entries : constant Numbers :=
+              [Transform.A, Transform.B, Transform.C, Transform.D, Transform.E, Transform.F];
+         begin
+            for V of Entries loop
+               Output.Put (" ");
+               Output.Put_Real (V);
+            end loop;
+         end;
+         Output.Put ("]");
+         if M.Kind = Free_Text then
+            Output.Put ("/Resources<</Font<</Helv");
+            Put_Reference (Font);
+            Output.Put (">>>>");
+         end if;
+         Output.Put ("/Length ");
+         Output.Put_Integer (Long_Long_Integer (Content'Length));
+         Output.Put (">>" & LF & "stream" & LF & Content & LF & "endstream");
+         End_Object;
+      end Put_Drawing;
 
       --  The page dictionary again, with the added annotations at the end of /Annots.
       procedure Put_Page (Walk : in out Internal.Resolver.Traversal; Page : Positive; Numbers : Number_Vectors.Vector)
@@ -417,11 +490,11 @@ is
                Added.Insert (M.Page, Number_Vectors.Empty_Vector);
             end if;
             Added (M.Page).Append (Number);
-            if M.Kind = Highlight then
-               Put_Highlight (Number, M);
-            else
-               Put_Note (Number, M);
-            end if;
+            case M.Kind is
+               when Highlight => Put_Highlight (Number, M);
+               when Note => Put_Note (Number, M);
+               when Ink | Square | Circle | Free_Text => Put_Drawing (Number, M);
+            end case;
          end loop;
       end Put_Annotations;
 
@@ -442,7 +515,6 @@ is
       end record;
       package Change_Maps is new Ada.Containers.Ordered_Maps (Objects.Object_Number, Change);
       Changes : Change_Maps.Map;
-      Font : Objects.Object_Number := 0;
       Lossy : Boolean := False;
 
       package Object_Vectors is new Ada.Containers.Vectors (Positive, Objects.Object, Objects."=");

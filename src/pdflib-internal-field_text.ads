@@ -32,6 +32,11 @@ package Pdflib.Internal.Field_Text is
    --  @return The width.
    function Width (Text : String; Size : Long_Float) return Long_Float;
 
+   --  A number for a content stream, with at most two decimals.
+   --  @param Value The number, at most 10**15 in magnitude.
+   --  @return Its text.
+   function Real (Value : Long_Float) return String;
+
    --  A PDF literal string, parentheses included.
    --  @param Text Bytes.
    --  @return The literal.

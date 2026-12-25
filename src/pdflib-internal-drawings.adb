@@ -1,0 +1,96 @@
+with Ada.Strings.Unbounded;
+with Ada.Strings.UTF_Encoding.Wide_Wide_Strings;
+with Pdflib.Internal.Field_Text;
+
+package body Pdflib.Internal.Drawings is
+
+   use Ada.Strings.Unbounded;
+   use type Annotation_Copies.Markup_Kind;
+
+   LF : constant Character := ASCII.LF;
+
+   function R (Value : Long_Float) return String renames Field_Text.Real;
+
+   function Subtype_Name (Kind : Drawn_Kind) return String is
+     (case Kind is
+         when Annotation_Copies.Ink => "Ink", when Annotation_Copies.Square => "Square",
+         when Annotation_Copies.Circle => "Circle", when Annotation_Copies.Free_Text => "FreeText");
+
+   function Bounds (Item : Annotation_Copies.Markup) return Geometry.Rectangle is
+      Half : constant Long_Float := Item.Line_Width / 2.0 + 1.0;
+      Low : Geometry.Point := (Long_Float'Last, Long_Float'Last);
+      High : Geometry.Point := (Long_Float'First, Long_Float'First);
+   begin
+      if Item.Kind /= Annotation_Copies.Ink then
+         return Item.Box;
+      end if;
+      for S of Item.Strokes loop
+         for P of S loop
+            Low := (Long_Float'Min (Low.X, P.X), Long_Float'Min (Low.Y, P.Y));
+            High := (Long_Float'Max (High.X, P.X), Long_Float'Max (High.Y, P.Y));
+         end loop;
+      end loop;
+      return (Lower_Left => (Low.X - Half, Low.Y - Half), Upper_Right => (High.X + Half, High.Y + Half));
+   end Bounds;
+
+   function Colour (Item : Annotation_Copies.Markup) return String is
+     (R (Item.Colour.Red) & " " & R (Item.Colour.Green) & " " & R (Item.Colour.Blue));
+
+   function DA (Item : Annotation_Copies.Markup) return String is
+     ("/Helv " & R (Item.Font_Size) & " Tf " & Colour (Item) & " rg");
+
+   function Pair (X, Y : Long_Float) return String is (R (X) & " " & R (Y));
+
+   --  An ellipse inside Low .. High from four Bezier curves.
+   function Ellipse (Low, High : Geometry.Point) return String is
+      K : constant Long_Float := 0.552_284_75;
+      CX : constant Long_Float := (Low.X + High.X) / 2.0;
+      CY : constant Long_Float := (Low.Y + High.Y) / 2.0;
+      RX : constant Long_Float := (High.X - Low.X) / 2.0;
+      RY : constant Long_Float := (High.Y - Low.Y) / 2.0;
+      function Curve (AX, AY, BX, BY, EX, EY : Long_Float) return String is
+        (Pair (AX, AY) & " " & Pair (BX, BY) & " " & Pair (EX, EY) & " c" & LF);
+   begin
+      return Pair (High.X, CY) & " m" & LF
+        & Curve (High.X, CY + K * RY, CX + K * RX, High.Y, CX, High.Y)
+        & Curve (CX - K * RX, High.Y, Low.X, CY + K * RY, Low.X, CY)
+        & Curve (Low.X, CY - K * RY, CX - K * RX, Low.Y, CX, Low.Y)
+        & Curve (CX + K * RX, Low.Y, High.X, CY - K * RY, High.X, CY) & "s" & LF;
+   end Ellipse;
+
+   function Content (Item : Annotation_Copies.Markup; Box : Geometry.Rectangle) return String is
+      Half : constant Long_Float := Item.Line_Width / 2.0;
+      Pen : constant String := R (Item.Line_Width) & " w 1 J 1 j " & Colour (Item) & " RG" & LF;
+      Inner_Low : constant Geometry.Point := (Box.Lower_Left.X + Half, Box.Lower_Left.Y + Half);
+      Inner_High : constant Geometry.Point := (Box.Upper_Right.X - Half, Box.Upper_Right.Y - Half);
+      Result : Unbounded_String;
+   begin
+      case Drawn_Kind (Item.Kind) is
+         when Annotation_Copies.Ink =>
+            Append (Result, Pen);
+            for S of Item.Strokes loop
+               for I in 1 .. S.Last_Index loop
+                  Append (Result, Pair (S (I).X, S (I).Y) & (if I = 1 then " m" else " l") & LF);
+               end loop;
+               Append (Result, "S" & LF);
+            end loop;
+         when Annotation_Copies.Square =>
+            Append (Result, Pen & Pair (Inner_Low.X, Inner_Low.Y) & " "
+                    & Pair (Inner_High.X - Inner_Low.X, Inner_High.Y - Inner_Low.Y) & " re S" & LF);
+         when Annotation_Copies.Circle =>
+            Append (Result, Pen & Ellipse (Inner_Low, Inner_High));
+         when Annotation_Copies.Free_Text =>
+            declare
+               Missing : Boolean;
+            begin
+               Append (Result, "q 1 0 0 1 " & Pair (Box.Lower_Left.X, Box.Lower_Left.Y) & " cm" & LF
+                       & Field_Text.Content
+                           (Ada.Strings.UTF_Encoding.Wide_Wide_Strings.Decode (To_String (Item.Contents)),
+                            DA (Item), Geometry.Width (Box), Geometry.Height (Box), 0, True, Missing)
+                       & "Q");
+            end;
+      end case;
+      return To_String (Result);
+   end Content;
+
+end Pdflib.Internal.Drawings;

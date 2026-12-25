@@ -30,6 +30,7 @@ with Pdflib.Testing.Test_Signatures;
 with Pdflib.Testing.Test_Annotation_Copies;
 with Pdflib.Testing.Test_Form_Copies;
 with Pdflib.Testing.Test_Attachments;
+with Pdflib.Testing.Test_Drawings;
 
 package body Pdflib.Testing.Suite is
 
@@ -67,6 +68,7 @@ package body Pdflib.Testing.Suite is
       Add (Result, new Pdflib.Testing.Test_Annotation_Copies.Test);
       Add (Result, new Pdflib.Testing.Test_Form_Copies.Test);
       Add (Result, new Pdflib.Testing.Test_Attachments.Test);
+      Add (Result, new Pdflib.Testing.Test_Drawings.Test);
       Add (Result, new Pdflib.Testing.Test_Navigation.Test);
       Add (Result, new Pdflib.Testing.Test_Optional_Content.Test);
       Add (Result, new Pdflib.Testing.Test_Annotation_Text.Test);

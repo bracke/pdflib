@@ -6,6 +6,7 @@ with Pdflib.Internal.Document_State;
 with Pdflib.Internal.Filters;
 with Pdflib.Internal.Name_Trees;
 with Pdflib.Internal.Objects;
+with Pdflib.Internal.Page_Geometry;
 with Pdflib.Internal.Page_Tree;
 with Pdflib.Internal.Resolver;
 with Pdflib.Pages;
@@ -13,6 +14,7 @@ with Pdflib.Pages;
 package body Pdflib.Attachments is
 
    use type Internal.Objects.Object_Kind;
+   use type Internal.Objects.Object_Number;
 
    package Objects renames Internal.Objects;
    package Diag renames Pdflib.Diagnostics;
@@ -23,6 +25,7 @@ package body Pdflib.Attachments is
    type Found is record
       Info   : Attachment_Info;
       Stream : Objects.Object;
+      Number : Objects.Object_Number := 0;
    end record;
 
    package Found_Vectors is new Ada.Containers.Vectors (Positive, Found);
@@ -89,19 +92,35 @@ package body Pdflib.Attachments is
          end if;
       end Read_Stream;
 
+      --  A file listed before that an annotation also shows: note where it is shown.
+      procedure Place_Earlier (Item : Found) is
+      begin
+         for F of List loop
+            if F.Number = Item.Number and then F.Info.Page = 0 and then Item.Info.Placed then
+               F.Info.Page := Item.Info.Page;
+               F.Info.Placed := True;
+               F.Info.Rect := Item.Info.Rect;
+            end if;
+         end loop;
+      end Place_Earlier;
+
       --  A file specification, once: its name, description and embedded stream.
       procedure Add
         (Spec_Ref : Objects.Object; Key : Unbounded_Wide_Wide_String; Source : Attachment_Source;
-         Page : Natural; Contents : Unbounded_Wide_Wide_String)
+         Page : Natural; Contents : Unbounded_Wide_Wide_String; Placed : Boolean := False;
+         Rect : Geometry.Rectangle := (others => <>))
       is
          Spec, Files : Objects.Object;
-         Item : Found := ((Source => Source, Page => Page, Name => Key, others => <>), Objects.Null_Value);
+         Item : Found := ((Source => Source, Page => Page, Name => Key, Placed => Placed, Rect => Rect,
+                           others => <>), Objects.Null_Value, 0);
       begin
          if Objects.Kind (Spec_Ref) = Objects.Reference_Object then
-            if Visited.Contains (Objects.Reference_Value (Spec_Ref).Number) then
+            Item.Number := Objects.Reference_Value (Spec_Ref).Number;
+            if Visited.Contains (Item.Number) then
+               Place_Earlier (Item);
                return;
             end if;
-            Visited.Insert (Objects.Reference_Value (Spec_Ref).Number);
+            Visited.Insert (Item.Number);
          end if;
          Internal.Name_Trees.Count_Entry (Walk, Budget, Result);
          if Result = Success then
@@ -172,15 +191,53 @@ package body Pdflib.Attachments is
          end if;
       end Read_Associated;
 
+      --  The /Rect of an annotation in canonical space, when it is four bounded numbers.
+      procedure Read_Rect
+        (Annot : Objects.Object; Place : Pages.Page_Descriptor; Placed : out Boolean; Rect : out Geometry.Rectangle)
+      is
+         Box : constant Objects.Object := Entry_Of (Annot, "Rect");
+         N : array (1 .. 4) of Long_Float := [others => 0.0];
+      begin
+         Placed := False;
+         Rect := (others => <>);
+         if Objects.Kind (Box) /= Objects.Array_Object or else Objects.Length (Box) /= 4 then
+            return;
+         end if;
+         for K in 1 .. 4 loop
+            declare
+               E : constant Objects.Object := Objects.Element (Box, K);
+            begin
+               if not Objects.Is_Number (E) or else not Geometry.Is_Finite (Objects.Number_Value (E))
+                 or else abs Objects.Number_Value (E) > Long_Float (Walk.Op.Profile.Page_Coordinate_Magnitude)
+               then
+                  return;
+               end if;
+               N (K) := Objects.Number_Value (E);
+            end;
+         end loop;
+         declare
+            P : constant Geometry.Point := Geometry.Apply (Place.To_Canonical, (N (1), N (2)));
+            Q : constant Geometry.Point := Geometry.Apply (Place.To_Canonical, (N (3), N (4)));
+         begin
+            Rect := Geometry.Normalize (P.X, P.Y, Q.X, Q.Y);
+            Placed := True;
+         end;
+      end Read_Rect;
+
       procedure Read_Page (Page : Positive) is
          Data   : constant Internal.Page_Tree.Page_Entry := Internal.Page_Tree.Element (State.Pages, Page);
          Annots : constant Objects.Object := Entry_Of (Data.Dictionary, "Annots");
          Annot  : Objects.Object;
+         Place  : Pages.Page_Descriptor;
+         Placed : Boolean;
+         Rect   : Geometry.Rectangle;
       begin
          if Objects.Kind (Annots) /= Objects.Array_Object then
             return;
          end if;
+         Internal.Page_Geometry.Describe (Walk, Data, Page, Place, Result);
          for K in 1 .. Objects.Length (Annots) loop
+            exit when Result /= Success;
             Internal.Name_Trees.Count_Entry (Walk, Budget, Result);
             if Result = Success then
                Walk.Direct (Objects.Element (Annots, K), Annot, Result);
@@ -190,8 +247,9 @@ package body Pdflib.Attachments is
               and then Objects.Is_Name (Objects.Get (Annot, "Subtype"), "FileAttachment")
               and then Objects.Has_Key (Annot, "FS")
             then
+               Read_Rect (Annot, Place, Placed, Rect);
                Add (Objects.Get (Annot, "FS"), Null_Unbounded_Wide_Wide_String, Page_Annotation, Page,
-                    Text_Of (Entry_Of (Annot, "Contents")));
+                    Text_Of (Entry_Of (Annot, "Contents")), Placed, Rect);
             end if;
          end loop;
       end Read_Page;

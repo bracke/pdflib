@@ -2,6 +2,7 @@ with Ada.Strings.Wide_Wide_Unbounded;
 with Pdflib.Cancellation;
 with Pdflib.Diagnostics;
 with Pdflib.Documents;
+with Pdflib.Geometry;
 with Pdflib.Metadata;
 private with Ada.Containers.Vectors;
 
@@ -36,6 +37,8 @@ package Pdflib.Attachments is
    --  @field Modified /Params /ModDate.
    --  @field Source Where it is referred to.
    --  @field Page The page of an annotation, else 0.
+   --  @field Placed Whether Rect holds the annotation's /Rect.
+   --  @field Rect The annotation's /Rect in the page's canonical space, when Placed.
    --  @field Embedded Whether the file's bytes are in the document (/EF), so it can be read.
    type Attachment_Info is record
       Name        : Unbounded_Wide_Wide_String;
@@ -46,6 +49,8 @@ package Pdflib.Attachments is
       Modified    : Metadata.Date_Value;
       Source      : Attachment_Source := Document_Files;
       Page        : Natural := 0;
+      Placed      : Boolean := False;
+      Rect        : Geometry.Rectangle;
       Embedded    : Boolean := False;
    end record;
 

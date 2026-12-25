@@ -22,11 +22,18 @@ package Pdflib.Annotation_Copies is
    --  appearance in Helvetica. When a value has characters WinAnsiEncoding cannot
    --  show, or a widget is rotated, the appearance is left to the reader through
    --  /NeedAppearances.
+   --  Drawings (SPECIFICATION D44) are ink, rectangle, ellipse and free text
+   --  annotations whose appearances are drawn in canonical page space through
+   --  the form's /Matrix, so they show as placed on rotated pages too.
 
    --  What an added annotation is.
    --  @enum Highlight A /Highlight markup over the given quads, with an appearance stream.
    --  @enum Note A /Text annotation (a note icon) at the anchor.
-   type Markup_Kind is (Highlight, Note);
+   --  @enum Ink An /Ink annotation along the strokes.
+   --  @enum Square A /Square annotation: a rectangle drawn just inside Box.
+   --  @enum Circle A /Circle annotation: an ellipse drawn just inside Box.
+   --  @enum Free_Text A /FreeText annotation: Contents set in Helvetica inside Box.
+   type Markup_Kind is (Highlight, Note, Ink, Square, Circle, Free_Text);
 
    --  A quadrilateral in canonical page space, in the order of Pdflib.Text.Quad:
    --  (1) origin on the descent line, (2) end on the descent line, (3) end on the
@@ -35,6 +42,12 @@ package Pdflib.Annotation_Copies is
 
    --  Quads of one highlight.
    package Quad_Vectors is new Ada.Containers.Vectors (Positive, Quad);
+
+   --  The points of one ink stroke, in canonical page space.
+   package Point_Vectors is new Ada.Containers.Vectors (Positive, Geometry.Point, Geometry."=");
+
+   --  The strokes of one ink annotation.
+   package Stroke_Vectors is new Ada.Containers.Vectors (Positive, Point_Vectors.Vector, Point_Vectors."=");
 
    --  A colour in DeviceRGB.
    --  @field Red Red component.
@@ -47,8 +60,12 @@ package Pdflib.Annotation_Copies is
    --  One annotation to add.
    --  @field Kind Highlight or note.
    --  @field Page 1-based page number.
-   --  @field Quads Highlight areas in canonical page space; ignored for notes.
-   --  @field Anchor Note position in canonical page space; ignored for highlights.
+   --  @field Quads Highlight areas in canonical page space; only for highlights.
+   --  @field Anchor Note position in canonical page space; only for notes.
+   --  @field Strokes Ink strokes; only for ink.
+   --  @field Box The area of a rectangle, ellipse or free text, in canonical page space.
+   --  @field Line_Width Stroke width in points for ink, rectangles and ellipses.
+   --  @field Font_Size The free text's size in points.
    --  @field Colour Annotation colour (/C).
    --  @field Contents UTF-8 text (/Contents); empty for none.
    --  @field Name Unique name (/NM), UTF-8; empty for none.
@@ -58,6 +75,10 @@ package Pdflib.Annotation_Copies is
       Page     : Positive := 1;
       Quads    : Quad_Vectors.Vector;
       Anchor   : Geometry.Point := (0.0, 0.0);
+      Strokes  : Stroke_Vectors.Vector;
+      Box      : Geometry.Rectangle;
+      Line_Width : Long_Float := 1.0;
+      Font_Size  : Long_Float := 12.0;
       Colour   : Annotation_Copies.Colour := (others => <>);
       Contents : Ada.Strings.Unbounded.Unbounded_String;
       Name     : Ada.Strings.Unbounded.Unbounded_String;
@@ -71,6 +92,14 @@ package Pdflib.Annotation_Copies is
    Max_Markups : constant := 4_096;
    --  At most this many quads in one highlight.
    Max_Quads : constant := 4_096;
+   --  At most this many strokes in one ink annotation.
+   Max_Strokes : constant := 256;
+   --  At most this many points in all strokes of one ink annotation.
+   Max_Points : constant := 8_192;
+   --  Line widths allowed, in points.
+   subtype Line_Widths is Long_Float range 0.25 .. 12.0;
+   --  Free text sizes allowed, in points.
+   subtype Font_Sizes is Long_Float range 4.0 .. 72.0;
    --  At most this many bytes of UTF-8 in Contents or Name.
    Max_Text_Bytes : constant := 65_536;
 
@@ -98,7 +127,9 @@ package Pdflib.Annotation_Copies is
    --  bytes, then the update. Exceptions it raises propagate; what it received is
    --  then incomplete and must be discarded.
    --  @param Result Success; Invalid_Argument for no items, too many, a page outside
-   --  1 .. Pages.Count, a highlight without quads or with too many, a coordinate
+   --  1 .. Pages.Count, a highlight without quads or with too many, ink without
+   --  strokes, a stroke of fewer than two points or too many points, a box less than
+   --  a point wide or high, a line width or font size out of range, a coordinate
    --  that is not finite, text that is not UTF-8 or too long, or a time that is not
    --  14 digits; Invalid_State for a closed document or an untracked source;
    --  Unsupported_Feature for an encrypted or repaired document or one whose

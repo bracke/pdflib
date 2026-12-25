@@ -54,7 +54,6 @@ package body Pdflib.Internal.Field_Text is
       return Long_Float (Total) * Size / 1_000.0;
    end Width;
 
-   --  A number with at most two decimals.
    function Real (Value : Long_Float) return String is
       Scaled : constant Long_Long_Integer := Long_Long_Integer (Value * 100.0);
       Whole : constant String := Long_Long_Integer'Image (abs Scaled / 100);

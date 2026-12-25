@@ -6,6 +6,7 @@ with Pdflib.Internal.Budgets;
 with Pdflib.Internal.Byte_Buffers;
 with Pdflib.Internal.Cross_References;
 with Pdflib.Internal.Document_State;
+with Pdflib.Internal.Drawings;
 with Pdflib.Internal.Field_Text;
 with Pdflib.Internal.Object_Writer;
 with Pdflib.Internal.Objects;
@@ -101,12 +102,35 @@ package body Pdflib.Annotation_Copies is
       return Valid;
    end Valid_Text;
 
+   function Valid_Box (Box : Geometry.Rectangle) return Boolean is
+     (Finite (Box.Lower_Left) and then Finite (Box.Upper_Right)
+      and then Geometry.Width (Box) in 1.0 .. 14_400.0 and then Geometry.Height (Box) in 1.0 .. 14_400.0);
+
+   function Point_Count (Item : Markup) return Natural is
+      Total : Natural := 0;
+   begin
+      for S of Item.Strokes loop
+         Total := Total + Natural'Min (Natural (S.Length), Max_Points + 1);
+         exit when Total > Max_Points;
+      end loop;
+      return Total;
+   end Point_Count;
+
+   function Valid_Ink (Item : Markup) return Boolean is
+     (Natural (Item.Strokes.Length) in 1 .. Max_Strokes and then Point_Count (Item) <= Max_Points
+      and then (for all S of Item.Strokes => Natural (S.Length) >= 2 and then (for all P of S => Finite (P))));
+
+   function Valid_Shape (Item : Markup) return Boolean is
+     (case Item.Kind is
+         when Highlight => Natural (Item.Quads.Length) in 1 .. Max_Quads
+                             and then (for all Q of Item.Quads => (for all P of Q => Finite (P))),
+         when Note => Finite (Item.Anchor),
+         when Ink => Valid_Ink (Item) and then Item.Line_Width in Line_Widths,
+         when Square | Circle => Valid_Box (Item.Box) and then Item.Line_Width in Line_Widths,
+         when Free_Text => Valid_Box (Item.Box) and then Item.Font_Size in Font_Sizes);
+
    function Valid_Markup (Item : Markup; Pages_In_Document : Natural) return Boolean is
-     (Item.Page <= Pages_In_Document
-      and then (if Item.Kind = Highlight
-                then Natural (Item.Quads.Length) in 1 .. Max_Quads
-                  and then (for all Q of Item.Quads => (for all P of Q => Finite (P)))
-                else Finite (Item.Anchor))
+     (Item.Page <= Pages_In_Document and then Valid_Shape (Item)
       and then Valid_Text (Item.Contents) and then Valid_Text (Item.Name)
       and then ((for all C of Item.Modified => C = ' ') or else (for all C of Item.Modified => C in '0' .. '9')));
 

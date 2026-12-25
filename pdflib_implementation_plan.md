@@ -53,7 +53,7 @@ Relevant ISO clauses: 7 syntax and file structure, 8 graphics, 9 text, 10 render
 |---|---|
 | PDF versions | PDF 1.0–1.7; 2.0 only within this profile, with explicit version/extension warnings where necessary. |
 | File structure | Header, EOF, startxref, classic xref tables, xref streams, hybrid xref, object streams, trailer chains, free entries and generations. |
-| Incremental updates | Read newest effective revision; never write a new revision (amended by SPECIFICATION D41 and D42: `Annotation_Copies.Write` emits a copy with one appended revision, adding annotations and form field values, to the caller, never to the source). Deleted/replaced entries cannot become active through an older table. |
+| Incremental updates | Read newest effective revision; never write a new revision (amended by SPECIFICATION D41, D42 and D44: `Annotation_Copies.Write` emits a copy with one appended revision, adding annotations, drawings and form field values, to the caller, never to the source). Deleted/replaced entries cannot become active through an older table. |
 | Linearization | Read a complete local random-access file; ignore optimization hints, not partial-download support. |
 | Page tree | Catalog, ordered page traversal, inherited resources, MediaBox/CropBox/Rotate; other boxes exposed when valid. UserUnit honored. |
 | Page content | Single stream and arrays in concatenated semantic order; graphics/text state preserved across array members. |

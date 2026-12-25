@@ -218,8 +218,11 @@
 - Annotation copies (SPECIFICATION D41): `Pdflib.Annotation_Copies.Write` hands the caller the original bytes of
   an open document followed by one incremental update that adds highlight and note annotations; encrypted and
   repaired documents are refused. pdflib still writes no file and never changes a source.
+- Drawing copies (SPECIFICATION D44): `Annotation_Copies.Write` also adds ink, rectangle (/Square), ellipse
+  (/Circle) and free text annotations with appearance streams in the same appended update.
 - Attachments (SPECIFICATION D43): `Pdflib.Attachments.Get_Attachments` lists the files attached through the
-  /EmbeddedFiles name tree, /AF and FileAttachment annotations; `Read_Attachment` decodes one for the caller.
+  /EmbeddedFiles name tree, /AF and FileAttachment annotations, with an annotation's place on its page;
+  `Read_Attachment` decodes one for the caller.
   Nothing is opened or launched.
 - Form fill copies (SPECIFICATION D42): `Forms.Get_Widgets` lists a page's widgets with their field's name,
   type, flags, value, button states and choice options; `Annotation_Copies.Write` takes field values that set

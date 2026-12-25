@@ -69,6 +69,46 @@ package body Pdflib.Testing.Test_Attachments is
       Assert (Result = Success, "open: " & Result'Image);
    end Open;
 
+   --  The annotation's file has a page and a canonical place; the others none.
+   procedure Check_Pin (List : Files.Attachment_List) is
+   begin
+   Assert (To_Wide_Wide_String (List.Element (4).Name) = "pin.bin" and then List.Element (4).Page = 1
+           and then List.Element (4).Source = Files.Page_Annotation
+           and then To_Wide_Wide_String (List.Element (4).Description) = "Pinned file", "annotation file");
+   Assert (List.Element (4).Placed and then abs (List.Element (4).Rect.Lower_Left.X - 10.0) < 1.0E-9
+           and then abs (List.Element (4).Rect.Upper_Right.Y - 30.0) < 1.0E-9, "annotation place, canonical");
+   Assert (not List.Element (1).Placed and then not List.Element (3).Placed, "no place outside annotations");
+   end Check_Pin;
+
+   --  A file in the tree that an annotation on a turned page also shows gets that page and place.
+   procedure Shared_Place is
+      Doc : Documents.Document;
+      List : Files.Attachment_List;
+      Log : Diagnostics.Diagnostic_List;
+      Result : Status;
+      W : Writer.Writer;
+   begin
+      W.Header;
+      W.Object (1, "<< /Type /Catalog /Pages 2 0 R /Names << /EmbeddedFiles << /Names [(k) 5 0 R] >> >> >>");
+      W.Object (2, "<< /Type /Pages /Kids [3 0 R] /Count 1 >>");
+      W.Object (3, "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 100] /Rotate 90 /Annots [4 0 R] >>");
+      W.Object (4, "<< /Type /Annot /Subtype /FileAttachment /Rect [10 20 30 40] /FS 5 0 R >>");
+      W.Object (5, "<< /Type /Filespec /F (shared.txt) /EF << /F 6 0 R >> >>");
+      W.Stream (6, "/Type /EmbeddedFile", "S");
+      W.Classic_Xref ("<< /Size 7 /Root 1 0 R >>");
+      Open (Doc, W.Bytes);
+      Files.Get_Attachments (Doc, List, Log, Result);
+      Assert (Result = Success and then List.Length = 1 and then List.Element (1).Source = Files.Document_Files
+              and then List.Element (1).Page = 1 and then List.Element (1).Placed, "shared file placed once");
+      --  Turned a quarter: default x 10 .. 30, y 20 .. 40 shows at x 20 .. 40, y 170 .. 190.
+      Assert (abs (List.Element (1).Rect.Lower_Left.X - 20.0) < 1.0E-9
+              and then abs (List.Element (1).Rect.Upper_Right.X - 40.0) < 1.0E-9
+              and then abs (List.Element (1).Rect.Lower_Left.Y - 170.0) < 1.0E-9
+              and then abs (List.Element (1).Rect.Upper_Right.Y - 190.0) < 1.0E-9,
+              "turned page place");
+      Doc.Close;
+   end Shared_Place;
+
    procedure Listing (T : in out AUnit.Test_Cases.Test_Case'Class) is
       pragma Unreferenced (T);
       Doc : Documents.Document;
@@ -92,10 +132,9 @@ package body Pdflib.Testing.Test_Attachments is
               "external file listed, not readable");
       Assert (To_Wide_Wide_String (List.Element (3).Name) = "data.csv"
               and then List.Element (3).Source = Files.Associated_File, "associated file");
-      Assert (To_Wide_Wide_String (List.Element (4).Name) = "pin.bin" and then List.Element (4).Page = 1
-              and then List.Element (4).Source = Files.Page_Annotation
-              and then To_Wide_Wide_String (List.Element (4).Description) = "Pinned file", "annotation file");
+      Check_Pin (List);
       Doc.Close;
+      Shared_Place;
    end Listing;
 
    procedure Reading (T : in out AUnit.Test_Cases.Test_Case'Class) is
