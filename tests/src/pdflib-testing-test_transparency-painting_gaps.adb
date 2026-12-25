@@ -29,7 +29,42 @@ procedure Painting_Gaps (T : in out AUnit.Test_Cases.Test_Case'Class) is
             [Obj ("<< /PatternType 2 /Shading << /ShadingType 2 /ColorSpace /DeviceRGB /Coords [0 0 30 0]"
                   & " /Function << /FunctionType 2 /Domain [0 1] /C0 [0 0 1] /C1 [0 0 1] /N 1 >>"
                   & " /Extend [true true] >> /ExtGState << " & State & " >> >>")]));
+   --  A 40 x 40 page: yellow, then an 8 x 8 checkerboard stencil mask over the
+   --  page painted with the pattern Pattern (object 5).
+   function Stencil_Page (Pattern : Extra) return Byte_Array is
+      Rows : String (1 .. 8);
+   begin
+      for R in Rows'Range loop
+         Rows (R) := Character'Val (if R mod 2 = 1 then 2#1010_1010# else 2#0101_0101#);
+      end loop;
+      return File ("1 1 0 rg 0 0 40 40 re f /Pattern cs /P scn q 40 0 0 40 0 0 cm BI /W 8 /H 8 /IM true"
+                   & " /D [1 0] ID " & Rows & " EI Q", 40, 40, "/Pattern << /P 5 0 R >>", [Pattern]);
+   end Stencil_Page;
+
+   Red_To_Blue : constant Extra :=
+     Obj ("<< /PatternType 2 /Shading << /ShadingType 2 /ColorSpace /DeviceRGB /Coords [0 0 40 0] /Function"
+          & " << /FunctionType 2 /Domain [0 1] /C0 [1 0 0] /C1 [0 0 1] /N 1 >> >> >>");
+   Stripes : constant Extra :=
+     Str ("/PatternType 1 /PaintType 1 /TilingType 1 /BBox [0 0 4 4] /XStep 4 /YStep 4 /Resources << >>",
+          "0 1 0 rg 0 0 2 4 re f");
 begin
+   --  D37-04: a stencil mask painted with a pattern (ISO 32000-2 8.9.6.2) paints
+   --  the pattern where the mask marks; compared with Ghostscript, MuPDF, Poppler.
+   Draw (Stencil_Page (Red_To_Blue), S, "stencil shading");
+   Check_Pixel (S, 2, 2, 239, 0, 16, 1, "shading in a marked cell");
+   Check_Pixel (S, 7, 2, 255, 255, 0, 0, "unmarked cell keeps the backdrop");
+   Check_Pixel (S, 22, 2, 112, 0, 143, 1, "shading across the page");
+   Check_Pixel (S, 37, 37, 16, 0, 239, 1, "shading at the far end");
+   Draw (Stencil_Page (Stripes), S, "stencil tiling");
+   Check_Pixel (S, 37, 37, 0, 255, 0, 0, "tiling stripe in a marked cell");
+   Check_Pixel (S, 36, 37, 0, 255, 0, 0, "tiling stripe");
+   Check_Pixel (S, 38, 37, 255, 255, 0, 0, "between stripes: backdrop");
+   Check_Pixel (S, 32, 37, 255, 255, 0, 0, "unmarked cell");
+   Draw (Stencil_Page (Obj ("<< /PatternType 2 /Shading << /ShadingType 2 /ColorSpace /DeviceRGB"
+                            & " /Coords [0 0 40 0] /Function << /FunctionType 2 /Domain [0 1] /C0 [0 0 1]"
+                            & " /C1 [0 0 1] /N 1 >> >> /ExtGState << /ca 0.5 >> >>")), S, "stencil state");
+   Check_Pixel (S, 2, 2, 128, 128, 128, 1, "the pattern's ExtGState applies to the stencil");
+
    --  D37-03: a shading pattern's ExtGState is in effect while it paints
    --  (ISO 32000-2 8.7.4.2 Table 76); Ghostscript, MuPDF and Poppler ignore it.
    Draw (Pattern_Page ("/ca 0.5"), S, "pattern ca");

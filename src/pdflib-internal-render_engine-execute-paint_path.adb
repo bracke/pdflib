@@ -1,5 +1,7 @@
 separate (Pdflib.Internal.Render_Engine.Execute)
-procedure Paint_Path (Item : DC.Command; Stroking : Boolean; Override : Boolean; Override_Colour : RGB) is
+procedure Paint_Path
+  (Item : DC.Command; Stroking : Boolean; Override : Boolean; Override_Colour : RGB; Covered : Boolean := False)
+is
    Pattern_Id : constant Natural := (if Stroking then Item.Stroke_Pattern else Item.Fill_Pattern);
    Alpha      : constant Float := Float (if Stroking then Item.Stroke_Alpha else Item.Fill_Alpha);
    Colour     : constant DC.Colour := (if Stroking then Item.Stroke_Colour else Item.Fill_Colour);
@@ -116,9 +118,11 @@ begin
    if Result /= Success then
       return;
    end if;
-   Coverage (Item, Stroking, (if Stroking then DC.Nonzero else Item.Rule));
-   if Result /= Success then
-      return;
+   if not Covered then
+      Coverage (Item, Stroking, (if Stroking then DC.Nonzero else Item.Rule));
+      if Result /= Success then
+         return;
+      end if;
    end if;
    if Pattern_Id = 0 then
       Paint_Solid ((if Override then Override_Colour else Paint_Rgb (Colour)), Alpha, Mask, Item.Blend,
