@@ -311,4 +311,78 @@ package body Pdflib.Internal.Name_Trees is
       end if;
    end Read_Numbers;
 
+   procedure Read_Names
+     (Walk    : in out Resolver.Traversal;
+      Root    : Objects.Object;
+      Budget  : in out Entry_Budget;
+      Entries : out Name_Vectors.Vector;
+      Result  : out Status)
+   is
+      Visited : Number_Sets.Set;
+
+      function Text (Bytes : Byte_Array) return Ada.Strings.Unbounded.Unbounded_String is
+         Value : String (1 .. Bytes'Length);
+      begin
+         for K in Value'Range loop
+            Value (K) := Character'Val (Bytes (Bytes'First + K - 1));
+         end loop;
+         return Ada.Strings.Unbounded.To_Unbounded_String (Value);
+      end Text;
+
+      procedure Read_Pairs (Names : Objects.Object) is
+         Item : Objects.Object;
+      begin
+         if Objects.Length (Names) mod 2 /= 0 then
+            Walk.Op.Fail (Diag.Object_Malformed, Invalid_Document, Result);
+            return;
+         end if;
+         for K in 1 .. Objects.Length (Names) / 2 loop
+            Count_Entry (Walk, Budget, Result);
+            if Result = Success then
+               Walk.Direct (Objects.Element (Names, 2 * K - 1), Item, Result);
+            end if;
+            if Result /= Success then
+               return;
+            elsif Objects.Kind (Item) /= Objects.String_Object then
+               Walk.Op.Fail (Diag.Object_Malformed, Invalid_Document, Result);
+               return;
+            end if;
+            Entries.Append (Name_Entry'(Text (Objects.Bytes (Item)), Objects.Element (Names, 2 * K)));
+         end loop;
+      end Read_Pairs;
+
+      procedure Walk_Node (Node : Objects.Object; Depth : Natural) is
+         Dict, Names, Kids : Objects.Object;
+      begin
+         Enter (Walk, Node, Visited, Depth, Budget, Dict, Result);
+         if Result = Success then
+            Walk.Direct (Objects.Get (Dict, "Names"), Names, Result);
+         end if;
+         if Result = Success then
+            Walk.Direct (Objects.Get (Dict, "Kids"), Kids, Result);
+         end if;
+         if Result /= Success then
+            return;
+         elsif Objects.Kind (Names) = Objects.Array_Object then
+            Read_Pairs (Names);
+         elsif not Objects.Is_Null (Names) then
+            Walk.Op.Fail (Diag.Object_Malformed, Invalid_Document, Result);
+         end if;
+         if Result /= Success then
+            return;
+         elsif Objects.Kind (Kids) = Objects.Array_Object then
+            for K in 1 .. Objects.Length (Kids) loop
+               Walk_Node (Objects.Element (Kids, K), Depth + 1);
+               exit when Result /= Success;
+            end loop;
+         elsif not Objects.Is_Null (Kids) then
+            Walk.Op.Fail (Diag.Object_Malformed, Invalid_Document, Result);
+         end if;
+      end Walk_Node;
+   begin
+      Entries.Clear;
+      Result := Success;
+      Walk_Node (Root, 1);
+   end Read_Names;
+
 end Pdflib.Internal.Name_Trees;

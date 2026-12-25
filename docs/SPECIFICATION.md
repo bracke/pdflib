@@ -1575,3 +1575,22 @@ during implementation that refine it.
     signature and hidden widgets; classic and stream updates whose values, states and appearances read back
     strictly and whose page draws in Strict mode; NeedAppearances through a direct and an indirect form
     dictionary; refusals that emit nothing; annotations and fields in one update.
+- D43 (after phase 16, 2026-12-25, at the user's request to save attachments from a PDF viewer; amends the
+  "recognize presence; never extract" rule for attachments): `Pdflib.Attachments.Get_Attachments` lists the
+  document's attached files and `Read_Attachment` decodes one of them for the caller. Nothing is opened,
+  launched, written or interpreted, /CheckSum is not checked, and the presence reports of `Navigation` and
+  `Annotations` are unchanged.
+  - Listing: the /EmbeddedFiles name tree of the catalog's /Names (read whole, in tree order, by the new
+    `Internal.Name_Trees.Read_Names`, under the same visit-once, depth and entry-budget rules as lookups; a key
+    that is not a string or an odd /Names array is Invalid_Document), then the catalog's /AF array, then each
+    page's FileAttachment annotations with /FS. A file specification reached twice by reference is listed once;
+    at most 1 024 are listed (more is Resource_Limit_Exceeded). A specification is a string (an external file
+    name, not readable) or a dictionary: the name is /UF, else /F, else the tree key; the description /Desc, else
+    the annotation's /Contents; the embedded file stream is /EF /UF, else /EF /F, and its /Subtype gives the
+    media type and /Params /Size and /ModDate the stated size and date.
+  - Reading: the listing is walked again and the Index-th embedded stream decoded through `Filters.Decode_Stream`
+    with the query's profile, so Decoded_Stream_Bytes bounds an attachment; the bytes go to the caller's callback
+    in parts of 64 KiB. An index past the list or an attachment without /EF is Invalid_Argument.
+  - Evidence (D43-01..03): a tree entry with a hex-encoded stream and its parameters, an external file, an
+    associated file, an annotation file and a shared specification listed once; decoded and raw bytes and the
+    refusals; malformed and cyclic trees.

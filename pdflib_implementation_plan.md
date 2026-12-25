@@ -69,7 +69,7 @@ Relevant ISO clauses: 7 syntax and file structure, 8 graphics, 9 text, 10 render
 | AcroForm | Read basic field hierarchy, names and stored values; paint existing static appearances only. No fill/edit/submit/calculation. |
 | Optional content | Default OCG visibility and supported simple OCMD policies, with unsupported visibility expressions reported. No layer editing. |
 | Encryption | Recognize effective trailer Encrypt and fail with Encrypted_Document before decoding affected objects. No password collection or decryption. |
-| Attachments | Recognize presence; never extract, open or launch in V1. |
+| Attachments | Recognize presence; never open or launch. SPECIFICATION D43 lists attached files and decodes one for the caller on request. |
 | Digital signatures | Recognize signature fields as inert metadata; no verification, trust judgment or signing. |
 | Tagged PDF | Best-effort ActualText and marked-content information; no requirement for complete structure tree or logical accessibility order. |
 | Output | Caller-owned pixel buffers, bounded owned image buffers, display lists, text/geometry and diagnostics. |

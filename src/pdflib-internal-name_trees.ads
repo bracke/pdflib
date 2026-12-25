@@ -1,4 +1,5 @@
 with Ada.Containers.Vectors;
+with Ada.Strings.Unbounded;
 with Pdflib.Internal.Objects;
 with Pdflib.Internal.Resolver;
 
@@ -64,6 +65,28 @@ package Pdflib.Internal.Name_Trees is
       Root    : Objects.Object;
       Budget  : in out Entry_Budget;
       Entries : out Number_Vectors.Vector;
+      Result  : out Status);
+
+   --  @field Key The name's bytes as Latin-1 characters.
+   --  @field Value Its value (unresolved).
+   type Name_Entry is record
+      Key   : Ada.Strings.Unbounded.Unbounded_String;
+      Value : Objects.Object;
+   end record;
+
+   package Name_Vectors is new Ada.Containers.Vectors (Positive, Name_Entry);
+
+   --  Reads every entry of the name tree Root in tree order (SPECIFICATION D43).
+   --  @param Walk Resolver traversal of the query.
+   --  @param Root The tree's root.
+   --  @param Budget Entry budget of the query.
+   --  @param Entries The entries; a key that is not a string is Invalid_Document.
+   --  @param Result Success, Invalid_Document or Resource_Limit_Exceeded.
+   procedure Read_Names
+     (Walk    : in out Resolver.Traversal;
+      Root    : Objects.Object;
+      Budget  : in out Entry_Budget;
+      Entries : out Name_Vectors.Vector;
       Result  : out Status);
 
    --  Counts one entry against the budget.
