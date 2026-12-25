@@ -1,14 +1,19 @@
 with Ada.Containers.Ordered_Maps;
+with Ada.Containers.Ordered_Sets;
+with Ada.Strings.Wide_Wide_Unbounded;
 with Ada.Strings.UTF_Encoding.Wide_Wide_Strings;
 with Pdflib.Internal.Budgets;
 with Pdflib.Internal.Byte_Buffers;
 with Pdflib.Internal.Cross_References;
 with Pdflib.Internal.Document_State;
+with Pdflib.Internal.Field_Text;
 with Pdflib.Internal.Object_Writer;
 with Pdflib.Internal.Objects;
 with Pdflib.Internal.Page_Tree;
 with Pdflib.Internal.Resolver;
 with Pdflib.Internal.Sources;
+with Pdflib.Forms;
+with Pdflib.Metadata;
 with Pdflib.Pages;
 
 package body Pdflib.Annotation_Copies is
@@ -32,6 +37,7 @@ package body Pdflib.Annotation_Copies is
    end record;
    package Offset_Maps is new Ada.Containers.Ordered_Maps (Objects.Object_Number, Placed);
    --  The numbers of the annotations added to each page, by page.
+   package Number_Sets is new Ada.Containers.Ordered_Sets (Objects.Object_Number, Objects."<", Objects."=");
    package Number_Vectors is new Ada.Containers.Vectors (Positive, Objects.Object_Number);
    package Page_Maps is new Ada.Containers.Ordered_Maps (Positive, Number_Vectors.Vector, "=" => Number_Vectors."=");
 
@@ -147,6 +153,18 @@ package body Pdflib.Annotation_Copies is
    procedure Write
      (Doc    : Documents.Document;
       Items  : Markup_Vectors.Vector;
+      Emit   : not null access procedure (Data : Byte_Array);
+      Result : out Status;
+      Cancel : Cancellation.Token_Access := null)
+   is
+   begin
+      Write (Doc, Items, Fill_Vectors.Empty_Vector, Emit, Result, Cancel);
+   end Write;
+
+   procedure Write
+     (Doc    : Documents.Document;
+      Items  : Markup_Vectors.Vector;
+      Fills  : Fill_Vectors.Vector;
       Emit   : not null access procedure (Data : Byte_Array);
       Result : out Status;
       Cancel : Cancellation.Token_Access := null)

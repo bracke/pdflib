@@ -15,11 +15,17 @@ package body Pdflib.Forms is
 
    package Number_Sets is new Ada.Containers.Ordered_Sets (Objects.Object_Number, Objects."<", Objects."=");
 
-   Password_Flag : constant := 2 ** 13;
 
    function Length (List : Field_List) return Natural is (Natural (List.Fields.Length));
 
    function Element (List : Field_List; Index : Positive) return Field_Info is (List.Fields (Index));
+
+   function Length (List : Widget_List) return Natural is (Natural (List.Widgets.Length));
+
+   function Element (List : Widget_List; Index : Positive) return Widget_Info is (List.Widgets (Index));
+
+   function Option (List : Widget_List; Index : Positive; Item : Positive) return Choice_Option is
+     (List.Options (List.First (Index) + Item - 1));
 
    function Value_Item (List : Field_List; Index : Positive; Item : Positive) return Unbounded_Wide_Wide_String is
      (List.Items (List.First (Index) + Item - 1));
@@ -342,5 +348,13 @@ package body Pdflib.Forms is
          Messages := Op.Messages.all;
       end;
    end Get_Fields;
+
+   procedure Get_Widgets
+     (Doc      : Documents.Document;
+      Page     : Positive;
+      Widgets  : out Widget_List;
+      Messages : out Diagnostics.Diagnostic_List;
+      Result   : out Status;
+      Cancel   : Cancellation.Token_Access := null) is separate;
 
 end Pdflib.Forms;

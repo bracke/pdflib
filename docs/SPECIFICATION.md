@@ -1544,3 +1544,34 @@ during implementation that refine it.
     rotated pages with a crop box map back to the given canonical rectangles, a copy of a copy chains two
     updates, and every refusal emits nothing. During development the copies were read by MuPDF 1.23 (mutool:
     both annotations, `clean` without complaint) and rendered by Poppler 24.02 with the highlight and note icon.
+- D42 (after phase 16, 2026-12-25, at the user's request to fill in forms in a PDF viewer; extends D41 and amends
+  the "read only" statement of `Pdflib.Forms`): `Forms.Get_Widgets` reads the shown widget annotations of a page
+  with the terminal field each belongs to, and `Annotation_Copies.Write` takes new field values that go into the
+  same appended update as the annotations. Nothing is calculated, formatted, validated or run: a fill sets
+  stored values only.
+  - Get_Widgets: each /Annots entry with /Subtype /Widget that is neither Hidden nor NoView and has a /Rect of
+    four bounded numbers is read with its position, its rectangle in canonical space, and from it up through
+    /Parent (at most Outline_Depth steps) the fully qualified name and the inheritable /FT, /Ff, /V, /Opt, /MaxLen
+    and /Q. Button widgets give their first normal appearance state other than Off and their /AS; choice widgets
+    give their /Opt entries (a string, or an export and display pair). A password field's value is withheld. A
+    widget whose chain carries no /T is left out.
+  - Fills name a terminal field by the name Get_Fields and Get_Widgets give, in UTF-8. The fields are found by
+    walking /AcroForm /Fields as Get_Fields does. A text field gets /V as a UTF-16BE text string, no longer than
+    /MaxLen; a choice field gets /V as the option's export value, which must be one of /Opt unless the field
+    takes typed text (Edit); a check box or radio button gets /V as the state name and each of its widgets /AS:
+    the state when the widget's normal appearances have it, else Off. Off clears a button; a state no widget
+    has is refused. Read-only, password, signature and push-button fields are refused with Invalid_Argument; a
+    field or widget that is a direct object, with Unsupported_Feature. Every changed dictionary is written again
+    under its own number and generation, keeping its other entries.
+  - Text and choice widgets get a new /AP /N: a Form XObject over [0 0 width height] of the widget's /Rect with a
+    /Tx marked-content section, clipped one point inside, setting the value in Helvetica (one non-embedded
+    Type 1 font object with WinAnsiEncoding per update) at the /DA size and fill colour (g, rg or k; size 0:
+    12 down to 4 to fit a single line, 10 for several), aligned by /Q with Helvetica's widths; multiline fields
+    break at line ends and at spaces to fit. A character WinAnsiEncoding cannot hold is shown as '?', and then,
+    as for a widget turned by /MK /R or of an unusable size (whose appearance is removed instead), the form
+    dictionary gets /NeedAppearances true so that readers build their own: the indirect form dictionary is
+    written again, or else the catalog with its direct one.
+  - Evidence (D42-01..06): the widgets of a page with text, check box, radio, combo, read-only, password,
+    signature and hidden widgets; classic and stream updates whose values, states and appearances read back
+    strictly and whose page draws in Strict mode; NeedAppearances through a direct and an indirect form
+    dictionary; refusals that emit nothing; annotations and fields in one update.

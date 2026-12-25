@@ -218,6 +218,9 @@
 - Annotation copies (SPECIFICATION D41): `Pdflib.Annotation_Copies.Write` hands the caller the original bytes of
   an open document followed by one incremental update that adds highlight and note annotations; encrypted and
   repaired documents are refused. pdflib still writes no file and never changes a source.
+- Form fill copies (SPECIFICATION D42): `Forms.Get_Widgets` lists a page's widgets with their field's name,
+  type, flags, value, button states and choice options; `Annotation_Copies.Write` takes field values that set
+  /V, button /AS and a Helvetica appearance for text and choice fields in the same appended update.
 - Word segmentation for whole-word search (SPECIFICATION D36): `Search_Options.Whole_Word` now accepts a match
   that starts and ends on a UAX #29 word boundary (Unicode 17.0.0, every line of WordBreakTest.txt passes) of
   the original page text and covers its characters wholly; runs of Thai, Lao, Khmer and Myanmar are divided

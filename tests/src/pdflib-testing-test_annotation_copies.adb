@@ -160,7 +160,8 @@ package body Pdflib.Testing.Test_Annotation_Copies is
       Update : constant String := Text_Of (Result (Original'Length + 1 .. Result'Last));
    begin
       Check_Copy (Original, Result, "stream");
-      Assert (Ada.Strings.Fixed.Index (Update, "/Type/XRef") > 0 and then Ada.Strings.Fixed.Index (Update, "trailer") = 0,
+      Assert (Ada.Strings.Fixed.Index (Update, "/Type/XRef") > 0
+              and then Ada.Strings.Fixed.Index (Update, "trailer") = 0,
               "a cross-reference stream follows one");
    end Test_Stream;
 

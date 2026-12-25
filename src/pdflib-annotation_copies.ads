@@ -17,6 +17,11 @@ package Pdflib.Annotation_Copies is
    --  keeps the source's cross-reference form, so a file whose newest revision ends
    --  with a cross-reference stream gets one too. Encrypted and repaired documents
    --  are refused, since their original revisions cannot be extended faithfully.
+   --  The same update can carry new values of form fields (SPECIFICATION D42):
+   --  the field's /V, a button widget's /AS, and for text and choice fields a new
+   --  appearance in Helvetica. When a value has characters WinAnsiEncoding cannot
+   --  show, or a widget is rotated, the appearance is left to the reader through
+   --  /NeedAppearances.
 
    --  What an added annotation is.
    --  @enum Highlight A /Highlight markup over the given quads, with an appearance stream.
@@ -69,6 +74,23 @@ package Pdflib.Annotation_Copies is
    --  At most this many bytes of UTF-8 in Contents or Name.
    Max_Text_Bytes : constant := 65_536;
 
+   --  A new value for a form field.
+   --  @field Name The terminal field's fully qualified name, UTF-8, as
+   --  Pdflib.Forms gives it.
+   --  @field Value UTF-8 text for a text field; an option's export value for a
+   --  choice field; for a check box or radio button the appearance state to
+   --  turn on, or Off.
+   type Field_Fill is record
+      Name  : Ada.Strings.Unbounded.Unbounded_String;
+      Value : Ada.Strings.Unbounded.Unbounded_String;
+   end record;
+
+   --  Field values of one call.
+   package Fill_Vectors is new Ada.Containers.Vectors (Positive, Field_Fill);
+
+   --  At most this many field values in one call.
+   Max_Fills : constant := 4_096;
+
    --  Emits the document with the annotations added.
    --  @param Doc An open document whose source pdflib can still read (Source_Current).
    --  @param Items One or more annotations.
@@ -88,6 +110,27 @@ package Pdflib.Annotation_Copies is
    procedure Write
      (Doc    : Documents.Document;
       Items  : Markup_Vectors.Vector;
+      Emit   : not null access procedure (Data : Byte_Array);
+      Result : out Status;
+      Cancel : Cancellation.Token_Access := null);
+
+   --  Emits the document with the annotations added and the fields filled in.
+   --  @param Doc As for the other Write.
+   --  @param Items Annotations to add; may be empty when Fills is not.
+   --  @param Fills Field values, at most one for each field.
+   --  @param Emit As for the other Write.
+   --  @param Result As for the other Write, and also Invalid_Argument for no items
+   --  and no fills, too many fills, a name given twice, a name or value that is not
+   --  UTF-8 or too long, a field that is not in the form, is read only, a password,
+   --  signature or push button field, a text value longer than /MaxLen, a choice
+   --  value that is not an option of a field that takes no typed text, or a button
+   --  state that no widget of the field has; Unsupported_Feature for a field or
+   --  widget that is not an indirect object.
+   --  @param Cancel Optional cooperative cancellation.
+   procedure Write
+     (Doc    : Documents.Document;
+      Items  : Markup_Vectors.Vector;
+      Fills  : Fill_Vectors.Vector;
       Emit   : not null access procedure (Data : Byte_Array);
       Result : out Status;
       Cancel : Cancellation.Token_Access := null);

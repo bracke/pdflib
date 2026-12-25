@@ -2,6 +2,7 @@ with Pdflib.Cancellation;
 with Ada.Strings.Wide_Wide_Unbounded;
 with Pdflib.Diagnostics;
 with Pdflib.Documents;
+with Pdflib.Geometry;
 private with Ada.Containers.Vectors;
 
 package Pdflib.Forms is
@@ -12,8 +13,9 @@ package Pdflib.Forms is
    --  The interactive form's field hierarchy and stored values (read only).
    --
    --  @description
-   --  Fields are read as inert data: nothing is filled, calculated, formatted,
-   --  validated, submitted or reset, and XFA is never interpreted.
+   --  Fields are read as inert data: nothing is calculated, formatted,
+   --  validated, submitted or reset, and XFA is never interpreted. New values
+   --  go only into copies written by Annotation_Copies (SPECIFICATION D42).
    --  Display_Lists.Build paints the appearances stored in the file; a widget
    --  without one is drawn from its field's stored value as a simple fallback
    --  (docs/SPECIFICATION.md D21), never from a password field's value.
@@ -139,12 +141,118 @@ package Pdflib.Forms is
       Cancel   : Cancellation.Token_Access := null)
    with Pre => Doc.Is_Open;
 
+   --  Text field flag: a password, never shown (ISO 32000-2 Table 229).
+   Password_Flag     : constant := 2 ** 13;
+   --  Text field flag: several lines (ISO 32000-2 Table 229).
+   Multiline_Flag    : constant := 2 ** 12;
+   --  Radio button flag: one button stays on (Table 227).
+   No_Toggle_Flag    : constant := 2 ** 14;
+   --  Button flag: a radio button (Table 227).
+   Radio_Flag        : constant := 2 ** 15;
+   --  Button flag: a push button (Table 227).
+   Pushbutton_Flag   : constant := 2 ** 16;
+   --  Choice flag: a combo box (Table 231).
+   Combo_Flag        : constant := 2 ** 17;
+   --  Choice flag: a combo box that takes typed text (Table 231).
+   Edit_Flag         : constant := 2 ** 18;
+   --  Choice flag: several options at once (Table 231).
+   Multi_Select_Flag : constant := 2 ** 21;
+   --  Text field flag: one character per comb cell (Table 229).
+   Comb_Flag         : constant := 2 ** 24;
+
+   --  A visible widget annotation of a page and the terminal field it belongs to
+   --  (SPECIFICATION D42).
+   --  @field Position Position in the page's /Annots, from 1.
+   --  @field Rect The widget rectangle in canonical page space.
+   --  @field Field_Name The terminal field's fully qualified name.
+   --  @field Kind Its type, inherited.
+   --  @field Flags Its /Ff value, inherited.
+   --  @field Read_Only The field cannot be changed.
+   --  @field Password A password text field; its value is withheld.
+   --  @field Value Its value, inherited; a list value is given as its first item.
+   --  @field On_State A button widget's appearance state other than Off; empty when it has none.
+   --  @field State The widget's /AS name, empty when absent.
+   --  @field Max_Length A text field's /MaxLen, 0 when absent.
+   --  @field Options The choice field's number of /Opt entries.
+   --  @field Quadding Its /Q justification: 0 left, 1 centred, 2 right.
+   type Widget_Info is record
+      Position   : Positive := 1;
+      Rect       : Geometry.Rectangle := ((0.0, 0.0), (0.0, 0.0));
+      Field_Name : Unbounded_Wide_Wide_String;
+      Kind       : Field_Kind := No_Type;
+      Flags      : Long_Long_Integer := 0;
+      Read_Only  : Boolean := False;
+      Password   : Boolean := False;
+      Value      : Field_Value;
+      On_State   : Unbounded_Wide_Wide_String;
+      State      : Unbounded_Wide_Wide_String;
+      Max_Length : Natural := 0;
+      Options    : Natural := 0;
+      Quadding   : Natural range 0 .. 2 := 0;
+   end record;
+
+   --  An entry of a choice field's /Opt.
+   --  @field Export The value written to /V.
+   --  @field Display The text shown; the export value when the entry has one string.
+   type Choice_Option is record
+      Export  : Unbounded_Wide_Wide_String;
+      Display : Unbounded_Wide_Wide_String;
+   end record;
+
+   --  The widgets of a page in /Annots order.
+   type Widget_List is tagged private;
+
+   --  The number of widgets.
+   --  @param List The widgets.
+   --  @return The count.
+   function Length (List : Widget_List) return Natural;
+
+   --  A widget.
+   --  @param List The widgets.
+   --  @param Index 1-based position.
+   --  @return The widget.
+   function Element (List : Widget_List; Index : Positive) return Widget_Info
+   with Pre => Index <= Length (List);
+
+   --  An option of a choice widget's field.
+   --  @param List The widgets.
+   --  @param Index 1-based widget position.
+   --  @param Item 1-based option.
+   --  @return The option.
+   function Option (List : Widget_List; Index : Positive; Item : Positive) return Choice_Option
+   with Pre => Index <= Length (List) and then Item <= Element (List, Index).Options;
+
+   --  Reads the widget annotations of a page that are shown (neither Hidden nor
+   --  NoView) and belong to a field, with the field's name, type and value.
+   --  @param Doc An open document.
+   --  @param Page Physical page.
+   --  @param Widgets The widgets.
+   --  @param Messages Diagnostics of this call.
+   --  @param Result Success (also without widgets), Invalid_Argument for a page
+   --  past the end, Invalid_Document, Resource_Limit_Exceeded or Invalid_State.
+   --  @param Cancel Optional cancellation token.
+   procedure Get_Widgets
+     (Doc      : Documents.Document;
+      Page     : Positive;
+      Widgets  : out Widget_List;
+      Messages : out Diagnostics.Diagnostic_List;
+      Result   : out Status;
+      Cancel   : Cancellation.Token_Access := null)
+   with Pre => Doc.Is_Open;
+
 private
 
    package Field_Vectors is new Ada.Containers.Vectors (Positive, Field_Info);
    package Text_Vectors is new Ada.Containers.Vectors (Positive, Unbounded_Wide_Wide_String);
    package Index_Vectors is new Ada.Containers.Vectors (Positive, Natural);
 
+   package Widget_Vectors is new Ada.Containers.Vectors (Positive, Widget_Info);
+   package Option_Vectors is new Ada.Containers.Vectors (Positive, Choice_Option);
+   type Widget_List is tagged record
+      Widgets : Widget_Vectors.Vector;
+      Options : Option_Vectors.Vector;
+      First   : Index_Vectors.Vector;   --  first option position of each widget
+   end record;
    type Field_List is tagged record
       Fields : Field_Vectors.Vector;
       Items  : Text_Vectors.Vector;
