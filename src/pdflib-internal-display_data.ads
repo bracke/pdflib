@@ -260,6 +260,8 @@ package Pdflib.Internal.Display_Data is
       Inks        : Ink_Vectors.Vector;     --  plate colours of painting commands (Command.Ink)
       Overprint   : Boolean := False;       --  an ink keeps a plate: the page uses overprint (D33)
       Wants_Tints : Boolean := False;       --  an image marking plates was drawn without its tint plane (D33)
+      CMYK_Group  : Boolean := False;       --  the page group blends in DeviceCMYK (D37)
+      Transparent : Boolean := False;       --  a paint uses transparency: an alpha, blend mode, mask (D37)
       Functions   : Pdflib.Internal.Functions.Store;
       Layers      : Optional_Content_States.Table;   --  usage-dependent optional content (D34)
       Built_Event : Optional_Content_States.Event_Kind := Optional_Content_States.View;   --  the build intent's
@@ -272,6 +274,13 @@ package Pdflib.Internal.Display_Data is
    end record;
 
    type Snapshot_Access is access all Snapshot;
+
+   --  Whether S is composited on ink plates when rendered: it overprints and
+   --  Simulate is set, or its page group blends in DeviceCMYK and it uses
+   --  transparency (SPECIFICATION D33, D37); otherwise blending happens in
+   --  RGB, with the same result for opaque painting.
+   function Uses_Plates (S : Snapshot; Simulate : Boolean) return Boolean is
+     ((Simulate and then S.Overprint) or else (S.CMYK_Group and then S.Transparent));
 
    --  Allocates an empty snapshot.
    function Create return Snapshot_Access;

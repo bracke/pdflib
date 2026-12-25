@@ -54,9 +54,60 @@ procedure Painting_Gaps (T : in out AUnit.Test_Cases.Test_Case'Class) is
      (File ("/G gs 0.2 0.4 0.6 rg 0 0 10 10 re f 0 0 0 0.5 k 10 0 10 10 re f", 20, 10,
             "/ExtGState << /G << /OP true /op true /OPM 1 " & Black & " >> >>"));
 
+   --  A 20 x 10 page in the page group Group: red, then on its left half
+   --  CMYK black at the ExtGState entries State.
+   function Group_Page (Group : String; State : String := "/ca 0.5";
+                        Paint : String := "0 0 0 1 k") return Byte_Array is
+     (File ("1 0 0 rg 0 0 20 10 re f /G gs " & Paint & " 0 0 10 10 re f", 20, 10,
+            "/ExtGState << /G << " & State & " >> >>", Page => Group));
+
+   CMYK_Group : constant String := "/Group << /S /Transparency /CS /DeviceCMYK >>";
+
+   --  Draws Data and tells whether the render flagged Approximate_Colour.
+   function Approximate (Data : Byte_Array; Label : String; Options : R.Render_Options := R.Default_Options)
+     return Boolean is
+      List     : DL.Display_List;
+      Messages : Diagnostics.Diagnostic_List;
+      Result   : Status;
+   begin
+      Build (Data, List, Messages, Result);
+      Assert (Result = Success, Label & " build: " & Result'Image);
+      R.Render (List, 72.0, S, Messages, Result, Options);
+      Assert (Result = Success, Label & " render: " & Result'Image);
+      return Messages.Flags (Diagnostics.Approximate_Colour);
+   end Approximate;
+
    Identity : constant String := "<< /FunctionType 2 /Domain [0 1] /C0 [0] /C1 [1] /N 1 >>";
    Half     : constant String := "<< /FunctionType 2 /Domain [0 1] /C0 [0] /C1 [0.5] /N 1 >>";
+   No_Overprint : R.Render_Options := R.Default_Options;
 begin
+   No_Overprint.Simulate_Overprint := False;
+   --  D37-06: a DeviceCMYK page group is the page's blending space (ISO
+   --  32000-2 11.4.7): black at half opacity over red blends to C 0, M 0.5,
+   --  Y 0.5, K 0.5, shown (1 - c) (1 - k); blended in RGB it is 128 0 0.
+   --  Ghostscript and MuPDF blend in CMYK too.
+   Draw (Group_Page (CMYK_Group), S, "CMYK group");
+   Check_Pixel (S, 5, 5, 128, 64, 64, 1, "CMYK page group: blended in CMYK");
+   Check_Pixel (S, 15, 5, 255, 0, 0, 1, "CMYK page group: red elsewhere");
+   Draw (Group_Page ("/Group << /S /Transparency /CS /DeviceRGB >>"), S, "RGB group");
+   Check_Pixel (S, 5, 5, 128, 0, 0, 1, "RGB page group: blended in RGB");
+   Draw (Group_Page (""), S, "no group");
+   Check_Pixel (S, 5, 5, 128, 0, 0, 1, "no page group: blended in RGB");
+   Draw (Group_Page ("/Group << /S /Transparency /CS [/ICCBased 5 0 R] >>"), S, "bad ICC group");
+   Check_Pixel (S, 5, 5, 128, 0, 0, 1, "an unresolvable page group space: blended in RGB");
+   Assert (not Approximate (Group_Page (CMYK_Group, "/ca 1", "0 0 1 rg"), "opaque CMYK group"),
+           "an opaque RGB page in a CMYK group keeps the RGB path: no approximation");
+   Check_Pixel (S, 5, 5, 0, 0, 255, 1, "opaque CMYK group: blue");
+   Assert (Approximate (Group_Page (CMYK_Group, "/ca 0.5", "0 0 1 rg"), "transparent CMYK group"),
+           "a transparent page in a CMYK group is shown from the plates: flagged");
+   Check_Pixel (S, 5, 5, 128, 0, 128, 1, "transparent CMYK group: blue over red, linear in CMYK");
+   --  On a CMYK page group without the overprint simulation, inks knock out:
+   --  magenta overprinting (op, OPM 1) red's M 1 Y 1 shows magenta, not red.
+   Draw (Group_Page (CMYK_Group, "/ca 0.5 /op true /OPM 1", "0 1 0 0 k"), S, "overprint", No_Overprint);
+   Check_Pixel (S, 5, 5, 255, 0, 128, 1, "no simulation: magenta knocks out half the yellow");
+   Draw (Group_Page (CMYK_Group, "/ca 0.5 /op true /OPM 1", "0 1 0 0 k"), S, "overprint simulated");
+   Check_Pixel (S, 5, 5, 255, 0, 0, 1, "simulated: yellow kept, magenta unchanged");
+
    --  D37-05: black generation and undercolour removal (ISO 32000-2 10.4.2.4)
    --  where RGB is converted to CMYK, on the plates; equal to Ghostscript's
    --  separations with -dUseFastColor. RGB of the plates: (1 - c) (1 - k).

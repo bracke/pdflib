@@ -10,7 +10,8 @@ procedure Execute
    Conditions : Optional_Content_States.Flags_Access;
    Op         : in out Budgets.Operation;
    Result     : out Status;
-   Pass       : Natural := 0)
+   Pass       : Natural := 0;
+   Overprint  : Boolean := True)
 is
    Cells       : constant Natural := Area.Width * Area.Height;
    Mask_Bytes  : constant Byte_Count := Byte_Count (Cells) * 8;
@@ -231,6 +232,9 @@ is
          Paint := Data.Inks (Item.Ink).Stroke;
       else
          Paint := Data.Inks (Item.Ink).Fill;
+      end if;
+      if not Overprint then
+         Paint.Keep := [others => False];   --  plates without the overprint simulation: knockout
       end if;
    end Select_Ink;
 
@@ -634,7 +638,7 @@ is
    --  object of ISO 32000-2 11.7.4.4 that differs from a fill then a stroke:
    --  both inks keep plates, equal alphas, and an alpha, blend mode or soft mask.
    function Overprint_Group (Item : DC.Command) return Boolean is
-     (Plate_Pass > 0 and then Item.Ink /= 0
+     (Plate_Pass > 0 and then Overprint and then Item.Ink /= 0
       and then (for some K of Data.Inks (Item.Ink).Fill.Keep => K)
       and then (for some K of Data.Inks (Item.Ink).Stroke.Keep => K)
       and then Item.Fill_Alpha = Item.Stroke_Alpha

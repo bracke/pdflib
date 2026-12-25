@@ -11,7 +11,8 @@ procedure Execute_Plates
    Transfers  : Transfer_Map_Access;
    Conditions : Optional_Content_States.Flags_Access;
    Op         : in out Budgets.Operation;
-   Result     : out Status)
+   Result     : out Status;
+   Overprint  : Boolean := True)
 is
    package CS renames Pdflib.Internal.Colour_Spaces;
    use type Functions.Profile_Id;
@@ -176,10 +177,12 @@ begin
       Allocate (Rest);
    end if;
    if Result = Success then
-      Execute (Data, Device, Area, Grid, Paper, Process.all, Transfers, Conditions, Op, Result, Pass => 1);
+      Execute (Data, Device, Area, Grid, Paper, Process.all, Transfers, Conditions, Op, Result, Pass => 1,
+               Overprint => Overprint);
    end if;
    if Result = Success then
-      Execute (Data, Device, Area, Grid, Paper, Rest.all, null, Conditions, Op, Result, Pass => 2);
+      Execute (Data, Device, Area, Grid, Paper, Rest.all, null, Conditions, Op, Result, Pass => 2,
+               Overprint => Overprint);
    end if;
    if Result = Success then
       Show_Process;
@@ -187,7 +190,8 @@ begin
    for Pass in 2 .. Passes loop
       exit when Result /= Success;
       if Pass > 2 then
-         Execute (Data, Device, Area, Grid, Paper, Rest.all, null, Conditions, Op, Result, Pass => Pass);
+         Execute (Data, Device, Area, Grid, Paper, Rest.all, null, Conditions, Op, Result, Pass => Pass,
+                     Overprint => Overprint);
          exit when Result /= Success;
       end if;
       Show_Spots (Pass);

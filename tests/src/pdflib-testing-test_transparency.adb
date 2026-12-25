@@ -54,7 +54,8 @@ package body Pdflib.Testing.Test_Transparency is
       Width     : Positive;
       Height    : Positive;
       Resources : String := "";
-      Objects   : Extra_List := No_Extra) return Byte_Array
+      Objects   : Extra_List := No_Extra;
+      Page      : String := "") return Byte_Array
    is
       W : Writer.Writer;
    begin
@@ -62,7 +63,7 @@ package body Pdflib.Testing.Test_Transparency is
       W.Object (1, "<< /Type /Catalog /Pages 2 0 R >>");
       W.Object (2, "<< /Type /Pages /Kids [3 0 R] /Count 1 >>");
       W.Object (3, "<< /Type /Page /Parent 2 0 R /MediaBox [0 0" & Width'Image & Height'Image & "]"
-                & " /Resources << " & Resources & " >> /Contents 4 0 R >>");
+                & " /Resources << " & Resources & " >> /Contents 4 0 R " & Page & ">>");
       W.Stream (4, "", Content);
       for K in Objects'Range loop
          if Objects (K).Stream then
@@ -834,7 +835,8 @@ package body Pdflib.Testing.Test_Transparency is
       Register_Routine (T, Functions_Shadings_Patterns'Access,
                         "P11-02 functions 0/2/3, axial/radial Extend, tiling and shading patterns, clipping");
       Register_Routine (T, Cubic_Functions'Access, "D37-01 type 0 functions with Order 3 (cubic spline)");
-      Register_Routine (T, Painting_Gaps'Access, "D37-02.. blend modes, BG/UCR, stencil patterns, shading ExtGState");
+      Register_Routine (T, Painting_Gaps'Access, "D37-02 D37-03 D37-04 D37-05 D37-06 blend modes, pattern ExtGState,"
+                        & " stencil patterns, BG/UCR, CMYK page groups");
       Register_Routine (T, Mesh_Shadings'Access,
                         "P11-02 shading types 1 and 4-7: meshes, patches, flags, Function, Indexed, damage, pieces");
       Register_Routine (T, Shading_Edges'Access,

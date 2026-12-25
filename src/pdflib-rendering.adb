@@ -181,8 +181,9 @@ package body Pdflib.Rendering is
       Op      : in out Internal.Budgets.Operation;
       Result  : out Status) is
    begin
-      if Options.Simulate_Overprint and then Data.Overprint then
-         Engine.Execute_Plates (Data, Device, Area, Grid_Of (Options.Samples), Back, Band, Map, Shown, Op, Result);
+      if DD.Uses_Plates (Data, Options.Simulate_Overprint) then
+         Engine.Execute_Plates (Data, Device, Area, Grid_Of (Options.Samples), Back, Band, Map, Shown, Op, Result,
+                                Overprint => Options.Simulate_Overprint);
       else
          Engine.Execute (Data, Device, Area, Grid_Of (Options.Samples), Back, Band, Map, Shown, Op, Result);
       end if;

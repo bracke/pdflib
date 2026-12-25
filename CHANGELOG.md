@@ -191,6 +191,13 @@
   full-width and superscript forms, compatibility jamo and squared units such as ㎏ match their plain letters,
   every match keeping the original characters and quads. `Search_Options.Turkic_Folding` folds I to ı and İ (or
   I + U+0307) to i with `Case_Fold` (CaseFolding status T). Both off by default (SPECIFICATION D35, D35-01..05).
+- The last colour and painting gaps (SPECIFICATION D37): type 0 functions with Order 3 interpolate as
+  Catmull-Rom cubic splines (up to 4 inputs); unknown blend modes paint as Normal (a warning for a single
+  unknown name); a shading pattern's /ExtGState is in effect while it paints; stencil masks paint with tiling
+  and shading patterns; BG, BG2, UCR and UCR2 apply where RGB is converted to CMYK on the plates
+  (`Display_Commands.Command.Black_Generation`); a page whose group is /CS /DeviceCMYK and that uses
+  transparency blends on the CMYK plates, as Ghostscript and MuPDF do. None of these is reported as
+  unsupported any more; Type 4 functions are still never run.
 - Word segmentation for whole-word search (SPECIFICATION D36): `Search_Options.Whole_Word` now accepts a match
   that starts and ends on a UAX #29 word boundary (Unicode 17.0.0, every line of WordBreakTest.txt passes) of
   the original page text and covers its characters wholly; runs of Thai, Lao, Khmer and Myanmar are divided

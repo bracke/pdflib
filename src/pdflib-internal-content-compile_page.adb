@@ -122,6 +122,11 @@ is
       C.Condition := Combined;
    end Enter_Condition;
 
+   --  Records in Target whether Item composites with transparency: a constant
+   --  alpha below 1, a blend mode, a soft mask, a knockout group, or an image
+   --  with an alpha (SPECIFICATION D37: where a CMYK page group matters).
+   procedure Note_Transparency (Item : DC.Command) is separate;
+
    procedure Emit (Item : DC.Command) is
       Inked : DC.Command := Item;
    begin
@@ -138,6 +143,7 @@ is
       if Result /= Success then
          return;
       end if;
+      Note_Transparency (Inked);
       Reserve (DD.Command_Bytes);
       if Result = Success then
          if C.Sub.Is_Empty then
@@ -496,6 +502,14 @@ is
    --  TR and TR2: Raw (the entry's value, possibly a reference) becomes the
    --  current transfer function set.
    procedure Set_Transfer (Raw : Objects.Object) is separate;
+
+   --  Reads the page's transparency group: a DeviceCMYK blending space sets
+   --  Target.CMYK_Group (SPECIFICATION D37); Page_Resources resolve its /CS.
+   procedure Read_Page_Group (Page_Resources : Objects.Object) is separate;
+
+   --  Makes the page's output intent profile, if any, the list's DeviceCMYK
+   --  profile (SPECIFICATION D30).
+   procedure Use_Output_Intent is separate;
 
    --  Sets the black-generation (Removal False: BG, BG2) or undercolour-removal
    --  (UCR, UCR2) function of the graphics state to Raw (SPECIFICATION D37).
@@ -945,28 +959,17 @@ begin
    if Result /= Success then
       return;
    end if;
-   if Output_Intent /= null then
-      Output_Intents.Obtain_Page (Output_Intent, Walk, Page_Dictionary, Catalog, OI, Result);
-      if Result /= Success then
-         return;
-      end if;
-      if OI.Found then
-         declare
-            Before : constant Byte_Count := Functions.Footprint (Target.Functions);
-            Id     : Functions.Profile_Id;
-         begin
-            Functions.Add_Profile (Target.Functions, OI.Profile, OI.Reference, Id);
-            Functions.Set_Device_CMYK (Target.Functions, Id);
-            Reserve (Functions.Footprint (Target.Functions) - Before);
-            if Result /= Success then
-               return;
-            end if;
-         end;
-      end if;
+   Use_Output_Intent;
+   if Result /= Success then
+      return;
    end if;
    C.GS.CTM := To_Canonical;
    C.Default_Space := To_Canonical;
    Walk.Direct (Resources, Page_Resources, Result);
+   if Result /= Success then
+      return;
+   end if;
+   Read_Page_Group (Page_Resources);
    if Result /= Success then
       return;
    end if;

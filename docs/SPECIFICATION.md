@@ -1321,3 +1321,64 @@ during implementation that refine it.
     those groups as pdflib does); Poppler and Ghostscript rrrrrrrrr at both (no usage application; also
     with `-dPrinted`, which leaves the PrintState OFF group shown). None of the three applies Print or
     Export usage from a command line, so those follow the clause alone.
+- D37 (after phase 16, 2026-12-25, at the user's request to close the remaining colour and painting gaps, and
+  the decisions: CMYK page groups, 32 spot plates kept): six features that were Unsupported_Feature (Strict)
+  or omitted (Best_Effort) are implemented.
+  - Type 0 functions with Order 3 (ISO 32000-2 7.10.2): cubic spline interpolation, read as the Catmull-Rom
+    spline through the samples (its weights for a fraction t: (-t³ + 2t² - t) / 2, (3t³ - 5t² + 2) / 2,
+    (-3t³ + 4t² + t) / 2, (t³ - t²) / 2), neighbours beyond the table clamped to its edge, for functions of
+    at most `Functions.Max_Cubic_Inputs` = 4 inputs (4^4 = 256 samples per output) and in each dimension of
+    at least 4 samples; other dimensions and functions of more inputs interpolate linearly, as the clause
+    allows ("If Order is 3 and the Size of a dimension is less than 4, linear interpolation"). Outputs are
+    clipped to /Range as before. Compared: Ghostscript 10.02.1 within 3 levels on the D37-01 wave;
+    MuPDF 1.23.10 ignores Order (linear).
+  - Unknown blend modes (8.4.5 Table 57, 11.3.5): an unrecognised name is Normal with a warning
+    `Resource_Invalid`; an array without a recognised mode is Normal without a warning (the table: "shall
+    use the first blend mode in the array that it recognises, or Normal if it recognises none").
+  - A shading pattern's /ExtGState (8.7.4.3, Table 76) is in effect while the pattern paints, by sh-like
+    fills, strokes, text and stencil masks: applied over the current graphics state before the paint and
+    the state restored afterwards (the clip the paint itself adds is kept). For a fill, the entries that
+    do not concern filling (LW LC LJ ML D Font FL SM SA TK, CA, OP) are skipped; for a stroke likewise
+    with ca and op. A /ExtGState that is not a dictionary is `Pattern_Invalid`. Compared: Ghostscript,
+    MuPDF and Poppler 24.02 ignore the entry; pdflib follows the clause.
+  - Stencil masks painted with a pattern (8.9.6.2): the pattern paints where the mask marks, as a path fill
+    paints its shape: the coverage of the image's box keeps the samples at or above 0.5 of the mask (with
+    /Interpolate as for images), then the pattern fills that coverage, tiling or shading, with the
+    pattern's own state. Compared on the D37-04 checkerboard: mean absolute difference per channel from
+    Ghostscript 0.19, MuPDF 0.64, Poppler 1.20 with a shading; identical to Ghostscript and MuPDF (0.00),
+    Poppler 2.67 with a tiling pattern.
+  - Black generation and undercolour removal (10.4.2.4; Table 57 BG, BG2, UCR, UCR2, BG2 and UCR2 first,
+    /Default the device default): each function of one input and one output (types 0, 2, 3; Type 4 is
+    never run, Best_Effort keeping the default) is sampled at 1,025 points; a pair is stored once per list
+    (`Display_Data.Black_Set`, 8 KiB reserved) and painting commands carry it
+    (`Display_Commands.Command.Black_Generation`, 0: the default). The conversion is used wherever RGB
+    becomes CMYK, which is only on the plates (D33, and the CMYK page groups below): c, m, y the
+    complements, k their minimum, cyan = c - UCR (k), likewise magenta and yellow, black = BG (k), each
+    clipped to 0 .. 1; for DeviceRGB paints and the RGB of images and shadings without their own plate
+    values. pdflib's device default is no black generation and no undercolour removal (black 0), which
+    10.4.2.4 leaves to the device and which gives back exactly the RGB colour on display. Compared:
+    identical to Ghostscript's tiffsep separations with -dUseFastColor (C 153, M 102, Y 51, K 102 for RGB
+    0.2 0.4 0.6 under BG k, UCR k / 2; C 204, M 153, Y 102, K 0 without).
+  - The page group's colour space is the page's blending space (11.4.7, 11.6.6): a page whose /Group is
+    /S /Transparency with /CS DeviceCMYK (or an ICCBased space of four components) and that uses
+    transparency (a constant alpha below 1, a blend mode other than Normal, a soft mask, a knockout group or
+    an image with an alpha, `Display_Data.Snapshot.Transparent`) is composited on the CMYK plates of D33
+    and shown from them; a page whose painting is opaque gives the same result in RGB and keeps the faster
+    RGB path. On such a page without the overprint simulation (`Simulate_Overprint` False) inks knock out
+    every plate. A page group that is malformed or whose /CS does not resolve is a warning
+    (`Resource_Invalid`) and the page blends in RGB, as before. Nested groups whose /CS differs from the
+    page's blending space (DeviceGray, DeviceRGB in a CMYK page, DeviceCMYK in an RGB page) remain
+    approximated (`Approximate_Colour`). Compared on CMYK black at alpha 0.5 over red: pdflib composes
+    C 0, M 0.5, Y 0.5, K 0.5, shown 128 64 64 with its (1 - c) (1 - k) (D33); MuPDF composes the same
+    tints and shows 129 1 1 with 1 - min (1, c + k); Ghostscript, through its ICC profiles, 143 87 69;
+    all three give 128 0 0 (145 16 16) for an RGB page group or none.
+  - The 33rd and later spot colorant of a page is still drawn through its alternate as process colour
+    (`Approximate_Colour`): 32 spot plates is a documented limit (Ghostscript's tiffsep has 56).
+  - Tests: D37-01 (`Pdflib.Testing.Test_Transparency`, Cubic_Functions) a five-sample wave, a 3- and
+    2-sample table, a four- and five-input DeviceN tint transform; D37-02..06 (Painting_Gaps) unknown and
+    array blend modes (02), pattern ExtGState for fills, strokes, after the paint and inside q/Q (03),
+    stencil masks with shadings, tiling patterns and a pattern with /ca (04), BG/UCR with identity, half
+    and negative functions, BG2 /Default and an RGB page (05), CMYK, RGB, absent and unresolvable page
+    groups, opaque and transparent pages and the overprint switch (06). P06-02 now expects the stencil
+    mask with a pattern and the shading pattern with an ExtGState to be drawn. Every new check fails on the
+    source before D37; the knockout switch's check fails with the switch forced on.

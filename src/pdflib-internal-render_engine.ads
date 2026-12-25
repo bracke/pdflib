@@ -70,6 +70,8 @@ package Pdflib.Internal.Render_Engine is
    --  @param Pass 0 renders RGB; 1 .. Max_Passes render the plates 3 * Pass - 2 ..
    --  3 * Pass of the overprint simulation (Display_Data.Plate) as additive
    --  values in place of red, green and blue (Execute_Plates).
+   --  @param Overprint On the plates: whether paints keep the plates their
+   --  inks keep (overprint); False knocks every plate out.
    procedure Execute
      (Data       : Display_Data.Snapshot;
       Device     : Geometry.Matrix;
@@ -81,12 +83,14 @@ package Pdflib.Internal.Render_Engine is
       Conditions : Optional_Content_States.Flags_Access;
       Op         : in out Budgets.Operation;
       Result     : out Status;
-      Pass       : Natural := 0)
+      Pass       : Natural := 0;
+      Overprint  : Boolean := True)
    with Pre => Pass <= Max_Passes;
 
    --  Renders Data as Execute does, but composited on ink plates: the
    --  process colorants and the spot plates of its store (SPECIFICATION
-   --  D33), with the overprint parameters of its inks, three plates per
+   --  D33; for a DeviceCMYK page group, D37), with the overprint parameters
+   --  of its inks when Overprint, three plates per
    --  pass in accounted buffers; the plates are then shown in sRGB: the
    --  process plates through the store's DeviceCMYK profile (or naively),
    --  multiplied in linear light with the appearance of every spot plate
@@ -104,6 +108,7 @@ package Pdflib.Internal.Render_Engine is
    --  @param Conditions As for Execute.
    --  @param Op Accounting, cancellation and diagnostics.
    --  @param Result Success, Cancelled, Resource_Limit_Exceeded or Invalid_Argument.
+   --  @param Overprint Whether inks keep plates (the overprint simulation).
    procedure Execute_Plates
      (Data       : Display_Data.Snapshot;
       Device     : Geometry.Matrix;
@@ -114,7 +119,8 @@ package Pdflib.Internal.Render_Engine is
       Transfers  : Transfer_Map_Access;
       Conditions : Optional_Content_States.Flags_Access;
       Op         : in out Budgets.Operation;
-      Result     : out Status);
+      Result     : out Status;
+      Overprint  : Boolean := True);
 
    --  Applies the transfer sets of Transfers to the straight colour of
    --  premultiplied Pixels (the pixel K of Transfers'First + K at Pixels'First + 4 K).

@@ -160,7 +160,8 @@ procedure Draw_Stream (Raw : Objects.Object; Stream : Objects.Object; Appearance
       Space : CS.Space;
    begin
       if Objects.Has_Key (G, "CS") then
-         --  Blending happens in RGB; other group spaces are approximated.
+         --  Blending happens in the page's space (RGB, or DeviceCMYK for a CMYK
+         --  page group: SPECIFICATION D37); other group spaces are approximated.
          Resolve_Space (Objects.Get (G, "CS"), Space);
          if Result /= Success then
             return;
@@ -172,7 +173,7 @@ procedure Draw_Stream (Raw : Objects.Object; Stream : Objects.Object; Appearance
          if CS."/=" (Space.Family, CS.Device) then
             --  Calibrated blending spaces are not supported in V1.
             Later_Phase (Diag.Colour_Space_Unsupported);
-         elsif Space.Device /= DC.Device_RGB then
+         elsif Space.Device /= (if Target.CMYK_Group then DC.Device_CMYK else DC.Device_RGB) then
             Op.Messages.Flag (Diag.Approximate_Colour);
          end if;
       end if;

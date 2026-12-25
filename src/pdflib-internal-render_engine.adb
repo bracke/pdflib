@@ -279,7 +279,8 @@ package body Pdflib.Internal.Render_Engine is
       Conditions : Optional_Content_States.Flags_Access;
       Op         : in out Budgets.Operation;
       Result     : out Status;
-      Pass       : Natural := 0) is separate;
+      Pass       : Natural := 0;
+      Overprint  : Boolean := True) is separate;
 
    procedure Execute_Plates
      (Data       : Display_Data.Snapshot;
@@ -291,6 +292,7 @@ package body Pdflib.Internal.Render_Engine is
       Transfers  : Transfer_Map_Access;
       Conditions : Optional_Content_States.Flags_Access;
       Op         : in out Budgets.Operation;
-      Result     : out Status) is separate;
+      Result     : out Status;
+      Overprint  : Boolean := True) is separate;
 
 end Pdflib.Internal.Render_Engine;
