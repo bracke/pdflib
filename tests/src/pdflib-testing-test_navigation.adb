@@ -254,7 +254,7 @@ package body Pdflib.Testing.Test_Navigation is
       --  A visible annotation without appearance: explicit.
       declare
          Missing_AP : constant Byte_Array :=
-           Annotated_Page ("4 0 R 5 0 R", [4 => O ("<< /Type /Annot /Subtype /Redact /Rect [10 10 30 30] /F 4 >>"),
+           Annotated_Page ("4 0 R 5 0 R", [4 => O ("<< /Type /Annot /Subtype /3D /Rect [10 10 30 30] /F 4 >>"),
                                            5 => O ("<< /Type /Annot /Subtype /Link /Rect [40 10 60 30] >>")]);
          List     : DL.Display_List;
          Messages : Diagnostics.Diagnostic_List;

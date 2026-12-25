@@ -71,11 +71,13 @@ package Pdflib.Internal.Appearance_Text is
    --  The codes a font gives Unicode characters, and their widths.
    type Encoder is private;
 
-   --  Builds the encoder of a loaded simple font.
+   --  Builds the encoder of a loaded font: a simple font (Type3 included) or
+   --  a horizontal composite font, whose two-byte codes are searched
+   --  (SPECIFICATION D38).
    --  @param Item The encoder.
-   --  @param Face A loaded simple (not composite) font.
+   --  @param Face A loaded font, not vertical.
    procedure Build (Item : out Encoder; Face : Fonts.Font)
-   with Pre => not Fonts.Is_Composite (Face);
+   with Pre => not Fonts.Vertical (Face);
 
    --  Builds an encoder that takes characters below 256 as codes
    --  themselves (check box and radio button marks in ZapfDingbats).
@@ -93,10 +95,12 @@ package Pdflib.Internal.Appearance_Text is
    --  A glyph of encoded text.
    --  @field Kind Normal, Space or Break.
    --  @field Code The font code (Normal and Space).
+   --  @field Wide Whether the code has two bytes (a composite font).
    --  @field Width The advance in thousandths of the font size.
    type Glyph is record
       Kind  : Glyph_Kind := Normal;
-      Code  : Byte := 0;
+      Code  : Natural range 0 .. 65_535 := 0;
+      Wide  : Boolean := False;
       Width : Long_Float := 0.0;
    end record;
 
@@ -151,12 +155,22 @@ private
 
    use type Byte;
 
-   package Code_Maps is new Ada.Containers.Ordered_Maps (Natural, Byte);
+   --  A code that shows one character: its value, width and whether the
+   --  font has its glyph (not .notdef).
+   type Code_Entry is record
+      Code  : Natural range 0 .. 65_535 := 0;
+      Width : Long_Float := 0.0;
+      Found : Boolean := False;
+   end record;
 
-   --  Codes (S) is the lowest code that shows only the character S;
-   --  Direct: characters below 256 are their own codes.
+   package Code_Maps is new Ada.Containers.Ordered_Maps (Natural, Code_Entry);
+
+   --  Codes (S) is the lowest code that shows only the character S, one with
+   --  its glyph preferred; Direct: characters below 256 are their own codes;
+   --  Wide: the codes have two bytes.
    type Encoder is record
       Direct : Boolean := False;
+      Wide   : Boolean := False;
       Codes  : Code_Maps.Map;
       Widths : Width_Table := [others => 0.0];
    end record;

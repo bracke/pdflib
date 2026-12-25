@@ -374,6 +374,28 @@ package body Pdflib.Internal.Appearance_Text is
       elsif Name in "Approved" | "Final" | "ForPublicRelease" then "0 0.5 0"
       else "0 0 0.8");
 
+   --  Records Code (Width, Found) for the character the font maps Glyph to,
+   --  unless a code is known for it already (a known one without its glyph
+   --  gives way to one with it).
+   procedure Note_Code (Item : in out Encoder; Face : Fonts.Font; Glyph : Fonts.Glyph_Code; Code : Natural;
+                        Width : Long_Float) is
+      Mapping : Fonts.Text_Mapping;
+   begin
+      Fonts.Map_Text (Face, Glyph, Mapping);
+      if Mapping.Count = 1 then
+         declare
+            Known : constant Code_Maps.Cursor := Item.Codes.Find (Mapping.Scalars (1));
+         begin
+            if not Code_Maps.Has_Element (Known) then
+               Item.Codes.Insert (Mapping.Scalars (1), (Code, Width, Glyph.Found));
+            elsif Glyph.Found and then not Code_Maps.Element (Known).Found then
+               Item.Codes.Replace_Element (Known, (Code, Width, True));
+            end if;
+         end;
+      end if;
+   end Note_Code;
+
+   --  The one-byte codes of a simple font (Next gives every width, Type3 ones too, in thousandths of text space).
    procedure Build_Widths (Item : in out Encoder; Face : Fonts.Font) is
    begin
       for C in Byte loop
@@ -384,28 +406,42 @@ package body Pdflib.Internal.Appearance_Text is
             Fonts.Next (Face, [1 => C], Position, Glyph);
             Item.Widths (C) := Glyph.Width;
             if not Item.Direct then
-               declare
-                  Mapping : Fonts.Text_Mapping;
-               begin
-                  Fonts.Map_Text (Face, Glyph, Mapping);
-                  if Mapping.Count = 1 and then not Item.Codes.Contains (Mapping.Scalars (1)) then
-                     Item.Codes.Insert (Mapping.Scalars (1), C);
-                  end if;
-               end;
+               Note_Code (Item, Face, Glyph, Natural (C), Item.Widths (C));
             end if;
          end;
       end loop;
    end Build_Widths;
 
+   --  The two-byte codes of a composite font (one-byte and longer codes of its CMap are not used).
+   procedure Build_Wide (Item : in out Encoder; Face : Fonts.Font) is
+   begin
+      for Code in 0 .. 65_535 loop
+         declare
+            Glyph    : Fonts.Glyph_Code;
+            Position : Natural := 1;
+         begin
+            Fonts.Next (Face, [Byte (Code / 256), Byte (Code mod 256)], Position, Glyph);
+            if Position = 3 and then Glyph.Length = 2 then
+               Note_Code (Item, Face, Glyph, Code, Glyph.Width);
+            end if;
+         end;
+      end loop;
+   end Build_Wide;
+
    procedure Build (Item : out Encoder; Face : Fonts.Font) is
    begin
-      Item := (Direct => False, Codes => Code_Maps.Empty_Map, Widths => [others => 0.0]);
-      Build_Widths (Item, Face);
+      Item := (Direct => False, Wide => Fonts.Is_Composite (Face), Codes => Code_Maps.Empty_Map,
+               Widths => [others => 0.0]);
+      if Item.Wide then
+         Build_Wide (Item, Face);
+      else
+         Build_Widths (Item, Face);
+      end if;
    end Build;
 
    procedure Build_Direct (Item : out Encoder; Face : Fonts.Font) is
    begin
-      Item := (Direct => True, Codes => Code_Maps.Empty_Map, Widths => [others => 0.0]);
+      Item := (Direct => True, Wide => False, Codes => Code_Maps.Empty_Map, Widths => [others => 0.0]);
       Build_Widths (Item, Face);
    end Build_Direct;
 
@@ -420,16 +456,16 @@ package body Pdflib.Internal.Appearance_Text is
       Space_Code : constant Code_Maps.Cursor := Item.Codes.Find (32);
       K : Natural := Text'First;
 
-      procedure Add (Kind : Glyph_Kind; Code : Byte) is
+      procedure Add (Kind : Glyph_Kind; Code : Code_Entry) is
       begin
-         Glyphs.Append (Glyph'(Kind => Kind, Code => Code, Width => Item.Widths (Code)));
+         Glyphs.Append (Glyph'(Kind => Kind, Code => Code.Code, Wide => Item.Wide, Width => Code.Width));
       end Add;
 
       --  The glyph of scalar S in a direct (Latin-1 coded) encoder.
       procedure Add_Direct (S : Natural) is
       begin
          if S in 0 .. 255 and then S not in 9 | 10 | 13 then
-            Add ((if S = 32 then Space else Normal), Byte (S));
+            Add ((if S = 32 then Space else Normal), (S, Item.Widths (Byte (S)), True));
          elsif S not in 0 .. 31 then
             Missing := True;
          end if;
@@ -461,7 +497,7 @@ package body Pdflib.Internal.Appearance_Text is
             S : constant Natural := Wide_Wide_Character'Pos (Text (K));
          begin
             if S in 10 | 13 and then Lines then
-               Glyphs.Append (Glyph'(Kind => Break, Code => 0, Width => 0.0));
+               Glyphs.Append (Glyph'(Kind => Break, others => <>));
                if S = 13 and then K < Text'Last and then Wide_Wide_Character'Pos (Text (K + 1)) = 10 then
                   K := K + 1;
                end if;
@@ -538,13 +574,19 @@ package body Pdflib.Internal.Appearance_Text is
 
    function Hex (Glyphs : Glyph_Vectors.Vector; Item : Line) return String is
       Digit  : constant String := "0123456789ABCDEF";
-      Result : String (1 .. 2 * Natural'Max (0, Item.Last - Item.First + 1) + 2);
+      Wide   : constant Boolean := Item.Last >= Item.First and then Glyphs (Item.First).Wide;
+      Result : String (1 .. (if Wide then 4 else 2) * Natural'Max (0, Item.Last - Item.First + 1) + 2);
       P      : Positive := 2;
    begin
       Result (1) := '<';
       for K in Item.First .. Item.Last loop
-         Result (P) := Digit (Natural (Glyphs (K).Code) / 16 + 1);
-         Result (P + 1) := Digit (Natural (Glyphs (K).Code) mod 16 + 1);
+         if Wide then
+            Result (P) := Digit (Glyphs (K).Code / 4_096 + 1);
+            Result (P + 1) := Digit (Glyphs (K).Code / 256 mod 16 + 1);
+            P := P + 2;
+         end if;
+         Result (P) := Digit (Glyphs (K).Code / 16 mod 16 + 1);
+         Result (P + 1) := Digit (Glyphs (K).Code mod 16 + 1);
          P := P + 2;
       end loop;
       Result (Result'Last) := '>';

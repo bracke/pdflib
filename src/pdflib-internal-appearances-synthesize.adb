@@ -399,15 +399,12 @@ is
       begin
          if Objects.Kind (Font_Dict) = Objects.Dictionary_Object then
             declare
-               Subtype_Name : constant Objects.Object := Get (Font_Dict, "Subtype");
-               Saved        : constant Diagnostics.Diagnostic_List := Walk.Op.Messages.all;
-               Outcome      : Status;
+               Saved   : constant Diagnostics.Diagnostic_List := Walk.Op.Messages.all;
+               Outcome : Status;
             begin
-               if Objects.Is_Name (Subtype_Name, "Type0") or else Objects.Is_Name (Subtype_Name, "Type3") then
-                  raise Unavailable_Entry;   --  two-byte codes and glyph procedures are not generated
-               end if;
+               --  Simple, Type3 and horizontal Type0 fonts (SPECIFICATION D38); a vertical one is unusable here.
                Fonts.Load (Walk, Font_Dict, Font_Substitutes.None, Faces (1), Outcome);
-               if Outcome = Success and then not Fonts.Is_Composite (Faces (1)) then
+               if Outcome = Success and then not Fonts.Vertical (Faces (1)) then
                   Chosen := 1;
                   Font_Resource := Raw;
                   Texts.Build (Encoder, Faces (1));
@@ -547,6 +544,21 @@ is
    --  Text markup over the quadrilaterals of /QuadPoints, in the corner
    --  order viewers use (upper left, upper right, lower left, lower right).
    procedure Markup is separate;
+
+   --  A Redact annotation not yet applied (ISO 32000-2 12.5.6.23): the outline
+   --  of each quadrilateral, or of Rect, in /C (red without it), as viewers mark
+   --  the regions before redaction (SPECIFICATION D38).
+   procedure Redact is separate;
+
+   --  The XObject Place_Icon draws (/I0 of the resources), or null.
+   Icon_Resource : Objects.Object := Objects.Null_Value;
+
+   --  Draws the form XObject or image Raw (a reference) in Box, clipped to it,
+   --  as the icon fit dictionary Fit places it (SPECIFICATION D38).
+   procedure Place_Icon (Raw : Objects.Object; Fit : Objects.Object; Box : Point_Pair) is separate;
+
+   --  A Movie's poster image, or a Screen's /MK background, border and icon (SPECIFICATION D38).
+   procedure Media is separate;
 
    ------------------------------------------------------------------
    --  Text and icon annotations (SPECIFICATION D21)
@@ -776,7 +788,7 @@ is
    function Is_Supported return Boolean is
      (Annotation_Kind in "Link" | "Square" | "Circle" | "Line" | "Polygon" | "PolyLine" | "Ink" | "Highlight"
         | "Underline" | "StrikeOut" | "Squiggly" | "Widget" | "FreeText" | "Text" | "Caret" | "FileAttachment"
-        | "Sound" | "Stamp");
+        | "Sound" | "Stamp" | "Redact" | "Movie" | "Screen");
 
    --  /Rect, normalized.
    procedure Read_Rect is
@@ -794,7 +806,8 @@ is
    begin
       Stroke_Op := To_Unbounded_String
         (Colour (Objects.Get (Dict, "C"), True,
-                 (if Annotation_Kind = "Link" then "" elsif Annotation_Kind = "Highlight" then "1 1 0 RG" else "0 G")));
+                 (if Annotation_Kind = "Link" then "" elsif Annotation_Kind = "Highlight" then "1 1 0 RG"
+                  elsif Annotation_Kind = "Redact" then "1 0 0 RG" else "0 G")));
       Fill_Op := To_Unbounded_String
         (if Annotation_Kind = "Highlight" then Colour (Objects.Get (Dict, "C"), False, "1 1 0 rg")
          else Colour (Objects.Get (Dict, "IC"), False, ""));
@@ -821,6 +834,10 @@ is
          Caret;
       elsif Annotation_Kind = "Stamp" then
          Stamp;
+      elsif Annotation_Kind = "Redact" then
+         Redact;
+      elsif Annotation_Kind in "Movie" | "Screen" then
+         Media;
       else
          Markup;
       end if;
@@ -874,6 +891,16 @@ is
          Content := "/A gs " & Text;
       else
          Content := Text;
+      end if;
+      if not Objects.Is_Null (Icon_Resource) then
+         declare
+            Table : Objects.Object;
+            B2    : Objects.Dictionary_Builder;
+         begin
+            B2.Insert ("I0", Icon_Resource, Inserted);
+            B2.Finish (Table);
+            Builder.Insert ("XObject", Table, Inserted);
+         end;
       end if;
       if not Objects.Is_Null (Font_Resource) then
          declare

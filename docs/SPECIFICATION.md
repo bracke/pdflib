@@ -1382,3 +1382,39 @@ during implementation that refine it.
     groups, opaque and transparent pages and the overprint switch (06). P06-02 now expects the stencil
     mask with a pattern and the shading pattern with an ExtGState to be drawn. Every new check fails on the
     source before D37; the knockout switch's check fails with the switch forced on.
+- D38 (after phase 16, 2026-12-25, at the user's request to add the missing annotation appearances): annotations
+  without an appearance stream whose look follows from their entries are synthesized (as D21), and form text may
+  use Type0 and Type3 /DR fonts. Each was Unsupported_Feature (Strict) or omitted (Best_Effort) before.
+  - Redact (ISO 32000-2 12.5.6.23) before it is applied: the outline of each /QuadPoints quadrilateral, else of
+    Rect, stroked in /C (red when /C is absent, an empty /C draws nothing) with the border width (1 when 0). The
+    standard gives no look; MuPDF draws the same red outline. Malformed /QuadPoints are a warning and draw nothing.
+  - Push buttons (12.7.5.2.2): the /MK /I icon (a form or image XObject) and /CA caption arranged by /MK /TP
+    (Table 192: 0 caption only, the default; 1 icon only; 2 caption below, 3 above, 4 right of and 5 left of the
+    icon; 6 caption over the icon), the caption's share one line high (2, 3) or as wide as its text (4, 5). The
+    icon is placed by /MK /IF (Table 250): SW A (default), B (only when bigger), S (only when smaller), N (never);
+    S P proportional (default) or A anamorphic; A the leftover's distribution (default 0.5 0.5); FB true fits the
+    annotation's Rect without its border (TP 1 and 6 only). An icon is measured by an image's Width and Height or
+    a form's BBox under its /Matrix. A malformed IF entry is a warning. Neither MuPDF nor Poppler draws /MK /I
+    icons of a button without an appearance.
+  - Screen (12.5.6.18): its /MK background, border colour and icon (placed as above inside the border); Movie
+    (12.5.6.17): a /Movie /Poster image stream, placed proportionally and centred in Rect. A poster taken from the
+    movie file (/Poster true) and a Movie without a poster stream stay `Unavailable_Static_Appearance`, as do the
+    subtypes with no static content outside an appearance stream: PrinterMark, TrapNet, Watermark, 3D,
+    Projection, RichMedia and unknown subtypes.
+  - Text-field values (/V, /RV) held in text streams (7.9.3), decoded through the stream's filters, PDFDocEncoding
+    or UTF-16 with its byte order mark.
+  - Form text in /DR fonts of type Type3 (glyph widths through the font matrix, as for text in content) and Type0
+    with a horizontal CMap: every two-byte code of the font is mapped through its ToUnicode or CID-to-Unicode
+    mapping, and a character is shown with its lowest code, one whose glyph the font has (not .notdef) preferred,
+    since subset fonts lack many CIDs of their collection. A vertical Type0 font, and one-byte or longer codes of a
+    Type0 font's CMap, are not used: such a font is a `Font_Invalid` warning and the text uses the standard 14
+    font its name suggests, as for other unusable /DR fonts. Building the code table walks 65,536 codes once per
+    synthesized annotation (a few milliseconds).
+  - Tests: D38-01..04 (`Pdflib.Testing.Test_Annotation_Text`, Missing_Kinds) Redact with and without /C and
+    quadrilaterals, transparent and malformed (01); push-button icons under TP 0, 1, 2, 5 and 6 and IF SW A, B, N,
+    S A, FB and a malformed A, Screen backgrounds and icons, Movie posters, a poster from the file and a Movie
+    without one (02); stream values in PDFDocEncoding and UTF-16 (03); a Type0 font whose first code for a
+    character has no glyph, a vertical Type0 font and a Type3 font with a 0.002 font matrix right aligned (04).
+    The earlier checks that expected these to be missing now use a 3D annotation, or expect the drawing. Run
+    against the source before D38, each part (Redact, push buttons, Screen and Movie, stream values, Type0, Type3)
+    fails at its first check; breaking the glyph preference or scaling Type3 widths twice fails D38-04.

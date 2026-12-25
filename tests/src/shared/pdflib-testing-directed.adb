@@ -223,7 +223,7 @@ package body Pdflib.Testing.Directed is
             Resource_Limit_Exceeded, D.Limit_Exceeded),
          C ("InkList entry that is not a point list", Annotation_Page ("/Subtype /Ink /Rect [0 0 10 10] /InkList [7]"),
             At_Build, Success, D.Object_Malformed),
-         C ("no synthesized appearance for a Redact", Annotation_Page ("/Subtype /Redact /Rect [0 0 10 10]"),
+         C ("no synthesized appearance for a 3D annotation", Annotation_Page ("/Subtype /3D /Rect [0 0 10 10]"),
             At_Build, Unsupported_Feature, D.Annotation_Appearance_Missing),
          C ("FreeText DA with a string operand", Annotation_Page ("/Subtype /FreeText /Rect [0 0 10 10]"
                                                                   & " /DA ((x) Tj) /Contents (a)"),

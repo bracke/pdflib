@@ -2,6 +2,8 @@ with Ada.Numerics.Long_Elementary_Functions;
 with Ada.Strings.Wide_Wide_Unbounded;
 with Pdflib.Diagnostics;
 with Pdflib.Internal.Appearance_Text;
+with Pdflib.Internal.Byte_Buffers;
+with Pdflib.Internal.Filters;
 with Pdflib.Internal.Font_Substitutes;
 with Pdflib.Internal.Fonts;
 with Pdflib.Internal.Text_Strings;

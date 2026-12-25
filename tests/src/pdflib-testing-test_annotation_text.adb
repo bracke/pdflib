@@ -244,10 +244,7 @@ package body Pdflib.Testing.Test_Annotation_Text is
       Assert (Has ("AB") and then not Notes.Flags (Diagnostics.Font_Substituted), "the embedded /DR font");
       Draw (One (Box & " /DA (/Helv 12 Tf 1 0 0 rg) /Contents (AB)"), "standard font");
       Assert (Has ("AB") and then Notes.Flags (Diagnostics.Font_Substituted), "Helv: Helvetica's substitute");
-      --  Refused: Type0 /DR fonts and malformed DA strings.
-      Expect (One (Box & " /DA (/F0 12 Tf) /Contents (AB)", Form => "<< /DR << /Font << /F0 5 0 R >> >> >>",
-                   Extra => FF.CID_Objects), Unsupported_Feature, Diagnostics.Annotation_Appearance_Missing,
-              "a Type0 /DR font");
+      --  Refused: malformed DA strings (Type0 /DR fonts: D38-04).
       Expect (One (Box & " /DA (/Helv 12 Tf [1] 0 rg) /Contents (AB)"), Success, Diagnostics.Object_Malformed,
               "a malformed DA");
       --  Without a standard font directory: Strict fails, Best_Effort omits the text.
@@ -317,9 +314,9 @@ package body Pdflib.Testing.Test_Annotation_Text is
       Assert (Has ("Bogus") and then Is_At (12, 50, (0, 0, 204)), "unknown names show themselves");
       Draw (One ("/Subtype /Stamp /Rect [10 10 190 90]"), "default stamp");
       Assert (Has ("DRAFT"), "Draft by default");
-      --  Still unavailable: Redact.
-      Expect (One ("/Subtype /Redact /Rect [10 10 90 90]"), Unsupported_Feature,
-              Diagnostics.Annotation_Appearance_Missing, "Redact");
+      --  Still unavailable: a 3D annotation (Redact: D38-01).
+      Expect (One ("/Subtype /3D /Rect [10 10 90 90]"), Unsupported_Feature,
+              Diagnostics.Annotation_Appearance_Missing, "3D");
    end Captions_Icons_Stamps;
 
    ------------------------------------------------------------------
@@ -408,12 +405,13 @@ package body Pdflib.Testing.Test_Annotation_Text is
          Check (30, 30, Blue, "the radio dot");
          Check (11, 11, White, "a round radio button");
          Check (30, 45, Green, "round background");
-         --  Push buttons: the caption; an icon is not drawn.
+         --  Push buttons: the caption (icons: D38-02).
          Draw (One (Box & " /FT /Btn /Ff 65536 /DA (/Helv 12 Tf 0 0 1 rg) /MK << /CA (OK) >>"), "push button");
          Assert (Has ("OK") and then Count (12, 12, 48, 48, Blue) > 0, "caption");
-         Expect (One (Box & " /FT /Btn /Ff 65536 /MK << /CA (OK) /I 20 0 R >>",
-                      Extra => [1 => FF.Str (20, "/Type /XObject /Subtype /Form /BBox [0 0 1 1]", "")]),
-                 Unsupported_Feature, Diagnostics.Annotation_Appearance_Missing, "an icon");
+         Draw (One (Box & " /FT /Btn /Ff 65536 /DA (/Helv 12 Tf 0 0 1 rg) /MK << /CA (OK) /I 20 0 R >>",
+                    Extra => [1 => FF.Str (20, "/Type /XObject /Subtype /Form /BBox [0 0 1 1]", "")]),
+               "an icon without /TP");
+         Assert (Has ("OK"), "no /TP: the caption only (ISO 32000-2 Table 192)");
          --  Without a standard font directory.
          Expect (One (Field & " /V (Hello)"), Unsupported_Feature, Diagnostics.Font_Unsupported, "no font directory",
                  Fonts => False);
@@ -574,9 +572,7 @@ package body Pdflib.Testing.Test_Annotation_Text is
       Blank (One ("/Subtype /Widget /FT /Tx /T (t) /Rect [10 10 13 13] /V (x)" & DA), "no room for the value");
       Blank (One ("/Subtype /Widget /FT /Tx /T (t) /Rect [10 40 190 60] /V 5" & DA), "a number value");
       Blank (One ("/Subtype /Widget /FT /Tx /T (t) /Rect [10 40 190 60] /RV (<p></p>)" & DA), "an empty rich value");
-      Expect (One ("/Subtype /Widget /FT /Tx /T (t) /Rect [10 40 190 60] /V 20 0 R" & DA,
-                   Extra => [1 => FF.Str (20, "", "text")]),
-              Unsupported_Feature, Diagnostics.Annotation_Appearance_Missing, "a text stream value is not read");
+      --  (text stream values: D38-03)
       --  Choice fields: malformed options; several values; /I; no options; values without an option.
       Malformed (One (List & " /V (x) /Opt 5"), "options that are not an array");
       Malformed (One (List & " /V (x) /Opt [5]"), "an option that is neither text nor a pair");
@@ -656,6 +652,10 @@ package body Pdflib.Testing.Test_Annotation_Text is
               "unknown entities, bad and out-of-range references");
    end Text_Rules;
 
+   --  SPECIFICATION D38: Redact, push-button and Screen icons, Movie posters, text stream values, Type0 and
+   --  Type3 resource fonts.
+   procedure Missing_Kinds (T : in out AUnit.Test_Cases.Test_Case'Class) is separate;
+
    overriding procedure Register_Tests (T : in out Test) is
       use AUnit.Test_Cases.Registration;
    begin
@@ -671,6 +671,8 @@ package body Pdflib.Testing.Test_Annotation_Text is
                         "P12-02 Line captions, Text/Caret/FileAttachment/Sound icons and Stamp labels (D21)");
       Register_Routine (T, Fields'Access,
                         "P12-03 text, comb, password, choice, check, radio and push-button widgets drawn (D21)");
+      Register_Routine (T, Missing_Kinds'Access,
+                        "D38-01 D38-02 D38-03 D38-04 Redact, icons and posters, text streams, Type0 and Type3 fonts");
    end Register_Tests;
 
 end Pdflib.Testing.Test_Annotation_Text;

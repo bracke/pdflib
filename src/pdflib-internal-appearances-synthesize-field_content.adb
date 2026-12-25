@@ -27,6 +27,27 @@ procedure Field_Content (Clip : Point_Pair) is
       raise Malformed_Entry;
    end Option;
 
+   --  The text of a text string or a text stream (ISO 32000-2 7.9.3: its
+   --  decoded bytes are a text string), else "".
+   function Value_Text (Item : Objects.Object) return Wide_Wide_String is
+   begin
+      if Objects.Kind (Item) /= Objects.Stream_Object then
+         return Text_Of (Item);
+      end if;
+      declare
+         Data : Byte_Buffers.Owned;
+      begin
+         Filters.Decode_Stream (Walk.Op.all, Walk.Owner.Source.all, Item, Data, Result);
+         if Result /= Success then
+            raise Resolve_Failed;
+         end if;
+         if Byte_Buffers.Length (Data) = 0 then
+            return "";
+         end if;
+         return Text_Of (Objects.Make_String (Byte_Buffers.Data (Data) (1 .. Byte_Buffers.Length (Data))));
+      end;
+   end Value_Text;
+
    procedure Text_Field is
       Value  : constant Objects.Object := Inherited ("V");
       Max    : constant Objects.Object := Inherited ("MaxLen");
@@ -37,13 +58,10 @@ procedure Field_Content (Clip : Point_Pair) is
       if Flag_Set (13) then
          return;   --  a password field: its value is never drawn
       end if;
-      if Objects.Kind (Value) = Objects.Stream_Object then
-         raise Unavailable_Entry;   --  a text stream value is not read
-      end if;
       declare
          Words : constant Wide_Wide_String :=
-           (if Objects.Kind (Value) = Objects.String_Object then Text_Of (Value)
-            else Texts.Plain_Text (Text_Of (Inherited ("RV"))));
+           (if Objects.Kind (Value) in Objects.String_Object | Objects.Stream_Object then Value_Text (Value)
+            else Texts.Plain_Text (Value_Text (Inherited ("RV"))));
       begin
          if Words'Length = 0 then
             return;
@@ -160,23 +178,101 @@ procedure Field_Content (Clip : Point_Pair) is
       end;
    end Choice_Field;
 
+   --  A push button: its caption and icon (/MK /CA, /I) as /TP arranges them
+   --  (ISO 32000-2 Table 192: 0 caption only, 1 icon only, 2 caption below
+   --  the icon, 3 above, 4 to its right, 5 to its left, 6 over it), the icon
+   --  placed by /IF (SPECIFICATION D38).
+   --  The /TP of the push button's /MK: 0 .. 6, else 0.
+   function Text_Position return Natural is
+      Position : constant Objects.Object := Get (MK, "TP");
+   begin
+      if Objects.Kind (Position) = Objects.Integer_Object and then Objects.Integer_Value (Position) in 0 .. 6 then
+         return Natural (Objects.Integer_Value (Position));
+      end if;
+      return 0;
+   end Text_Position;
+
+   procedure Push_Button is
+      Caption  : constant Wide_Wide_String := Text_Of (Get (MK, "CA"));
+      Icon     : constant Objects.Object := Entry_Of (MK, "I");
+      TP       : constant Natural := Text_Position;
+      Has_Icon    : constant Boolean := TP /= 0 and then not Objects.Is_Null (Direct (Icon));
+      Has_Caption : constant Boolean := TP /= 1 and then Caption'Length > 0;
+      Fit         : constant Objects.Object := Get (MK, "IF");
+      Line        : constant Long_Float := (if DA.Size > 0.0 then DA.Size else 12.0) * Line_Factor;
+      Icon_Box    : Point_Pair := Inner;
+      Caption_Box : Point_Pair := Inner;
+
+      --  The caption's width at the DA size (12 points for an automatic size), at most the box's.
+      function Caption_Width return Long_Float is
+         Glyphs : Texts.Glyph_Vectors.Vector;
+      begin
+         Encode (Caption, False, Glyphs);
+         if Glyphs.Is_Empty then
+            return 0.0;
+         end if;
+         return Long_Float'Min (Inner.High.X - Inner.Low.X,
+                                Texts.Width_Of (Glyphs, (First => 1, Last => Natural (Glyphs.Length)))
+                                * (Line / Line_Factor) / 1_000.0 + Padding);
+      end Caption_Width;
+
+      --  Divides the inner box between icon and caption by TP.
+      procedure Arrange is
+      begin
+         case TP is
+            when 2 =>
+               Caption_Box.High.Y := Long_Float'Min (Inner.High.Y, Inner.Low.Y + Line);
+               Icon_Box.Low.Y := Caption_Box.High.Y;
+            when 3 =>
+               Caption_Box.Low.Y := Long_Float'Max (Inner.Low.Y, Inner.High.Y - Line);
+               Icon_Box.High.Y := Caption_Box.Low.Y;
+            when 4 =>
+               Caption_Box.Low.X := Inner.High.X - Caption_Width;
+               Icon_Box.High.X := Caption_Box.Low.X;
+            when 5 =>
+               Caption_Box.High.X := Inner.Low.X + Caption_Width;
+               Icon_Box.Low.X := Caption_Box.High.X;
+            when others =>
+               null;
+         end case;
+      end Arrange;
+
+      --  The icon, then the caption, inside the clip.
+      procedure Show_Parts is
+      begin
+         Begin_Clip;
+         if Has_Icon then
+            Place_Icon (Icon, Fit, Icon_Box);
+         end if;
+         if Has_Caption then
+            Text_Block (Caption, Caption_Box, DA.Size, Fill_Of (DA), 1, Single_Line);
+         end if;
+         Emit ("Q");
+      end Show_Parts;
+
+      --  Whether the icon fit's FB asks for the annotation's bounds, border ignored.
+      function Fit_Bounds return Boolean is
+        (Objects.Kind (Get (Fit, "FB")) = Objects.Boolean_Object and then Objects.Boolean_Value (Get (Fit, "FB")));
+   begin
+      if not Has_Icon and then not Has_Caption then
+         return;
+      end if;
+      if Has_Caption then
+         Choose_Font (To_String (DA.Font_Name));
+      end if;
+      if Has_Icon and then Has_Caption then
+         Arrange;
+      end if;
+      if Has_Icon and then TP in 1 | 6 and then Fit_Bounds then
+         Icon_Box := ((Rect (1), Rect (2)), (Rect (3), Rect (4)));
+      end if;
+      Show_Parts;
+   end Push_Button;
+
    procedure Button_Field is
    begin
-      if Flag_Set (16) then   --  push button: the caption; an icon is not drawn
-         if not Objects.Is_Null (Get (MK, "I")) then
-            raise Unavailable_Entry;
-         end if;
-         declare
-            Caption : constant Wide_Wide_String := Text_Of (Get (MK, "CA"));
-         begin
-            if Caption'Length = 0 then
-               return;
-            end if;
-            Choose_Font (To_String (DA.Font_Name));
-            Begin_Clip;
-            Text_Block (Caption, Inner, DA.Size, Fill_Of (DA), 1, Single_Line);
-            Emit ("Q");
-         end;
+      if Flag_Set (16) then
+         Push_Button;
          return;
       end if;
       declare

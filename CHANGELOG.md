@@ -198,6 +198,11 @@
   (`Display_Commands.Command.Black_Generation`); a page whose group is /CS /DeviceCMYK and that uses
   transparency blends on the CMYK plates, as Ghostscript and MuPDF do. None of these is reported as
   unsupported any more; Type 4 functions are still never run.
+- More annotation appearances without an appearance stream (SPECIFICATION D38): Redact outlines in /C; push-button
+  /MK /I icons arranged with the caption by /TP and placed by /IF; Screen /MK backgrounds and icons; Movie /Poster
+  images; text-field values held in text streams; form text in Type3 and horizontal Type0 /DR fonts. 3D, RichMedia,
+  Watermark, PrinterMark, TrapNet, Projection, unknown subtypes and a Movie without a poster stream stay
+  reported as having no static appearance.
 - Word segmentation for whole-word search (SPECIFICATION D36): `Search_Options.Whole_Word` now accepts a match
   that starts and ends on a UAX #29 word boundary (Unicode 17.0.0, every line of WordBreakTest.txt passes) of
   the original page text and covers its characters wholly; runs of Thai, Lao, Khmer and Myanmar are divided

@@ -159,9 +159,9 @@ begin
                  Unsupported_Feature, Diagnostics.Font_Unsupported, "an inherited text value");
    Expect_Build (One ("/Subtype /FreeText /Rect [10 10 90 90] /DA (/Helv 12 Tf) /Contents (x)"), Unsupported_Feature,
                  Diagnostics.Font_Unsupported, "FreeText needs a font");
-   Expect_Build (One ("/Subtype /Widget /FT /Btn /Ff 65536 /T (b) /MK << /I << /Subtype /Form >> >>"
+   Expect_Build (One ("/Subtype /Widget /FT /Btn /Ff 65536 /T (b) /MK << /I << /Subtype /Form >> /TP 1 >>"
                       & " /Rect [10 10 90 90]"),
-                 Unsupported_Feature, Diagnostics.Annotation_Appearance_Missing, "push-button icons are not drawn");
+                 Success, Diagnostics.Object_Malformed, "a push-button icon that is not a stream");
    --  Malformed entries draw nothing, with a warning; coordinates past the page magnitude are a limit.
    declare
       List     : DL.Display_List;
