@@ -6,9 +6,11 @@
 --  extracted with the options' order and inclusion, see Pdflib.Text) or of
 --  one built display list. The query and the page text are compared after
 --  the same optional transformations, in this order: canonical
---  decomposition, full Unicode case folding (Unicode 17.0.0 CaseFolding
---  status C and F, not locale-dependent: no Turkic dotless-i rules),
---  canonical composition (NFC), and white-space normalization, which turns
+--  decomposition (compatibility decomposition with Normalize_NFKC), full
+--  Unicode case folding (Unicode 17.0.0 CaseFolding status C and F, not
+--  locale-dependent unless Turkic_Folding selects the status T dotless-i
+--  entries), canonical composition (NFC, or NFKC), and white-space
+--  normalization, which turns
 --  every run of White_Space characters, including the line breaks
 --  extraction inserts between lines, into one space. Without any option the
 --  comparison is literal and case-sensitive. A match never crosses a page;
@@ -50,6 +52,14 @@ package Pdflib.Search is
    --  How Find compares, orders and bounds; every comparison option is off by default.
    --  @field Case_Fold Compare under full Unicode case folding.
    --  @field Normalize_NFC Compare canonically equivalent text as equal.
+   --  @field Normalize_NFKC Compare compatibility-equivalent text (UAX #15
+   --  NFKC: ligatures, full-width and superscript forms, compatibility jamo,
+   --  squared units such as U+338F as their plain letters) as equal; implies
+   --  Normalize_NFC. With Case_Fold the comparison is compatibility caseless
+   --  matching (Unicode §3.13 D146).
+   --  @field Turkic_Folding With Case_Fold, fold I to dotless i and I with
+   --  dot above (or I followed by U+0307) to i, as CaseFolding status T
+   --  specifies for Turkish and Azerbaijani; no effect without Case_Fold.
    --  @field Normalize_Whitespace Compare every white-space run as one space.
    --  @field Whole_Word Accept only matches not inside a word.
    --  @field Order Text order of the searched text (reading order by default).
@@ -61,6 +71,8 @@ package Pdflib.Search is
    type Search_Options is record
       Case_Fold            : Boolean := False;
       Normalize_NFC        : Boolean := False;
+      Normalize_NFKC       : Boolean := False;
+      Turkic_Folding       : Boolean := False;
       Normalize_Whitespace : Boolean := False;
       Whole_Word           : Boolean := False;
       Order                : Text.Text_Order := Text.Reading_Order;

@@ -71,23 +71,49 @@ package body Pdflib.Internal.Unicode is
 
    function Is_Word (C : Code_Point) return Boolean is (Find_Range (UD.Word_First, UD.Word_Last, C) /= 0);
 
-   procedure Fold (C : Code_Point; Into : out Folding; Count : out Positive) is
-      K : constant Natural := Find (UD.Fold_Codes, C);
+   procedure Fold (C : Code_Point; Into : out Folding; Count : out Positive; Turkic : Boolean := False) is
+      T : constant Natural := (if Turkic then Find (UD.Turkic_Codes, C) else 0);
+      K : constant Natural := (if T = 0 then Find (UD.Fold_Codes, C) else 0);
    begin
       Into := [others => 0];
-      if K = 0 then
+      if T /= 0 then
+         Count := UD.Turkic_Offsets (T + 1) - UD.Turkic_Offsets (T);
+         for J in 1 .. Count loop
+            Into (J) := UD.Turkic_Targets (UD.Turkic_Offsets (T) + J - 1);
+         end loop;
+      elsif K = 0 then
          Into (1) := C;
          Count := 1;
-         return;
+      else
+         Count := UD.Fold_Offsets (K + 1) - UD.Fold_Offsets (K);
+         for J in 1 .. Count loop
+            Into (J) := UD.Fold_Targets (UD.Fold_Offsets (K) + J - 1);
+         end loop;
       end if;
-      Count := UD.Fold_Offsets (K + 1) - UD.Fold_Offsets (K);
-      for J in 1 .. Count loop
-         Into (J) := UD.Fold_Targets (UD.Fold_Offsets (K) + J - 1);
-      end loop;
    end Fold;
 
-   --  Appends the full canonical decomposition of U.
-   procedure Decompose (U : Unit; Output : in out Unit_Vectors.Vector) is
+   procedure Decompose (U : Unit; Compatibility : Boolean; Output : in out Unit_Vectors.Vector);
+
+   --  Appends the full decomposition of U when it has a compatibility decomposition (Found), else nothing.
+   procedure Decompose_Compatibility (U : Unit; Output : in out Unit_Vectors.Vector; Found : out Boolean) is
+      K : constant Natural := Find (UD.Compatibility_Codes, U.Value);
+      R : constant Natural := (if K = 0 then Find_Range (UD.Compatibility_Run_First, UD.Compatibility_Run_Last, U.Value)
+                               else 0);
+   begin
+      Found := K /= 0 or else R /= 0;
+      if K /= 0 then
+         for J in UD.Compatibility_Offsets (K) .. UD.Compatibility_Offsets (K + 1) - 1 loop
+            Decompose (Unit'(UD.Compatibility_Targets (J), U.First, U.Last), True, Output);
+         end loop;
+      elsif R /= 0 then
+         Decompose
+           (Unit'(UD.Compatibility_Run_Target (R) + (U.Value - UD.Compatibility_Run_First (R)), U.First, U.Last),
+            True, Output);
+      end if;
+   end Decompose_Compatibility;
+
+   --  Appends the full canonical decomposition of U, with Compatibility its full compatibility decomposition.
+   procedure Decompose (U : Unit; Compatibility : Boolean; Output : in out Unit_Vectors.Vector) is
       C : constant Natural := U.Value;
    begin
       if C in S_Base .. S_Base + S_Count - 1 then
@@ -104,17 +130,78 @@ package body Pdflib.Internal.Unicode is
          return;
       end if;
       declare
-         K : constant Natural := Find (UD.Decomposition_Codes, C);
+         K     : constant Natural := Find (UD.Decomposition_Codes, C);
+         Found : Boolean := False;
       begin
-         if K = 0 then
-            Output.Append (U);
-         else
+         if K /= 0 then
             for J in UD.Decomposition_Offsets (K) .. UD.Decomposition_Offsets (K + 1) - 1 loop
-               Decompose (Unit'(UD.Decomposition_Targets (J), U.First, U.Last), Output);
+               Decompose (Unit'(UD.Decomposition_Targets (J), U.First, U.Last), Compatibility, Output);
             end loop;
+            return;
+         end if;
+         if Compatibility then
+            Decompose_Compatibility (U, Output, Found);
+         end if;
+         if not Found then
+            Output.Append (U);
          end if;
       end;
    end Decompose;
+
+   --  How Fold_All decomposes each folding.
+   type Decomposition_Kind is (None, Canonical, Compatible);
+
+   --  For the I at Items (K): the index of the U+0307 after it with no intervening character of class 0 or
+   --  230 (the Before_Dot condition of Unicode §3.13 Table 3-17), or 0.
+   function Dot_After (Items : Unit_Vectors.Vector; K : Positive) return Natural is
+   begin
+      for J in K + 1 .. Natural (Items.Length) loop
+         if Items (J).Value = 16#307# then
+            return J;
+         end if;
+         exit when Combining_Class (Items (J).Value) in 0 | 230;
+      end loop;
+      return 0;
+   end Dot_After;
+
+   --  Appends Value with the origin of U, decomposed as Kind says.
+   procedure Put (Value : Code_Point; U : Unit; Kind : Decomposition_Kind; Next : in out Unit_Vectors.Vector) is
+   begin
+      if Kind = None then
+         Next.Append (Unit'(Value, U.First, U.Last));
+      else
+         Decompose (Unit'(Value, U.First, U.Last), Kind = Compatible, Next);
+      end if;
+   end Put;
+
+   --  Case folds Work into Next, each folding decomposed as Kind says. With Turkic, status T replaces C and
+   --  F, and an I before a dot (Dot_After) becomes i covering both, the dot dropped.
+   procedure Fold_All
+     (Work : Unit_Vectors.Vector; Turkic : Boolean; Kind : Decomposition_Kind; Next : out Unit_Vectors.Vector)
+   is
+      Dropped : Natural := 0;   --  index in Work of a dot folded into an I before it
+   begin
+      Next.Clear;
+      for K in 1 .. Natural (Work.Length) loop
+         declare
+            U   : constant Unit := Work (K);
+            Dot : constant Natural := (if Turkic and then U.Value = 16#49# then Dot_After (Work, K) else 0);
+            F   : Folding;
+            N   : Positive;
+         begin
+            if Dot /= 0 then
+               Dropped := Dot;
+               Put (16#69#, Unit'(16#69#, Positive'Min (U.First, Work (Dot).First),
+                                  Positive'Max (U.Last, Work (Dot).Last)), Kind, Next);
+            elsif K /= Dropped then
+               Fold (U.Value, F, N, Turkic);
+               for J in 1 .. N loop
+                  Put (F (J), U, Kind, Next);
+               end loop;
+            end if;
+         end;
+      end loop;
+   end Fold_All;
 
    --  Canonical ordering: a stable sort of each run of non-starters by class.
    procedure Reorder (Items : in out Unit_Vectors.Vector) is
@@ -226,7 +313,13 @@ package body Pdflib.Internal.Unicode is
       end loop;
    end Recompose;
 
+   --  Each maximal run of White_Space units of Work becomes one U+0020 covering the run.
+   procedure Collapse_Whitespace (Work : Unit_Vectors.Vector; Next : out Unit_Vectors.Vector);
+
    procedure Normalize (Input : Wide_Wide_String; Options : Transform; Output : out Unit_Vectors.Vector) is
+      Decomposing : constant Boolean := Options.NFC or else Options.NFKC;
+      Kind        : constant Decomposition_Kind :=
+        (if Options.NFKC then Compatible elsif Options.NFC then Canonical else None);
       Work : Unit_Vectors.Vector;
       Next : Unit_Vectors.Vector;
    begin
@@ -234,64 +327,58 @@ package body Pdflib.Internal.Unicode is
       for K in Input'Range loop
          Work.Append (Unit'(Wide_Wide_Character'Pos (Input (K)), K - Input'First + 1, K - Input'First + 1));
       end loop;
-      if Options.NFC then
+      if Decomposing then
+         --  D145/D146 start from NFD when folding; NFKC alone starts from NFKD.
          for U of Work loop
-            Decompose (U, Next);
+            Decompose (U, Options.NFKC and then not Options.Fold, Next);
          end loop;
          Unit_Vectors.Move (Work, Next);
       end if;
       if Options.Fold then
-         Next.Clear;
-         for U of Work loop
-            declare
-               F : Folding;
-               N : Positive;
-            begin
-               Fold (U.Value, F, N);
-               for J in 1 .. N loop
-                  if Options.NFC then
-                     Decompose (Unit'(F (J), U.First, U.Last), Next);
-                  else
-                     Next.Append (Unit'(F (J), U.First, U.Last));
-                  end if;
-               end loop;
-            end;
-         end loop;
+         Fold_All (Work, Options.Turkic, Kind, Next);
          Unit_Vectors.Move (Work, Next);
+         if Options.NFKC then
+            Fold_All (Work, Options.Turkic, Kind, Next);
+            Unit_Vectors.Move (Work, Next);
+         end if;
       end if;
-      if Options.NFC then
+      if Decomposing then
          Reorder (Work);
-         Recompose (Work, Next);
-         Unit_Vectors.Move (Work, Next);
+         if not Options.Decompose_Only then
+            Recompose (Work, Next);
+            Unit_Vectors.Move (Work, Next);
+         end if;
       end if;
       if Options.Whitespace then
-         Next.Clear;
-         declare
-            In_Run : Boolean := False;   --  Next's last unit is a collapsed run
-         begin
-            for U of Work loop
-               if Is_White (U.Value) then
-                  if In_Run then
-                     declare
-                        Last : constant Unit := Next.Last_Element;
-                     begin
-                        Next.Replace_Element
-                          (Next.Last_Index,
-                           Unit'(16#20#, Positive'Min (Last.First, U.First), Positive'Max (Last.Last, U.Last)));
-                     end;
-                  else
-                     Next.Append (Unit'(16#20#, U.First, U.Last));
-                     In_Run := True;
-                  end if;
-               else
-                  Next.Append (U);
-                  In_Run := False;
-               end if;
-            end loop;
-         end;
+         Collapse_Whitespace (Work, Next);
          Unit_Vectors.Move (Work, Next);
       end if;
       Unit_Vectors.Move (Output, Work);
    end Normalize;
+
+   procedure Collapse_Whitespace (Work : Unit_Vectors.Vector; Next : out Unit_Vectors.Vector) is
+      In_Run : Boolean := False;   --  Next's last unit is a collapsed run
+   begin
+      Next.Clear;
+      for U of Work loop
+         if Is_White (U.Value) then
+            if In_Run then
+               declare
+                  Last : constant Unit := Next.Last_Element;
+               begin
+                  Next.Replace_Element
+                    (Next.Last_Index,
+                     Unit'(16#20#, Positive'Min (Last.First, U.First), Positive'Max (Last.Last, U.Last)));
+               end;
+            else
+               Next.Append (Unit'(16#20#, U.First, U.Last));
+               In_Run := True;
+            end if;
+         else
+            Next.Append (U);
+            In_Run := False;
+         end if;
+      end loop;
+   end Collapse_Whitespace;
 
 end Pdflib.Internal.Unicode;

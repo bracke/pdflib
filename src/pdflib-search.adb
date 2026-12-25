@@ -64,7 +64,8 @@ package body Pdflib.Search is
    ---------------------------------------------------------------------------
 
    function Transform_Of (Options : Search_Options) return UC.Transform is
-     ((Fold => Options.Case_Fold, NFC => Options.Normalize_NFC, Whitespace => Options.Normalize_Whitespace));
+     ((Fold => Options.Case_Fold, NFC => Options.Normalize_NFC, Whitespace => Options.Normalize_Whitespace,
+       NFKC => Options.Normalize_NFKC, Turkic => Options.Turkic_Folding, Decompose_Only => False));
 
    type Natural_Array is array (Positive range <>) of Natural;
 
@@ -215,6 +216,23 @@ package body Pdflib.Search is
             L := Positive'Max (L, Units (J).Last);
          end loop;
       end Span_Of;
+
+      --  Reserves the rest of the normalized text's storage when compatibility decompositions made it
+      --  longer than the estimate reserved (up to 18 scalars per character, U+FDFA); on failure releases
+      --  everything reserved.
+      procedure Reserve_Expansion is
+         Needed : constant Byte_Count := Unit_Bytes * Byte_Count (Units.Length);
+      begin
+         if Needed > Work then
+            Op.Reserve_Work (Needed - Work, Result);
+            if Result /= Success then
+               Op.Release_Work (Work);
+               Op.Fail (Diag.Limit_Exceeded, Resource_Limit_Exceeded, Result);
+               return;
+            end if;
+            Work := Needed;
+         end if;
+      end Reserve_Expansion;
    begin
       Cut := False;
       Last := After;
@@ -231,6 +249,10 @@ package body Pdflib.Search is
          return;
       end if;
       UC.Normalize (Source, Transform_Of (Options), Units);
+      Reserve_Expansion;
+      if Result /= Success then
+         return;
+      end if;
       Collect_Clusters;
       declare
          N : constant Natural := Natural (Units.Length);
