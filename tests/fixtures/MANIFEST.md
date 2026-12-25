@@ -112,6 +112,32 @@ NFC on every line (c2 = NFC(c1) = NFC(c2) = NFC(c3), c4 = NFC(c4) = NFC(c5)).
 |---|---|---|
 | unicode/NormalizationTest.txt | Unicode 17.0.0 normalization conformance cases | 5019ffd530751a741900c849c0e010332f142a3612234639bd200b82138a87db |
 
+## unicode/ word boundaries (SPECIFICATION D36)
+
+`unicode/WordBreakTest.txt`: third-party conformance data, unmodified: the UAX #29 word boundary test of
+Unicode 17.0.0, the version compiled into `src/pdflib-internal-word_break_data.ads`. Source:
+https://www.unicode.org/Public/17.0.0/ucd/auxiliary/WordBreakTest.txt (SHA-256 checked against the i18n
+project's pinned `cldr/upstream/ucd/auxiliary` copy, identical). License: Unicode License v3
+(`share/data/unicode/LICENSE.txt`). Used by "D36-01", which checks the boundaries of all 1,944 lines.
+
+`unicode/IcuWordBreaks.txt`: reference output of ICU, in the format of WordBreakTest.txt (÷ boundary,
+× none; the comment names the locale): 347 texts in Thai, Lao, Khmer and Myanmar with the word
+boundaries of ICU 74.2's word break iterator (`BreakIterator.createWordInstance` for the locales th, lo,
+km and my, through PyICU 2.12 on the system's libicu 74.2, Unicode 15.1), written on 2026-12-25 by a
+scratch script that is not kept. ICU 74.2 and 79.1 have the same four word lists (unchanged since 2022)
+and the same dictionary engines (dictbe.cpp changed since only in casts). The texts: every Thai, Lao,
+Khmer and Myanmar `<data>` line of ICU 79.1's `icu4c/source/test/testdata/rbbitst.txt` (markers
+removed), the inputs of its `Thai_graphclust_model4_heavy_Test.txt` and
+`Burmese_graphclust_model5_heavy_Test.txt` (the Universal Declaration of Human Rights), and 60 texts per
+language of random dictionary words, letter fragments, Thai PAIYANNOI/MAIYAMOK, spaces, Latin letters,
+digits, punctuation, line ends and U+200B (Python's `random` with seed 36). Unicode License v3. Used by
+"D36-02", which requires pdflib's boundaries to equal ICU's on every line.
+
+| File | Content | SHA-256 |
+|---|---|---|
+| unicode/WordBreakTest.txt | Unicode 17.0.0 word boundary conformance cases | 1de23a75f37904abc7d206239ee8d34f8fdf0fb4ab32a7174dfbabbde25419b2 |
+| unicode/IcuWordBreaks.txt | ICU 74.2 word boundaries of Thai, Lao, Khmer and Myanmar texts | 95612b12a269c878ece24dd712b7f624ba410e852b7b284de1ab4c1ffc371d1f |
+
 ## fuzz/ (phase 15)
 
 Original, MIT. Regression inputs saved by `tools/bin/fuzz_pdf` (seed 1502, input index in the name):

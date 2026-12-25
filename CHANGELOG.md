@@ -186,3 +186,9 @@
   A page may use 32 spot plates (was eight); the 33rd spot colorant is drawn through its alternate as before
   (D33-11). The transfer function of an object painting a tiling pattern applies only when every object of
   the pattern's cell is fully opaque too (ISO 32000-2 11.7.5.2; `Display_Data.Pattern.Opaque`).
+- Word segmentation for whole-word search (SPECIFICATION D36): `Search_Options.Whole_Word` now accepts a match
+  that starts and ends on a UAX #29 word boundary (Unicode 17.0.0, every line of WordBreakTest.txt passes) of
+  the original page text and covers its characters wholly; runs of Thai, Lao, Khmer and Myanmar are divided
+  into words as ICU 79.1's dictionary break engines do, with ICU's word lists (pinned in `share/data/icu`,
+  1.47 MB compiled; boundaries equal ICU's on 20,107 test texts); Han and kana are a word per character,
+  Katakana runs one word. "can't", "3.14" and "foo.bar" are now single words.

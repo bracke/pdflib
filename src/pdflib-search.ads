@@ -15,11 +15,15 @@
 --  it crosses a line only through white-space normalization.
 --
 --  Matching is linear (Knuth-Morris-Pratt over the normalized page) and
---  leftmost, non-overlapping. Whole_Word requires that a match beginning
---  (ending) with a word character -- General_Category L, M, N or Pc -- is
---  not preceded (followed) by one; scripts written without spaces (Han,
---  Hiragana, Katakana, Thai) therefore have no whole-word matches between
---  ideographs.
+--  leftmost, non-overlapping. Whole_Word requires that a match start and
+--  end on word boundaries of the page's original text and cover its
+--  original characters wholly (a match of half of a folded or decomposed
+--  character is not whole). The boundaries are those of the UAX #29
+--  default rules (Unicode 17.0.0), which keep "can't", "3.14", "e.g" and
+--  "foo.bar" one word and put a boundary around every Han ideograph and
+--  Hiragana (Katakana runs stay one word); runs of Thai, Lao, Khmer and
+--  Myanmar are divided into words with ICU's dictionaries, as ICU 79.1
+--  does.
 --
 --  Every match keeps the original characters it covers (each normalized
 --  scalar maps back to the characters it came from), and through them the
@@ -51,7 +55,7 @@ package Pdflib.Search is
    --  @field Case_Fold Compare under full Unicode case folding.
    --  @field Normalize_NFC Compare canonically equivalent text as equal.
    --  @field Normalize_Whitespace Compare every white-space run as one space.
-   --  @field Whole_Word Accept only matches not inside a word.
+   --  @field Whole_Word Accept only matches that start and end on word boundaries.
    --  @field Order Text order of the searched text (reading order by default).
    --  @field Include_Invisible Whether text that paints nothing (an OCR
    --  layer) is searched. Hidden optional content is never searched.
