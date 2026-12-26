@@ -31,10 +31,15 @@ package body Pdflib.Annotation_Copies is
    Update_Ceiling : constant := 64 * 1_048_576;
    Chunk_Bytes : constant := 65_536;
 
-   --  Where each written object starts, by number.
+   --  Where each written object starts, by number. A repaired document's update also lists the
+   --  source's objects as the repair found them, members of object streams and object 0 among them (D52).
+   type Row_Kind is (Free_Row, Offset_Row, Member_Row);
    type Placed is record
       Generation : Objects.Generation_Number := 0;
       Offset     : Byte_Count := 0;
+      Kind       : Row_Kind := Offset_Row;
+      Stream     : Objects.Object_Number := 0;
+      Member     : Natural := 0;
    end record;
    package Offset_Maps is new Ada.Containers.Ordered_Maps (Objects.Object_Number, Placed);
    --  The numbers of the annotations added to each page, by page.

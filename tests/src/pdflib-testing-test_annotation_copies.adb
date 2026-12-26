@@ -202,31 +202,7 @@ package body Pdflib.Testing.Test_Annotation_Copies is
       Items := Markups;
       Items (1).Modified := "2026-12-25 12:";
       Refused ("time", Source, Items, Invalid_Argument);
-      declare
-         W : Writer.Writer;
-      begin
-         W.Header;
-         W.Object (1, "<< /Type /Catalog /Pages 2 0 R >>");
-         W.Object (2, "<< /Type /Pages /Kids [3 0 R] /Count 1 >>");
-         W.Object (3, "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 100] >>");
-         W.Raw ("trailer" & ASCII.LF & "<< /Size 4 /Root 1 0 R >>" & ASCII.LF & "startxref" & ASCII.LF & "0"
-                & ASCII.LF & "%%EOF" & ASCII.LF);
-         Refused ("repaired", W.Bytes, Markups, Unsupported_Feature);
-      end;
-      declare
-         package Enc renames Pdflib.Testing.Encryptor;
-         ID : constant String := "0123456789abcdef";
-         E : constant Enc.Encryption := Enc.Make ((others => <>), "", "owner", ID);
-         W : Writer.Writer;
-      begin
-         W.Header;
-         W.Object (1, "<< /Type /Catalog /Pages 2 0 R >>");
-         W.Object (2, "<< /Type /Pages /Kids [3 0 R] /Count 1 >>");
-         W.Object (3, "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 100] >>");
-         W.Object (4, Enc.Dictionary (E));
-         W.Classic_Xref ("<< /Size 5 /Root 1 0 R /Encrypt 4 0 R /ID [" & Enc.Hex (ID) & " " & Enc.Hex (ID) & "] >>");
-         Refused ("encrypted", W.Bytes, Markups, Unsupported_Feature);
-      end;
+      --  Repaired and encrypted documents are no longer refused (D52, Test_Saving_Repaired).
    end Test_Refusals;
 
    overriding procedure Register_Tests (T : in out Test) is

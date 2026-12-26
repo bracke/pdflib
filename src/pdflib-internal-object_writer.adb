@@ -72,14 +72,68 @@ package body Pdflib.Internal.Object_Writer is
       end loop;
    end Put_Name;
 
-   procedure Put_Hex (Item : in out Output; Data : Byte_Array) is
+   procedure Put_Clear_Hex (Item : in out Output; Data : Byte_Array) is
    begin
       Item.Put ("<");
       for B of Data loop
          Item.Put (Digits_Of (Natural (B) / 16 + 1) & Digits_Of (Natural (B) mod 16 + 1));
       end loop;
       Item.Put (">");
+   end Put_Clear_Hex;
+
+   --  Data as the output writes it: encrypted with Which inside an object of an encrypting output.
+   procedure Seal
+     (Item : in out Output; Which : Security.Method; Data : Byte_Array;
+      Write : not null access procedure (Item : in out Output; Data : Byte_Array))
+   is
+      use type Security.Method;
+      use type Objects.Object_Number;
+   begin
+      if Item.Guard = null or else Item.Number = 0 or else Which = Security.Identity then
+         Write (Item, Data);
+      elsif Which = Security.Unsupported then
+         if Item.Result = Success then
+            Item.Result := Unsupported_Feature;
+         end if;
+      elsif Item.Result = Success then
+         declare
+            Sealed : Byte_Array (1 .. Security.Sealed_Length (Which, Data'Length));
+            Code : Status;
+         begin
+            Item.Guard.Encrypt (Item.Work.all, Which, Item.Number, Item.Generation, Data, Sealed, Code);
+            if Code /= Success then
+               Item.Result := Code;
+               return;
+            end if;
+            Write (Item, Sealed);
+         end;
+      end if;
+   end Seal;
+
+   procedure Put_Hex (Item : in out Output; Data : Byte_Array) is
+   begin
+      Seal (Item, (if Item.Guard = null then Security.Identity else Item.Guard.String_Method), Data,
+            Put_Clear_Hex'Access);
    end Put_Hex;
+
+   procedure Put_Stream_Data (Item : in out Output; Data : Byte_Array) is
+      procedure Put_Body (Item : in out Output; Data : Byte_Array) is
+      begin
+         Item.Put ("/Length ");
+         Item.Put_Integer (Long_Long_Integer (Data'Length));
+         Item.Put (">>" & ASCII.LF & "stream" & ASCII.LF);
+         Item.Put (Data);
+         Item.Put (ASCII.LF & "endstream");
+      end Put_Body;
+   begin
+      Seal (Item, (if Item.Guard = null then Security.Identity else Item.Guard.Default_Stream_Method), Data,
+            Put_Body'Access);
+   end Put_Stream_Data;
+
+   procedure Put_Stream_Data (Item : in out Output; Text : String) is
+   begin
+      Item.Put_Stream_Data (Byte_Array'[for C of Text => Character'Pos (C)]);
+   end Put_Stream_Data;
 
    procedure Put_Object (Item : in out Output; Value : Objects.Object; Depth : Natural := 0) is
       Kind : constant Objects.Object_Kind := Objects.Kind (Value);

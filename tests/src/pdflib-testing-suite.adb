@@ -28,6 +28,7 @@ with Pdflib.Testing.Test_Output_Intents;
 with Pdflib.Testing.Test_Overprint;
 with Pdflib.Testing.Test_Signatures;
 with Pdflib.Testing.Test_Annotation_Copies;
+with Pdflib.Testing.Test_Saving_Repaired;
 with Pdflib.Testing.Test_Annotation_Edits;
 with Pdflib.Testing.Test_Annotation_Frames;
 with Pdflib.Testing.Test_Page_Copies;
@@ -69,6 +70,7 @@ package body Pdflib.Testing.Suite is
       Add (Result, new Pdflib.Testing.Test_Overprint.Test);
       Add (Result, new Pdflib.Testing.Test_Signatures.Test);
       Add (Result, new Pdflib.Testing.Test_Annotation_Copies.Test);
+      Add (Result, new Pdflib.Testing.Test_Saving_Repaired.Test);
       Add (Result, new Pdflib.Testing.Test_Annotation_Edits.Test);
       Add (Result, new Pdflib.Testing.Test_Annotation_Frames.Test);
       Add (Result, new Pdflib.Testing.Test_Page_Copies.Test);

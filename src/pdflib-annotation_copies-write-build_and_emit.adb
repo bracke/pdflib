@@ -11,10 +11,16 @@ procedure Build_And_Emit (State : not null Internal.Document_State.State_Access)
    Added : Page_Maps.Map;
    Next : Objects.Object_Number := 0;
    Prev : Byte_Count := 0;
+   --  A repaired document's cross-reference cannot be trusted: the update lists every object, as the
+   --  repair found it, without /Prev, so a reader needs no repair (D52).
+   Complete : constant Boolean := State.Repaired or else Index.Reconstructed;
    --  The Helvetica font object of this update, once made.
    Font : Objects.Object_Number := 0;
 
    function Here return Byte_Count is (Base + Byte_Count (Update.Length));
+
+   --  Text as Latin-1 bytes, for a string written through Put_Hex.
+   function Latin_1 (Text : String) return Byte_Array is ([for C of Text => Character'Pos (C)]);
 
    procedure Allocate (Number : out Objects.Object_Number) is
    begin
@@ -28,7 +34,9 @@ procedure Build_And_Emit (State : not null Internal.Document_State.State_Access)
 
    procedure Begin_Object (Number : Objects.Object_Number; Generation : Objects.Generation_Number := 0) is
    begin
-      Placed_At.Include (Number, (Generation, Here));
+      Placed_At.Include (Number, (Generation, Here, others => <>));
+      Output.Number := Number;
+      Output.Generation := Generation;
       Output.Put_Integer (Long_Long_Integer (Number));
       Output.Put (" ");
       Output.Put_Integer (Long_Long_Integer (Generation));
@@ -37,6 +45,7 @@ procedure Build_And_Emit (State : not null Internal.Document_State.State_Access)
 
    procedure End_Object is
    begin
+      Output.Number := 0;
       Output.Put (LF & "endobj" & LF);
    end End_Object;
 
@@ -90,7 +99,12 @@ procedure Build_And_Emit (State : not null Internal.Document_State.State_Access)
          Output.Put_Hex (Text_String (To_String (M.Name), Valid));
       end if;
       if M.Modified (1) /= ' ' then
-         Output.Put ("/M(D:" & M.Modified & "Z)");
+         if Output.Guard = null then
+            Output.Put ("/M(D:" & M.Modified & "Z)");
+         else
+            Output.Put ("/M");
+            Output.Put_Hex (Latin_1 ("D:" & M.Modified & "Z"));
+         end if;
       end if;
       Output.Put ("/P");
       Put_Reference (Page.Number, Page.Generation);
@@ -138,11 +152,8 @@ procedure Build_And_Emit (State : not null Internal.Document_State.State_Access)
       Output.Put ("<</Type/XObject/Subtype/Form/BBox[");
       Put_Point (Low);
       Put_Point (High);
-      Output.Put ("]/Resources<</ExtGState<</G0<</Type/ExtGState/BM/Multiply>>>>>>/Length ");
-      Output.Put_Integer (Long_Long_Integer (Owned.Length));
-      Output.Put (">>" & LF & "stream" & LF);
-      Output.Put (Owned.Data (1 .. Owned.Length));
-      Output.Put (LF & "endstream");
+      Output.Put ("]/Resources<</ExtGState<</G0<</Type/ExtGState/BM/Multiply>>>>>>");
+      Output.Put_Stream_Data (Owned.Data (1 .. Owned.Length));
       End_Object;
    end Put_Appearance;
 
@@ -251,7 +262,13 @@ procedure Build_And_Emit (State : not null Internal.Document_State.State_Access)
       Output.Put ("<</Type/Annot/Subtype/" & Internal.Drawings.Subtype_Name (M.Kind));
       Put_Rect (Shown.Lower_Left, Shown.Upper_Right);
       if M.Kind = Free_Text then
-         Output.Put ("/DA" & Internal.Field_Text.Literal (Internal.Drawings.DA (M)));
+         if Output.Guard = null then
+            Output.Put ("/DA" & Internal.Field_Text.Literal (Internal.Drawings.DA (M)));
+         else
+            --  Encrypted, the string goes through Put_Hex like every other (D52).
+            Output.Put ("/DA");
+            Output.Put_Hex (Latin_1 (Internal.Drawings.DA (M)));
+         end if;
       else
          Put_Colour (M.Colour);
          Output.Put ("/BS<</W ");
@@ -288,9 +305,7 @@ procedure Build_And_Emit (State : not null Internal.Document_State.State_Access)
       elsif M.Marker then
          Output.Put ("/Resources<</ExtGState<</G0<</Type/ExtGState/BM/Multiply>>>>>>");
       end if;
-      Output.Put ("/Length ");
-      Output.Put_Integer (Long_Long_Integer (Content'Length));
-      Output.Put (">>" & LF & "stream" & LF & Content & LF & "endstream");
+      Output.Put_Stream_Data (Content);
       End_Object;
    end Put_Drawing;
 
@@ -355,12 +370,20 @@ procedure Build_And_Emit (State : not null Internal.Document_State.State_Access)
       return Digits_Text;
    end Padded;
 
-   --  /Root, /Info and /ID of the source's trailer, and /Prev.
+   --  /Root, /Info, /ID and /Encrypt of the source's trailer, and /Prev unless the table is complete.
    procedure Put_Trailer_Entries is
    begin
+      if Objects.Has_Key (Trailer, "Encrypt") then
+         Output.Put ("/Encrypt ");
+         Output.Put_Object (Objects.Get (Trailer, "Encrypt"));
+      end if;
       Output.Put ("/Root");
-      Output.Put (" ");
-      Output.Put_Object (Objects.Get (Trailer, "Root"));
+      if State.Found_Catalog.Number /= 0 then
+         Put_Reference (State.Found_Catalog.Number, State.Found_Catalog.Generation);
+      else
+         Output.Put (" ");
+         Output.Put_Object (Objects.Get (Trailer, "Root"));
+      end if;
       if Objects.Kind (Objects.Get (Trailer, "Info")) = Objects.Reference_Object then
          Output.Put ("/Info ");
          Output.Put_Object (Objects.Get (Trailer, "Info"));
@@ -369,9 +392,36 @@ procedure Build_And_Emit (State : not null Internal.Document_State.State_Access)
          Output.Put ("/ID");
          Output.Put_Object (Objects.Get (Trailer, "ID"));
       end if;
-      Output.Put ("/Prev ");
-      Output.Put_Integer (Long_Long_Integer (Prev));
+      if not Complete then
+         Output.Put ("/Prev ");
+         Output.Put_Integer (Long_Long_Integer (Prev));
+      end if;
    end Put_Trailer_Entries;
+
+   --  For a complete table: object 0 and the source's objects the update does not replace.
+   procedure Add_Source_Rows is
+      Value : Internal.Cross_References.Xref_Entry;
+      Found : Boolean;
+      use type Internal.Cross_References.Entry_Kind;
+   begin
+      Placed_At.Include (0, (Generation => 65_535, Kind => Free_Row, others => <>));
+      for Ref of Index.In_File_Order loop
+         if not Placed_At.Contains (Ref.Number) then
+            Index.Find (Ref.Number, Value, Found);
+            if Found and then Value.Kind = Internal.Cross_References.Offset_Entry then
+               Placed_At.Include (Ref.Number, (Value.Generation, Value.Offset, Offset_Row, 0, 0));
+            elsif Found and then Value.Kind = Internal.Cross_References.Compressed_Entry
+              and then Value.Index <= 65_535
+            then
+               Placed_At.Include (Ref.Number, (0, 0, Member_Row, Value.Stream, Value.Index));
+            end if;
+         end if;
+      end loop;
+   end Add_Source_Rows;
+
+   --  Members of object streams need a cross-reference stream.
+   function Has_Members return Boolean is
+     (for some P of Placed_At => P.Kind = Member_Row);
 
    --  Consecutive runs of the written numbers, as "first count" pairs, for subsections and /Index.
    procedure For_Each_Run (Action : not null access procedure (First : Objects.Object_Number; Size : Positive)) is
@@ -408,7 +458,8 @@ procedure Build_And_Emit (State : not null Internal.Document_State.State_Access)
          Output.Put (LF);
          for N in First .. First + Objects.Object_Number (Size - 1) loop
             Output.Put (Padded (Placed_At (N).Offset, 10) & " "
-                        & Padded (Byte_Count (Placed_At (N).Generation), 5) & " n" & ASCII.CR & ASCII.LF);
+                        & Padded (Byte_Count (Placed_At (N).Generation), 5)
+                        & (if Placed_At (N).Kind = Free_Row then " f" else " n") & ASCII.CR & ASCII.LF);
          end loop;
       end Subsection;
    begin
@@ -435,7 +486,7 @@ procedure Build_And_Emit (State : not null Internal.Document_State.State_Access)
       end Index_Pair;
    begin
       Allocate (Number);
-      Placed_At.Include (Number, (0, Start));
+      Placed_At.Include (Number, (0, Start, others => <>));
       if Start >= 2 ** 32 then
          Width := 8;
       end if;
@@ -455,14 +506,20 @@ procedure Build_And_Emit (State : not null Internal.Document_State.State_Access)
          declare
             Row : Byte_Array (1 .. 3 + Width);
             Rest : Byte_Count := P.Offset;
+            Third : constant Natural := (if P.Kind = Member_Row then P.Member else Natural (P.Generation));
          begin
-            Row (1) := 1;
+            Row (1) := (case P.Kind is when Free_Row => 0, when Offset_Row => 1, when Member_Row => 2);
+            if P.Kind = Member_Row then
+               Rest := Byte_Count (P.Stream);
+            elsif P.Kind = Free_Row then
+               Rest := 0;
+            end if;
             for I in reverse 2 .. 1 + Width loop
                Row (I) := Byte (Rest mod 256);
                Rest := Rest / 256;
             end loop;
-            Row (2 + Width) := Byte (Natural (P.Generation) / 256);
-            Row (3 + Width) := Byte (Natural (P.Generation) mod 256);
+            Row (2 + Width) := Byte (Third / 256 mod 256);
+            Row (3 + Width) := Byte (Third mod 256);
             Output.Put (Row);
          end;
       end loop;
@@ -476,7 +533,27 @@ procedure Build_And_Emit (State : not null Internal.Document_State.State_Access)
       Size : constant Objects.Object := Objects.Get (Trailer, "Size");
       Room : constant Long_Long_Integer :=
         Long_Long_Integer (Objects.Max_Object_Number) - 2 * Long_Long_Integer (Items.Length) - 2;
+      Highest : Long_Long_Integer := 0;
    begin
+      if Complete then
+         --  The repaired trailer's /Size may be short of the objects the repair found.
+         for Ref of Index.In_File_Order loop
+            Highest := Long_Long_Integer'Max (Highest, Long_Long_Integer (Ref.Number));
+         end loop;
+         if Objects.Kind (Size) = Objects.Integer_Object then
+            Highest := Long_Long_Integer'Max (Highest, Objects.Integer_Value (Size) - 1);
+         end if;
+         if Highest + 1 > Room
+           or else (State.Found_Catalog.Number = 0
+                    and then Objects.Kind (Objects.Get (Trailer, "Root")) /= Objects.Reference_Object)
+         then
+            Result := Invalid_Document;
+            return;
+         end if;
+         Next := Objects.Object_Number (Highest + 1);
+         Result := Success;
+         return;
+      end if;
       if Objects.Kind (Size) /= Objects.Integer_Object or else Objects.Integer_Value (Size) not in 1 .. Room
         or else Objects.Kind (Objects.Get (Trailer, "Root")) /= Objects.Reference_Object
       then
@@ -625,7 +702,10 @@ procedure Build_And_Emit (State : not null Internal.Document_State.State_Access)
          Put_Page (Walk, Page_Maps.Key (C), Page_Maps.Element (C));
       end loop;
       if Result = Success then
-         if Index.Uses_Streams then
+         if Complete then
+            Add_Source_Rows;
+         end if;
+         if Index.Uses_Streams or else Has_Members then
             Stream_Table;
          else
             Classic_Table;
@@ -676,7 +756,9 @@ begin
    if not Source.Tracked then
       Result := Invalid_State;
       return;
-   elsif State.Repaired or else Index.Reconstructed or else Objects.Has_Key (Trailer, "Encrypt") then
+   elsif State.Pages_Rebuilt
+     or else (Objects.Has_Key (Trailer, "Encrypt") and then not Internal.Sources.Security (Source).Active)
+   then
       Result := Unsupported_Feature;
       return;
    elsif not Source.Current then
@@ -686,6 +768,12 @@ begin
    Internal.Document_State.Begin_Query (State, Op, Cancel, Result);
    if Result /= Success then
       return;
+   end if;
+   if Objects.Has_Key (Trailer, "Encrypt") then
+      --  What the update adds is encrypted with the document's own key (D52).
+      --  The document outlives this call, and with it its handler.
+      Output.Guard := Internal.Sources.Security (Source).all'Unchecked_Access;
+      Output.Work := Op'Unchecked_Access;
    end if;
    Update.Start (Op'Unchecked_Access, Update_Ceiling);
    Plan;

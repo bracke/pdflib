@@ -84,6 +84,25 @@ package Pdflib.Internal.Security is
       Result     : out Status)
    with Pre => Item.Active and then Which in RC4 | AES_128 | AES_256 and then Output'Length >= Input'Length;
 
+   --  The length of Size bytes once Encrypt has sealed them with Which: the same for RC4, an IV and
+   --  whole padded blocks for AES.
+   function Sealed_Length (Which : Method; Size : Natural) return Natural is
+     (if Which in AES_128 | AES_256 then 16 + (Size / 16 + 1) * 16 else Size);
+   --  Encrypts Input with Which for object Number Generation into Output, the inverse of Decrypt:
+   --  RC4 as it is, AES-CBC after a random IV from the operating system with PKCS#5 padding.
+   --  Output must be Sealed_Length (Which, Input'Length) long.
+   --  @param Result Success, or IO_Error when the operating system gave no random bytes.
+   procedure Encrypt
+     (Item       : Handler;
+      Op         : in out Budgets.Operation;
+      Which      : Method;
+      Number     : Objects.Object_Number;
+      Generation : Objects.Generation_Number;
+      Input      : Byte_Array;
+      Output     : out Byte_Array;
+      Result     : out Status)
+   with Pre => Item.Active and then Which in RC4 | AES_128 | AES_256
+     and then Output'Length = Sealed_Length (Which, Input'Length);
    --  Facts for Pdflib.Security.
    function Revision (Item : Handler) return Natural;
    function Key_Bits (Item : Handler) return Natural;

@@ -4,6 +4,7 @@ with CryptoLib.Ciphers;
 with CryptoLib.Errors;
 with CryptoLib.Hashes;
 with CryptoLib.RC4;
+with CryptoLib.Random;
 with CryptoLib.Secure_Wipe;
 with Pdflib.Diagnostics;
 with Pdflib.Internal.Text_Strings;
@@ -568,6 +569,58 @@ package body Pdflib.Internal.Security is
       Wipe (Key);
       Result := Success;
    end Decrypt;
+
+   procedure Encrypt
+     (Item       : Handler;
+      Op         : in out Budgets.Operation;
+      Which      : Method;
+      Number     : Objects.Object_Number;
+      Generation : Objects.Generation_Number;
+      Input      : Byte_Array;
+      Output     : out Byte_Array;
+      Result     : out Status)
+   is
+      Key : Bytes := Object_Key (Item, Which, Number, Generation);
+   begin
+      Output := [others => 0];
+      Op.Charge (Byte_Count (Input'Length / 4_096 + 1), Result);
+      if Result /= Success then
+         Wipe (Key);
+         return;
+      end if;
+      if Which = RC4 then
+         if Input'Length > 0 then
+            declare
+               Out_View : Bytes (1 .. Offset (Input'Length)) with Import, Address => Output (Output'First)'Address;
+            begin
+               if CryptoLib.RC4.Apply (Key, To_SE (Input), Out_View) /= CryptoLib.Errors.Ok then
+                  raise Program_Error with "RC4 object key outside its domain";
+               end if;
+            end;
+         end if;
+      else
+         declare
+            Source : CryptoLib.Random.Random_Source;
+            IV : Bytes (1 .. 16);
+            Pad : constant Offset := 16 - Offset (Input'Length) mod 16;
+            Plain : Bytes (1 .. Offset (Input'Length) + Pad);
+         begin
+            CryptoLib.Random.Initialize_Production (Source);
+            if CryptoLib.Random.Fill (Source, IV) /= CryptoLib.Errors.Ok then
+               Wipe (Key);
+               Result := IO_Error;
+               return;
+            end if;
+            Plain (1 .. Offset (Input'Length)) := To_SE (Input);
+            Plain (Offset (Input'Length) + 1 .. Plain'Last) := [others => SE.Stream_Element (Pad)];
+            Output (Output'First .. Output'First + 15) := From_SE (IV);
+            Output (Output'First + 16 .. Output'Last) := From_SE (AES_Encrypt (Key, IV, Plain));
+            Wipe (Plain);
+         end;
+      end if;
+      Wipe (Key);
+      Result := Success;
+   end Encrypt;
 
    function Stream_Method (Item : Handler; Dictionary : Objects.Object) return Method is
       Filter : constant Objects.Object := Objects.Get (Dictionary, "Filter");

@@ -240,9 +240,8 @@ procedure Put_Fills (Walk : in out Internal.Resolver.Traversal) is
          Output.Put_Real (Height);
          Output.Put ("]/Resources<</Font<</Helv");
          Put_Reference (Font);
-         Output.Put (">>>>/Length ");
-         Output.Put_Integer (Long_Long_Integer (Content'Length));
-         Output.Put (">>" & LF & "stream" & LF & Content & "endstream");
+         Output.Put (">>>>");
+         Output.Put_Stream_Data (Content);
          End_Object;
          Store (Ref, Item);
       end;

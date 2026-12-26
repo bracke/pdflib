@@ -39,6 +39,8 @@ package Pdflib.Internal.Document_State is
       Output_Intent : aliased Output_Intents.Cache;   --  the CMYK OutputIntent profile, read once (D30)
       Fonts    : Font_Setting;                --  substitute fonts (none at first)
       Repaired : Boolean := False;            --  repair was applied at open (SPECIFICATION D28)
+      Pages_Rebuilt : Boolean := False;       --  the page list was rebuilt from the page objects (D28 E)
+      Found_Catalog : Objects.Reference := (0, 0);   --  the catalog repair found, when not the trailer's /Root
    end record;
 
    type State_Access is access all State;

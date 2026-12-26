@@ -312,6 +312,7 @@ package body Pdflib.Documents is
                Give_Up;
                return;
             end if;
+            Doc.Found_Catalog := Ref;
             Repaired := True;
          end Repair_Catalog;
          --  Authenticates encryption before any ordinary object is parsed (§7.6.1).
@@ -379,6 +380,7 @@ package body Pdflib.Documents is
                --  Objects resolved quietly while looking for pages are dropped,
                --  so that the queries that use them report what they find.
                State.Reset_Cache;
+               Doc.Pages_Rebuilt := True;
                Repaired := True;
             end if;
          end Build_Pages;

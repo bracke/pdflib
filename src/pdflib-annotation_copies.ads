@@ -15,8 +15,11 @@ package Pdflib.Annotation_Copies is
    --  annotations to their pages (SPECIFICATION D41). The library writes no file:
    --  the caller stores what Emit receives, normally as a new file. The update
    --  keeps the source's cross-reference form, so a file whose newest revision ends
-   --  with a cross-reference stream gets one too. Encrypted and repaired documents
-   --  are refused, since their original revisions cannot be extended faithfully.
+   --  with a cross-reference stream gets one too. In an encrypted document the
+   --  strings and streams the update adds are encrypted with the document's own key;
+   --  a repaired document's update lists every object as the repair found it,
+   --  without /Prev, so the copy opens without repair (SPECIFICATION D52). A page
+   --  tree rebuilt from loose page objects is still refused.
    --  The same update can carry new values of form fields (SPECIFICATION D42):
    --  the field's /V, a button widget's /AS, and for text and choice fields a new
    --  appearance in Helvetica. When a value has characters WinAnsiEncoding cannot
@@ -189,9 +192,11 @@ package Pdflib.Annotation_Copies is
    --  a point wide or high, a line width or font size out of range, a coordinate
    --  that is not finite, text that is not UTF-8 or too long, or a time that is not
    --  14 digits; Invalid_State for a closed document or an untracked source;
-   --  Unsupported_Feature for an encrypted or repaired document or one whose
-   --  cross-reference data was reconstructed; IO_Error when the source changed or
-   --  cannot be read; Invalid_Document for a page or trailer that cannot be
+   --  Unsupported_Feature for a document whose page tree repair rebuilt, or that is
+   --  encrypted without an authenticated handler, or when a string or stream would
+   --  need an unsupported crypt filter; IO_Error when the source changed, cannot be
+   --  read, or the operating system gave no random bytes for an AES IV;
+   --  Invalid_Document for a page or trailer that cannot be
    --  written back; Cancelled; Resource_Limit_Exceeded. Emit has then received
    --  nothing or an incomplete copy.
    --  @param Cancel Optional cooperative cancellation.

@@ -1739,3 +1739,19 @@ during implementation that refine it.
   - Evidence (D51-01): a signer whose certificate names an OCSP responder and a CRL location lists both, the
     OCSP one with a DER request; once the store's CRL covers the path, and when the path is not trusted, the
     list is empty.
+- D52 (after phase 16, 2026-12-26, at the user's request that a PDF viewer can save marks into encrypted and
+  repaired documents): the D41 update of an encrypted document encrypts what it adds with the document's own
+  key, the inverse of D21 for each new or rewritten object: strings with the string method, streams with the
+  default stream method, RC4 as is and AES-CBC after a fresh 16-byte IV from the operating system with PKCS#5
+  padding; the trailer keeps /Encrypt and /ID, and the cross-reference stream stays in the clear. The source's
+  encryption dictionary and key are reused, never changed. The update of a repaired document (D28) does not
+  extend the broken cross-reference: it lists object 0 and every object the repair found, at the offsets and
+  object-stream positions the repair found, together with the new ones, without /Prev, as a cross-reference
+  stream when any listed object is in an object stream and otherwise in the source's form, with /Root the
+  catalog the repair found and /Size above every listed number. A page tree rebuilt from loose page objects
+  (D28 E) is still refused, since a table alone does not mend it. Unencrypted, unrepaired copies are unchanged.
+  - Evidence (D52-01..04): a repaired file's copy has a complete table without /Prev and opens strictly with
+    both annotations; with the catalog and page tree in an object stream, they are listed as members; RC4 128,
+    AESV2 and AESV3 copies open with the user password, read the annotations' text back, draw the
+    highlight's appearance, have no plain text in the update and keep /Encrypt; a rebuilt page tree emits
+    nothing.

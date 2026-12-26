@@ -231,6 +231,9 @@
 - Page turns and navigation in page copies (SPECIFICATION D48): a page choice can turn its page by quarter
   turns, and copies keep each page's label, the outline items whose pages are kept and the first source's named
   destinations.
+- Copies of encrypted and repaired documents (SPECIFICATION D52): the update of an encrypted document is
+  encrypted with its own key, and a repaired document's update lists every object without /Prev, so the copy
+  opens without repair. A page tree rebuilt from loose page objects is still refused.
 - Revocation sources (SPECIFICATION D51): a trusted signature whose revocation is unknown lists the OCSP
   responders, with the request to send each, and the CRL locations its certificates name. pdflib fetches
   nothing; a caller that goes online adds what it fetches to its trust store.
