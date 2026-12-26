@@ -1,0 +1,196 @@
+with Ada.Containers.Vectors;
+with Ada.Strings.Fixed;
+with Ada.Strings.Wide_Wide_Unbounded;
+with AUnit.Assertions;
+with Pdflib.Annotations;
+with Pdflib.Diagnostics;
+with Pdflib.Documents;
+with Pdflib.Limits;
+with Pdflib.Page_Copies;
+with Pdflib.Pages;
+with Pdflib.Testing.Writer;
+
+package body Pdflib.Testing.Test_Page_Copies is
+
+   use AUnit.Assertions;
+   use Ada.Strings.Wide_Wide_Unbounded;
+   use type Byte;
+
+   package Copies renames Pdflib.Page_Copies;
+   package Byte_Vectors is new Ada.Containers.Vectors (Positive, Byte);
+
+   Received : Byte_Vectors.Vector;
+
+   procedure Collect (Data : Byte_Array) is
+   begin
+      for B of Data loop
+         Received.Append (B);
+      end loop;
+   end Collect;
+
+   function Bytes_Of (V : Byte_Vectors.Vector) return Byte_Array is ([for I in 1 .. Natural (V.Length) => V (I)]);
+
+   function Has (Part : String) return Boolean is
+     (Ada.Strings.Fixed.Index ([for B of Bytes_Of (Received) => Character'Val (B)], Part) > 0);
+
+   overriding function Name (T : Test) return AUnit.Message_String is
+      pragma Unreferenced (T);
+   begin
+      return AUnit.Format ("D47 page copies");
+   end Name;
+
+   Third_Note : aliased constant String := "<< /Type /Annot /Subtype /Text /Rect [5 5 25 25] /Contents (Third) >>";
+
+   --  Three pages of widths 100 (inherited with the font resources), 200 and 300. Page 1 links to page 2,
+   --  page 2 holds a text field, and page 3's note sits in an object stream behind a cross-reference stream.
+   function Three return Byte_Array is
+      W : Writer.Writer;
+   begin
+      W.Header;
+      W.Object (1, "<< /Type /Catalog /Pages 2 0 R /AcroForm 20 0 R >>");
+      W.Object (2, "<< /Type /Pages /Kids [3 0 R 4 0 R 5 0 R] /Count 3 /MediaBox [0 0 100 50]"
+                & " /Resources << /Font << /F1 10 0 R >> >> >>");
+      W.Object (3, "<< /Type /Page /Parent 2 0 R /Contents 6 0 R /Annots [9 0 R] >>");
+      W.Object (4, "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 50] /Contents 7 0 R /Annots [21 0 R] >>");
+      W.Object (5, "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 50] /Contents 8 0 R /Annots [11 0 R] >>");
+      W.Stream (6, "", "0 0 10 10 re f % one");
+      W.Stream (7, "", "% two");
+      W.Stream (8, "", "% three");
+      W.Object (9, "<< /Type /Annot /Subtype /Link /Rect [0 0 10 10] /Dest [4 0 R /Fit] >>");
+      W.Object (10, "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>");
+      W.Object_Stream (12, 11, [Third_Note'Access]);
+      W.Object (20, "<< /Fields [21 0 R] /DA (/Helv 0 Tf 0 g) >>");
+      W.Object (21, "<< /FT /Tx /T (Name) /Type /Annot /Subtype /Widget /Rect [10 10 90 30] /P 4 0 R /V (Ada) >>");
+      W.Stream_Xref (22, " /Root 1 0 R");
+      return W.Bytes;
+   end Three;
+
+   --  One page, 400 wide, with a note.
+   function One return Byte_Array is
+      W : Writer.Writer;
+   begin
+      W.Header;
+      W.Object (1, "<< /Type /Catalog /Pages 2 0 R >>");
+      W.Object (2, "<< /Type /Pages /Kids [3 0 R] /Count 1 >>");
+      W.Object (3, "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 400 60] /Annots [4 0 R] >>");
+      W.Object (4, "<< /Type /Annot /Subtype /Text /Rect [1 1 21 21] /Contents (Bee) >>");
+      W.Classic_Xref ("<< /Size 5 /Root 1 0 R >>");
+      return W.Bytes;
+   end One;
+
+   function Choice (Page : Positive; Source : Copies.Source_Number := 1) return Copies.Page_Choice is
+     ((Source => Source, Page => Page));
+
+   procedure Open (Doc : in out Documents.Document; Data : Byte_Array) is
+      Result : Status;
+   begin
+      Documents.Open_Memory (Doc, Data, Limits.Default_Profile, Result, Repair => False);
+      Assert (Result = Success and then not Doc.Was_Repaired, "the document opens strictly " & Result'Image);
+   end Open;
+
+   --  The widths of the copy's pages, and its annotations' text page by page.
+   procedure Check_Copy (Widths : Copies.Choice_Vectors.Vector; Expected : Wide_Wide_String) is
+      Doc : Documents.Document;
+      Page : Pages.Page_Descriptor;
+      Result : Status;
+   begin
+      Open (Doc, Bytes_Of (Received));
+      Assert (Pages.Count (Doc) = Natural (Widths.Length), "the copy has" & Pages.Count (Doc)'Image & " pages");
+      for I in 1 .. Natural (Widths.Length) loop
+         Pages.Get (Doc, I, Page, Result);
+         Assert (Result = Success and then abs (Page.Width - Long_Float (Widths (I).Page)) < 0.01,
+                 "page" & I'Image & " is" & Page.Width'Image & " wide, expected" & Widths (I).Page'Image);
+      end loop;
+      declare
+         Seen : Unbounded_Wide_Wide_String;
+         List : Annotations.Annotation_List;
+         Messages : Diagnostics.Diagnostic_List;
+      begin
+         for I in 1 .. Natural (Widths.Length) loop
+            Annotations.Get_Annotations (Doc, I, List, Messages, Result);
+            Assert (Result = Success, "annotations of page" & I'Image & " " & Result'Image);
+            Append (Seen, "|");
+            for J in 1 .. List.Length loop
+               Append (Seen, List.Element (J).Contents.Text);
+               Append (Seen, ";");
+            end loop;
+         end loop;
+         Assert (To_Wide_Wide_String (Seen) = Expected, "annotations " & Natural'Image (Length (Seen)));
+      end;
+   end Check_Copy;
+
+   --  Pages 3 and 1 of three: the inherited box and font come along, page 2's content does not, and the
+   --  link to page 2 goes nowhere.
+   procedure Test_Reorder (T : in out AUnit.Test_Cases.Test_Case'Class) is
+      pragma Unreferenced (T);
+      Doc : Documents.Document;
+      Result : Status;
+   begin
+      Open (Doc, Three);
+      Received.Clear;
+      Copies.Write (Doc, [Choice (3), Choice (1)], Collect'Access, Result);
+      Assert (Result = Success, "write " & Result'Image);
+      Assert (Has ("% three") and then Has ("% one") and then not Has ("% two"), "only the chosen contents");
+      Assert (Has ("/F1 ") and then Has ("/Dest [null /Fit]"), "the inherited font, and the link to page 2");
+      Assert (Has ("/Fields[ "), "the form is kept");
+      Check_Copy ([Choice (300), Choice (100)], "|Third;|;");
+   end Test_Reorder;
+
+   --  Page 2 of three, page 1 of another and page 1 of the first again.
+   procedure Test_Merge (T : in out AUnit.Test_Cases.Test_Case'Class) is
+      pragma Unreferenced (T);
+      Doc, Other : Documents.Document;
+      Result : Status;
+   begin
+      Open (Doc, Three);
+      Open (Other, One);
+      Received.Clear;
+      Copies.Write (Doc, Other, [Choice (2), Choice (1, 2), Choice (1)], Collect'Access, Result);
+      Assert (Result = Success, "merge " & Result'Image);
+      Check_Copy ([Choice (200), Choice (400), Choice (100)], "|;|Bee;|;");
+      Received.Clear;
+      Copies.Write (Doc, Doc, [Choice (1), Choice (2, 2)], Collect'Access, Result);
+      Assert (Result = Success, "the same document twice " & Result'Image);
+      Check_Copy ([Choice (100), Choice (200)], "|;|;");
+   end Test_Merge;
+
+   procedure Refuse (Expect : Status; Pages : Copies.Choice_Vectors.Vector; Second_Open : Boolean := True) is
+      Doc, Other : Documents.Document;
+      Result : Status;
+   begin
+      Open (Doc, Three);
+      if Second_Open then
+         Open (Other, One);
+      end if;
+      Received.Clear;
+      Copies.Write (Doc, Other, Pages, Collect'Access, Result);
+      Assert (Result = Expect, "refusal " & Result'Image & ", expected " & Expect'Image);
+      Assert (Received.Is_Empty, "a refusal emits nothing");
+   end Refuse;
+
+   procedure Test_Refusals (T : in out AUnit.Test_Cases.Test_Case'Class) is
+      pragma Unreferenced (T);
+      Doc : Documents.Document;
+      Result : Status;
+   begin
+      Refuse (Invalid_Argument, Copies.Choice_Vectors.Empty_Vector);
+      Refuse (Invalid_Argument, [Choice (4)]);
+      Refuse (Invalid_Argument, [Choice (2, 2)]);
+      Refuse (Invalid_Argument, [Choice (1), Choice (1)]);
+      Refuse (Invalid_State, [Choice (1, 2)], Second_Open => False);
+      Open (Doc, Three);
+      Copies.Write (Doc, [Choice (1, 2)], Collect'Access, Result);
+      Assert (Result = Invalid_Argument, "one document has no second source " & Result'Image);
+      Copies.Write (Doc, Doc, [Choice (1), Choice (1, 2)], Collect'Access, Result);
+      Assert (Result = Invalid_Argument, "the same page of one document twice " & Result'Image);
+   end Test_Refusals;
+
+   overriding procedure Register_Tests (T : in out Test) is
+      use AUnit.Test_Cases.Registration;
+   begin
+      Register_Routine (T, Test_Reorder'Access, "D47-01 chosen pages in a new order");
+      Register_Routine (T, Test_Merge'Access, "D47-02 pages of two documents merged");
+      Register_Routine (T, Test_Refusals'Access, "D47-03 refusals emit nothing");
+   end Register_Tests;
+
+end Pdflib.Testing.Test_Page_Copies;

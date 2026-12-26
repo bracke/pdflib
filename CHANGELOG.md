@@ -225,6 +225,9 @@
 - Annotation edits (SPECIFICATION D45): `Annotation_Copies.Write` also takes `Edits` that leave an annotation
   already in the document out of the copy, with its pop-up, or give it new /Contents; a free text loses its old
   appearance so readers draw the new text. Widgets, pop-ups and locked annotations are refused.
+- Page copies (SPECIFICATION D47): `Pdflib.Page_Copies.Write` emits a new document made of chosen pages of one or
+  two open documents, in any order, so pages can be reordered, left out or merged. Each page keeps every object
+  it reaches and the attributes it inherits; references to left-out pages become null.
 - Annotation frames and colours (SPECIFICATION D46): an edit can also move or resize an annotation already in the
   document, its points and margins following the new /Rect while its appearance is kept, or give it a new /C,
   dropping its appearance so readers draw it again. Locked annotations, and recolouring kinds whose look readers

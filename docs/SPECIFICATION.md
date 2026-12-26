@@ -1665,3 +1665,28 @@ during implementation that refine it.
     moved ink keeping its appearance, and a moved highlight with new text and its quads following, reopen
     strictly with the new rectangles in canonical space, the original bytes first.
   - Evidence (D46-02): each refusal above emits nothing.
+- D47 (after phase 16, 2026-12-26, at the user's request to reorder, delete and merge pages in a PDF viewer):
+  `Pdflib.Page_Copies.Write` emits a complete new document whose pages are chosen pages of one or two open
+  documents, in the order given. Like D41 it writes no file and never changes a source; unlike D41 it writes a
+  whole new document rather than an update, since leaving pages out or reordering them cannot be appended
+  faithfully.
+  - Each chosen page is copied with every object it reaches through references, renumbered from 3 with
+    generation 0; 1 is the new catalog and 2 the single page tree node. Objects in object streams are written as
+    ordinary objects; streams keep their dictionaries and their encoded data byte for byte, with a direct
+    /Length. Object and cross-reference streams themselves are not reached and not written.
+  - A page's /Parent is the new page tree, and the /Resources, /MediaBox, /CropBox and /Rotate it inherits are
+    written into it. A reference to a page that is not chosen, to a page tree node or to the catalog is written
+    as null, so links and annotation /P entries to left-out pages go nowhere. Outlines, named destinations,
+    page labels, the structure tree and /Info are not carried over.
+  - The /AcroForm of the first source with one is kept without /XFA and /SigFlags, its /Fields the fields of
+    both sources; fields on left-out pages remain as fields without a page.
+  - The output is PDF 1.7 with a classic cross-reference table. Encrypted, repaired and reconstructed sources
+    are Unsupported_Feature; untracked or closed sources Invalid_State; a changed source IO_Error. Refused with
+    Invalid_Argument, emitting nothing: no pages, more than 10 000, a page outside its document and a page
+    chosen twice. The same document given twice counts as one. More than 500 000 objects is
+    Resource_Limit_Exceeded.
+  - Evidence (D47-01): pages 3 and 1 of three reopen strictly with their widths, the inherited box and font
+    written in, only their content streams, a note from an object stream, and the link to page 2 null.
+  - Evidence (D47-02): three pages from two documents, and two pages of one document given twice, reopen
+    strictly in order with their annotations.
+  - Evidence (D47-03): each refusal above emits nothing.
