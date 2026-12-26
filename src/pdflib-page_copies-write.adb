@@ -1,0 +1,272 @@
+separate (Pdflib.Page_Copies)
+procedure Write
+  (First  : Documents.Document;
+   Second : Documents.Document;
+   Pages  : Choice_Vectors.Vector;
+   Emit   : not null access procedure (Data : Byte_Array);
+   Result : out Status;
+   Cancel : Cancellation.Token_Access := null)
+is
+   States : array (Source_Number) of Internal.Document_State.State_Access := [others => null];
+   Choices : Choice_Vectors.Vector := Pages;
+   Chosen : Chosen_Table;
+   Numbers : Number_Table;
+   Forms : Object_Table := [others => Objects.Null_Value];
+   --  The sources' /Names /Dests trees and /Dests dictionaries.
+   Name_Dests, Old_Dests : Object_Table := [others => Objects.Null_Value];
+   --  The label of each choice's page, in the order of Choices, and whether any source has labels.
+   Labels : Label_Vectors.Vector;
+   Labelled : Boolean := False;
+   Outline : Outline_Vectors.Vector;
+   Outline_Root : Objects.Object_Number := 0;
+   --  The new number of each choice's page, in the order of Choices.
+   Kids : Offset_Vectors.Vector;
+   Offsets : Offset_Vectors.Vector;
+   Written : Byte_Count := 0;
+   Next : Objects.Object_Number := First_Copied;
+   Spare : aliased Internal.Budgets.Operation;
+
+   procedure Send (Data : Byte_Array) is
+   begin
+      Emit (Data);
+      Written := Written + Data'Length;
+   end Send;
+
+   procedure Send (Text : String) is
+   begin
+      Send (Byte_Array'[for C of Text => Byte (Character'Pos (C))]);
+   end Send;
+
+   --  Writes Value, its references renumbered for Source and those not copied written as null.
+   procedure Put_Value
+     (Output : in out Writer.Output; Value : Objects.Object; Source : Source_Number; Depth : Natural := 0)
+   is
+   begin
+      if Depth > 64 then
+         Output.Result := Invalid_Document;
+         return;
+      end if;
+      case Objects.Kind (Value) is
+         when Objects.Reference_Object =>
+            declare
+               Old : constant Objects.Object_Number := Objects.Reference_Value (Value).Number;
+            begin
+               if Numbers (Source).Contains (Old) then
+                  Output.Put_Integer (Long_Long_Integer (Numbers (Source).Element (Old)));
+                  Output.Put (" 0 R");
+               else
+                  Output.Put ("null");
+               end if;
+            end;
+         when Objects.Array_Object =>
+            Output.Put ("[");
+            for I in 1 .. Objects.Length (Value) loop
+               Output.Put (if I > 1 then " " else "");
+               Put_Value (Output, Objects.Element (Value, I), Source, Depth + 1);
+            end loop;
+            Output.Put ("]");
+         when Objects.Dictionary_Object =>
+            Output.Put ("<<");
+            for I in 1 .. Objects.Length (Value) loop
+               Output.Put_Name (Objects.Key_At (Value, I));
+               Output.Put (" ");
+               Put_Value (Output, Objects.Value_At (Value, I), Source, Depth + 1);
+            end loop;
+            Output.Put (">>");
+         when others =>
+            Output.Put_Object (Value);
+      end case;
+   end Put_Value;
+
+   --  Writes one object whose text Fill puts into an output, then emits it.
+   procedure Put_Object
+     (Op : not null access Internal.Budgets.Operation;
+      Fill : not null access procedure (Output : in out Writer.Output))
+   is
+      Text : aliased Internal.Byte_Buffers.Builder;
+      Output : Writer.Output (Text'Access);
+      Done : Internal.Byte_Buffers.Owned;
+   begin
+      Text.Start (Op, Object_Ceiling);
+      Fill (Output);
+      Result := Output.Result;
+      if Result = Success then
+         Text.Finish (Done, Result);
+      end if;
+      if Result = Success and then not Done.Is_Empty then
+         Send (Done.Data (1 .. Done.Length));
+      end if;
+   end Put_Object;
+
+   --  Copies the objects of one source.
+   procedure Copy_Source (Source : Source_Number) is separate;
+
+   --  The catalog, with the sources' forms combined.
+   --  The outline entries kept, as new objects after the copied ones, and their root.
+   procedure Put_Outline is separate;
+
+   --  The catalog's /Outlines, /PageLabels, /Names and /Dests.
+   procedure Put_Navigation (Output : in out Writer.Output) is separate;
+
+   procedure Put_Catalog (Output : in out Writer.Output) is
+      Form : Source_Number := 1;
+      Any : Boolean := False;
+   begin
+      for S in reverse Source_Number loop
+         if Objects.Kind (Forms (S)) = Objects.Dictionary_Object then
+            Form := S;
+            Any := True;
+         end if;
+      end loop;
+      Output.Put ("1 0 obj" & ASCII.LF & "<</Type/Catalog/Pages 2 0 R");
+      Put_Navigation (Output);
+      if Any then
+         Output.Put ("/AcroForm<<");
+         for I in 1 .. Objects.Length (Forms (Form)) loop
+            if Objects.Key_At (Forms (Form), I) not in "Fields" | "XFA" | "SigFlags" then
+               Output.Put_Name (Objects.Key_At (Forms (Form), I));
+               Output.Put (" ");
+               Put_Value (Output, Objects.Value_At (Forms (Form), I), Form);
+            end if;
+         end loop;
+         Output.Put ("/Fields[");
+         for S in Source_Number loop
+            declare
+               Fields : constant Objects.Object :=
+                 (if Objects.Kind (Forms (S)) = Objects.Dictionary_Object then Objects.Get (Forms (S), "Fields")
+                  else Objects.Null_Value);
+            begin
+               if Objects.Kind (Fields) = Objects.Array_Object then
+                  for I in 1 .. Objects.Length (Fields) loop
+                     Output.Put (" ");
+                     Put_Value (Output, Objects.Element (Fields, I), S);
+                  end loop;
+               end if;
+            end;
+         end loop;
+         Output.Put ("]>>");
+      end if;
+      Output.Put (">>" & ASCII.LF & "endobj" & ASCII.LF);
+   end Put_Catalog;
+
+   procedure Put_Root (Output : in out Writer.Output) is
+   begin
+      Output.Put ("2 0 obj" & ASCII.LF & "<</Type/Pages/Count ");
+      Output.Put_Integer (Long_Long_Integer (Kids.Length));
+      Output.Put ("/Kids[");
+      for K of Kids loop
+         Output.Put (" ");
+         Output.Put_Integer (Long_Long_Integer (K));
+         Output.Put (" 0 R");
+      end loop;
+      Output.Put ("]>>" & ASCII.LF & "endobj" & ASCII.LF);
+   end Put_Root;
+
+   function Padded (Value : Byte_Count) return String is
+      Image : constant String := Byte_Count'Image (Value);
+      Digits_Only : constant String := Image (Image'First + 1 .. Image'Last);
+   begin
+      return [1 .. 10 - Digits_Only'Length => '0'] & Digits_Only;
+   end Padded;
+
+   procedure Put_Table is
+      At_Table : constant Byte_Count := Written;
+      Count : constant Positive := Natural (Next);
+   begin
+      Send ("xref" & ASCII.LF & "0" & Count'Image & ASCII.LF & "0000000000 65535 f" & ASCII.CR & ASCII.LF);
+      for Offset of Offsets loop
+         Send (Padded (Offset) & " 00000 n" & ASCII.CR & ASCII.LF);
+      end loop;
+      Send ("trailer" & ASCII.LF & "<</Size" & Count'Image & "/Root 1 0 R>>" & ASCII.LF & "startxref" & ASCII.LF
+            & Padded (At_Table) & ASCII.LF & "%%EOF" & ASCII.LF);
+   end Put_Table;
+
+   function Refused (State : Internal.Document_State.State_Access) return Status is
+      Index : constant not null access Internal.Cross_References.Index := State.Store.Index;
+   begin
+      if not State.Store.Source.Tracked then
+         return Invalid_State;
+      elsif State.Repaired or else Index.Reconstructed or else Objects.Has_Key (Index.Trailer, "Encrypt") then
+         return Unsupported_Feature;
+      elsif not State.Store.Source.Current then
+         return IO_Error;
+      end if;
+      return Success;
+   end Refused;
+
+   --  Takes the sources' states, and refuses choices or sources that cannot be copied.
+   procedure Validate is
+   begin
+      Result := Invalid_State;
+      States (1) := Internal.Document_State.Get (First);
+      States (2) := Internal.Document_State.Get (Second);
+      if States (2) = States (1) then
+         for C of Choices loop
+            C.Source := 1;
+         end loop;
+      end if;
+      if (for some C of Choices => States (C.Source) = null) then
+         return;
+      end if;
+      Result := Invalid_Argument;
+      if Choices.Is_Empty or else Natural (Choices.Length) > Max_Pages then
+         return;
+      end if;
+      for C of Choices loop
+         if C.Page > Page_Tree.Count (States (C.Source).Pages) or else Chosen (C.Source).Contains (C.Page) then
+            return;
+         end if;
+         Chosen (C.Source).Insert (C.Page);
+      end loop;
+      Result := Success;
+      for S in Source_Number loop
+         if Result = Success and then not Chosen (S).Is_Empty then
+            Result := Refused (States (S));
+         end if;
+      end loop;
+   end Validate;
+
+   --  The page tree, the catalog and the cross-reference table after the copied objects.
+   procedure Finish is
+      Catalog_Offset, Root_Offset : Byte_Count := 0;
+   begin
+      for C of Choices loop
+         Kids.Append (Byte_Count (Numbers (C.Source).Element (Page_Tree.Element (States (C.Source).Pages, C.Page)
+           .Ref.Number)));
+      end loop;
+      Internal.Document_State.Begin_Query (States (Choices.First_Element.Source), Spare, Cancel, Result);
+      if Result = Success then
+         Put_Outline;
+      end if;
+      if Result = Success then
+         Catalog_Offset := Written;
+         Put_Object (Spare'Unchecked_Access, Put_Catalog'Access);
+      end if;
+      if Result = Success then
+         Root_Offset := Written;
+         Put_Object (Spare'Unchecked_Access, Put_Root'Access);
+      end if;
+      if Result = Success then
+         Offsets.Prepend (Root_Offset);
+         Offsets.Prepend (Catalog_Offset);
+         Put_Table;
+      end if;
+   end Finish;
+
+begin
+   Validate;
+   if Result /= Success then
+      return;
+   end if;
+   Labels.Set_Length (Choices.Length);
+   Send ("%PDF-1.7" & ASCII.LF & "%" & Character'Val (16#E2#) & Character'Val (16#E3#) & Character'Val (16#CF#)
+         & Character'Val (16#D3#) & ASCII.LF);
+   for S in Source_Number loop
+      if Result = Success and then not Chosen (S).Is_Empty then
+         Copy_Source (S);
+      end if;
+   end loop;
+   if Result = Success then
+      Finish;
+   end if;
+end Write;

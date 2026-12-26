@@ -16,19 +16,28 @@ package Pdflib.Page_Copies is
    --  object it reaches, its content streams byte for byte, and the attributes it
    --  inherits written into it. A reference to a page that is not chosen, or to a
    --  page tree node, is written as null, so links to left-out pages go nowhere.
-   --  The interactive forms of the sources are kept, their fields combined. The
-   --  library writes no file and never changes a source: the caller stores what
-   --  Emit receives as a new file. Encrypted and repaired documents are refused.
+   --  The interactive forms of the sources are kept, their fields combined. A
+   --  page can be turned by quarter turns (SPECIFICATION D48). Each page keeps its
+   --  label, the outline keeps the entries whose pages are kept, those of a merged
+   --  document following the first's, and the first source's named destinations
+   --  stay. The library writes no file and never changes a source: the caller
+   --  stores what Emit receives as a new file. Encrypted and repaired documents
+   --  are refused.
 
    --  Which document a page comes from: the first or the second given to Write.
    type Source_Number is range 1 .. 2;
 
+   --  Clockwise quarter turns added to a page's rotation.
+   type Quarter_Turns is range 0 .. 3;
+
    --  One page of the new document.
    --  @field Source The document the page comes from.
    --  @field Page Its one-based page number there.
+   --  @field Turn Clockwise quarter turns added to its /Rotate.
    type Page_Choice is record
       Source : Source_Number := 1;
       Page   : Positive := 1;
+      Turn   : Quarter_Turns := 0;
    end record;
 
    --  The pages of a new document, in order.
@@ -39,6 +48,9 @@ package Pdflib.Page_Copies is
 
    --  The most objects one new document may have.
    Max_Objects : constant := 500_000;
+
+   --  The most outline entries read from the sources together.
+   Max_Outline_Items : constant := 100_000;
 
    --  Writes a new document of the chosen pages of First and Second.
    --  @param First An open document, the source of choices with Source 1.

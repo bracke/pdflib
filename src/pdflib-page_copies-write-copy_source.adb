@@ -1,0 +1,253 @@
+separate (Pdflib.Page_Copies.Write)
+procedure Copy_Source (Source : Source_Number) is
+   State : constant not null Internal.Document_State.State_Access := States (Source);
+   Op : aliased Internal.Budgets.Operation;
+   Found : Copied_Vectors.Vector;
+
+   --  Takes the object Ref names into the copy unless it is a left-out page or a page tree node.
+   procedure Follow
+     (Walk : in out Internal.Resolver.Traversal; Ref : Objects.Reference; Page : Natural := 0;
+      Turn : Quarter_Turns := 0)
+   is
+      Item : Objects.Object;
+      Position : constant Natural := Page_Tree.Find (State.Pages, Ref);
+   begin
+      if Numbers (Source).Contains (Ref.Number)
+        or else (Position > 0 and then not Chosen (Source).Contains (Position))
+      then
+         return;
+      elsif Natural (Next) - First_Copied >= Max_Objects or else Next = Objects.Max_Object_Number then
+         Result := Resource_Limit_Exceeded;
+         return;
+      end if;
+      Walk.Resolve (Ref, Item, Result);
+      if Result /= Success then
+         return;
+      elsif Position = 0 and then (Is_Type (Item, "Pages") or else Is_Type (Item, "Catalog")) then
+         return;
+      elsif Page > 0 and then Objects.Kind (Item) /= Objects.Dictionary_Object then
+         Result := Invalid_Document;
+         return;
+      end if;
+      Numbers (Source).Insert (Ref.Number, Next);
+      Next := Next + 1;
+      Found.Append (Copied'(Ref => Ref, Value => Item, Page => Page, Rotate => -1));
+      if Page > 0 and then Turn > 0 then
+         declare
+            Old : Objects.Object;
+         begin
+            Walk.Direct (Page_Tree.Element (State.Pages, Page).Rotate, Old, Result);
+            Found (Found.Last_Index).Rotate :=
+              ((if Objects.Kind (Old) = Objects.Integer_Object then Integer (Objects.Integer_Value (Old) mod 360)
+                else 0) + 90 * Integer (Turn)) mod 360;
+         end;
+      end if;
+   end Follow;
+
+   --  Follows every reference in Value; a page's /Parent is left behind.
+   procedure Scan
+     (Walk : in out Internal.Resolver.Traversal; Value : Objects.Object; Is_Page : Boolean := False;
+      Depth : Natural := 0)
+   is
+   begin
+      if Depth > 64 then
+         Result := Invalid_Document;
+         return;
+      end if;
+      case Objects.Kind (Value) is
+         when Objects.Reference_Object =>
+            Follow (Walk, Objects.Reference_Value (Value));
+         when Objects.Array_Object =>
+            for I in 1 .. Objects.Length (Value) loop
+               exit when Result /= Success;
+               Scan (Walk, Objects.Element (Value, I), Depth => Depth + 1);
+            end loop;
+         when Objects.Dictionary_Object =>
+            for I in 1 .. Objects.Length (Value) loop
+               exit when Result /= Success;
+               if not (Is_Page and then Objects.Key_At (Value, I) = "Parent") then
+                  Scan (Walk, Objects.Value_At (Value, I), Depth => Depth + 1);
+               end if;
+            end loop;
+         when Objects.Stream_Object =>
+            Scan (Walk, Objects.Stream_Dictionary (Value), Depth => Depth + 1);
+         when others => null;
+      end case;
+   end Scan;
+
+   --  The labels of this source's chosen pages, its outline entries whose pages are kept and its named
+   --  destinations, with everything they reach.
+   procedure Read_Navigation (Walk : in out Internal.Resolver.Traversal) is separate;
+
+   --  The chosen pages first, in order, then everything they and the form reach.
+   procedure Discover (Walk : in out Internal.Resolver.Traversal) is
+      Done : Natural := 0;
+   begin
+      for C of Choices loop
+         if C.Source = Source then
+            Follow (Walk, Page_Tree.Element (State.Pages, C.Page).Ref, C.Page, C.Turn);
+            exit when Result /= Success;
+         end if;
+      end loop;
+      if Result = Success then
+         Read_Navigation (Walk);
+      end if;
+      if Result = Success then
+         Walk.Direct (Objects.Get (State.Catalog, "AcroForm"), Forms (Source), Result);
+      end if;
+      if Result = Success and then Objects.Kind (Forms (Source)) = Objects.Dictionary_Object then
+         Scan (Walk, Forms (Source));
+      else
+         Forms (Source) := Objects.Null_Value;
+      end if;
+      while Result = Success and then Done < Natural (Found.Length) loop
+         Done := Done + 1;
+         Op.Charge (1, Result);
+         if Result = Success then
+            Result := Op.Poll;
+         end if;
+         declare
+            Item : constant Copied := Found (Done);
+         begin
+            if Result = Success and then Item.Page > 0 then
+               declare
+                  E : constant Page_Tree.Page_Entry := Page_Tree.Element (State.Pages, Item.Page);
+               begin
+                  Scan (Walk, E.Resources);
+                  Scan (Walk, E.Media_Box);
+                  Scan (Walk, E.Crop_Box);
+                  Scan (Walk, E.Rotate);
+               end;
+            end if;
+            if Result = Success then
+               Scan (Walk, Item.Value, Is_Page => Item.Page > 0);
+            end if;
+         end;
+      end loop;
+   end Discover;
+
+   --  A chosen page with its /Parent the new page tree and its inherited attributes in place.
+   procedure Put_Page (Output : in out Writer.Output; Item : Copied) is
+      E : constant Page_Tree.Page_Entry := Page_Tree.Element (State.Pages, Item.Page);
+      procedure Inherit (Key : String; Value : Objects.Object) is
+      begin
+         if not Objects.Has_Key (Item.Value, Key) and then Objects.Kind (Value) /= Objects.Null_Object then
+            Output.Put_Name (Key);
+            Output.Put (" ");
+            Put_Value (Output, Value, Source);
+         end if;
+      end Inherit;
+   begin
+      Output.Put ("<<");
+      for I in 1 .. Objects.Length (Item.Value) loop
+         if Objects.Key_At (Item.Value, I) /= "Parent"
+           and then not (Item.Rotate >= 0 and then Objects.Key_At (Item.Value, I) = "Rotate")
+         then
+            Output.Put_Name (Objects.Key_At (Item.Value, I));
+            Output.Put (" ");
+            Put_Value (Output, Objects.Value_At (Item.Value, I), Source);
+         end if;
+      end loop;
+      Output.Put ("/Parent 2 0 R");
+      Inherit ("Resources", E.Resources);
+      Inherit ("MediaBox", E.Media_Box);
+      Inherit ("CropBox", E.Crop_Box);
+      if Item.Rotate >= 0 then
+         Output.Put ("/Rotate ");
+         Output.Put_Integer (Long_Long_Integer (Item.Rotate));
+      else
+         Inherit ("Rotate", E.Rotate);
+      end if;
+      Output.Put (">>");
+   end Put_Page;
+
+   --  The encoded data of a stream, byte for byte, from the source.
+   procedure Put_Data (Value : Objects.Object) is
+      Chunk : Byte_Array (1 .. Chunk_Bytes);
+      Offset : Byte_Count := Objects.Stream_Offset (Value);
+      Left : Byte_Count := Objects.Stream_Length (Value);
+   begin
+      while Result = Success and then Left > 0 loop
+         declare
+            Part : Byte_Array renames Chunk (1 .. Natural (Byte_Count'Min (Chunk_Bytes, Left)));
+         begin
+            Op.Charge ((Part'Length + 63) / 64, Result);
+            if Result = Success then
+               Result := Op.Poll;
+            end if;
+            if Result = Success then
+               State.Store.Source.Read_At (Offset, Part, Result);
+            end if;
+            if Result = Success then
+               Send (Part);
+               Offset := Offset + Part'Length;
+               Left := Left - Part'Length;
+            end if;
+         end;
+      end loop;
+   end Put_Data;
+
+   procedure Put_Found (Item : Copied) is
+      procedure Fill (Output : in out Writer.Output) is
+      begin
+         Output.Put_Integer (Long_Long_Integer (Numbers (Source).Element (Item.Ref.Number)));
+         Output.Put (" 0 obj" & ASCII.LF);
+         if Item.Page > 0 then
+            Put_Page (Output, Item);
+         elsif Objects.Kind (Item.Value) = Objects.Stream_Object then
+            declare
+               Dict : constant Objects.Object := Objects.Stream_Dictionary (Item.Value);
+            begin
+               Output.Put ("<<");
+               for I in 1 .. Objects.Length (Dict) loop
+                  if Objects.Key_At (Dict, I) /= "Length" then
+                     Output.Put_Name (Objects.Key_At (Dict, I));
+                     Output.Put (" ");
+                     Put_Value (Output, Objects.Value_At (Dict, I), Source);
+                  end if;
+               end loop;
+               Output.Put ("/Length ");
+               Output.Put_Integer (Long_Long_Integer (Objects.Stream_Length (Item.Value)));
+               Output.Put (">>" & ASCII.LF & "stream" & ASCII.LF);
+            end;
+         else
+            Put_Value (Output, Item.Value, Source);
+         end if;
+      end Fill;
+   begin
+      Offsets.Append (Written);
+      Put_Object (Op'Unchecked_Access, Fill'Access);
+      if Result = Success and then Item.Page = 0 and then Objects.Kind (Item.Value) = Objects.Stream_Object then
+         Put_Data (Item.Value);
+         if Result = Success then
+            Send (ASCII.LF & "endstream");
+         end if;
+      end if;
+      if Result = Success then
+         Send (ASCII.LF & "endobj" & ASCII.LF);
+      end if;
+   end Put_Found;
+
+   Source_Data : constant not null access Internal.Sources.Source := State.Store.Source;
+begin
+   Internal.Document_State.Begin_Query (State, Op, Cancel, Result);
+   if Result /= Success then
+      return;
+   end if;
+   Op.Reserve_Work (Chunk_Bytes, Result);
+   if Result /= Success then
+      return;
+   end if;
+   declare
+      Walk : Internal.Resolver.Traversal (State.Store'Access, Op'Access);
+   begin
+      Discover (Walk);
+   end;
+   for Item of Found loop
+      exit when Result /= Success;
+      Put_Found (Item);
+   end loop;
+   if Result = Success and then not Source_Data.Current then
+      Result := IO_Error;
+   end if;
+end Copy_Source;

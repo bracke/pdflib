@@ -1676,8 +1676,8 @@ during implementation that refine it.
     /Length. Object and cross-reference streams themselves are not reached and not written.
   - A page's /Parent is the new page tree, and the /Resources, /MediaBox, /CropBox and /Rotate it inherits are
     written into it. A reference to a page that is not chosen, to a page tree node or to the catalog is written
-    as null, so links and annotation /P entries to left-out pages go nowhere. Outlines, named destinations,
-    page labels, the structure tree and /Info are not carried over.
+    as null, so links and annotation /P entries to left-out pages go nowhere. Outlines, named destinations and
+    page labels follow D48; the structure tree and /Info are not carried over.
   - The /AcroForm of the first source with one is kept without /XFA and /SigFlags, its /Fields the fields of
     both sources; fields on left-out pages remain as fields without a page.
   - The output is PDF 1.7 with a classic cross-reference table. Encrypted, repaired and reconstructed sources
@@ -1690,3 +1690,22 @@ during implementation that refine it.
   - Evidence (D47-02): three pages from two documents, and two pages of one document given twice, reopen
     strictly in order with their annotations.
   - Evidence (D47-03): each refusal above emits nothing.
+- D48 (after phase 16, 2026-12-26, at the user's request to turn pages and keep outlines and page labels when
+  pages are reordered, left out or merged): D47 copies also carry turns and navigation.
+  - A choice's `Turn` adds clockwise quarter turns to its page's /Rotate, inherited or its own; the page's new
+    /Rotate replaces the old one.
+  - Each new page keeps its source's label (/S, /P and its number in its range, ISO 32000-2 12.4.2); /PageLabels
+    is written with one range per run of pages whose labels follow each other. A page from a source without
+    labels is labelled with its page number there in decimal; no /PageLabels is written when no source has one.
+  - The outline of each source is read depth first, each item once and at most 100 000 items in all. An item
+    stays when its /Dest, or the /D of its GoTo action, is a copied page, a named destination or not a page,
+    when its action is of another kind, or when an item below it stays; the rest go. Items keep /Title, /Dest,
+    /A, /C, /F and whether they are open; /Count is computed again. A merged source's items follow the first's
+    at the top level.
+  - The first source's /Names /Dests tree and its /Dests dictionary are kept, with destinations on left-out pages
+    null; the second source's named destinations are kept only when the first has none.
+  - Evidence (D48-01): pages 3, 2 and 1 turned 0, 180 and 90 degrees reopen with rotations 0, 270 and 90, labels
+    A-5, ii and i, and the whole outline pointing at the new pages; pages 3 and 1 keep "One" and "Three" and the
+    named destination; page 2 alone keeps only "Two" (a GoTo action); a merge labels a page without labels by
+    its number; two copies of one outline both stay. MuPDF 1.23 shows the outlines and rotations and Poppler
+    24.02 reads both copies without errors.

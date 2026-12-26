@@ -1,11 +1,14 @@
 with Ada.Containers.Vectors;
+with Ada.Characters.Conversions;
 with Ada.Strings.Fixed;
+with Ada.Strings.Wide_Wide_Fixed;
 with Ada.Strings.Wide_Wide_Unbounded;
 with AUnit.Assertions;
 with Pdflib.Annotations;
 with Pdflib.Diagnostics;
 with Pdflib.Documents;
 with Pdflib.Limits;
+with Pdflib.Navigation;
 with Pdflib.Page_Copies;
 with Pdflib.Pages;
 with Pdflib.Testing.Writer;
@@ -78,8 +81,10 @@ package body Pdflib.Testing.Test_Page_Copies is
       return W.Bytes;
    end One;
 
-   function Choice (Page : Positive; Source : Copies.Source_Number := 1) return Copies.Page_Choice is
-     ((Source => Source, Page => Page));
+   function Choice (Page : Positive; Source : Copies.Source_Number := 1; Turn : Copies.Quarter_Turns := 0)
+                    return Copies.Page_Choice is
+     ((Source => Source, Page => Page, Turn => Turn));
+
 
    procedure Open (Doc : in out Documents.Document; Data : Byte_Array) is
       Result : Status;
@@ -87,6 +92,104 @@ package body Pdflib.Testing.Test_Page_Copies is
       Documents.Open_Memory (Doc, Data, Limits.Default_Profile, Result, Repair => False);
       Assert (Result = Success and then not Doc.Was_Repaired, "the document opens strictly " & Result'Image);
    end Open;
+
+   --  Three pages labelled i, ii and A-5, page 2 turned 90 degrees, an outline "Part" holding "One" (a /Dest),
+   --  "Two" (a GoTo action) and "Three", and the named destination "third".
+   function Labelled return Byte_Array is
+      W : Writer.Writer;
+   begin
+      W.Header;
+      W.Object (1, "<< /Type /Catalog /Pages 2 0 R /PageLabels << /Nums [0 << /S /r >> 2 << /S /D /P (A-) /St 5 >>]"
+                & " >> /Outlines 10 0 R /Names << /Dests 20 0 R >> >>");
+      W.Object (2, "<< /Type /Pages /Kids [3 0 R 4 0 R 5 0 R] /Count 3 /MediaBox [0 0 100 100] >>");
+      W.Object (3, "<< /Type /Page /Parent 2 0 R >>");
+      W.Object (4, "<< /Type /Page /Parent 2 0 R /Rotate 90 >>");
+      W.Object (5, "<< /Type /Page /Parent 2 0 R >>");
+      W.Object (10, "<< /Type /Outlines /First 11 0 R /Last 11 0 R /Count 4 >>");
+      W.Object (11, "<< /Title (Part) /Parent 10 0 R /First 12 0 R /Last 14 0 R /Count 3 >>");
+      W.Object (12, "<< /Title (One) /Parent 11 0 R /Next 13 0 R /Dest [3 0 R /Fit] >>");
+      W.Object (13, "<< /Title (Two) /Parent 11 0 R /Prev 12 0 R /Next 14 0 R /A << /S /GoTo /D [4 0 R /Fit] >> >>");
+      W.Object (14, "<< /Title (Three) /Parent 11 0 R /Prev 13 0 R /Dest [5 0 R /Fit] >>");
+      W.Object (20, "<< /Names [(third) [5 0 R /Fit]] >>");
+      W.Classic_Xref ("<< /Size 21 /Root 1 0 R >>");
+      return W.Bytes;
+   end Labelled;
+
+   --  The copy's page rotations, labels, and outline titles with their pages, as text.
+   function Navigation_Of return Wide_Wide_String is
+      Doc : Documents.Document;
+      Page : Pages.Page_Descriptor;
+      Result : Status;
+      Seen : Unbounded_Wide_Wide_String;
+      Label : Unbounded_Wide_Wide_String;
+      Has : Boolean;
+      Messages : Diagnostics.Diagnostic_List;
+      Items : Navigation.Outline_List;
+      function Image (N : Integer) return Wide_Wide_String is
+        (Ada.Strings.Wide_Wide_Fixed.Trim (N'Wide_Wide_Image, Ada.Strings.Left));
+   begin
+      Open (Doc, Bytes_Of (Received));
+      for I in 1 .. Pages.Count (Doc) loop
+         Pages.Get (Doc, I, Page, Result);
+         Navigation.Get_Page_Label (Doc, I, Label, Has, Messages, Result);
+         Append (Seen, Image (Page.Rotation) & ":" & (if Has then To_Wide_Wide_String (Label) else "-") & " ");
+      end loop;
+      Navigation.Get_Outline (Doc, Items, Messages, Result);
+      Assert (Result = Success, "outline " & Result'Image);
+      Append (Seen, "|");
+      for I in 1 .. Items.Length loop
+         Append (Seen, " " & Image (Items.Element (I).Level) & To_Wide_Wide_String (Items.Element (I).Title.Text)
+                 & Image (Items.Element (I).Target.Destination.Page));
+      end loop;
+      return To_Wide_Wide_String (Seen);
+   end Navigation_Of;
+
+   procedure Expect (Expected : Wide_Wide_String) is
+      Got : constant Wide_Wide_String := Navigation_Of;
+   begin
+      Assert (Got = Expected, "navigation " & Ada.Characters.Conversions.To_String (Got));
+   end Expect;
+
+   --  Pages turned by quarter turns keep their labels; the outline keeps the entries of kept pages.
+   procedure Test_Navigation (T : in out AUnit.Test_Cases.Test_Case'Class) is
+      pragma Unreferenced (T);
+      Doc, Again, Other : Documents.Document;
+      Result : Status;
+      Target : Navigation.Destination;
+      Messages : Diagnostics.Diagnostic_List;
+   begin
+      Open (Doc, Labelled);
+      Received.Clear;
+      Copies.Write (Doc, [Choice (3), Choice (2, Turn => 2), Choice (1, Turn => 1)], Collect'Access, Result);
+      Assert (Result = Success, "turned " & Result'Image);
+      Expect ("0:A-5 270:ii 90:i | 1Part0 2One3 2Two2 2Three1");
+      Received.Clear;
+      Copies.Write (Doc, [Choice (3), Choice (1)], Collect'Access, Result);
+      Assert (Result = Success, "reordered " & Result'Image);
+      Expect ("0:A-5 0:i | 1Part0 2One2 2Three1");
+      declare
+         Copy : Documents.Document;
+      begin
+         Open (Copy, Bytes_Of (Received));
+         Navigation.Find_Destination (Copy, [for C of String'("third") => Byte (Character'Pos (C))], Target,
+                                      Messages, Result);
+         Assert (Result = Success and then Target.Valid and then Target.Page = 1, "the named destination");
+      end;
+      Received.Clear;
+      Copies.Write (Doc, [Choice (2)], Collect'Access, Result);
+      Assert (Result = Success, "one page " & Result'Image);
+      Expect ("90:ii | 1Part0 2Two1");
+      Open (Other, One);
+      Received.Clear;
+      Copies.Write (Doc, Other, [Choice (1), Choice (1, 2), Choice (2)], Collect'Access, Result);
+      Assert (Result = Success, "merged " & Result'Image);
+      Expect ("0:i 0:1 90:ii | 1Part0 2One1 2Two3");
+      Open (Again, Labelled);
+      Received.Clear;
+      Copies.Write (Doc, Again, [Choice (3), Choice (1, 2)], Collect'Access, Result);
+      Assert (Result = Success, "two outlines " & Result'Image);
+      Expect ("0:A-5 0:i | 1Part0 2Three1 1Part0 2One2");
+   end Test_Navigation;
 
    --  The widths of the copy's pages, and its annotations' text page by page.
    procedure Check_Copy (Widths : Copies.Choice_Vectors.Vector; Expected : Wide_Wide_String) is
@@ -191,6 +294,7 @@ package body Pdflib.Testing.Test_Page_Copies is
       Register_Routine (T, Test_Reorder'Access, "D47-01 chosen pages in a new order");
       Register_Routine (T, Test_Merge'Access, "D47-02 pages of two documents merged");
       Register_Routine (T, Test_Refusals'Access, "D47-03 refusals emit nothing");
+      Register_Routine (T, Test_Navigation'Access, "D48-01 turned pages, labels, outlines and named destinations");
    end Register_Tests;
 
 end Pdflib.Testing.Test_Page_Copies;
