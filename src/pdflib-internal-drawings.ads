@@ -31,11 +31,15 @@ package Pdflib.Internal.Drawings is
    --  @param Item A free text markup.
    --  @return The string.
    function DA (Item : Annotation_Copies.Markup) return String;
-   --  A stamp's /Name: the standard stamp its text names, ignoring case and spaces, such as Approved or
-   --  NotApproved; empty for any other text.
+   --  A stamp's /Name: its Stamp_Name, or else the standard stamp its text names, ignoring case and spaces,
+   --  such as Approved or NotApproved; empty for any other text.
    --  @param Item A stamp markup.
    --  @return The name without its slash, or empty.
    function Stamp_Name (Item : Annotation_Copies.Markup) return String;
+   --  The standard stamp name Text is, spaces and case ignored, or "".
+   --  @param Text The name or text.
+   --  @return The name as PDF spells it, or "".
+   function Standard_Name (Text : String) return String;
 
    --  The appearance content stream, in canonical page space.
    --  @param Item A valid drawn markup.

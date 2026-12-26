@@ -76,6 +76,9 @@ package Pdflib.Annotation_Copies is
    --  @field Colour Annotation colour (/C).
    --  @field Contents UTF-8 text (/Contents); empty for none. A stamp shows it, and must have some.
    --  @field Name Unique name (/NM), UTF-8; empty for none.
+   --  @field Stamp_Name A stamp's standard name (/Name), such as Approved, for text in another language; empty
+   --  takes it from Contents when that is a standard name with spaces and case ignored. One that is not a
+   --  standard name is Invalid_Argument.
    --  @field Modified UTC time as 14 digits YYYYMMDDHHmmSS (/M); all spaces for none.
    type Markup is record
       Kind     : Markup_Kind := Note;
@@ -92,6 +95,7 @@ package Pdflib.Annotation_Copies is
       Colour   : Annotation_Copies.Colour := (others => <>);
       Contents : Ada.Strings.Unbounded.Unbounded_String;
       Name     : Ada.Strings.Unbounded.Unbounded_String;
+      Stamp_Name : Ada.Strings.Unbounded.Unbounded_String;
       Modified : String (1 .. 14) := [others => ' '];
    end record;
 

@@ -143,6 +143,10 @@ package body Pdflib.Annotation_Copies is
    function Valid_Markup (Item : Markup; Pages_In_Document : Natural) return Boolean is
      (Item.Page <= Pages_In_Document and then Valid_Shape (Item) and then (Item.Kind = Ink or else not Item.Marker)
       and then Valid_Text (Item.Contents) and then Valid_Text (Item.Name)
+      and then (Ada.Strings.Unbounded.Length (Item.Stamp_Name) = 0
+                or else (Item.Kind = Stamp
+                         and then Internal.Drawings.Standard_Name (Ada.Strings.Unbounded.To_String (Item.Stamp_Name))
+                                    /= ""))
       and then ((for all C of Item.Modified => C = ' ') or else (for all C of Item.Modified => C in '0' .. '9')));
 
    --  The offset after the last "startxref" in the final kilobyte of Source.

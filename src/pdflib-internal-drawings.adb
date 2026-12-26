@@ -71,7 +71,7 @@ package body Pdflib.Internal.Drawings is
 
    function Pair (X, Y : Long_Float) return String is (R (X) & " " & R (Y));
 
-   function Stamp_Name (Item : Annotation_Copies.Markup) return String is
+   function Standard_Name (Text : String) return String is
       type Names is array (1 .. 14) of Unbounded_String;
       Standard : constant Names :=
         [To_Unbounded_String ("Approved"), To_Unbounded_String ("Experimental"),
@@ -82,7 +82,7 @@ package body Pdflib.Internal.Drawings is
          To_Unbounded_String ("ForPublicRelease")];
       Plain : Unbounded_String;
    begin
-      for C of To_String (Item.Contents) loop
+      for C of Text loop
          if C /= ' ' then
             Append (Plain, Ada.Characters.Handling.To_Lower (C));
          end if;
@@ -93,7 +93,11 @@ package body Pdflib.Internal.Drawings is
          end if;
       end loop;
       return "";
-   end Stamp_Name;
+   end Standard_Name;
+
+   function Stamp_Name (Item : Annotation_Copies.Markup) return String is
+     (if Length (Item.Stamp_Name) > 0 then Standard_Name (To_String (Item.Stamp_Name))
+      else Standard_Name (To_String (Item.Contents)));
 
    --  A stamp's text, centred: Helvetica as large as fits the box, at most 72 points and at least 4.
    function Stamp_Text (Item : Annotation_Copies.Markup; Box : Geometry.Rectangle) return String is

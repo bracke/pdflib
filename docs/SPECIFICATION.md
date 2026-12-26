@@ -1723,3 +1723,9 @@ during implementation that refine it.
     70, an uncropped page keeps 100 by 100; a three-entry outline with a non-ASCII title and an entry without a
     page reads back in order with its pages; an empty one leaves none; an empty box, a skipped level and an
     entry beyond the pages emit nothing. MuPDF 1.23 and Poppler 24.02 show the same boxes, sizes and outline.
+- D50 (after phase 16, 2026-12-26, at the user's request that a PDF viewer's translated stamps keep their standard
+  name): a D44 stamp markup can give its /Name in `Stamp_Name`, for stamp text in another language, such as
+  GODKENDT for Approved. Empty keeps the D44 rule of taking it from the text; a name that is not one of the 14
+  standard stamp names, spaces and case ignored, is Invalid_Argument.
+  - Evidence (D44-06): a stamp reading GODKENDT with the name Approved is written with /Name/Approved beside one
+    whose text is Approved; a name that is not standard emits nothing.

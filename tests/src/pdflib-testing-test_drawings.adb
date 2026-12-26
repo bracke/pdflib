@@ -272,6 +272,9 @@ package body Pdflib.Testing.Test_Drawings is
       Items (1).Strokes.Append (Corners);
       Items.Append (Copies.Markup'(Kind => Copies.Stamp, Box => Box (20.0, 55.0, 180.0, 95.0), Line_Width => 2.0,
                                    Colour => Red, Contents => To_Unbounded_String ("Approved"), others => <>));
+      Items.Append (Copies.Markup'(Kind => Copies.Stamp, Box => Box (150.0, 5.0, 195.0, 30.0), Line_Width => 2.0,
+                                   Colour => Red, Contents => To_Unbounded_String ("GODKENDT"),
+                                   Stamp_Name => To_Unbounded_String ("Approved"), others => <>));
       declare
          Data : constant Byte_Array := Copy (Original, Items);
          Update : constant String := [for I in Original'Length + 1 .. Data'Length => Character'Val (Data (I))];
@@ -279,12 +282,15 @@ package body Pdflib.Testing.Test_Drawings is
          Assert (Ada.Strings.Fixed.Index (Update, "/Subtype/Polygon") > 0
                  and then Ada.Strings.Fixed.Index (Update, "/Vertices[") > 0
                  and then Ada.Strings.Fixed.Index (Update, "/Subtype/Stamp") > 0
-                 and then Ada.Strings.Fixed.Index (Update, "/Name/Approved") > 0, "vertices and the stamp's name");
+                 and then Ada.Strings.Fixed.Index (Update, "/Name/Approved") > 0
+                 and then Ada.Strings.Fixed.Index
+                   (Update, "/Name/Approved", Ada.Strings.Fixed.Index (Update, "/Name/Approved") + 1) > 0,
+                 "vertices and the stamps' names");
          Documents.Open_Memory (Doc, Data, Limits.Default_Profile, Result, Repair => False);
          Assert (Result = Success, "opens strictly " & Result'Image);
       end;
       Annotations.Get_Annotations (Doc, 1, List, Messages, Result);
-      Assert (Result = Success and then List.Length = 2 and then List.Element (1).Kind = Annotations.Polygon
+      Assert (Result = Success and then List.Length = 3 and then List.Element (1).Kind = Annotations.Polygon
               and then List.Element (2).Kind = Annotations.Stamp and then List.Element (1).Has_Appearance
               and then List.Element (2).Has_Appearance, "a polygon and a stamp with appearances");
       Documents.Set_Standard_Font_Directory (Doc, Font_Files.Fonts_Dir, Result);
@@ -299,6 +305,9 @@ package body Pdflib.Testing.Test_Drawings is
       Assert (not Red_At (Picture, 50, 25), "the triangle is hollow");
       Assert (Red_At (Picture, 100, 56) and then Red_At (Picture, 21, 75) and then Text_Drawn,
               "the stamp's frame and text");
+      Items (3).Stamp_Name := To_Unbounded_String ("Godkendt");
+      Assert (Copy (Original, Items, Invalid_Argument)'Length = 0, "a stamp name that is not standard");
+      Items (3).Stamp_Name := To_Unbounded_String ("Approved");
       Items (1).Strokes (1).Delete_Last;
       Assert (Copy (Original, Items, Invalid_Argument)'Length = 0, "a polygon of two corners");
       Items (1).Strokes (1).Append (Geometry.Point'(50.0, 45.0));
