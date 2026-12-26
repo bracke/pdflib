@@ -132,7 +132,9 @@ package body Pdflib.Testing.Test_Drawings is
       Assert (Result = Success, Label & ": page builds strictly " & Result'Image);
       R.Render (Page, 72.0, Picture, Messages, Result, (others => <>));
       Assert (Result = Success, Label & ": renders " & Result'Image);
-      Assert (Red_At (Picture, 40, 40) and then Red_At (Picture, 81, 25) and then Red_At (Picture, 189, 25),
+      --  The stroke turns at (40, 40), and its curve peaks halfway there from the midpoints, at (40, 32.5).
+      Assert (Red_At (Picture, 40, 32) and then not Red_At (Picture, 40, 39)
+              and then Red_At (Picture, 81, 25) and then Red_At (Picture, 189, 25),
               Label & ": the stroke, the rectangle's and the ellipse's left and right sides");
       Assert (not Red_At (Picture, 100, 25) and then not Red_At (Picture, 160, 25), Label & ": hollow shapes");
       for X in 10 .. 189 loop
@@ -155,6 +157,9 @@ package body Pdflib.Testing.Test_Drawings is
       Assert (Ada.Strings.Fixed.Index (Update, "/InkList[[") > 0 and then Ada.Strings.Fixed.Index (Update, "/BS<<") > 0
               and then Ada.Strings.Fixed.Index (Update, "/DA(/Helv 14.00 Tf 1.00 0.00 0.00 rg)") > 0,
               "ink list, border and default appearance");
+      Assert (Ada.Strings.Fixed.Index (Update, "10.00 10.00 m" & ASCII.LF & "25.00 25.00 l" & ASCII.LF
+                                       & "35.00 35.00 45.00 35.00 55.00 25.00 c" & ASCII.LF & "70.00 10.00 l") > 0,
+              "the ink drawn as a curve through the midpoints");
       Check (Result, "upright");
    end Test_Upright;
 

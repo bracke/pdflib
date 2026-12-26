@@ -132,6 +132,37 @@ package body Pdflib.Internal.Drawings is
         & Curve (CX + K * RX, Low.Y, High.X, CY - K * RY, High.X, CY) & "s" & LF;
    end Ellipse;
 
+   --  A path through a stroke's first and last points that curves through the midpoints between the
+   --  others: each inner point pulls a cubic curve, a quadratic one raised, from the midpoint before it
+   --  to the midpoint after it. The curve stays inside the points' hull, so the bounds still hold.
+   function Smooth (Stroke : Annotation_Copies.Point_Vectors.Vector) return String is
+      function Mid (A, B : Geometry.Point) return Geometry.Point is ((A.X + B.X) / 2.0, (A.Y + B.Y) / 2.0);
+      function Toward (From, To : Geometry.Point) return Geometry.Point is
+        (From.X + 2.0 * (To.X - From.X) / 3.0, From.Y + 2.0 * (To.Y - From.Y) / 3.0);
+      Result : Unbounded_String := To_Unbounded_String (Pair (Stroke (1).X, Stroke (1).Y) & " m" & LF);
+      Last : constant Natural := Stroke.Last_Index;
+   begin
+      if Last <= 2 then
+         if Last = 2 then
+            Append (Result, Pair (Stroke (2).X, Stroke (2).Y) & " l" & LF);
+         end if;
+         return To_String (Result);
+      end if;
+      Append (Result, Pair (Mid (Stroke (1), Stroke (2)).X, Mid (Stroke (1), Stroke (2)).Y) & " l" & LF);
+      for I in 2 .. Last - 1 loop
+         declare
+            From : constant Geometry.Point := Mid (Stroke (I - 1), Stroke (I));
+            To : constant Geometry.Point := Mid (Stroke (I), Stroke (I + 1));
+            A : constant Geometry.Point := Toward (From, Stroke (I));
+            B : constant Geometry.Point := Toward (To, Stroke (I));
+         begin
+            Append (Result, Pair (A.X, A.Y) & " " & Pair (B.X, B.Y) & " " & Pair (To.X, To.Y) & " c" & LF);
+         end;
+      end loop;
+      Append (Result, Pair (Stroke (Last).X, Stroke (Last).Y) & " l" & LF);
+      return To_String (Result);
+   end Smooth;
+
    function Content (Item : Annotation_Copies.Markup; Box : Geometry.Rectangle) return String is
       Half : constant Long_Float := Item.Line_Width / 2.0;
       Pen : constant String := R (Item.Line_Width) & " w 1 J 1 j " & Colour (Item) & " RG" & LF;
@@ -143,10 +174,7 @@ package body Pdflib.Internal.Drawings is
          when Annotation_Copies.Ink =>
             Append (Result, Pen);
             for S of Item.Strokes loop
-               for I in 1 .. S.Last_Index loop
-                  Append (Result, Pair (S (I).X, S (I).Y) & (if I = 1 then " m" else " l") & LF);
-               end loop;
-               Append (Result, "S" & LF);
+               Append (Result, Smooth (S) & "S" & LF);
             end loop;
          when Annotation_Copies.Square =>
             Append (Result, Pen & Pair (Inner_Low.X, Inner_Low.Y) & " "
