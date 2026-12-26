@@ -1,6 +1,8 @@
 with Ada.Containers.Vectors;
+with Ada.Strings.Wide_Wide_Unbounded;
 with Pdflib.Cancellation;
 with Pdflib.Documents;
+with Pdflib.Geometry;
 
 --  New documents made of chosen pages of one or two open documents (SPECIFICATION D47).
 package Pdflib.Page_Copies is
@@ -20,7 +22,8 @@ package Pdflib.Page_Copies is
    --  page can be turned by quarter turns (SPECIFICATION D48). Each page keeps its
    --  label, the outline keeps the entries whose pages are kept, those of a merged
    --  document following the first's, and the first source's named destinations
-   --  stay. The library writes no file and never changes a source: the caller
+   --  stay. A page can be given a new crop box, and the outline can be replaced
+   --  by one the caller gives (SPECIFICATION D49). The library writes no file and never changes a source: the caller
    --  stores what Emit receives as a new file. Encrypted and repaired documents
    --  are refused.
 
@@ -34,10 +37,14 @@ package Pdflib.Page_Copies is
    --  @field Source The document the page comes from.
    --  @field Page Its one-based page number there.
    --  @field Turn Clockwise quarter turns added to its /Rotate.
+   --  @field Cropped Whether Crop replaces the page's crop box.
+   --  @field Crop Its new /CropBox in default user space, before any turn; readers clip it to the media box.
    type Page_Choice is record
-      Source : Source_Number := 1;
-      Page   : Positive := 1;
-      Turn   : Quarter_Turns := 0;
+      Source  : Source_Number := 1;
+      Page    : Positive := 1;
+      Turn    : Quarter_Turns := 0;
+      Cropped : Boolean := False;
+      Crop    : Geometry.Rectangle;
    end record;
 
    --  The pages of a new document, in order.
@@ -49,8 +56,29 @@ package Pdflib.Page_Copies is
    --  The most objects one new document may have.
    Max_Objects : constant := 500_000;
 
-   --  The most outline entries read from the sources together.
+   --  The most outline entries read from the sources together, or given.
    Max_Outline_Items : constant := 100_000;
+
+   --  The most characters of a given outline entry's title.
+   Max_Title : constant := 1_000;
+
+   --  The most levels of a given outline.
+   Max_Outline_Depth : constant := 32;
+
+   --  One entry of an outline the caller gives, in document order (depth first).
+   --  @field Title Its title.
+   --  @field Level Its depth: 1 at the top, at most one more than the entry before.
+   --  @field Page The position in Pages of the page it goes to, or 0 for none.
+   --  @field Open Whether its children show.
+   type Outline_Entry is record
+      Title : Ada.Strings.Wide_Wide_Unbounded.Unbounded_Wide_Wide_String;
+      Level : Positive := 1;
+      Page  : Natural := 0;
+      Open  : Boolean := True;
+   end record;
+
+   --  An outline the caller gives.
+   package Outline_Vectors is new Ada.Containers.Vectors (Positive, Outline_Entry);
 
    --  Writes a new document of the chosen pages of First and Second.
    --  @param First An open document, the source of choices with Source 1.
@@ -59,19 +87,25 @@ package Pdflib.Page_Copies is
    --  @param Pages The pages of the new document, in order; none may be chosen twice.
    --  @param Emit Receives the new document's bytes in order, in pieces of at most 64 KiB.
    --  @param Result Success; Invalid_Argument for no pages, more than Max_Pages,
-   --  a page outside its document or a page chosen twice; Invalid_State when a
+   --  a page outside its document, a page chosen twice, a crop box that is empty or
+   --  not finite, or a given outline that breaks the rules of Outline_Entry,
+   --  Max_Outline_Items, Max_Title or Max_Outline_Depth; Invalid_State when a
    --  named document is closed or not tracked; Unsupported_Feature for an
    --  encrypted or repaired source; IO_Error when a source changed on disk;
    --  Invalid_Document for an object that cannot be read; Resource_Limit_Exceeded
    --  past Max_Objects or the work limit; Cancelled.
    --  @param Cancel Optional cancellation token.
+   --  @param Outline The outline that replaces the sources' when Replace_Outline is True.
+   --  @param Replace_Outline Whether Outline replaces the outline; an empty Outline then leaves none.
    procedure Write
      (First  : Documents.Document;
       Second : Documents.Document;
       Pages  : Choice_Vectors.Vector;
       Emit   : not null access procedure (Data : Byte_Array);
       Result : out Status;
-      Cancel : Cancellation.Token_Access := null);
+      Cancel : Cancellation.Token_Access := null;
+      Outline : Outline_Vectors.Vector := Outline_Vectors.Empty_Vector;
+      Replace_Outline : Boolean := False);
 
    --  As Write, with every choice taken from Doc.
    --  @param Doc An open document.
@@ -79,11 +113,15 @@ package Pdflib.Page_Copies is
    --  @param Emit Receives the new document's bytes.
    --  @param Result As for Write.
    --  @param Cancel Optional cancellation token.
+   --  @param Outline As for Write.
+   --  @param Replace_Outline As for Write.
    procedure Write
      (Doc    : Documents.Document;
       Pages  : Choice_Vectors.Vector;
       Emit   : not null access procedure (Data : Byte_Array);
       Result : out Status;
-      Cancel : Cancellation.Token_Access := null);
+      Cancel : Cancellation.Token_Access := null;
+      Outline : Outline_Vectors.Vector := Outline_Vectors.Empty_Vector;
+      Replace_Outline : Boolean := False);
 
 end Pdflib.Page_Copies;

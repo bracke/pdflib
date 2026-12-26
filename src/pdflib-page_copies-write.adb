@@ -5,7 +5,9 @@ procedure Write
    Pages  : Choice_Vectors.Vector;
    Emit   : not null access procedure (Data : Byte_Array);
    Result : out Status;
-   Cancel : Cancellation.Token_Access := null)
+   Cancel : Cancellation.Token_Access := null;
+   Outline : Outline_Vectors.Vector := Outline_Vectors.Empty_Vector;
+   Replace_Outline : Boolean := False)
 is
    States : array (Source_Number) of Internal.Document_State.State_Access := [others => null];
    Choices : Choice_Vectors.Vector := Pages;
@@ -17,7 +19,7 @@ is
    --  The label of each choice's page, in the order of Choices, and whether any source has labels.
    Labels : Label_Vectors.Vector;
    Labelled : Boolean := False;
-   Outline : Outline_Vectors.Vector;
+   Items : Item_Vectors.Vector;
    Outline_Root : Objects.Object_Number := 0;
    --  The new number of each choice's page, in the order of Choices.
    Kids : Offset_Vectors.Vector;
@@ -104,6 +106,9 @@ is
    --  The catalog, with the sources' forms combined.
    --  The outline entries kept, as new objects after the copied ones, and their root.
    procedure Put_Outline is separate;
+
+   --  The given outline as kept items: titles in UTF-16BE, parents from the levels.
+   procedure Take_Given_Outline is separate;
 
    --  The catalog's /Outlines, /PageLabels, /Names and /Dests.
    procedure Put_Navigation (Output : in out Writer.Output) is separate;
@@ -194,6 +199,34 @@ is
       return Success;
    end Refused;
 
+   --  Whether Box is finite, within a million units and not empty.
+   function Good_Crop (Box : Geometry.Rectangle) return Boolean is
+     ((for all V of Long_Float_Array'[Box.Lower_Left.X, Box.Lower_Left.Y, Box.Upper_Right.X, Box.Upper_Right.Y]
+       => V'Valid and then abs V <= 1.0E6)
+      and then Box.Upper_Right.X > Box.Lower_Left.X and then Box.Upper_Right.Y > Box.Lower_Left.Y);
+   --  Whether Given keeps the rules of Outline_Entry for a document of Count pages.
+   function Good_Outline (Given : Outline_Vectors.Vector; Count : Natural) return Boolean is
+      Before : Natural := 0;
+   begin
+      if Natural (Given.Length) > Max_Outline_Items then
+         return False;
+      end if;
+      for E of Given loop
+         if E.Level > Before + 1 or else E.Level > Max_Outline_Depth or else E.Page > Count
+           or else Ada.Strings.Wide_Wide_Unbounded.Length (E.Title) > Max_Title
+         then
+            return False;
+         end if;
+         Before := E.Level;
+      end loop;
+      return True;
+   end Good_Outline;
+
+   --  Whether a choice's crop box or the given outline cannot be written.
+   function Bad_Arguments return Boolean is
+     ((for some C of Choices => C.Cropped and then not Good_Crop (C.Crop))
+      or else (Replace_Outline and then not Good_Outline (Outline, Natural (Choices.Length))));
+
    --  Takes the sources' states, and refuses choices or sources that cannot be copied.
    procedure Validate is
    begin
@@ -209,7 +242,7 @@ is
          return;
       end if;
       Result := Invalid_Argument;
-      if Choices.Is_Empty or else Natural (Choices.Length) > Max_Pages then
+      if Choices.Is_Empty or else Natural (Choices.Length) > Max_Pages or else Bad_Arguments then
          return;
       end if;
       for C of Choices loop
@@ -236,6 +269,9 @@ is
       end loop;
       Internal.Document_State.Begin_Query (States (Choices.First_Element.Source), Spare, Cancel, Result);
       if Result = Success then
+         if Replace_Outline then
+            Take_Given_Outline;
+         end if;
          Put_Outline;
       end if;
       if Result = Success then

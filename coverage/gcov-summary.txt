@@ -1,7 +1,7 @@
-covered=28697
-total=29981
+covered=28757
+total=30041
 complete=true
 inventory=gcov-production-lines-v3
-source_fingerprint=3f1474ffdaba64f7
+source_fingerprint=da33e98601f89672
 toolchain_fingerprint=7a5b142391f2b96c
 

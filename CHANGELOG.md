@@ -231,6 +231,8 @@
 - Page turns and navigation in page copies (SPECIFICATION D48): a page choice can turn its page by quarter
   turns, and copies keep each page's label, the outline items whose pages are kept and the first source's named
   destinations.
+- Crop boxes and given outlines in page copies (SPECIFICATION D49): a page choice can give its page a new crop
+  box, and `Write` can replace the outline with titled, levelled entries pointing at the new pages.
 - Annotation frames and colours (SPECIFICATION D46): an edit can also move or resize an annotation already in the
   document, its points and margins following the new /Rect while its appearance is kept, or give it a new /C,
   dropping its appearance so readers draw it again. Locked annotations, and recolouring kinds whose look readers

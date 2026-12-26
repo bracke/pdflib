@@ -7,6 +7,7 @@ with AUnit.Assertions;
 with Pdflib.Annotations;
 with Pdflib.Diagnostics;
 with Pdflib.Documents;
+with Pdflib.Geometry;
 with Pdflib.Limits;
 with Pdflib.Navigation;
 with Pdflib.Page_Copies;
@@ -83,7 +84,7 @@ package body Pdflib.Testing.Test_Page_Copies is
 
    function Choice (Page : Positive; Source : Copies.Source_Number := 1; Turn : Copies.Quarter_Turns := 0)
                     return Copies.Page_Choice is
-     ((Source => Source, Page => Page, Turn => Turn));
+     ((Source => Source, Page => Page, Turn => Turn, others => <>));
 
 
    procedure Open (Doc : in out Documents.Document; Data : Byte_Array) is
@@ -191,6 +192,59 @@ package body Pdflib.Testing.Test_Page_Copies is
       Expect ("0:A-5 0:i | 1Part0 2Three1 1Part0 2One2");
    end Test_Navigation;
 
+   --  Cropped pages keep the new box, turned or not; a given outline replaces the document's.
+   procedure Test_Crop_And_Outline (T : in out AUnit.Test_Cases.Test_Case'Class) is
+      pragma Unreferenced (T);
+      use type Pdflib.Geometry.Rectangle;
+      Doc, Copy : Documents.Document;
+      Result : Status;
+      Page : Pages.Page_Descriptor;
+      Box : constant Pdflib.Geometry.Rectangle := ((10.0, 20.0), (60.0, 90.0));
+      Given : Copies.Outline_Vectors.Vector;
+      Bad_Box : Copies.Choice_Vectors.Vector;
+      function Cropped (Page : Positive; Turn : Copies.Quarter_Turns := 0) return Copies.Page_Choice is
+        ((Source => 1, Page => Page, Turn => Turn, Cropped => True, Crop => Box));
+   begin
+      Open (Doc, Labelled);
+      Given.Append (Copies.Outline_Entry'(To_Unbounded_Wide_Wide_String ("Intro"), 1, 1, True));
+      Given.Append (Copies.Outline_Entry'(To_Unbounded_Wide_Wide_String ("Del " & Wide_Wide_Character'Val (16#394#)),
+                                          1, 0, True));
+      Given.Append (Copies.Outline_Entry'(To_Unbounded_Wide_Wide_String ("Sub"), 2, 2, True));
+      Received.Clear;
+      Copies.Write (Doc, [Cropped (1), Cropped (2, Turn => 1), Choice (3)], Collect'Access, Result,
+                    Outline => Given, Replace_Outline => True);
+      Assert (Result = Success, "cropped " & Result'Image);
+      Expect ("0:i 180:ii 0:A-5 | 1Intro1 1Del " & Wide_Wide_Character'Val (16#394#) & "0 2Sub2");
+      Open (Copy, Bytes_Of (Received));
+      Pages.Get (Copy, 1, Page, Result);
+      Assert (Page.Boxes (Pages.Crop_Box) = Box and then Page.Width = 50.0 and then Page.Height = 70.0,
+              "the crop box");
+      Pages.Get (Copy, 2, Page, Result);
+      --  Page 2 was turned 90 degrees and is turned 90 more: upside down, 50 by 70.
+      Assert (Page.Boxes (Pages.Crop_Box) = Box and then Page.Rotation = 180 and then Page.Width = 50.0
+              and then Page.Height = 70.0, "a turned crop box");
+      Pages.Get (Copy, 3, Page, Result);
+      Assert (Page.Width = 100.0, "an uncropped page");
+      Received.Clear;
+      Copies.Write (Doc, [Choice (1), Choice (2)], Collect'Access, Result, Replace_Outline => True);
+      Assert (Result = Success, "no outline " & Result'Image);
+      Expect ("0:i 90:ii |");
+      Bad_Box.Append (Copies.Page_Choice'(Source => 1, Page => 1, Turn => 0, Cropped => True,
+                                          Crop => ((10.0, 20.0), (10.0, 90.0))));
+      Given.Append (Copies.Outline_Entry'(To_Unbounded_Wide_Wide_String ("Deep"), 4, 1, True));
+      Received.Clear;
+      Copies.Write (Doc, Bad_Box, Collect'Access, Result);
+      Assert (Result = Invalid_Argument and then Received.Is_Empty, "an empty crop box " & Result'Image);
+      Received.Clear;
+      Copies.Write (Doc, [Choice (1)], Collect'Access, Result, Outline => Given, Replace_Outline => True);
+      Assert (Result = Invalid_Argument and then Received.Is_Empty, "a level skipped " & Result'Image);
+      Given.Delete_Last;
+      Given.Append (Copies.Outline_Entry'(To_Unbounded_Wide_Wide_String ("Far"), 1, 2, True));
+      Received.Clear;
+      Copies.Write (Doc, [Choice (1)], Collect'Access, Result, Outline => Given, Replace_Outline => True);
+      Assert (Result = Invalid_Argument and then Received.Is_Empty, "an entry beyond the pages " & Result'Image);
+   end Test_Crop_And_Outline;
+
    --  The widths of the copy's pages, and its annotations' text page by page.
    procedure Check_Copy (Widths : Copies.Choice_Vectors.Vector; Expected : Wide_Wide_String) is
       Doc : Documents.Document;
@@ -295,6 +349,7 @@ package body Pdflib.Testing.Test_Page_Copies is
       Register_Routine (T, Test_Merge'Access, "D47-02 pages of two documents merged");
       Register_Routine (T, Test_Refusals'Access, "D47-03 refusals emit nothing");
       Register_Routine (T, Test_Navigation'Access, "D48-01 turned pages, labels, outlines and named destinations");
+      Register_Routine (T, Test_Crop_And_Outline'Access, "D49-01 crop boxes and a given outline");
    end Register_Tests;
 
 end Pdflib.Testing.Test_Page_Copies;

@@ -1,25 +1,25 @@
 separate (Pdflib.Page_Copies.Write)
 procedure Put_Outline is
-   Last : constant Natural := Outline.Last_Index;
+   Last : constant Natural := Items.Last_Index;
    type Links is array (0 .. Last) of Natural;
    First_Child, Last_Child, Next_Item, Previous_Item : Links := [others => 0];
    --  The entries that show below an entry when it is open, and below the root.
    Below : array (0 .. Last) of Long_Long_Integer := [others => 0];
 
    function Number_Of (Index : Natural) return Objects.Object_Number is
-     (if Index = 0 then Outline_Root else Outline (Index).Number);
+     (if Index = 0 then Outline_Root else Items (Index).Number);
 
    procedure Put_Link (Output : in out Writer.Output; Key : String; Index : Natural) is
    begin
       if Index > 0 then
          Output.Put ("/" & Key & " ");
-         Output.Put_Integer (Long_Long_Integer (Outline (Index).Number));
+         Output.Put_Integer (Long_Long_Integer (Items (Index).Number));
          Output.Put (" 0 R");
       end if;
    end Put_Link;
 
    procedure Put_Item (Index : Positive) is
-      Item : constant Outline_Item := Outline (Index);
+      Item : constant Outline_Item := Items (Index);
       procedure Fill (Output : in out Writer.Output) is
          procedure Put_Entry (Key : String; Value : Objects.Object) is
          begin
@@ -47,6 +47,11 @@ procedure Put_Outline is
             Output.Put ("/Count ");
             Output.Put_Integer (if Item.Open then Below (Index) else -Below (Index));
          end if;
+         if Item.Given_Page > 0 then
+            Output.Put ("/Dest[");
+            Output.Put_Integer (Long_Long_Integer (Kids.Element (Item.Given_Page)));
+            Output.Put (" 0 R/XYZ null null null]");
+         end if;
          Put_Entry ("Dest", Item.Dest);
          Put_Entry ("A", Item.Action);
          Put_Entry ("C", Item.Colour);
@@ -69,7 +74,7 @@ procedure Put_Outline is
       Output.Put (">>" & ASCII.LF & "endobj" & ASCII.LF);
    end Put_Root;
 begin
-   if not (for some Item of Outline => Item.Kept) then
+   if not (for some Item of Items => Item.Kept) then
       return;
    elsif Natural (Next) + Last >= Objects.Max_Object_Number then
       Result := Resource_Limit_Exceeded;
@@ -78,11 +83,11 @@ begin
    Outline_Root := Next;
    Next := Next + 1;
    for I in 1 .. Last loop
-      if Outline (I).Kept then
-         Outline (I).Number := Next;
+      if Items (I).Kept then
+         Items (I).Number := Next;
          Next := Next + 1;
          declare
-            P : constant Natural := Outline (I).Parent;
+            P : constant Natural := Items (I).Parent;
          begin
             if Last_Child (P) = 0 then
                First_Child (P) := I;
@@ -95,15 +100,15 @@ begin
       end if;
    end loop;
    for I in reverse 1 .. Last loop
-      if Outline (I).Kept then
-         Below (Outline (I).Parent) := Below (Outline (I).Parent) + 1 + (if Outline (I).Open then Below (I) else 0);
+      if Items (I).Kept then
+         Below (Items (I).Parent) := Below (Items (I).Parent) + 1 + (if Items (I).Open then Below (I) else 0);
       end if;
    end loop;
    Offsets.Append (Written);
    Put_Object (Spare'Unchecked_Access, Put_Root'Access);
    for I in 1 .. Last loop
       exit when Result /= Success;
-      if Outline (I).Kept then
+      if Items (I).Kept then
          Put_Item (I);
       end if;
    end loop;

@@ -35,14 +35,18 @@ package body Pdflib.Page_Copies is
    --  @field Value Its value there.
    --  @field Page Its position in the source's page tree when it is a chosen page, else 0.
    --  @field Rotate The page's new /Rotate when it is turned, else -1.
+   --  @field Cropped, Crop The page's new /CropBox when it is cropped.
    type Copied is record
       Ref    : Objects.Reference;
       Value  : Objects.Object;
       Page   : Natural := 0;
       Rotate : Integer := -1;
+      Cropped : Boolean := False;
+      Crop   : Geometry.Rectangle;
    end record;
    package Copied_Vectors is new Ada.Containers.Vectors (Positive, Copied);
 
+   type Long_Float_Array is array (Positive range <>) of Long_Float;
    type Number_Table is array (Source_Number) of Number_Maps.Map;
    type Chosen_Table is array (Source_Number) of Position_Sets.Set;
    type Object_Table is array (Source_Number) of Objects.Object;
@@ -67,6 +71,7 @@ package body Pdflib.Page_Copies is
    --  @field Parent The index of its parent entry, or 0 at the top.
    --  @field Kept Whether its page, or a page of an entry below it, is copied.
    --  @field Number Its number in the new document once kept.
+   --  @field Given_Page The position in the chosen pages of a given entry's page, or 0.
    type Outline_Item is record
       Source : Source_Number := 1;
       Title, Dest, Action, Colour, Flags : Objects.Object := Objects.Null_Value;
@@ -74,8 +79,9 @@ package body Pdflib.Page_Copies is
       Parent : Natural := 0;
       Kept : Boolean := False;
       Number : Objects.Object_Number := 0;
+      Given_Page : Natural := 0;
    end record;
-   package Outline_Vectors is new Ada.Containers.Vectors (Positive, Outline_Item);
+   package Item_Vectors is new Ada.Containers.Vectors (Positive, Outline_Item);
 
    function Is_Type (Value : Objects.Object; Name : String) return Boolean is
      (Objects.Kind (Value) = Objects.Dictionary_Object and then Objects.Is_Name (Objects.Get (Value, "Type"), Name));
@@ -86,21 +92,25 @@ package body Pdflib.Page_Copies is
       Pages  : Choice_Vectors.Vector;
       Emit   : not null access procedure (Data : Byte_Array);
       Result : out Status;
-      Cancel : Cancellation.Token_Access := null) is separate;
+      Cancel : Cancellation.Token_Access := null;
+      Outline : Outline_Vectors.Vector := Outline_Vectors.Empty_Vector;
+      Replace_Outline : Boolean := False) is separate;
 
    procedure Write
      (Doc    : Documents.Document;
       Pages  : Choice_Vectors.Vector;
       Emit   : not null access procedure (Data : Byte_Array);
       Result : out Status;
-      Cancel : Cancellation.Token_Access := null)
+      Cancel : Cancellation.Token_Access := null;
+      Outline : Outline_Vectors.Vector := Outline_Vectors.Empty_Vector;
+      Replace_Outline : Boolean := False)
    is
    begin
       if (for some C of Pages => C.Source /= 1) then
          Result := Invalid_Argument;
          return;
       end if;
-      Write (Doc, Doc, Pages, Emit, Result, Cancel);
+      Write (Doc, Doc, Pages, Emit, Result, Cancel, Outline, Replace_Outline);
    end Write;
 
 end Pdflib.Page_Copies;

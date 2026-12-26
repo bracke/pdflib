@@ -3,7 +3,7 @@ separate (Pdflib.Page_Copies.Write.Copy_Source)
 procedure Read_Navigation (Walk : in out Internal.Resolver.Traversal) is
    package Trees renames Internal.Name_Trees;
    Budget : Trees.Entry_Budget;
-   First_Item : constant Natural := Natural (Outline.Length) + 1;
+   First_Item : constant Natural := Natural (Items.Length) + 1;
    Seen : Position_Sets.Set;
 
    --  Whether Ref is a page that is copied.
@@ -77,7 +77,7 @@ procedure Read_Navigation (Walk : in out Internal.Resolver.Traversal) is
             Ref : constant Objects.Reference := Objects.Reference_Value (Current);
             Node : Outline_Item;
          begin
-            exit when Seen.Contains (Positive (Ref.Number)) or else Natural (Outline.Length) >= Max_Outline_Items;
+            exit when Seen.Contains (Positive (Ref.Number)) or else Natural (Items.Length) >= Max_Outline_Items;
             Seen.Insert (Positive (Ref.Number));
             Walk.Resolve (Ref, Item, Result);
             exit when Result /= Success or else Objects.Kind (Item) /= Objects.Dictionary_Object;
@@ -93,9 +93,9 @@ procedure Read_Navigation (Walk : in out Internal.Resolver.Traversal) is
             Node.Action := Objects.Get (Item, "A");
             Node.Colour := Objects.Get (Item, "C");
             Node.Flags := Objects.Get (Item, "F");
-            Outline.Append (Node);
+            Items.Append (Node);
             if Depth < 64 then
-               Read_Items (Objects.Get (Item, "First"), Outline.Last_Index, Depth + 1);
+               Read_Items (Objects.Get (Item, "First"), Items.Last_Index, Depth + 1);
             end if;
             Current := Objects.Get (Item, "Next");
          end;
@@ -142,20 +142,20 @@ procedure Read_Navigation (Walk : in out Internal.Resolver.Traversal) is
    --  Keeps the items whose targets stay and their parents, and follows what the kept ones reach.
    procedure Keep_Items is
    begin
-      for I in reverse First_Item .. Outline.Last_Index loop
+      for I in reverse First_Item .. Items.Last_Index loop
          exit when Result /= Success;
-         if not Outline (I).Kept then
-            Outline (I).Kept := Target_Kept (Outline (I));
+         if not Items (I).Kept then
+            Items (I).Kept := Target_Kept (Items (I));
          end if;
-         if Outline (I).Kept and then Outline (I).Parent > 0 then
-            Outline (Outline (I).Parent).Kept := True;
+         if Items (I).Kept and then Items (I).Parent > 0 then
+            Items (Items (I).Parent).Kept := True;
          end if;
       end loop;
-      for I in First_Item .. Outline.Last_Index loop
+      for I in First_Item .. Items.Last_Index loop
          exit when Result /= Success;
-         if Outline (I).Kept then
-            Scan (Walk, Outline (I).Dest);
-            Scan (Walk, Outline (I).Action);
+         if Items (I).Kept then
+            Scan (Walk, Items (I).Dest);
+            Scan (Walk, Items (I).Action);
          end if;
       end loop;
    end Keep_Items;
@@ -176,10 +176,10 @@ procedure Read_Navigation (Walk : in out Internal.Resolver.Traversal) is
    end Read_Destinations;
 begin
    Read_Labels;
-   if Result = Success then
+   if Result = Success and then not Replace_Outline then
       Read_Outline;
    end if;
-   if Result = Success then
+   if Result = Success and then not Replace_Outline then
       Keep_Items;
    end if;
    if Result = Success then

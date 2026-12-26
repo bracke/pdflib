@@ -2,12 +2,22 @@ separate (Pdflib.Page_Copies.Write)
 procedure Copy_Source (Source : Source_Number) is
    State : constant not null Internal.Document_State.State_Access := States (Source);
    Op : aliased Internal.Budgets.Operation;
+   --  Page's /Rotate, its own or inherited, with Turn clockwise quarter turns added.
+   function Turned (Walk : in out Internal.Resolver.Traversal; Page : Positive; Turn : Quarter_Turns) return Integer
+   is
+      Old : Objects.Object;
+   begin
+      Walk.Direct (Page_Tree.Element (State.Pages, Page).Rotate, Old, Result);
+      return ((if Objects.Kind (Old) = Objects.Integer_Object then Integer (Objects.Integer_Value (Old) mod 360)
+               else 0) + 90 * Integer (Turn)) mod 360;
+   end Turned;
+
    Found : Copied_Vectors.Vector;
 
    --  Takes the object Ref names into the copy unless it is a left-out page or a page tree node.
    procedure Follow
      (Walk : in out Internal.Resolver.Traversal; Ref : Objects.Reference; Page : Natural := 0;
-      Turn : Quarter_Turns := 0)
+      Turn : Quarter_Turns := 0; Cropped : Boolean := False; Crop : Geometry.Rectangle := (others => <>))
    is
       Item : Objects.Object;
       Position : constant Natural := Page_Tree.Find (State.Pages, Ref);
@@ -31,16 +41,10 @@ procedure Copy_Source (Source : Source_Number) is
       end if;
       Numbers (Source).Insert (Ref.Number, Next);
       Next := Next + 1;
-      Found.Append (Copied'(Ref => Ref, Value => Item, Page => Page, Rotate => -1));
+      Found.Append (Copied'(Ref => Ref, Value => Item, Page => Page, Rotate => -1, Cropped => Cropped and then Page > 0,
+                            Crop => Crop));
       if Page > 0 and then Turn > 0 then
-         declare
-            Old : Objects.Object;
-         begin
-            Walk.Direct (Page_Tree.Element (State.Pages, Page).Rotate, Old, Result);
-            Found (Found.Last_Index).Rotate :=
-              ((if Objects.Kind (Old) = Objects.Integer_Object then Integer (Objects.Integer_Value (Old) mod 360)
-                else 0) + 90 * Integer (Turn)) mod 360;
-         end;
+         Found (Found.Last_Index).Rotate := Turned (Walk, Page, Turn);
       end if;
    end Follow;
 
@@ -85,7 +89,7 @@ procedure Copy_Source (Source : Source_Number) is
    begin
       for C of Choices loop
          if C.Source = Source then
-            Follow (Walk, Page_Tree.Element (State.Pages, C.Page).Ref, C.Page, C.Turn);
+            Follow (Walk, Page_Tree.Element (State.Pages, C.Page).Ref, C.Page, C.Turn, C.Cropped, C.Crop);
             exit when Result /= Success;
          end if;
       end loop;
@@ -142,6 +146,7 @@ procedure Copy_Source (Source : Source_Number) is
       for I in 1 .. Objects.Length (Item.Value) loop
          if Objects.Key_At (Item.Value, I) /= "Parent"
            and then not (Item.Rotate >= 0 and then Objects.Key_At (Item.Value, I) = "Rotate")
+           and then not (Item.Cropped and then Objects.Key_At (Item.Value, I) = "CropBox")
          then
             Output.Put_Name (Objects.Key_At (Item.Value, I));
             Output.Put (" ");
@@ -151,7 +156,19 @@ procedure Copy_Source (Source : Source_Number) is
       Output.Put ("/Parent 2 0 R");
       Inherit ("Resources", E.Resources);
       Inherit ("MediaBox", E.Media_Box);
-      Inherit ("CropBox", E.Crop_Box);
+      if Item.Cropped then
+         Output.Put ("/CropBox[");
+         Output.Put_Real (Item.Crop.Lower_Left.X);
+         Output.Put (" ");
+         Output.Put_Real (Item.Crop.Lower_Left.Y);
+         Output.Put (" ");
+         Output.Put_Real (Item.Crop.Upper_Right.X);
+         Output.Put (" ");
+         Output.Put_Real (Item.Crop.Upper_Right.Y);
+         Output.Put ("]");
+      else
+         Inherit ("CropBox", E.Crop_Box);
+      end if;
       if Item.Rotate >= 0 then
          Output.Put ("/Rotate ");
          Output.Put_Integer (Long_Long_Integer (Item.Rotate));

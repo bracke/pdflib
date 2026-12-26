@@ -1709,3 +1709,17 @@ during implementation that refine it.
     named destination; page 2 alone keeps only "Two" (a GoTo action); a merge labels a page without labels by
     its number; two copies of one outline both stay. MuPDF 1.23 shows the outlines and rotations and Poppler
     24.02 reads both copies without errors.
+- D49 (after phase 16, 2026-12-26, at the user's request to crop pages and edit the outline in a PDF viewer): D47
+  copies can also crop pages and replace the outline.
+  - A choice with `Cropped` writes its `Crop` as the page's /CropBox, in default user space before any turn,
+    replacing the page's own or inherited one; readers clip it to the media box. A box that is not finite, is
+    beyond a million units or is empty is Invalid_Argument.
+  - With `Replace_Outline`, the given entries replace every source's outline; none are read. Each entry has a
+    title (UTF-16BE), a level at most one deeper than the entry before and at most 32, whether it is open, and
+    the position in the chosen pages of its page, written as /Dest [page /XYZ null null null], or none. More than
+    100 000 entries, a title over 1 000 characters, a level skipped or a page beyond the chosen ones is
+    Invalid_Argument, emitting nothing. An empty outline leaves the copy without /Outlines.
+  - Evidence (D49-01): two cropped pages, one turned to 180 degrees, reopen with the crop box and sizes 50 by
+    70, an uncropped page keeps 100 by 100; a three-entry outline with a non-ASCII title and an entry without a
+    page reads back in order with its pages; an empty one leaves none; an empty box, a skipped level and an
+    entry beyond the pages emit nothing. MuPDF 1.23 and Poppler 24.02 show the same boxes, sizes and outline.
