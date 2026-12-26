@@ -1,0 +1,701 @@
+separate (Pdflib.Annotation_Copies.Write)
+procedure Build_And_Emit (State : not null Internal.Document_State.State_Access) is
+   Source : constant not null access Internal.Sources.Source := State.Store.Source;
+   Index : constant not null access Internal.Cross_References.Index := State.Store.Index;
+   Trailer : constant Objects.Object := Index.Trailer;
+   Base : constant Byte_Count := Source.Length;
+   Op : aliased Internal.Budgets.Operation;
+   Update : aliased Internal.Byte_Buffers.Builder;
+   Output : Writer.Output (Update'Access);
+   Placed_At : Offset_Maps.Map;
+   Added : Page_Maps.Map;
+   Next : Objects.Object_Number := 0;
+   Prev : Byte_Count := 0;
+   --  The Helvetica font object of this update, once made.
+   Font : Objects.Object_Number := 0;
+
+   function Here return Byte_Count is (Base + Byte_Count (Update.Length));
+
+   procedure Allocate (Number : out Objects.Object_Number) is
+   begin
+      Number := Next;
+      if Next < Objects.Max_Object_Number then
+         Next := Next + 1;
+      elsif Output.Result = Success then
+         Output.Result := Resource_Limit_Exceeded;
+      end if;
+   end Allocate;
+
+   procedure Begin_Object (Number : Objects.Object_Number; Generation : Objects.Generation_Number := 0) is
+   begin
+      Placed_At.Include (Number, (Generation, Here));
+      Output.Put_Integer (Long_Long_Integer (Number));
+      Output.Put (" ");
+      Output.Put_Integer (Long_Long_Integer (Generation));
+      Output.Put (" obj" & LF);
+   end Begin_Object;
+
+   procedure End_Object is
+   begin
+      Output.Put (LF & "endobj" & LF);
+   end End_Object;
+
+   procedure Put_Reference (Number : Objects.Object_Number; Generation : Objects.Generation_Number := 0) is
+   begin
+      Output.Put (" ");
+      Output.Put_Integer (Long_Long_Integer (Number));
+      Output.Put (" ");
+      Output.Put_Integer (Long_Long_Integer (Generation));
+      Output.Put (" R");
+   end Put_Reference;
+
+   procedure Put_Point (P : Geometry.Point) is
+   begin
+      Output.Put (" ");
+      Output.Put_Real (P.X);
+      Output.Put (" ");
+      Output.Put_Real (P.Y);
+   end Put_Point;
+
+   procedure Put_Rect (Low, High : Geometry.Point) is
+   begin
+      Output.Put ("/Rect[");
+      Put_Point (Low);
+      Put_Point (High);
+      Output.Put ("]");
+   end Put_Rect;
+
+   procedure Put_Colour (C : Colour) is
+   begin
+      Output.Put ("/C[");
+      Output.Put_Real (C.Red);
+      Output.Put (" ");
+      Output.Put_Real (C.Green);
+      Output.Put (" ");
+      Output.Put_Real (C.Blue);
+      Output.Put ("]");
+   end Put_Colour;
+
+   --  /Contents, /NM, /M and /P, common to both kinds.
+   procedure Put_Common (M : Markup) is
+      Valid : Boolean;
+      Page : constant Objects.Reference := Internal.Page_Tree.Element (State.Pages, M.Page).Ref;
+   begin
+      if Length (M.Contents) > 0 then
+         Output.Put ("/Contents");
+         Output.Put_Hex (Text_String (To_String (M.Contents), Valid));
+      end if;
+      if Length (M.Name) > 0 then
+         Output.Put ("/NM");
+         Output.Put_Hex (Text_String (To_String (M.Name), Valid));
+      end if;
+      if M.Modified (1) /= ' ' then
+         Output.Put ("/M(D:" & M.Modified & "Z)");
+      end if;
+      Output.Put ("/P");
+      Put_Reference (Page.Number, Page.Generation);
+   end Put_Common;
+
+   --  A Form XObject that fills the quads with the colour in Multiply blend mode.
+   procedure Put_Appearance
+     (Number : Objects.Object_Number; M : Markup; Low, High : Geometry.Point)
+   is
+      Content : aliased Internal.Byte_Buffers.Builder;
+      Drawing : Writer.Output (Content'Access);
+      Owned : Internal.Byte_Buffers.Owned;
+   begin
+      Content.Start (Op'Unchecked_Access, Update_Ceiling);
+      Drawing.Put ("/G0 gs ");
+      Drawing.Put_Real (M.Colour.Red);
+      Drawing.Put (" ");
+      Drawing.Put_Real (M.Colour.Green);
+      Drawing.Put (" ");
+      Drawing.Put_Real (M.Colour.Blue);
+      Drawing.Put (" rg" & LF);
+      for Q of M.Quads loop
+         for K in Q'Range loop
+            declare
+               P : constant Geometry.Point := Geometry.Apply (Transforms (M.Page), Q (K));
+            begin
+               Drawing.Put_Real (P.X);
+               Drawing.Put (" ");
+               Drawing.Put_Real (P.Y);
+               Drawing.Put (if K = 1 then " m " else " l ");
+            end;
+         end loop;
+         Drawing.Put ("h" & LF);
+      end loop;
+      Drawing.Put ("f" & LF);
+      if Drawing.Result /= Success then
+         Output.Result := (if Output.Result = Success then Drawing.Result else Output.Result);
+         return;
+      end if;
+      Content.Finish (Owned, Output.Result);
+      if Output.Result /= Success then
+         return;
+      end if;
+      Begin_Object (Number);
+      Output.Put ("<</Type/XObject/Subtype/Form/BBox[");
+      Put_Point (Low);
+      Put_Point (High);
+      Output.Put ("]/Resources<</ExtGState<</G0<</Type/ExtGState/BM/Multiply>>>>>>/Length ");
+      Output.Put_Integer (Long_Long_Integer (Owned.Length));
+      Output.Put (">>" & LF & "stream" & LF);
+      Output.Put (Owned.Data (1 .. Owned.Length));
+      Output.Put (LF & "endstream");
+      End_Object;
+   end Put_Appearance;
+
+   procedure Put_Highlight (Number : Objects.Object_Number; M : Markup) is
+      Look : Objects.Object_Number;
+      Low : Geometry.Point := (Long_Float'Last, Long_Float'Last);
+      High : Geometry.Point := (Long_Float'First, Long_Float'First);
+      --  QuadPoints run upper left, upper right, lower left, lower right.
+      Order : constant array (1 .. 4) of Positive := [4, 3, 1, 2];
+   begin
+      Allocate (Look);
+      for Q of M.Quads loop
+         for P of Q loop
+            declare
+               D : constant Geometry.Point := Geometry.Apply (Transforms (M.Page), P);
+            begin
+               Low := (Long_Float'Min (Low.X, D.X), Long_Float'Min (Low.Y, D.Y));
+               High := (Long_Float'Max (High.X, D.X), Long_Float'Max (High.Y, D.Y));
+            end;
+         end loop;
+      end loop;
+      Begin_Object (Number);
+      Output.Put ("<</Type/Annot/Subtype/Highlight");
+      Put_Rect (Low, High);
+      Output.Put ("/QuadPoints[");
+      for Q of M.Quads loop
+         for K of Order loop
+            Put_Point (Geometry.Apply (Transforms (M.Page), Q (K)));
+         end loop;
+      end loop;
+      Output.Put ("]");
+      Put_Colour (M.Colour);
+      Output.Put ("/F 4/AP<</N");
+      Put_Reference (Look);
+      Output.Put (">>");
+      Put_Common (M);
+      Output.Put (">>");
+      End_Object;
+      Put_Appearance (Look, M, Low, High);
+   end Put_Highlight;
+
+   procedure Put_Note (Number : Objects.Object_Number; M : Markup) is
+      P : constant Geometry.Point := Geometry.Apply (Transforms (M.Page), M.Anchor);
+   begin
+      Begin_Object (Number);
+      Output.Put ("<</Type/Annot/Subtype/Text");
+      Put_Rect ((P.X - 10.0, P.Y - 10.0), (P.X + 10.0, P.Y + 10.0));
+      Output.Put ("/Name/Comment/Open false");
+      Put_Colour (M.Colour);
+      Output.Put ("/F 28");
+      Put_Common (M);
+      Output.Put (">>");
+      End_Object;
+   end Put_Note;
+
+   --  An ink, rectangle, ellipse or free text annotation and its appearance (D44), drawn in canonical
+   --  page space through the form's /Matrix.
+   --  A drawing's /Name, /Vertices, /L or /InkList, its points in default space.
+   procedure Put_Points (M : Markup; Transform : Geometry.Matrix) is
+   begin
+      if M.Kind = Stamp and then Internal.Drawings.Stamp_Name (M)'Length > 0 then
+         Output.Put ("/Name/" & Internal.Drawings.Stamp_Name (M));
+      end if;
+      if M.Kind = Polygon then
+         Output.Put ("/Vertices[");
+         for P of M.Strokes (1) loop
+            Put_Point (Geometry.Apply (Transform, P));
+         end loop;
+         Output.Put ("]");
+      end if;
+      if M.Kind = Line then
+         Output.Put ("/L[");
+         Put_Point (Geometry.Apply (Transform, M.Anchor));
+         Put_Point (Geometry.Apply (Transform, M.Line_End));
+         Output.Put ("]" & (if M.Arrow then "/LE[/None/OpenArrow]" else ""));
+      end if;
+      if M.Kind = Ink then
+         Output.Put ("/InkList[");
+         for S of M.Strokes loop
+            Output.Put ("[");
+            for P of S loop
+               Put_Point (Geometry.Apply (Transform, P));
+            end loop;
+            Output.Put ("]");
+         end loop;
+         Output.Put ("]");
+      end if;
+   end Put_Points;
+
+   procedure Put_Drawing (Number : Objects.Object_Number; M : Markup) is
+      Look : Objects.Object_Number;
+      Transform : constant Geometry.Matrix := Transforms (M.Page);
+      Box : constant Geometry.Rectangle := Internal.Drawings.Bounds (M);
+      Shown : constant Geometry.Rectangle := Geometry.Transform_Bounds (Transform, Box);
+      Content : constant String :=
+        (if M.Marker then "/G0 gs" & LF else "") & Internal.Drawings.Content (M, Box);
+   begin
+      Allocate (Look);
+      if M.Kind in Free_Text | Stamp and then Font = 0 then
+         Allocate (Font);
+         Begin_Object (Font);
+         Output.Put ("<</Type/Font/Subtype/Type1/BaseFont/Helvetica/Encoding/WinAnsiEncoding>>");
+         End_Object;
+      end if;
+      Begin_Object (Number);
+      Output.Put ("<</Type/Annot/Subtype/" & Internal.Drawings.Subtype_Name (M.Kind));
+      Put_Rect (Shown.Lower_Left, Shown.Upper_Right);
+      if M.Kind = Free_Text then
+         Output.Put ("/DA" & Internal.Field_Text.Literal (Internal.Drawings.DA (M)));
+      else
+         Put_Colour (M.Colour);
+         Output.Put ("/BS<</W ");
+         Output.Put_Real (M.Line_Width);
+         Output.Put (">>" & (if M.Marker then "/CA 0.5" else ""));
+      end if;
+      Put_Points (M, Transform);
+      Output.Put ("/F 4/AP<</N");
+      Put_Reference (Look);
+      Output.Put (">>");
+      Put_Common (M);
+      Output.Put (">>");
+      End_Object;
+      Begin_Object (Look);
+      Output.Put ("<</Type/XObject/Subtype/Form/BBox[");
+      Put_Point (Box.Lower_Left);
+      Put_Point (Box.Upper_Right);
+      Output.Put ("]/Matrix[");
+      declare
+         type Numbers is array (1 .. 6) of Long_Float;
+         Entries : constant Numbers :=
+           [Transform.A, Transform.B, Transform.C, Transform.D, Transform.E, Transform.F];
+      begin
+         for V of Entries loop
+            Output.Put (" ");
+            Output.Put_Real (V);
+         end loop;
+      end;
+      Output.Put ("]");
+      if M.Kind in Free_Text | Stamp then
+         Output.Put ("/Resources<</Font<</Helv");
+         Put_Reference (Font);
+         Output.Put (">>>>");
+      elsif M.Marker then
+         Output.Put ("/Resources<</ExtGState<</G0<</Type/ExtGState/BM/Multiply>>>>>>");
+      end if;
+      Output.Put ("/Length ");
+      Output.Put_Integer (Long_Long_Integer (Content'Length));
+      Output.Put (">>" & LF & "stream" & LF & Content & LF & "endstream");
+      End_Object;
+   end Put_Drawing;
+
+   --  Annotations that leave their page, with their pop-ups (D45).
+   Removed : Number_Sets.Set;
+
+   --  The page dictionary again, without the removed annotations and with the added ones at the end of /Annots.
+   procedure Put_Page (Walk : in out Internal.Resolver.Traversal; Page : Positive; Numbers : Number_Vectors.Vector)
+   is
+      Ref : constant Objects.Reference := Internal.Page_Tree.Element (State.Pages, Page).Ref;
+      Dict, Annots : Objects.Object;
+   begin
+      Walk.Resolve (Ref, Dict, Result);
+      if Result = Success then
+         Walk.Direct (Objects.Get (Dict, "Annots"), Annots, Result);
+      end if;
+      if Result = Success and then Objects.Kind (Dict) /= Objects.Dictionary_Object then
+         Result := Invalid_Document;
+      end if;
+      if Result /= Success then
+         return;
+      end if;
+      Begin_Object (Ref.Number, Ref.Generation);
+      Output.Put ("<<");
+      for I in 1 .. Objects.Length (Dict) loop
+         if Objects.Key_At (Dict, I) /= "Annots" then
+            Output.Put_Name (Objects.Key_At (Dict, I));
+            Output.Put (" ");
+            Output.Put_Object (Objects.Value_At (Dict, I));
+         end if;
+      end loop;
+      Output.Put ("/Annots[");
+      if Objects.Kind (Annots) = Objects.Array_Object then
+         for I in 1 .. Objects.Length (Annots) loop
+            declare
+               Item : constant Objects.Object := Objects.Element (Annots, I);
+            begin
+               if Objects.Kind (Item) /= Objects.Reference_Object
+                 or else not Removed.Contains (Objects.Reference_Value (Item).Number)
+               then
+                  Output.Put_Object (Item);
+                  Output.Put (" ");
+               end if;
+            end;
+         end loop;
+      end if;
+      for N of Numbers loop
+         Put_Reference (N);
+      end loop;
+      Output.Put ("]>>");
+      End_Object;
+   end Put_Page;
+
+   function Padded (Value : Byte_Count; Width : Positive) return String is
+      Digits_Text : String (1 .. Width) := [others => '0'];
+      Rest : Byte_Count := Value;
+   begin
+      for I in reverse Digits_Text'Range loop
+         Digits_Text (I) := Character'Val (Character'Pos ('0') + Natural (Rest mod 10));
+         Rest := Rest / 10;
+      end loop;
+      return Digits_Text;
+   end Padded;
+
+   --  /Root, /Info and /ID of the source's trailer, and /Prev.
+   procedure Put_Trailer_Entries is
+   begin
+      Output.Put ("/Root");
+      Output.Put (" ");
+      Output.Put_Object (Objects.Get (Trailer, "Root"));
+      if Objects.Kind (Objects.Get (Trailer, "Info")) = Objects.Reference_Object then
+         Output.Put ("/Info ");
+         Output.Put_Object (Objects.Get (Trailer, "Info"));
+      end if;
+      if Objects.Kind (Objects.Get (Trailer, "ID")) = Objects.Array_Object then
+         Output.Put ("/ID");
+         Output.Put_Object (Objects.Get (Trailer, "ID"));
+      end if;
+      Output.Put ("/Prev ");
+      Output.Put_Integer (Long_Long_Integer (Prev));
+   end Put_Trailer_Entries;
+
+   --  Consecutive runs of the written numbers, as "first count" pairs, for subsections and /Index.
+   procedure For_Each_Run (Action : not null access procedure (First : Objects.Object_Number; Size : Positive)) is
+      First : Objects.Object_Number := 0;
+      Size : Natural := 0;
+   begin
+      for C in Placed_At.Iterate loop
+         declare
+            N : constant Objects.Object_Number := Offset_Maps.Key (C);
+         begin
+            if Size > 0 and then N = First + Objects.Object_Number (Size) then
+               Size := Size + 1;
+            else
+               if Size > 0 then
+                  Action (First, Size);
+               end if;
+               First := N;
+               Size := 1;
+            end if;
+         end;
+      end loop;
+      if Size > 0 then
+         Action (First, Size);
+      end if;
+   end For_Each_Run;
+
+   procedure Classic_Table is
+      Start : constant Byte_Count := Here;
+      procedure Subsection (First : Objects.Object_Number; Size : Positive) is
+      begin
+         Output.Put_Integer (Long_Long_Integer (First));
+         Output.Put (" ");
+         Output.Put_Integer (Long_Long_Integer (Size));
+         Output.Put (LF);
+         for N in First .. First + Objects.Object_Number (Size - 1) loop
+            Output.Put (Padded (Placed_At (N).Offset, 10) & " "
+                        & Padded (Byte_Count (Placed_At (N).Generation), 5) & " n" & ASCII.CR & ASCII.LF);
+         end loop;
+      end Subsection;
+   begin
+      Output.Put ("xref" & LF);
+      For_Each_Run (Subsection'Access);
+      Output.Put ("trailer" & LF & "<</Size ");
+      Output.Put_Integer (Long_Long_Integer (Next));
+      Put_Trailer_Entries;
+      Output.Put (">>" & LF & "startxref" & LF);
+      Output.Put_Integer (Long_Long_Integer (Start));
+      Output.Put (LF & "%%EOF" & LF);
+   end Classic_Table;
+
+   procedure Stream_Table is
+      Number : Objects.Object_Number;
+      Start : constant Byte_Count := Here;
+      Width : Positive := 4;
+      procedure Index_Pair (First : Objects.Object_Number; Size : Positive) is
+      begin
+         Output.Put_Integer (Long_Long_Integer (First));
+         Output.Put (" ");
+         Output.Put_Integer (Long_Long_Integer (Size));
+         Output.Put (" ");
+      end Index_Pair;
+   begin
+      Allocate (Number);
+      Placed_At.Include (Number, (0, Start));
+      if Start >= 2 ** 32 then
+         Width := 8;
+      end if;
+      Output.Put_Integer (Long_Long_Integer (Number));
+      Output.Put (" 0 obj" & LF & "<</Type/XRef/Size ");
+      Output.Put_Integer (Long_Long_Integer (Next));
+      Output.Put ("/W[1 ");
+      Output.Put_Integer (Long_Long_Integer (Width));
+      Output.Put (" 2]/Index[");
+      For_Each_Run (Index_Pair'Access);
+      Output.Put ("]");
+      Put_Trailer_Entries;
+      Output.Put ("/Length ");
+      Output.Put_Integer (Long_Long_Integer (Natural (Placed_At.Length) * (3 + Width)));
+      Output.Put (">>" & LF & "stream" & LF);
+      for P of Placed_At loop
+         declare
+            Row : Byte_Array (1 .. 3 + Width);
+            Rest : Byte_Count := P.Offset;
+         begin
+            Row (1) := 1;
+            for I in reverse 2 .. 1 + Width loop
+               Row (I) := Byte (Rest mod 256);
+               Rest := Rest / 256;
+            end loop;
+            Row (2 + Width) := Byte (Natural (P.Generation) / 256);
+            Row (3 + Width) := Byte (Natural (P.Generation) mod 256);
+            Output.Put (Row);
+         end;
+      end loop;
+      Output.Put (LF & "endstream" & LF & "endobj" & LF & "startxref" & LF);
+      Output.Put_Integer (Long_Long_Integer (Start));
+      Output.Put (LF & "%%EOF" & LF);
+   end Stream_Table;
+
+   --  The numbers of the annotations, allocated in order from the trailer's /Size.
+   procedure Plan is
+      Size : constant Objects.Object := Objects.Get (Trailer, "Size");
+      Room : constant Long_Long_Integer :=
+        Long_Long_Integer (Objects.Max_Object_Number) - 2 * Long_Long_Integer (Items.Length) - 2;
+   begin
+      if Objects.Kind (Size) /= Objects.Integer_Object or else Objects.Integer_Value (Size) not in 1 .. Room
+        or else Objects.Kind (Objects.Get (Trailer, "Root")) /= Objects.Reference_Object
+      then
+         Result := Invalid_Document;
+         return;
+      end if;
+      Next := Objects.Object_Number (Objects.Integer_Value (Size));
+      Last_Start (Source, Prev, Result);
+   end Plan;
+
+   procedure Put_Annotations is
+      Number : Objects.Object_Number;
+   begin
+      for M of Items loop
+         Allocate (Number);
+         if not Added.Contains (M.Page) then
+            Added.Insert (M.Page, Number_Vectors.Empty_Vector);
+         end if;
+         Added (M.Page).Append (Number);
+         case M.Kind is
+            when Highlight => Put_Highlight (Number, M);
+            when Note => Put_Note (Number, M);
+            when Ink | Square | Circle | Free_Text | Line | Polygon | Stamp => Put_Drawing (Number, M);
+         end case;
+      end loop;
+   end Put_Annotations;
+
+
+   --  Form fields (D42) ---------------------------------------------------------------------------
+
+   --  Changes to an existing dictionary.
+   type Kind_Of_Value is (Unchanged, Text_Bytes, Name_Value);
+   type Change is record
+      Generation : Objects.Generation_Number := 0;
+      Value_Kind : Kind_Of_Value := Unchanged;
+      Value      : Unbounded_String;
+      State      : Unbounded_String;
+      Look       : Objects.Object_Number := 0;
+      Drop_Look  : Boolean := False;
+      Text_Set   : Boolean := False;
+      Text       : Unbounded_String;
+      Need       : Boolean := False;
+      Form_Need  : Boolean := False;
+      --  A new frame (D46): points are mapped from the Old rectangle to the New one, in default space.
+      Reframe    : Boolean := False;
+      Old_Frame  : Geometry.Rectangle := ((0.0, 0.0), (1.0, 1.0));
+      New_Frame  : Geometry.Rectangle := ((0.0, 0.0), (1.0, 1.0));
+      --  A new /C (D46).
+      Recolour   : Boolean := False;
+      Colour     : Annotation_Copies.Colour := (0.0, 0.0, 0.0);
+   end record;
+   package Change_Maps is new Ada.Containers.Ordered_Maps (Objects.Object_Number, Change);
+   Changes : Change_Maps.Map;
+   Lossy : Boolean := False;
+
+   package Object_Vectors is new Ada.Containers.Vectors (Positive, Objects.Object, Objects."=");
+
+   --  A terminal field found by name.
+   type Found_Field is record
+      Ref        : Objects.Object;
+      Kind       : Objects.Object;
+      Flags      : Long_Long_Integer := 0;
+      Opt        : Objects.Object;
+      Max        : Long_Long_Integer := 0;
+      DA         : Unbounded_String;
+      Q          : Natural := 0;
+      Widgets    : Object_Vectors.Vector;
+   end record;
+   package Found_Maps is new Ada.Containers.Ordered_Maps (Unbounded_String, Found_Field);
+   Found : Found_Maps.Map;
+
+   procedure Fail_With (Code : Status) is
+   begin
+      if Result = Success then
+         Result := Code;
+      end if;
+   end Fail_With;
+
+   function Change_Of (Ref : Objects.Reference) return Change is
+     (if Changes.Contains (Ref.Number) then Changes (Ref.Number) else (Generation => Ref.Generation, others => <>));
+
+   procedure Store (Ref : Objects.Reference; Item : Change) is
+   begin
+      Changes.Include (Ref.Number, Item);
+   end Store;
+
+   --  The UTF-8 form of decoded PDF text.
+   function UTF_8 (Text : Ada.Strings.Wide_Wide_Unbounded.Unbounded_Wide_Wide_String) return String is
+     (Ada.Strings.UTF_Encoding.Wide_Wide_Strings.Encode
+        (Ada.Strings.Wide_Wide_Unbounded.To_Wide_Wide_String (Text)));
+
+   procedure Put_Fills (Walk : in out Internal.Resolver.Traversal) is separate;
+
+
+   --  Annotation edits (D45) -----------------------------------------------------------------------
+   procedure Put_Edits (Walk : in out Internal.Resolver.Traversal) is separate;
+
+
+   --  A dictionary written back with the entries a change replaces.
+   procedure Put_Changed (Dict : Objects.Object; Item : Change) is separate;
+
+   procedure Put_Changes (Walk : in out Internal.Resolver.Traversal) is
+   begin
+      for C in Changes.Iterate loop
+         declare
+            Number : constant Objects.Object_Number := Change_Maps.Key (C);
+            Item : constant Change := Change_Maps.Element (C);
+            Dict : Objects.Object;
+         begin
+            Walk.Resolve ((Number, Item.Generation), Dict, Result);
+            if Result = Success and then Objects.Kind (Dict) /= Objects.Dictionary_Object then
+               Result := Invalid_Document;
+            end if;
+            exit when Result /= Success or else Output.Result /= Success;
+            Begin_Object (Number, Item.Generation);
+            Put_Changed (Dict, Item);
+            End_Object;
+         end;
+      end loop;
+   end Put_Changes;
+
+   procedure Build is
+      Last : Byte_Array (1 .. 1);
+      Walk : Internal.Resolver.Traversal (State.Store'Access, Op'Access);
+   begin
+      Source.Read_At (Base - 1, Last, Result);
+      if Result /= Success then
+         return;
+      end if;
+      if Last (1) not in 10 | 13 then
+         Output.Put (LF);
+      end if;
+      Put_Fills (Walk);
+      if Result = Success then
+         Put_Edits (Walk);
+      end if;
+      if Result = Success then
+         Put_Changes (Walk);
+      end if;
+      if Result /= Success then
+         return;
+      end if;
+      Put_Annotations;
+      for C in Added.Iterate loop
+         exit when Result /= Success or else Output.Result /= Success;
+         Put_Page (Walk, Page_Maps.Key (C), Page_Maps.Element (C));
+      end loop;
+      if Result = Success then
+         if Index.Uses_Streams then
+            Stream_Table;
+         else
+            Classic_Table;
+         end if;
+         Result := Output.Result;
+      end if;
+   end Build;
+
+   --  The source in chunks, then the update.
+   procedure Copy (Data : Internal.Byte_Buffers.Owned) is
+      Chunk : Byte_Array (1 .. Chunk_Bytes);
+      Offset : Byte_Count := 0;
+      From : Positive := 1;
+   begin
+      Op.Reserve_Work (Chunk_Bytes, Result);
+      while Result = Success and then Offset < Base loop
+         declare
+            Part : Byte_Array renames Chunk (1 .. Natural (Byte_Count'Min (Chunk_Bytes, Base - Offset)));
+         begin
+            Op.Charge ((Part'Length + 63) / 64, Result);
+            if Result = Success then
+               Result := Op.Poll;
+            end if;
+            if Result = Success then
+               Source.Read_At (Offset, Part, Result);
+            end if;
+            if Result = Success then
+               Emit (Part);
+               Offset := Offset + Part'Length;
+            end if;
+         end;
+      end loop;
+      if Result = Success and then not Source.Current then
+         Result := IO_Error;
+      end if;
+      while Result = Success and then From <= Data.Length loop
+         declare
+            To : constant Natural := Natural'Min (Data.Length, From + Chunk_Bytes - 1);
+         begin
+            Emit (Data.Data (From .. To));
+            From := To + 1;
+         end;
+      end loop;
+   end Copy;
+
+   Finished : Internal.Byte_Buffers.Owned;
+begin
+   if not Source.Tracked then
+      Result := Invalid_State;
+      return;
+   elsif State.Repaired or else Index.Reconstructed or else Objects.Has_Key (Trailer, "Encrypt") then
+      Result := Unsupported_Feature;
+      return;
+   elsif not Source.Current then
+      Result := IO_Error;
+      return;
+   end if;
+   Internal.Document_State.Begin_Query (State, Op, Cancel, Result);
+   if Result /= Success then
+      return;
+   end if;
+   Update.Start (Op'Unchecked_Access, Update_Ceiling);
+   Plan;
+   if Result = Success then
+      Build;
+   end if;
+   if Result = Success then
+      Update.Finish (Finished, Result);
+   end if;
+   if Result = Success then
+      Copy (Finished);
+   end if;
+end Build_And_Emit;

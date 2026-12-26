@@ -64,7 +64,7 @@ package body Pdflib.Testing.Test_Annotation_Edits is
 
    function Edit (Position : Positive; Action : Copies.Edit_Action; Text : String := "")
                   return Copies.Annotation_Edit is
-     (Page => 1, Position => Position, Action => Action, Contents => To_Unbounded_String (Text));
+     (Page => 1, Position => Position, Action => Action, Contents => To_Unbounded_String (Text), others => <>);
 
    --  Writes a copy of Data with Edits and Items; Received holds it.
    procedure Copy (Data : Byte_Array; Edits : Copies.Edit_Vectors.Vector; Expect : Status;

@@ -1648,3 +1648,20 @@ during implementation that refine it.
     strictly as the link, the free text with its new text, its /DA and no appearance, the unchanged locked note
     and the added note, the original bytes first.
   - Evidence (D45-02): each refusal above emits nothing; a note whose contents are locked can still be removed.
+- D46 (after phase 16, 2026-12-26, at the user's request to move, resize and recolour a PDF viewer's existing
+  annotations; extends D45): an edit can also give an annotation a new frame or colour. Keep_Contents leaves
+  /Contents as it is; Reframe and Recolour also apply with Replace_Contents and are ignored with Remove.
+  - Reframe takes the new rectangle in canonical page space, as `Pdflib.Annotations` reports rectangles, and
+    writes its bounds in default space as /Rect. /QuadPoints, /Vertices, /L, /CL and /InkList are mapped as x and
+    y pairs by the scale and offset that take the old /Rect to the new one, and /RD as margins by the scale
+    alone. /AP stays, since readers fit an appearance to /Rect.
+  - Recolour writes /C as DeviceRGB and drops /AP, so readers draw the annotation again in its new colour. Only
+    /Text, /Line, /Square, /Circle, /Polygon, /PolyLine, /Highlight, /Underline, /Squiggly, /StrikeOut, /Ink and
+    /Caret can be recoloured: readers draw these from their entries.
+  - Refused with Invalid_Argument, emitting nothing: Keep_Contents with neither change, a frame that is not
+    finite, beyond 10^6 or less than a point wide or high, either change to an annotation whose /F has the Locked
+    bit (8), and recolouring any other kind. A point array written as an indirect object is Unsupported_Feature.
+  - Evidence (D46-01): a recoloured square moved and widened, with its margins scaled and its appearance gone,
+    moved ink keeping its appearance, and a moved highlight with new text and its quads following, reopen
+    strictly with the new rectangles in canonical space, the original bytes first.
+  - Evidence (D46-02): each refusal above emits nothing.

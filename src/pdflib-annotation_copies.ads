@@ -135,7 +135,9 @@ package Pdflib.Annotation_Copies is
    --  @enum Replace_Contents The annotation keeps every entry but /Contents, which
    --  becomes the edit's text. A free text annotation also loses its appearance
    --  stream, so that readers draw the new text from its /DA.
-   type Edit_Action is (Remove, Replace_Contents);
+   --  @enum Keep_Contents The annotation keeps its /Contents; only the frame or
+   --  colour the edit sets changes (SPECIFICATION D46).
+   type Edit_Action is (Remove, Replace_Contents, Keep_Contents);
 
    --  A change to an annotation already in the document.
    --  @field Page The annotation's page, 1 .. Pages.Count.
@@ -143,11 +145,26 @@ package Pdflib.Annotation_Copies is
    --  gives it.
    --  @field Action What becomes of it.
    --  @field Contents UTF-8 text for Replace_Contents; empty text drops /Contents.
+   --  @field Reframe Whether the annotation moves to Frame (not with Remove): /Rect
+   --  becomes Frame, and /QuadPoints, /Vertices, /L, /CL, /InkList and /RD are
+   --  mapped from the old rectangle to the new one; the appearance stays, as
+   --  readers fit it to /Rect.
+   --  @field Frame The new rectangle in canonical page space, as Pdflib.Annotations
+   --  reports rectangles.
+   --  @field Recolour Whether the annotation takes Colour as its /C (not with
+   --  Remove); it then loses its appearance stream, so readers draw it in the new
+   --  colour. Only notes, lines, squares, circles, polygons, polylines, ink, carets
+   --  and text markup can be recoloured.
+   --  @field Colour The new colour.
    type Annotation_Edit is record
       Page     : Positive := 1;
       Position : Positive := 1;
       Action   : Edit_Action := Remove;
       Contents : Ada.Strings.Unbounded.Unbounded_String;
+      Reframe  : Boolean := False;
+      Frame    : Geometry.Rectangle := ((0.0, 0.0), (0.0, 0.0));
+      Recolour : Boolean := False;
+      Colour   : Annotation_Copies.Colour := (0.0, 0.0, 0.0);
    end record;
 
    --  Edits of one call.
