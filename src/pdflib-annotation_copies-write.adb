@@ -3,6 +3,7 @@ procedure Write
   (Doc    : Documents.Document;
    Items  : Markup_Vectors.Vector;
    Fills  : Fill_Vectors.Vector;
+   Edits  : Edit_Vectors.Vector;
    Emit   : not null access procedure (Data : Byte_Array);
    Result : out Status;
    Cancel : Cancellation.Token_Access := null)
@@ -318,7 +319,10 @@ is
          End_Object;
       end Put_Drawing;
 
-      --  The page dictionary again, with the added annotations at the end of /Annots.
+      --  Annotations that leave their page, with their pop-ups (D45).
+      Removed : Number_Sets.Set;
+
+      --  The page dictionary again, without the removed annotations and with the added ones at the end of /Annots.
       procedure Put_Page (Walk : in out Internal.Resolver.Traversal; Page : Positive; Numbers : Number_Vectors.Vector)
       is
          Ref : constant Objects.Reference := Internal.Page_Tree.Element (State.Pages, Page).Ref;
@@ -346,8 +350,16 @@ is
          Output.Put ("/Annots[");
          if Objects.Kind (Annots) = Objects.Array_Object then
             for I in 1 .. Objects.Length (Annots) loop
-               Output.Put_Object (Objects.Element (Annots, I));
-               Output.Put (" ");
+               declare
+                  Item : constant Objects.Object := Objects.Element (Annots, I);
+               begin
+                  if Objects.Kind (Item) /= Objects.Reference_Object
+                    or else not Removed.Contains (Objects.Reference_Value (Item).Number)
+                  then
+                     Output.Put_Object (Item);
+                     Output.Put (" ");
+                  end if;
+               end;
             end loop;
          end if;
          for N of Numbers loop
@@ -529,6 +541,8 @@ is
          State      : Unbounded_String;
          Look       : Objects.Object_Number := 0;
          Drop_Look  : Boolean := False;
+         Text_Set   : Boolean := False;
+         Text       : Unbounded_String;
          Need       : Boolean := False;
          Form_Need  : Boolean := False;
       end record;
@@ -996,12 +1010,92 @@ is
          end if;
       end Put_Fills;
 
+      --  Annotation edits (D45) -----------------------------------------------------------------------
+
+      --  The annotation an edit names, and whether its flags allow the edit.
+      procedure Put_Edit (Walk : in out Internal.Resolver.Traversal; E : Annotation_Edit; Seen : in out Number_Sets.Set)
+      is
+         Page_Dict, Annots, Item, Dict : Objects.Object;
+         Target : Objects.Reference;
+         Flags : Long_Long_Integer := 0;
+         function Bit (N : Natural) return Boolean is ((Flags / 2 ** N) mod 2 = 1);
+      begin
+         Walk.Resolve (Internal.Page_Tree.Element (State.Pages, E.Page).Ref, Page_Dict, Result);
+         if Result = Success then
+            Walk.Direct (Objects.Get (Page_Dict, "Annots"), Annots, Result);
+         end if;
+         if Result /= Success then
+            return;
+         elsif Objects.Kind (Annots) /= Objects.Array_Object or else E.Position > Objects.Length (Annots) then
+            Result := Invalid_Argument;
+            return;
+         end if;
+         Item := Objects.Element (Annots, E.Position);
+         if Objects.Kind (Item) /= Objects.Reference_Object then
+            Result := Unsupported_Feature;
+            return;
+         end if;
+         Target := Objects.Reference_Value (Item);
+         if Seen.Contains (Target.Number) then
+            Result := Invalid_Argument;
+            return;
+         end if;
+         Seen.Insert (Target.Number);
+         Walk.Resolve (Target, Dict, Result);
+         if Result = Success and then Objects.Kind (Dict) /= Objects.Dictionary_Object then
+            Result := Invalid_Document;
+         end if;
+         if Result /= Success then
+            return;
+         end if;
+         if Objects.Kind (Objects.Get (Dict, "F")) = Objects.Integer_Object then
+            Flags := Long_Long_Integer'Max (0, Objects.Integer_Value (Objects.Get (Dict, "F")));
+         end if;
+         if Objects.Is_Name (Objects.Get (Dict, "Subtype"), "Widget")
+           or else Objects.Is_Name (Objects.Get (Dict, "Subtype"), "Popup")
+           or else (E.Action = Remove and then Bit (7))
+           or else (E.Action = Replace_Contents and then Bit (9))
+         then
+            Result := Invalid_Argument;
+            return;
+         end if;
+         case E.Action is
+            when Remove =>
+               Removed.Include (Target.Number);
+               if Objects.Kind (Objects.Get (Dict, "Popup")) = Objects.Reference_Object then
+                  Removed.Include (Objects.Reference_Value (Objects.Get (Dict, "Popup")).Number);
+               end if;
+               if not Added.Contains (E.Page) then
+                  Added.Insert (E.Page, Number_Vectors.Empty_Vector);
+               end if;
+            when Replace_Contents =>
+               declare
+                  C : Change := Change_Of (Target);
+               begin
+                  C.Text_Set := True;
+                  C.Text := E.Contents;
+                  C.Drop_Look := C.Drop_Look or else Objects.Is_Name (Objects.Get (Dict, "Subtype"), "FreeText");
+                  Store (Target, C);
+               end;
+         end case;
+      end Put_Edit;
+
+      procedure Put_Edits (Walk : in out Internal.Resolver.Traversal) is
+         Seen : Number_Sets.Set;
+      begin
+         for E of Edits loop
+            exit when Result /= Success;
+            Put_Edit (Walk, E, Seen);
+         end loop;
+      end Put_Edits;
+
       --  A dictionary written back with the entries a change replaces.
       procedure Put_Changed (Dict : Objects.Object; Item : Change) is
          function Replaced (Key : String) return Boolean is
            ((Key = "V" and then Item.Value_Kind /= Unchanged)
             or else (Key = "AS" and then Length (Item.State) > 0)
             or else (Key = "AP" and then (Item.Look /= 0 or else Item.Drop_Look))
+            or else (Key = "Contents" and then Item.Text_Set)
             or else (Key = "NeedAppearances" and then Item.Need)
             or else (Key = "AcroForm" and then Item.Form_Need));
       begin
@@ -1025,6 +1119,14 @@ is
          if Length (Item.State) > 0 then
             Output.Put ("/AS");
             Output.Put_Name (To_String (Item.State));
+         end if;
+         if Item.Text_Set and then Length (Item.Text) > 0 then
+            declare
+               Valid : Boolean;
+            begin
+               Output.Put ("/Contents");
+               Output.Put_Hex (Text_String (To_String (Item.Text), Valid));
+            end;
          end if;
          if Item.Look /= 0 then
             Output.Put ("/AP<</N");
@@ -1077,6 +1179,9 @@ is
             Output.Put (LF);
          end if;
          Put_Fills (Walk);
+         if Result = Success then
+            Put_Edits (Walk);
+         end if;
          if Result = Success then
             Put_Changes (Walk);
          end if;
@@ -1168,12 +1273,14 @@ begin
    if not Doc.Is_Open then
       Result := Invalid_State;
       return;
-   elsif (Items.Is_Empty and then Fills.Is_Empty) or else Natural (Items.Length) > Max_Markups
+   elsif (Items.Is_Empty and then Fills.Is_Empty and then Edits.Is_Empty) or else Natural (Items.Length) > Max_Markups
      or else not (for all M of Items => Valid_Markup (M, Count))
      or else Natural (Fills.Length) > Max_Fills
      or else not (for all F of Fills => Length (F.Name) > 0 and then Valid_Text (F.Name) and then Valid_Text (F.Value))
      or else (for some I in 1 .. Natural (Fills.Length) =>
                 (for some J in I + 1 .. Natural (Fills.Length) => Fills (I).Name = Fills (J).Name))
+     or else Natural (Edits.Length) > Max_Edits
+     or else not (for all E of Edits => E.Page <= Count and then Valid_Text (E.Contents))
    then
       return;
    end if;

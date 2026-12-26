@@ -1632,3 +1632,19 @@ during implementation that refine it.
     stroke, both shapes' sides, hollow insides and the text where they were placed; refused drawings emit
     nothing; an arrowed line on a turned page with /L in default space, its extent with the head, and the
     shaft and head drawn.
+- D45 (after phase 16, 2026-12-26, at the user's request to change a PDF viewer's existing annotations; extends
+  D41): `Annotation_Copies.Write` also takes edits to annotations already in the document, named by page and by
+  position in the page's /Annots as `Pdflib.Annotations` reports it, in the same appended update.
+  - Remove writes the page dictionary again without the annotation's reference, and without its /Popup's when
+    that is indirect; the objects themselves stay in the file, unreferenced. Replace_Contents writes the
+    annotation dictionary again under its own object number with every entry but /Contents copied and the new
+    text as a PDF text string; empty text drops /Contents. A /FreeText annotation also loses its /AP, so that
+    readers draw the new text from its /DA, as Poppler and MuPDF do.
+  - Refused with Invalid_Argument, emitting nothing: a position past the end of /Annots, the same annotation
+    named twice, a /Widget or /Popup annotation, removing an annotation whose /F has the Locked bit (8),
+    replacing the text of one whose /F has the LockedContents bit (10), and text that is not UTF-8 or longer
+    than 65 536 bytes. An annotation written directly into /Annots is Unsupported_Feature.
+  - Evidence (D45-01): a square with a pop-up removed and a free text given new text, with a note added, reopen
+    strictly as the link, the free text with its new text, its /DA and no appearance, the unchanged locked note
+    and the added note, the original bytes first.
+  - Evidence (D45-02): each refusal above emits nothing; a note whose contents are locked can still be removed.

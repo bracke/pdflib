@@ -203,6 +203,19 @@ package body Pdflib.Annotation_Copies is
       Emit   : not null access procedure (Data : Byte_Array);
       Result : out Status;
       Cancel : Cancellation.Token_Access := null)
+   is
+   begin
+      Write (Doc, Items, Fills, Edit_Vectors.Empty_Vector, Emit, Result, Cancel);
+   end Write;
+
+   procedure Write
+     (Doc    : Documents.Document;
+      Items  : Markup_Vectors.Vector;
+      Fills  : Fill_Vectors.Vector;
+      Edits  : Edit_Vectors.Vector;
+      Emit   : not null access procedure (Data : Byte_Array);
+      Result : out Status;
+      Cancel : Cancellation.Token_Access := null)
    is separate;
 
 end Pdflib.Annotation_Copies;

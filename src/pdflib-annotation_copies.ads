@@ -130,6 +130,32 @@ package Pdflib.Annotation_Copies is
    --  At most this many field values in one call.
    Max_Fills : constant := 4_096;
 
+   --  What becomes of an annotation that is already in the document.
+   --  @enum Remove The annotation leaves its page's /Annots, and so does its pop-up.
+   --  @enum Replace_Contents The annotation keeps every entry but /Contents, which
+   --  becomes the edit's text. A free text annotation also loses its appearance
+   --  stream, so that readers draw the new text from its /DA.
+   type Edit_Action is (Remove, Replace_Contents);
+
+   --  A change to an annotation already in the document.
+   --  @field Page The annotation's page, 1 .. Pages.Count.
+   --  @field Position Its position in the page's /Annots, as Pdflib.Annotations
+   --  gives it.
+   --  @field Action What becomes of it.
+   --  @field Contents UTF-8 text for Replace_Contents; empty text drops /Contents.
+   type Annotation_Edit is record
+      Page     : Positive := 1;
+      Position : Positive := 1;
+      Action   : Edit_Action := Remove;
+      Contents : Ada.Strings.Unbounded.Unbounded_String;
+   end record;
+
+   --  Edits of one call.
+   package Edit_Vectors is new Ada.Containers.Vectors (Positive, Annotation_Edit);
+
+   --  At most this many edits in one call.
+   Max_Edits : constant := 4_096;
+
    --  Emits the document with the annotations added.
    --  @param Doc An open document whose source pdflib can still read (Source_Current).
    --  @param Items One or more annotations.
@@ -172,6 +198,30 @@ package Pdflib.Annotation_Copies is
      (Doc    : Documents.Document;
       Items  : Markup_Vectors.Vector;
       Fills  : Fill_Vectors.Vector;
+      Emit   : not null access procedure (Data : Byte_Array);
+      Result : out Status;
+      Cancel : Cancellation.Token_Access := null);
+
+   --  Emits the document with annotations added, fields filled in and annotations
+   --  already in it removed or given new text.
+   --  @param Doc As for the other Write.
+   --  @param Items Annotations to add; may be empty when Fills or Edits is not.
+   --  @param Fills Field values, as for the other Write.
+   --  @param Edits Changes to annotations already in the document, at most one for
+   --  each annotation.
+   --  @param Emit As for the other Write.
+   --  @param Result As for the other Write, and also Invalid_Argument for nothing to
+   --  do, too many edits, a page outside 1 .. Pages.Count, a position past the end
+   --  of the page's /Annots, an annotation edited twice, text that is not UTF-8 or
+   --  too long, a widget or pop-up annotation, removing a locked annotation (/F
+   --  bit 8) or replacing the text of one whose contents are locked (/F bit 10);
+   --  Unsupported_Feature for an annotation that is not an indirect object.
+   --  @param Cancel Optional cooperative cancellation.
+   procedure Write
+     (Doc    : Documents.Document;
+      Items  : Markup_Vectors.Vector;
+      Fills  : Fill_Vectors.Vector;
+      Edits  : Edit_Vectors.Vector;
       Emit   : not null access procedure (Data : Byte_Array);
       Result : out Status;
       Cancel : Cancellation.Token_Access := null);

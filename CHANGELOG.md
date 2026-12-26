@@ -222,6 +222,9 @@
   (/Circle), free text and line annotations, a line optionally ending in an open arrowhead, with appearance
   streams in the same appended update. Ink may be a highlighter marker: half opaque, multiplied over the page. Polygons (/Polygon, /Vertices) and
   stamps (/Stamp with a standard /Name when the text names one) are added the same way.
+- Annotation edits (SPECIFICATION D45): `Annotation_Copies.Write` also takes `Edits` that leave an annotation
+  already in the document out of the copy, with its pop-up, or give it new /Contents; a free text loses its old
+  appearance so readers draw the new text. Widgets, pop-ups and locked annotations are refused.
 - Attachments (SPECIFICATION D43): `Pdflib.Attachments.Get_Attachments` lists the files attached through the
   /EmbeddedFiles name tree, /AF and FileAttachment annotations, with an annotation's place on its page;
   `Read_Attachment` decodes one for the caller.
