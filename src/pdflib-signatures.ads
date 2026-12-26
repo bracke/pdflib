@@ -1,9 +1,11 @@
+with Ada.Containers.Indefinite_Holders;
+with Ada.Containers.Vectors;
+with Ada.Strings.Unbounded;
 with Ada.Strings.Wide_Wide_Unbounded;
 with Pdflib.Cancellation;
 with Pdflib.Diagnostics;
 with Pdflib.Documents;
 with Pdflib.Metadata;
-private with Ada.Containers.Vectors;
 private with Pdflib.Internal.Signature_Stores;
 
 package Pdflib.Signatures is
@@ -176,6 +178,35 @@ package Pdflib.Signatures is
    --  @enum Not_Checked No trusted path to check.
    type Revocation_Result is (Good, Revoked, Unknown, Not_Checked);
 
+   --  Where revocation data about a certificate in the signer's path can be
+   --  fetched (SPECIFICATION D51). pdflib never fetches it: a caller that
+   --  chooses to go online fetches it and adds what comes back with Add_CRL
+   --  or Add_OCSP_Response, then validates again.
+   --  @enum CRL_Source A certificate revocation list, fetched from URL with
+   --  HTTP GET.
+   --  @enum OCSP_Source An OCSP responder at URL, sent Request with HTTP POST
+   --  as application/ocsp-request.
+   type Revocation_Source_Kind is (CRL_Source, OCSP_Source);
+
+   --  An OCSP request's DER encoding.
+   package Request_Holders is new Ada.Containers.Indefinite_Holders (Byte_Array);
+
+   --  One place to fetch revocation data from.
+   --  @field Kind A CRL or an OCSP responder.
+   --  @field URL An http or https URL the certificate names, printable ASCII.
+   --  @field Request For OCSP, the request to send (no nonce); empty for a CRL.
+   type Revocation_Source is record
+      Kind    : Revocation_Source_Kind := CRL_Source;
+      URL     : Ada.Strings.Unbounded.Unbounded_String;
+      Request : Request_Holders.Holder;
+   end record;
+
+   --  Revocation sources, in path order, the signer's certificate first.
+   package Revocation_Source_Vectors is new Ada.Containers.Vectors (Positive, Revocation_Source);
+
+   --  Most revocation sources one signature lists.
+   Most_Revocation_Sources : constant := 16;
+
    --  Where the signing time comes from.
    --  @enum Timestamp A verified time stamp.
    --  @enum Signer_Claim The CMS signingTime attribute.
@@ -199,6 +230,8 @@ package Pdflib.Signatures is
    --  @field Trust Whether the signer leads to a trust anchor.
    --  @field Trust_Detail Why a path failed, when Trust is Not_Trusted.
    --  @field Revocation What revocation data says.
+   --  @field Revocation_Sources Where more revocation data can be fetched,
+   --  when the path is trusted and Revocation is Unknown (D51); else empty.
    --  @field Has_Timestamp A time stamp is attached to the signature.
    --  @field Timestamp_Integrity Whether that time stamp verifies.
    --  @field Timestamp_Trust Whether its authority leads to a trust anchor.
@@ -225,6 +258,7 @@ package Pdflib.Signatures is
       Trust               : Trust_Result := Unknown;
       Trust_Detail        : Unbounded_Wide_Wide_String;
       Revocation          : Revocation_Result := Not_Checked;
+      Revocation_Sources  : Revocation_Source_Vectors.Vector;
       Has_Timestamp       : Boolean := False;
       Timestamp_Integrity : Integrity_Result := Unsupported;
       Timestamp_Trust     : Trust_Result := Unknown;

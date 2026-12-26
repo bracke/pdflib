@@ -1,5 +1,6 @@
 with Ada.Strings.Fixed;
 with Ada.Strings.UTF_Encoding.Wide_Wide_Strings;
+with Ada.Strings.Unbounded;
 with Ada.Strings.Wide_Wide_Unbounded;
 with AUnit.Assertions;
 with Pdflib.Diagnostics;
@@ -121,6 +122,36 @@ package body Pdflib.Testing.Test_Signatures is
       Info := Only (W, Store (Make.Other_Root));
       Assert (Info.Trust = Sig.Not_Trusted and then Length (Info.Trust_Detail) > 0, "another root: not trusted");
    end Approval;
+
+   --  A trusted path with no revocation data lists where its certificates say
+   --  the data is; once a CRL covers it, there is nothing left to fetch.
+   procedure Sources (T : in out AUnit.Test_Cases.Test_Case'Class) is
+      pragma Unreferenced (T);
+      use type Sig.Revocation_Source_Kind;
+      use type Pdflib.Byte;
+      W    : constant Writer.Writer := Signed;
+      Info : Sig.Signature_Info := Only (W, Store);
+   begin
+      Assert (Info.Revocation = Sig.Unknown and then Natural (Info.Revocation_Sources.Length) = 2,
+              "two sources:" & Info.Revocation_Sources.Length'Image);
+      declare
+         OCSP : constant Sig.Revocation_Source := Info.Revocation_Sources (1);
+         CRL  : constant Sig.Revocation_Source := Info.Revocation_Sources (2);
+      begin
+         Assert (OCSP.Kind = Sig.OCSP_Source
+                 and then Ada.Strings.Unbounded.To_String (OCSP.URL) = "http://ocsp.example/"
+                 and then not OCSP.Request.Is_Empty and then OCSP.Request.Element'Length > 20
+                 and then OCSP.Request.Element (OCSP.Request.Element'First) = 16#30#,
+                 "the OCSP responder, with a request");
+         Assert (CRL.Kind = Sig.CRL_Source
+                 and then Ada.Strings.Unbounded.To_String (CRL.URL) = "http://crl.example/root.crl"
+                 and then CRL.Request.Is_Empty, "the CRL location");
+      end;
+      Info := Only (W, Store (With_CRL => True));
+      Assert (Info.Revocation = Sig.Good and then Info.Revocation_Sources.Is_Empty, "covered: nothing to fetch");
+      Info := Only (W);
+      Assert (Info.Trust = Sig.Unknown and then Info.Revocation_Sources.Is_Empty, "untrusted: nothing to fetch");
+   end Sources;
 
    procedure Integrity (T : in out AUnit.Test_Cases.Test_Case'Class) is
       pragma Unreferenced (T);
@@ -355,6 +386,7 @@ package body Pdflib.Testing.Test_Signatures is
       Register_Routine (T, Revocation'Access, "D40-06 offline revocation from the store and the document");
       Register_Routine (T, Changes'Access, "D40-07 changes after signing against DocMDP and FieldMDP");
       Register_Routine (T, Malformed'Access, "D40-08 malformed values, missing ranges and field cycles");
+      Register_Routine (T, Sources'Access, "D51-01 revocation sources of a trusted path without revocation data");
    end Register_Tests;
 
 end Pdflib.Testing.Test_Signatures;

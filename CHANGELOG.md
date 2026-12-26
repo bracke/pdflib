@@ -231,6 +231,9 @@
 - Page turns and navigation in page copies (SPECIFICATION D48): a page choice can turn its page by quarter
   turns, and copies keep each page's label, the outline items whose pages are kept and the first source's named
   destinations.
+- Revocation sources (SPECIFICATION D51): a trusted signature whose revocation is unknown lists the OCSP
+  responders, with the request to send each, and the CRL locations its certificates name. pdflib fetches
+  nothing; a caller that goes online adds what it fetches to its trust store.
 - Smooth ink (SPECIFICATION D44): an ink stroke's appearance curves through the midpoints between its points
   instead of joining them with straight lines.
 - Stamp names for text in other languages (SPECIFICATION D50): a stamp markup's `Stamp_Name` gives its

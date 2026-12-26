@@ -1,4 +1,5 @@
 with Ada.Calendar.Formatting;
+with Ada.Strings.Unbounded;
 with Ada.Strings.Wide_Wide_Unbounded;
 with Ada.Calendar.Time_Zones;
 with Ada.Streams;
@@ -13,6 +14,7 @@ with CryptoLib.RSA;
 with CryptoLib.Timestamps;
 with CryptoLib.X509.Certificates;
 with CryptoLib.X509.CRLs;
+with CryptoLib.X509.Extensions;
 with CryptoLib.X509.Path_Building;
 with CryptoLib.X509.Revocation;
 with CryptoLib.X509.Signatures;
@@ -508,6 +510,53 @@ package body Pdflib.Internal.Signature_Checks is
       return (if Missing then Unknown else Good);
    end Evaluate_Revocation;
 
+   --  Where the path's certificates say revocation data about them is: each
+   --  one's first OCSP responder, with the request to send it, and its CRL
+   --  locations. Only http and https URLs of printable ASCII are kept.
+   procedure Collect_Sources (Path : Chain; Sources : in out Revocation_Source_Vectors.Vector) is
+      package Ext renames CryptoLib.X509.Extensions;
+      function Fetchable (URL : String) return Boolean is
+        (URL'Length in 8 .. 2_048
+         and then (URL (URL'First .. URL'First + 6) = "http://"
+                   or else (URL'Length > 8 and then URL (URL'First .. URL'First + 7) = "https://"))
+         and then (for all C of URL => C in '!' .. '~'));
+      procedure Add (Kind : Revocation_Source_Kind; URL : String; Request : Byte_Array) is
+      begin
+         if Natural (Sources.Length) < Most_Revocation_Sources and then Fetchable (URL) then
+            Sources.Append
+              (Revocation_Source'
+                 (Kind    => Kind,
+                  URL     => Ada.Strings.Unbounded.To_Unbounded_String (URL),
+                  Request => (if Kind = OCSP_Source then Request_Holders.To_Holder (Request)
+                              else Request_Holders.Empty_Holder)));
+         end if;
+      end Add;
+   begin
+      for Index in 1 .. Path.Length - 1 loop
+         declare
+            Item      : constant Certificate := Path.Certificate_At (Index);
+            Issuer    : constant Certificate := Path.Certificate_At (Index + 1);
+            Responder : constant String := Ext.OCSP_Responder_URI (Item);
+         begin
+            if Responder /= "" then
+               declare
+                  Output : Octets (1 .. Ada.Streams.Stream_Element_Offset (CryptoLib.OCSP.Maximum_Request_Length));
+                  Last   : CryptoLib.ASN1.Offset;
+                  Status : Errors.Decode_Status;
+               begin
+                  CryptoLib.OCSP.Build_Request (Item, Issuer, Output, Last, Status);
+                  if Status = Errors.Ok then
+                     Add (OCSP_Source, Responder, To_Bytes (Output (Output'First .. Last)));
+                  end if;
+               end;
+            end if;
+            for Point in 1 .. Ext.CRL_Distribution_Point_Count (Item) loop
+               Add (CRL_Source, Ext.CRL_Distribution_Point_URI (Item, Point), [1 .. 0 => 0]);
+            end loop;
+         end;
+      end loop;
+   end Collect_Sources;
+
    --  The CRLs and OCSP responses in an adbe-revocationInfoArchival value.
    procedure Read_Archive (Value : Octets; CRLs, Responses : in out Blob_Vectors.Vector) is
       Limits : constant CryptoLib.ASN1.Decode_Limits := Value_Limits;
@@ -811,6 +860,9 @@ package body Pdflib.Internal.Signature_Checks is
       Evaluate_Trust (Path, At_Time, Options, Info.Trust, Info.Trust_Detail);
       if Info.Trust = Trusted then
          Info.Revocation := Evaluate_Revocation (Path, At_Time, Work.CRLs, Work.Responses);
+         if Info.Revocation = Unknown then
+            Collect_Sources (Path, Info.Revocation_Sources);
+         end if;
       end if;
    end Judge_Signer;
 

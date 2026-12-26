@@ -65,6 +65,9 @@ package body Pdflib.Testing.Signing is
    OID_Extended_Usage  : constant String := "551d25";
    OID_Time_Stamping   : constant String := "2b06010505070308";
    OID_Policy          : constant String := "2a030401";
+   OID_CRL_Points      : constant String := "551d1f";
+   OID_Authority_Info  : constant String := "2b06010505070101";
+   OID_OCSP            : constant String := "2b06010505073001";
 
    --  The claimed time of every signature, and the time of every time stamp.
    Signing_Time : constant String := "270115120000Z";
@@ -274,7 +277,12 @@ package body Pdflib.Testing.Signing is
          & (if Name = Authority then Extension (OID_Extended_Usage, True, Seq (OID (OID_Time_Stamping))) else "")
          & Extension (OID_Key_Identifier, False, Octet_String (Key_Identifier (Name)))
          & (if Name in Root | Other_Root then ""
-            else Extension (OID_Authority_Key, False, Seq (TLV (16#80#, Key_Identifier (Issuer_Of (Name)))))));
+            else Extension (OID_Authority_Key, False, Seq (TLV (16#80#, Key_Identifier (Issuer_Of (Name))))))
+         & (if Name /= Signer then ""
+            else Extension (OID_Authority_Info, False,
+                            Seq (Seq (OID (OID_OCSP) & TLV (16#86#, "http://ocsp.example/"))))
+              & Extension (OID_CRL_Points, False,
+                           Seq (Seq (Context (0, Context (0, TLV (16#86#, "http://crl.example/root.crl"))))))));
    end Extensions;
 
    function Signed_Object (Issuer : Certificate_Name; To_Be_Signed : String) return String is

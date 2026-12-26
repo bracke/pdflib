@@ -1729,3 +1729,13 @@ during implementation that refine it.
   standard stamp names, spaces and case ignored, is Invalid_Argument.
   - Evidence (D44-06): a stamp reading GODKENDT with the name Approved is written with /Name/Approved beside one
     whose text is Approved; a name that is not standard emits nothing.
+- D51 (after phase 16, 2026-12-26, at the user's request that a PDF viewer can check revocation online): when a
+  D40 signature's path is trusted and its revocation is Unknown, `Signature_Info.Revocation_Sources` lists where
+  the path's certificates say revocation data is: each certificate's first OCSP responder from its authority
+  information access, with the OCSP request (no nonce) to send it, then its CRL distribution point URLs. Only
+  http and https URLs of printable ASCII up to 2048 characters are listed, at most 16. pdflib still fetches
+  nothing: the caller decides whether to go online, and adds what it fetches with `Add_CRL` or
+  `Add_OCSP_Response` before validating again.
+  - Evidence (D51-01): a signer whose certificate names an OCSP responder and a CRL location lists both, the
+    OCSP one with a DER request; once the store's CRL covers the path, and when the path is not trusted, the
+    list is empty.
