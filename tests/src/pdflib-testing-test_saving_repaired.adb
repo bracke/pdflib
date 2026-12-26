@@ -201,16 +201,37 @@ package body Pdflib.Testing.Test_Saving_Repaired is
    end Test_Encrypted;
 
    --  A page tree rebuilt from loose page objects is still refused: a cross-reference alone does not fix it.
+   --  The catalog names a missing tree, so repair rebuilds the page list from the loose page, which
+   --  inherits its MediaBox from a node the catalog never reaches. The copy writes a new tree and the page
+   --  with that MediaBox on it, and opens without repair at the same size (D53).
    procedure Test_Rebuilt_Pages (T : in out AUnit.Test_Cases.Test_Case'Class) is
       pragma Unreferenced (T);
       W : Writer.Writer;
    begin
       W.Header;
-      W.Object (1, "<< /Type /Catalog /Pages 2 0 R >>");
-      W.Object (2, "42");
-      Page_Objects (W);
+      W.Object (1, "<< /Type /Catalog /Pages 5 0 R >>");
+      W.Object (2, "<< /Type /Pages /Kids [3 0 R] /Count 1 /MediaBox [0 0 200 100] >>");
+      W.Object (3, "<< /Type /Page /Parent 2 0 R >>");
       W.Classic_Xref ("<< /Size 4 /Root 1 0 R >>");
-      Assert (Copy (W.Bytes, Expect => Unsupported_Feature)'Length = 0, "rebuilt page tree: nothing emitted");
+      declare
+         Original : constant Byte_Array := W.Bytes;
+         Data : constant Byte_Array := Copy (Original);
+         Text : constant String := Text_Of (Data (Original'Length + 1 .. Data'Last));
+         Doc : Documents.Document;
+         Result : Status;
+         Page : DL.Display_List;
+         Picture : R.Surface;
+         Messages : Diagnostics.Diagnostic_List;
+      begin
+         Check (Original, Data, "rebuilt page tree");
+         Assert (Ada.Strings.Fixed.Index (Text, "/Type/Pages/Kids[ 3 0 R]/Count 1") > 0, "a new tree: " & Text);
+         Assert (Ada.Strings.Fixed.Index (Text, "/MediaBox [0 0 200 100]") > 0, "the inherited box on the page");
+         Documents.Open_Memory (Doc, Data, Limits.Default_Profile, Result, Repair => False);
+         DL.Build (Page, Doc, 1, Messages, Result);
+         R.Render (Page, 72.0, Picture, Messages, Result, (others => <>));
+         Assert (Result = Success and then R.Width (Picture) = 200 and then R.Height (Picture) = 100,
+                 "the page keeps its size");
+      end;
    end Test_Rebuilt_Pages;
 
    overriding procedure Register_Tests (T : in out Test) is
@@ -219,7 +240,7 @@ package body Pdflib.Testing.Test_Saving_Repaired is
       Register_Routine (T, Test_Repaired'Access, "D52-01 a repaired document's copy carries a complete table");
       Register_Routine (T, Test_Repaired_Members'Access, "D52-02 members of object streams in a complete table");
       Register_Routine (T, Test_Encrypted'Access, "D52-03 an encrypted document's update is encrypted");
-      Register_Routine (T, Test_Rebuilt_Pages'Access, "D52-04 a rebuilt page tree is still refused");
+      Register_Routine (T, Test_Rebuilt_Pages'Access, "D53-01 a rebuilt page tree is written again");
    end Register_Tests;
 
 end Pdflib.Testing.Test_Saving_Repaired;

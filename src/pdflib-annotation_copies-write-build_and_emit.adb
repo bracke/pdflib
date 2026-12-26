@@ -10,6 +10,8 @@ procedure Build_And_Emit (State : not null Internal.Document_State.State_Access)
    Placed_At : Offset_Maps.Map;
    Added : Page_Maps.Map;
    Next : Objects.Object_Number := 0;
+   --  The page tree node written for a page list rebuilt from loose pages (D53), or 0.
+   Tree : Objects.Object_Number := 0;
    Prev : Byte_Count := 0;
    --  A repaired document's cross-reference cannot be trusted: the update lists every object, as the
    --  repair found it, without /Prev, so a reader needs no repair (D52).
@@ -313,30 +315,9 @@ procedure Build_And_Emit (State : not null Internal.Document_State.State_Access)
    Removed : Number_Sets.Set;
 
    --  The page dictionary again, without the removed annotations and with the added ones at the end of /Annots.
-   procedure Put_Page (Walk : in out Internal.Resolver.Traversal; Page : Positive; Numbers : Number_Vectors.Vector)
-   is
-      Ref : constant Objects.Reference := Internal.Page_Tree.Element (State.Pages, Page).Ref;
-      Dict, Annots : Objects.Object;
+   --  A page's /Annots: those it had, less the removed ones, then the added Numbers.
+   procedure Put_Annots (Annots : Objects.Object; Numbers : Number_Vectors.Vector) is
    begin
-      Walk.Resolve (Ref, Dict, Result);
-      if Result = Success then
-         Walk.Direct (Objects.Get (Dict, "Annots"), Annots, Result);
-      end if;
-      if Result = Success and then Objects.Kind (Dict) /= Objects.Dictionary_Object then
-         Result := Invalid_Document;
-      end if;
-      if Result /= Success then
-         return;
-      end if;
-      Begin_Object (Ref.Number, Ref.Generation);
-      Output.Put ("<<");
-      for I in 1 .. Objects.Length (Dict) loop
-         if Objects.Key_At (Dict, I) /= "Annots" then
-            Output.Put_Name (Objects.Key_At (Dict, I));
-            Output.Put (" ");
-            Output.Put_Object (Objects.Value_At (Dict, I));
-         end if;
-      end loop;
       Output.Put ("/Annots[");
       if Objects.Kind (Annots) = Objects.Array_Object then
          for I in 1 .. Objects.Length (Annots) loop
@@ -355,7 +336,59 @@ procedure Build_And_Emit (State : not null Internal.Document_State.State_Access)
       for N of Numbers loop
          Put_Reference (N);
       end loop;
-      Output.Put ("]>>");
+      Output.Put ("]");
+   end Put_Annots;
+
+   --  A page written again with its added annotations; under a new tree (D53) also with /Parent naming it
+   --  and the attributes it inherited written on the page.
+   procedure Put_Page (Walk : in out Internal.Resolver.Traversal; Page : Positive; Numbers : Number_Vectors.Vector)
+   is
+      Item : constant Internal.Page_Tree.Page_Entry := Internal.Page_Tree.Element (State.Pages, Page);
+      Ref : constant Objects.Reference := Item.Ref;
+      Dict, Annots : Objects.Object;
+      function Inherited (Key : String) return Boolean is
+        (Tree /= 0 and then (Key = "Parent" or else Key = "Resources" or else Key = "MediaBox"
+                              or else Key = "CropBox" or else Key = "Rotate"));
+      procedure Put_Entry (Key : String; Value : Objects.Object) is
+      begin
+         if Objects.Kind (Value) /= Objects.Null_Object then
+            Output.Put_Name (Key);
+            Output.Put (" ");
+            Output.Put_Object (Value);
+         end if;
+      end Put_Entry;
+   begin
+      Walk.Resolve (Ref, Dict, Result);
+      if Result = Success then
+         Walk.Direct (Objects.Get (Dict, "Annots"), Annots, Result);
+      end if;
+      if Result = Success and then Objects.Kind (Dict) /= Objects.Dictionary_Object then
+         Result := Invalid_Document;
+      end if;
+      if Result /= Success then
+         return;
+      end if;
+      Begin_Object (Ref.Number, Ref.Generation);
+      Output.Put ("<<");
+      for I in 1 .. Objects.Length (Dict) loop
+         if Objects.Key_At (Dict, I) /= "Annots" and then not Inherited (Objects.Key_At (Dict, I)) then
+            Output.Put_Name (Objects.Key_At (Dict, I));
+            Output.Put (" ");
+            Output.Put_Object (Objects.Value_At (Dict, I));
+         end if;
+      end loop;
+      if Tree /= 0 then
+         Output.Put ("/Parent");
+         Put_Reference (Tree);
+         Put_Entry ("Resources", Item.Resources);
+         Put_Entry ("MediaBox", Item.Media_Box);
+         Put_Entry ("CropBox", Item.Crop_Box);
+         Put_Entry ("Rotate", Item.Rotate);
+      end if;
+      if Objects.Kind (Annots) = Objects.Array_Object or else not Numbers.Is_Empty then
+         Put_Annots (Annots, Numbers);
+      end if;
+      Output.Put (">>");
       End_Object;
    end Put_Page;
 
@@ -597,6 +630,8 @@ procedure Build_And_Emit (State : not null Internal.Document_State.State_Access)
       Text       : Unbounded_String;
       Need       : Boolean := False;
       Form_Need  : Boolean := False;
+      --  The catalog's new /Pages (D53), or 0.
+      Repage     : Objects.Object_Number := 0;
       --  A new frame (D46): points are mapped from the Old rectangle to the New one, in default space.
       Reframe    : Boolean := False;
       Old_Frame  : Geometry.Rectangle := ((0.0, 0.0), (1.0, 1.0));
@@ -675,6 +710,54 @@ procedure Build_And_Emit (State : not null Internal.Document_State.State_Access)
       end loop;
    end Put_Changes;
 
+   --  A page list rebuilt from loose pages (D53): the catalog's /Pages names a new tree node.
+   procedure Repage is
+      Catalog : constant Objects.Reference :=
+        (if State.Found_Catalog.Number /= 0 then State.Found_Catalog
+         else Objects.Reference_Value (Objects.Get (Trailer, "Root")));
+      Item : Change := Change_Of (Catalog);
+   begin
+      Allocate (Tree);
+      Item.Repage := Tree;
+      Store (Catalog, Item);
+   end Repage;
+
+   --  The new tree node listing every page in the rebuilt order, then every page under it.
+   procedure Put_Tree (Walk : in out Internal.Resolver.Traversal) is
+      Count : constant Natural := Internal.Page_Tree.Count (State.Pages);
+   begin
+      Begin_Object (Tree);
+      Output.Put ("<</Type/Pages/Kids[");
+      for P in 1 .. Count loop
+         declare
+            Ref : constant Objects.Reference := Internal.Page_Tree.Element (State.Pages, P).Ref;
+         begin
+            Put_Reference (Ref.Number, Ref.Generation);
+         end;
+      end loop;
+      Output.Put ("]/Count ");
+      Output.Put_Integer (Long_Long_Integer (Count));
+      Output.Put (">>");
+      End_Object;
+      for P in 1 .. Count loop
+         exit when Result /= Success or else Output.Result /= Success;
+         Put_Page (Walk, P, (if Added.Contains (P) then Added (P) else Number_Vectors.Empty_Vector));
+      end loop;
+   end Put_Tree;
+
+   --  The pages that gain annotations, or under a new tree every page.
+   procedure Put_Pages (Walk : in out Internal.Resolver.Traversal) is
+   begin
+      if Tree /= 0 then
+         Put_Tree (Walk);
+         return;
+      end if;
+      for C in Added.Iterate loop
+         exit when Result /= Success or else Output.Result /= Success;
+         Put_Page (Walk, Page_Maps.Key (C), Page_Maps.Element (C));
+      end loop;
+   end Put_Pages;
+
    procedure Build is
       Last : Byte_Array (1 .. 1);
       Walk : Internal.Resolver.Traversal (State.Store'Access, Op'Access);
@@ -690,6 +773,9 @@ procedure Build_And_Emit (State : not null Internal.Document_State.State_Access)
       if Result = Success then
          Put_Edits (Walk);
       end if;
+      if Result = Success and then State.Pages_Rebuilt then
+         Repage;
+      end if;
       if Result = Success then
          Put_Changes (Walk);
       end if;
@@ -697,10 +783,7 @@ procedure Build_And_Emit (State : not null Internal.Document_State.State_Access)
          return;
       end if;
       Put_Annotations;
-      for C in Added.Iterate loop
-         exit when Result /= Success or else Output.Result /= Success;
-         Put_Page (Walk, Page_Maps.Key (C), Page_Maps.Element (C));
-      end loop;
+      Put_Pages (Walk);
       if Result = Success then
          if Complete then
             Add_Source_Rows;
@@ -756,9 +839,7 @@ begin
    if not Source.Tracked then
       Result := Invalid_State;
       return;
-   elsif State.Pages_Rebuilt
-     or else (Objects.Has_Key (Trailer, "Encrypt") and then not Internal.Sources.Security (Source).Active)
-   then
+   elsif Objects.Has_Key (Trailer, "Encrypt") and then not Internal.Sources.Security (Source).Active then
       Result := Unsupported_Feature;
       return;
    elsif not Source.Current then

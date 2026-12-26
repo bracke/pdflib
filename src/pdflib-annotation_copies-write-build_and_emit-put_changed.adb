@@ -12,7 +12,8 @@ procedure Put_Changed (Dict : Objects.Object; Item : Change) is
       or else (Key = "Contents" and then Item.Text_Set)
       or else (Key = "C" and then Item.Recolour)
       or else (Item.Reframe and then (Key = "Rect" or else Is_Mapped (Key))));
-   function Replaced (Key : String) return Boolean is (Filled (Key) or else Edited (Key));
+   function Replaced (Key : String) return Boolean is
+     (Filled (Key) or else Edited (Key) or else (Key = "Pages" and then Item.Repage /= 0));
    Old_W : constant Long_Float := Geometry.Width (Item.Old_Frame);
    Old_H : constant Long_Float := Geometry.Height (Item.Old_Frame);
    Scale_X : constant Long_Float := Geometry.Width (Item.New_Frame) / Old_W;
@@ -97,6 +98,10 @@ begin
    end if;
    if Item.Need then
       Output.Put ("/NeedAppearances true");
+   end if;
+   if Item.Repage /= 0 then
+      Output.Put ("/Pages");
+      Put_Reference (Item.Repage);
    end if;
    if Item.Form_Need then
       declare

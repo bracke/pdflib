@@ -1753,5 +1753,14 @@ during implementation that refine it.
   - Evidence (D52-01..04): a repaired file's copy has a complete table without /Prev and opens strictly with
     both annotations; with the catalog and page tree in an object stream, they are listed as members; RC4 128,
     AESV2 and AESV3 copies open with the user password, read the annotations' text back, draw the
-    highlight's appearance, have no plain text in the update and keep /Encrypt; a rebuilt page tree emits
-    nothing.
+    highlight's appearance, have no plain text in the update and keep /Encrypt. D52-04 is replaced by D53-01.
+- D53 (after phase 16, 2026-12-26, at the user's request that the viewer's last save limits are lifted): the D52
+  update of a document whose page list repair rebuilt from loose page objects (D28 E) also mends the tree. It
+  adds one /Pages node whose /Kids are the rebuilt pages in their rebuilt order and whose /Count is their
+  number, writes the catalog again with /Pages naming that node, and writes every page again with /Parent
+  naming it and the Resources, MediaBox, CropBox and Rotate it inherited written on the page itself, its other
+  entries and its annotations as D41 and D45 leave them. The old tree's objects stay in the file, unreachable.
+  - Evidence (D53-01): a catalog naming a missing tree, and a page that inherits its MediaBox from a node the
+    catalog never reaches, give a copy with the new node and the box on the page that opens strictly with both
+    annotations, draws the highlight and keeps the page's size; without the box, or without the catalog
+    naming the node, the test fails.
