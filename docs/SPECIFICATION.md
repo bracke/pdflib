@@ -1615,6 +1615,15 @@ during implementation that refine it.
   - An ink markup may be a marker, as a highlighter pen draws: its annotation carries /CA 0.5 and its
     appearance sets an ExtGState of /BM /Multiply first, so the page's text shows through the stroke where a
     reader draws the appearance and where it builds its own. A marker of any other kind is refused.
+  - Polygons are /Polygon annotations whose /Vertices hold three or more corners in default user space, the
+    same limits as one ink stroke, drawn as a closed stroked outline with /C and /BS /W. Stamps are /Stamp
+    annotations over a box like a rectangle's, with /C, their text as /Contents and, when the text names a
+    standard stamp ignoring case and spaces (Approved, Draft, Confidential, NotApproved and the others of ISO
+    32000-2 table 184), that /Name; the appearance frames the box half a line width inside and centres the text
+    in Helvetica as large as fits, from 4 to 72 points. A stamp without text is refused.
+  - Evidence (D44-06): a triangle and an Approved stamp reopen strictly with /Vertices, /Name /Approved and
+    appearances; the page draws the triangle's three sides with a hollow inside, the stamp's frame and its text;
+    a polygon of two corners and a stamp without text are refused.
   - Evidence (D44-05): a marker across a black square on a white page reopens strictly with /CA 0.5 and
     /BM /Multiply; its page draws the stroke yellow over white and the square still black; a marker line is
     refused.

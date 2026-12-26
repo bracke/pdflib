@@ -1,3 +1,4 @@
+with Ada.Characters.Handling;
 with Ada.Numerics.Long_Elementary_Functions;
 with Ada.Strings.Unbounded;
 with Ada.Strings.UTF_Encoding.Wide_Wide_Strings;
@@ -17,7 +18,8 @@ package body Pdflib.Internal.Drawings is
      (case Kind is
          when Annotation_Copies.Ink => "Ink", when Annotation_Copies.Square => "Square",
          when Annotation_Copies.Circle => "Circle", when Annotation_Copies.Free_Text => "FreeText",
-         when Annotation_Copies.Line => "Line");
+         when Annotation_Copies.Line => "Line", when Annotation_Copies.Polygon => "Polygon",
+         when Annotation_Copies.Stamp => "Stamp");
 
    function Arrowhead (Item : Annotation_Copies.Markup) return Head is
       DX : constant Long_Float := Item.Line_End.X - Item.Anchor.X;
@@ -50,7 +52,7 @@ package body Pdflib.Internal.Drawings is
                Include (P);
             end loop;
          end if;
-      elsif Item.Kind /= Annotation_Copies.Ink then
+      elsif Item.Kind not in Annotation_Copies.Ink | Annotation_Copies.Polygon then
          return Item.Box;
       end if;
       for S of Item.Strokes loop
@@ -68,6 +70,46 @@ package body Pdflib.Internal.Drawings is
      ("/Helv " & R (Item.Font_Size) & " Tf " & Colour (Item) & " rg");
 
    function Pair (X, Y : Long_Float) return String is (R (X) & " " & R (Y));
+
+   function Stamp_Name (Item : Annotation_Copies.Markup) return String is
+      type Names is array (1 .. 14) of Unbounded_String;
+      Standard : constant Names :=
+        [To_Unbounded_String ("Approved"), To_Unbounded_String ("Experimental"),
+         To_Unbounded_String ("NotApproved"), To_Unbounded_String ("AsIs"), To_Unbounded_String ("Expired"),
+         To_Unbounded_String ("NotForPublicRelease"), To_Unbounded_String ("Confidential"),
+         To_Unbounded_String ("Final"), To_Unbounded_String ("Sold"), To_Unbounded_String ("Departmental"),
+         To_Unbounded_String ("ForComment"), To_Unbounded_String ("TopSecret"), To_Unbounded_String ("Draft"),
+         To_Unbounded_String ("ForPublicRelease")];
+      Plain : Unbounded_String;
+   begin
+      for C of To_String (Item.Contents) loop
+         if C /= ' ' then
+            Append (Plain, Ada.Characters.Handling.To_Lower (C));
+         end if;
+      end loop;
+      for N of Standard loop
+         if Ada.Characters.Handling.To_Lower (To_String (N)) = To_String (Plain) then
+            return To_String (N);
+         end if;
+      end loop;
+      return "";
+   end Stamp_Name;
+
+   --  A stamp's text, centred: Helvetica as large as fits the box, at most 72 points and at least 4.
+   function Stamp_Text (Item : Annotation_Copies.Markup; Box : Geometry.Rectangle) return String is
+      Text : constant Wide_Wide_String :=
+        Ada.Strings.UTF_Encoding.Wide_Wide_Strings.Decode (To_String (Item.Contents));
+      Room : constant Long_Float := (Geometry.Width (Box) - 2.0 * Item.Line_Width) / (0.6 * Long_Float (Text'Length));
+      Size : constant Long_Float :=
+        Long_Float'Max (4.0, Long_Float'Min (72.0, Long_Float'Min (Geometry.Height (Box) * 0.6, Room)));
+      Missing : Boolean;
+   begin
+      return "q 1 0 0 1 " & Pair (Box.Lower_Left.X, Box.Lower_Left.Y) & " cm" & LF
+        & Field_Text.Content (Text, "/Helv " & R (Size) & " Tf " & Colour (Item) & " rg", Geometry.Width (Box),
+                              Geometry.Height (Box), 1, False, Missing)
+        & "Q";
+   end Stamp_Text;
+
 
    --  An ellipse inside Low .. High from four Bezier curves.
    function Ellipse (Low, High : Geometry.Point) return String is
@@ -118,6 +160,17 @@ package body Pdflib.Internal.Drawings is
                           & " l " & Pair (Ends (2).X, Ends (2).Y) & " l S" & LF);
                end;
             end if;
+         when Annotation_Copies.Polygon =>
+            Append (Result, Pen);
+            for I in 1 .. Item.Strokes (1).Last_Index loop
+               Append (Result, Pair (Item.Strokes (1) (I).X, Item.Strokes (1) (I).Y) & (if I = 1 then " m" else " l")
+                       & LF);
+            end loop;
+            Append (Result, "s" & LF);
+         when Annotation_Copies.Stamp =>
+            Append (Result, Pen & Pair (Inner_Low.X, Inner_Low.Y) & " "
+                    & Pair (Inner_High.X - Inner_Low.X, Inner_High.Y - Inner_Low.Y) & " re S" & LF
+                    & Stamp_Text (Item, Box));
          when Annotation_Copies.Free_Text =>
             declare
                Missing : Boolean;

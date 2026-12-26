@@ -239,7 +239,7 @@ is
            (if M.Marker then "/G0 gs" & LF else "") & Internal.Drawings.Content (M, Box);
       begin
          Allocate (Look);
-         if M.Kind = Free_Text and then Font = 0 then
+         if M.Kind in Free_Text | Stamp and then Font = 0 then
             Allocate (Font);
             Begin_Object (Font);
             Output.Put ("<</Type/Font/Subtype/Type1/BaseFont/Helvetica/Encoding/WinAnsiEncoding>>");
@@ -255,6 +255,16 @@ is
             Output.Put ("/BS<</W ");
             Output.Put_Real (M.Line_Width);
             Output.Put (">>" & (if M.Marker then "/CA 0.5" else ""));
+         end if;
+         if M.Kind = Stamp and then Internal.Drawings.Stamp_Name (M)'Length > 0 then
+            Output.Put ("/Name/" & Internal.Drawings.Stamp_Name (M));
+         end if;
+         if M.Kind = Polygon then
+            Output.Put ("/Vertices[");
+            for P of M.Strokes (1) loop
+               Put_Point (Geometry.Apply (Transform, P));
+            end loop;
+            Output.Put ("]");
          end if;
          if M.Kind = Line then
             Output.Put ("/L[");
@@ -295,7 +305,7 @@ is
             end loop;
          end;
          Output.Put ("]");
-         if M.Kind = Free_Text then
+         if M.Kind in Free_Text | Stamp then
             Output.Put ("/Resources<</Font<</Helv");
             Put_Reference (Font);
             Output.Put (">>>>");
@@ -502,7 +512,7 @@ is
             case M.Kind is
                when Highlight => Put_Highlight (Number, M);
                when Note => Put_Note (Number, M);
-               when Ink | Square | Circle | Free_Text | Line => Put_Drawing (Number, M);
+               when Ink | Square | Circle | Free_Text | Line | Polygon | Stamp => Put_Drawing (Number, M);
             end case;
          end loop;
       end Put_Annotations;

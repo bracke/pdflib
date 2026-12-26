@@ -1,11 +1,11 @@
 with Pdflib.Annotation_Copies;
 with Pdflib.Geometry;
 
---  Appearance content for the ink, rectangle, ellipse and free text annotations
+--  Appearance content for the ink, rectangle, ellipse, free text, line, polygon and stamp annotations
 --  that Annotation_Copies adds (SPECIFICATION D44), drawn in canonical page space.
 package Pdflib.Internal.Drawings is
 
-   subtype Drawn_Kind is Annotation_Copies.Markup_Kind range Annotation_Copies.Ink .. Annotation_Copies.Line;
+   subtype Drawn_Kind is Annotation_Copies.Markup_Kind range Annotation_Copies.Ink .. Annotation_Copies.Stamp;
 
    --  The two outer points of a line's open arrowhead, behind its end.
    type Head is array (1 .. 2) of Geometry.Point;
@@ -17,7 +17,7 @@ package Pdflib.Internal.Drawings is
 
    --  The annotation subtype name.
    --  @param Kind A drawn kind.
-   --  @return Ink, Square, Circle, FreeText or Line.
+   --  @return Ink, Square, Circle, FreeText, Line, Polygon or Stamp.
    function Subtype_Name (Kind : Drawn_Kind) return String;
 
    --  The drawing's extent in canonical page space: the box, or the bounds of
@@ -31,6 +31,11 @@ package Pdflib.Internal.Drawings is
    --  @param Item A free text markup.
    --  @return The string.
    function DA (Item : Annotation_Copies.Markup) return String;
+   --  A stamp's /Name: the standard stamp its text names, ignoring case and spaces, such as Approved or
+   --  NotApproved; empty for any other text.
+   --  @param Item A stamp markup.
+   --  @return The name without its slash, or empty.
+   function Stamp_Name (Item : Annotation_Copies.Markup) return String;
 
    --  The appearance content stream, in canonical page space.
    --  @param Item A valid drawn markup.

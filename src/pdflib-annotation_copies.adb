@@ -134,7 +134,11 @@ package body Pdflib.Annotation_Copies is
          when Square | Circle => Valid_Box (Item.Box) and then Item.Line_Width in Line_Widths,
          when Free_Text => Valid_Box (Item.Box) and then Item.Font_Size in Font_Sizes,
          when Line => Finite (Item.Anchor) and then Finite (Item.Line_End) and then Item.Line_Width in Line_Widths
-                        and then Valid_Span (Item.Anchor, Item.Line_End));
+                        and then Valid_Span (Item.Anchor, Item.Line_End),
+         when Polygon => Valid_Ink (Item) and then Natural (Item.Strokes.Length) = 1
+                           and then Natural (Item.Strokes (1).Length) >= 3 and then Item.Line_Width in Line_Widths,
+         when Stamp => Valid_Box (Item.Box) and then Item.Line_Width in Line_Widths
+                         and then Ada.Strings.Unbounded.Length (Item.Contents) > 0);
 
    function Valid_Markup (Item : Markup; Pages_In_Document : Natural) return Boolean is
      (Item.Page <= Pages_In_Document and then Valid_Shape (Item) and then (Item.Kind = Ink or else not Item.Marker)

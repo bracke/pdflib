@@ -249,6 +249,63 @@ package body Pdflib.Testing.Test_Drawings is
               "only ink is a highlighter");
    end Test_Marker;
 
+   --  A triangle and an Approved stamp: /Vertices and /Name, outlines and the stamp's text drawn.
+   procedure Test_Polygon_And_Stamp (T : in out AUnit.Test_Cases.Test_Case'Class) is
+      pragma Unreferenced (T);
+      Original : constant Byte_Array := Source;
+      Items : Copies.Markup_Vectors.Vector;
+      Corners : Copies.Point_Vectors.Vector;
+      Doc : Documents.Document;
+      List : Annotations.Annotation_List;
+      Messages : Diagnostics.Diagnostic_List;
+      Result : Status;
+      Page : DL.Display_List;
+      Picture : R.Surface;
+      Red : constant Copies.Colour := (1.0, 0.0, 0.0);
+      function Text_Drawn return Boolean is
+        (for some X in 70 .. 130 => (for some Y in 62 .. 82 => Red_At (Picture, X, Y)));
+   begin
+      Corners.Append (Geometry.Point'(10.0, 10.0));
+      Corners.Append (Geometry.Point'(90.0, 10.0));
+      Corners.Append (Geometry.Point'(50.0, 45.0));
+      Items.Append (Copies.Markup'(Kind => Copies.Polygon, Line_Width => 2.0, Colour => Red, others => <>));
+      Items (1).Strokes.Append (Corners);
+      Items.Append (Copies.Markup'(Kind => Copies.Stamp, Box => Box (20.0, 55.0, 180.0, 95.0), Line_Width => 2.0,
+                                   Colour => Red, Contents => To_Unbounded_String ("Approved"), others => <>));
+      declare
+         Data : constant Byte_Array := Copy (Original, Items);
+         Update : constant String := [for I in Original'Length + 1 .. Data'Length => Character'Val (Data (I))];
+      begin
+         Assert (Ada.Strings.Fixed.Index (Update, "/Subtype/Polygon") > 0
+                 and then Ada.Strings.Fixed.Index (Update, "/Vertices[") > 0
+                 and then Ada.Strings.Fixed.Index (Update, "/Subtype/Stamp") > 0
+                 and then Ada.Strings.Fixed.Index (Update, "/Name/Approved") > 0, "vertices and the stamp's name");
+         Documents.Open_Memory (Doc, Data, Limits.Default_Profile, Result, Repair => False);
+         Assert (Result = Success, "opens strictly " & Result'Image);
+      end;
+      Annotations.Get_Annotations (Doc, 1, List, Messages, Result);
+      Assert (Result = Success and then List.Length = 2 and then List.Element (1).Kind = Annotations.Polygon
+              and then List.Element (2).Kind = Annotations.Stamp and then List.Element (1).Has_Appearance
+              and then List.Element (2).Has_Appearance, "a polygon and a stamp with appearances");
+      Documents.Set_Standard_Font_Directory (Doc, Font_Files.Fonts_Dir, Result);
+      Assert (Result = Success, "font directory");
+      DL.Build (Page, Doc, 1, Messages, Result, DL.Strict);
+      Assert (Result = Success, "page builds strictly " & Result'Image);
+      R.Render (Page, 72.0, Picture, Messages, Result, (others => <>));
+      Assert (Result = Success, "renders " & Result'Image);
+      Assert (Red_At (Picture, 50, 10), "the triangle's base");
+      Assert ((for some Y in 25 .. 30 => Red_At (Picture, 70, Y)), "the triangle's right side");
+      Assert ((for some Y in 25 .. 30 => Red_At (Picture, 30, Y)), "the triangle is closed");
+      Assert (not Red_At (Picture, 50, 25), "the triangle is hollow");
+      Assert (Red_At (Picture, 100, 56) and then Red_At (Picture, 21, 75) and then Text_Drawn,
+              "the stamp's frame and text");
+      Items (1).Strokes (1).Delete_Last;
+      Assert (Copy (Original, Items, Invalid_Argument)'Length = 0, "a polygon of two corners");
+      Items (1).Strokes (1).Append (Geometry.Point'(50.0, 45.0));
+      Items (2).Contents := Null_Unbounded_String;
+      Assert (Copy (Original, Items, Invalid_Argument)'Length = 0, "a stamp without text");
+   end Test_Polygon_And_Stamp;
+
    procedure Test_Refusals (T : in out AUnit.Test_Cases.Test_Case'Class) is
       pragma Unreferenced (T);
       Items : Copies.Markup_Vectors.Vector;
@@ -281,6 +338,7 @@ package body Pdflib.Testing.Test_Drawings is
       Register_Routine (T, Test_Refusals'Access, "D44-03 refused drawings");
       Register_Routine (T, Test_Line'Access, "D44-04 a line with an arrowhead");
       Register_Routine (T, Test_Marker'Access, "D44-05 a highlighter stroke");
+      Register_Routine (T, Test_Polygon_And_Stamp'Access, "D44-06 a polygon and a stamp");
    end Register_Tests;
 
 end Pdflib.Testing.Test_Drawings;

@@ -34,7 +34,9 @@ package Pdflib.Annotation_Copies is
    --  @enum Circle A /Circle annotation: an ellipse drawn just inside Box.
    --  @enum Free_Text A /FreeText annotation: Contents set in Helvetica inside Box.
    --  @enum Line A /Line annotation from Anchor to Line_End, with an open arrowhead at the end when Arrow is set.
-   type Markup_Kind is (Highlight, Note, Ink, Square, Circle, Free_Text, Line);
+   --  @enum Polygon A /Polygon annotation: a closed outline through the corners of the one stroke.
+   --  @enum Stamp A /Stamp annotation: Box framed with Contents centred in it.
+   type Markup_Kind is (Highlight, Note, Ink, Square, Circle, Free_Text, Line, Polygon, Stamp);
 
    --  A quadrilateral in canonical page space, in the order of Pdflib.Text.Quad:
    --  (1) origin on the descent line, (2) end on the descent line, (3) end on the
@@ -59,20 +61,20 @@ package Pdflib.Annotation_Copies is
    end record;
 
    --  One annotation to add.
-   --  @field Kind Highlight or note.
+   --  @field Kind What the annotation is: a highlight, note, drawing, polygon or stamp.
    --  @field Page 1-based page number.
    --  @field Quads Highlight areas in canonical page space; only for highlights.
    --  @field Anchor Note position, or a line's start, in canonical page space.
-   --  @field Strokes Ink strokes; only for ink.
-   --  @field Box The area of a rectangle, ellipse or free text, in canonical page space.
+   --  @field Strokes Ink strokes, or a polygon's one stroke of 3 or more corners; only for ink and polygons.
+   --  @field Box The area of a rectangle, ellipse, free text or stamp, in canonical page space.
    --  @field Line_End A line's end in canonical page space, at least a point from Anchor.
    --  @field Arrow Whether a line ends in an open arrowhead (/LE /OpenArrow).
-   --  @field Line_Width Stroke width in points for ink, rectangles, ellipses and lines.
+   --  @field Line_Width Stroke width in points for ink, rectangles, ellipses, lines, polygons and stamp frames.
    --  @field Marker Ink drawn like a highlighter pen: half opaque (/CA 0.5) and, in its appearance,
    --  multiplied over the page so text shows through. Only for ink.
    --  @field Font_Size The free text's size in points.
    --  @field Colour Annotation colour (/C).
-   --  @field Contents UTF-8 text (/Contents); empty for none.
+   --  @field Contents UTF-8 text (/Contents); empty for none. A stamp shows it, and must have some.
    --  @field Name Unique name (/NM), UTF-8; empty for none.
    --  @field Modified UTC time as 14 digits YYYYMMDDHHmmSS (/M); all spaces for none.
    type Markup is record
