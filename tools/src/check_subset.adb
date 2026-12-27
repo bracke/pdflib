@@ -336,6 +336,7 @@ begin
    begin
       Collect (Lanes, "Report");
       Collect (Lanes, "Command");
+      Collect (Lanes, "Lane");
    end;
    Check_Matrix (Read ("docs/PDF_SUBSET.md"));
    Check_Phases (Read ("pdflib_implementation_plan.md"), Read ("docs/ROADMAP.md"));

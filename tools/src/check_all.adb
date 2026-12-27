@@ -7,12 +7,17 @@ with Ada.Text_IO;
 with GNAT.OS_Lib;
 with Project_Tools.Alire_Manifests;
 with Project_Tools.Files;
+with Project_Tools.Lanes;
 with Project_Tools.Processes;
 with Platform_Lanes;
 
 --  The pdflib gate (§17.3). Run from the repository root:
 --
---     alr --chdir=tools exec -- ./bin/check_all [--release]
+--     alr --chdir=tools exec -- ./bin/check_all [--release] [--fresh] [--only WORD ...]
+--
+--  --only runs just the lanes whose label contains one of the words, such as "P15-02" or "GNATprove". The
+--  test, coverage, fuzz, proof and GNATdoc lanes are skipped while their inputs are those they last passed
+--  with (obj/gate-stamps); --fresh and --release run them anyway. Independent lanes run side by side.
 --
 --  Every lane runs a direct command or an in-process Ada check. A lane that
 --  belongs to a phase not yet implemented is reported PENDING; in --release
@@ -21,11 +26,13 @@ with Platform_Lanes;
 procedure Check_All is
    use Ada.Strings.Unbounded;
    package Processes renames Project_Tools.Processes;
+   use type Processes.Argument_Items;
 
    Release  : constant Boolean := Processes.Has_Argument ("--release");
    Failures : Natural := 0;
    Pending  : Natural := 0;
    Coverage_Passed : Boolean := False;
+   Coverage_Unchanged : Boolean := False;
 
    function Find_Root return String is
       Here : constant String := Ada.Directories.Current_Directory;
@@ -61,11 +68,60 @@ procedure Check_All is
    is
       Status : Integer;
    begin
+      if not Project_Tools.Lanes.Selected (Lane) then
+         return;
+      end if;
       Status := Processes.Run_Status (Lane, Dir, Alr, Processes.Arguments (Items), Quiet => True);
       Report (Lane, Status = 0);
    end Command;
 
    function A (Value : String) return Unbounded_String renames Processes.Argument;
+
+   function Wanted (Lane : String) return Boolean renames Project_Tools.Lanes.Selected;
+
+   --  Where a lane records the fingerprint of the inputs it last passed with.
+   Stamps : constant String := Root & "/obj/gate-stamps/";
+
+   function Print_Of (Items : Processes.Argument_Items) return String is
+     (Project_Tools.Lanes.Fingerprint (Project_Tools.Files.Path_List (Items)));
+
+   --  The library's own code and that of the crates it builds on.
+   function Code_Inputs return Processes.Argument_Items is
+     [A (Root & "/src"), A (Root & "/pdflib.gpr"), A (Root & "/alire.toml"), A (Root & "/share"),
+      A (Root & "/../zlib/src"), A (Root & "/../jpeglib/src"), A (Root & "/../textrender/src"),
+      A (Root & "/../imagelib/src"), A (Root & "/../cryptolib/src"), A (Root & "/../giflib/src")];
+
+   --  The inputs of the test suite and of coverage: the code, the tests and their fixtures.
+   function Test_Print return String is
+     (Print_Of (Code_Inputs & [A (Root & "/tests/src"), A (Root & "/tests/fixtures"), A (Root & "/tests/alire.toml")]));
+
+   --  The inputs of the fuzz lane: the code and the fuzzer.
+   function Fuzz_Print return String is (Print_Of (Code_Inputs & [A (Root & "/tools/src")]));
+
+   --  The inputs of the proof: pdflib's own sources and project.
+   function Proof_Print return String is (Print_Of ([A (Root & "/src"), A (Root & "/pdflib.gpr")]));
+
+   procedure Run_Lanes_In is new Project_Tools.Lanes.Run_Lanes (Report);
+
+   --  Runs the wanted lanes of Items side by side in Dir and reports each; a release run never skips.
+   procedure Run_Lanes (Items : Project_Tools.Lanes.Lane_Job_List; Print : String := ""; Dir : String := Root) is
+   begin
+      Run_Lanes_In (Items, Dir, Print, Always_Run => Release);
+   end Run_Lanes;
+
+   --  A lane for Run_Lanes; with a Stamp name it may be skipped while its inputs are unchanged.
+   function Lane
+     (Label, Program : String; Items : Processes.Argument_Items; Stamp : String := "")
+      return Project_Tools.Lanes.Lane_Job is
+     (Project_Tools.Lanes.Lane (Label, Program, Items, (if Stamp = "" then "" else Stamps & Stamp)));
+
+   function Unchanged (Lane, Stamp, Print : String) return Boolean is
+     (Project_Tools.Lanes.Unchanged (Lane, Stamps & Stamp, Print, Always_Run => Release));
+
+   procedure Remember (Stamp, Print : String; Passed : Boolean) is
+   begin
+      Project_Tools.Lanes.Remember (Stamps & Stamp, Print, Passed, Always_Run => Release);
+   end Remember;
 
    --  Units in SPARK_Mode whose run-time safety is proved (docs/SPARK.md).
    Spark_Units : constant array (Positive range <>) of Unbounded_String :=
@@ -75,6 +131,9 @@ procedure Check_All is
    procedure Check_Toolchain is
       Status : aliased Integer := -1;
    begin
+      if not Wanted ("P01-01 toolchain") then
+         return;
+      end if;
       Ada.Directories.Set_Directory (Root);
       declare
          Output : constant String :=
@@ -150,11 +209,18 @@ procedure Check_All is
    --  skip it, because GNATdoc and its libadalang closure do not build there from source.
    procedure Check_GNATdoc is
       use type Platform_Lanes.Host_Platform;
-      Status : aliased Integer := -1;
-      Bad    : Natural := 0;
+      Docs_Print : constant String := Print_Of ([A (Root & "/src"), A (Root & "/docs/public_docs.gpr")]);
+      Before     : constant Natural := Failures;
+      Status     : aliased Integer := -1;
+      Bad        : Natural := 0;
    begin
       if Platform_Lanes.Host /= Platform_Lanes.Linux then
          Ada.Text_IO.Put_Line ("SKIP    P16-01 GNATdoc public documentation: runs on the Linux lane");
+         return;
+      elsif not Wanted ("P16-01 GNATdoc public documentation and every package's own description")
+        or else Unchanged ("P16-01 GNATdoc public documentation and every package's own description", "gnatdoc",
+                           Docs_Print)
+      then
          return;
       end if;
       Project_Tools.Files.Delete_Tree (Root & "/obj/docs/html");
@@ -206,6 +272,7 @@ procedure Check_All is
               & " found",
               Status = 0 and then Bad = 0 and then Ada.Directories.Exists (Root & "/obj/docs/html/index.html"));
       Check_Package_Summaries;
+      Remember ("gnatdoc", Docs_Print, Failures = Before);
    end Check_GNATdoc;
 
    --  Lane P16-02: the release manifest is the root manifest without its local sibling pins. It is staged
@@ -311,6 +378,9 @@ procedure Check_All is
 
       Manifest : constant String := Project_Tools.Files.Read_Raw_File (Root & "/alire.toml");
    begin
+      if not Wanted ("P16-02 release manifest staged without local pins and its dependencies resolve") then
+         return;
+      end if;
       Stage_Sources;
       Write_File (Stage & "/alire.toml", Without_Pins (Manifest));
       Report ("P16-02 release manifest staged without local pins (obj/release/pdflib)", Staged_Manifest_Valid);
@@ -335,6 +405,12 @@ procedure Check_All is
       use type Platform_Lanes.Host_Platform;
       Lane : constant String := "B8 ada_quality coverage evidence, coverage/gcov-summary.txt (tools/evidence)";
    begin
+      if not Wanted (Lane) then
+         return;
+      elsif Coverage_Unchanged then
+         Ada.Text_IO.Put_Line ("SKIP    " & Lane & ": coverage is unchanged since it passed; the evidence stands");
+         return;
+      end if;
       if Platform_Lanes.Host /= Platform_Lanes.Linux or else Ada.Environment_Variables.Exists ("GITHUB_ACTIONS")
       then
          Ada.Text_IO.Put_Line ("SKIP    " & Lane & ": written by local Linux gate runs and committed");
@@ -364,6 +440,9 @@ procedure Check_All is
         [A (".git"), A ("alire"), A ("obj"), A ("bin"), A ("lib"), A ("config")];
       Found : Natural := 0;
    begin
+      if not Wanted ("P01-01 Ada-only source policy") then
+         return;
+      end if;
       for Pattern of Forbidden loop
          declare
             Hits : constant Project_Tools.Files.Path_List :=
@@ -389,6 +468,9 @@ procedure Check_All is
         Project_Tools.Files.List_Tree (Root & "/src", "*.ad?");
       Found : Natural := 0;
    begin
+      if not Wanted ("P01-01 library forbidden-token policy") then
+         return;
+      end if;
       for Source of Sources loop
          declare
             Text : constant String := Project_Tools.Files.Read_Raw_File (To_String (Source));
@@ -424,6 +506,9 @@ procedure Check_All is
         Project_Tools.Files.List_Tree (Root & "/public_api_smoke/src", "*.ad?");
       Found : Natural := 0;
    begin
+      if not Wanted ("P01-04 public API smoke uses public packages only") then
+         return;
+      end if;
       for Source of Sources loop
          if Ada.Strings.Fixed.Index
               (Project_Tools.Files.Read_Raw_File (To_String (Source)), "with Pdflib.Internal") > 0
@@ -533,6 +618,9 @@ procedure Check_All is
          end loop;
       end Check_Externals;
    begin
+      if not Wanted ("P01-05 dependency link closure") then
+         return;
+      end if;
       if not Ada.Directories.Exists (Binder) then
          Report ("P01-05 dependency link closure (binder file missing; run after alr test)", False);
          return;
@@ -551,6 +639,10 @@ begin
       Ada.Text_IO.Put_Line ("check_all: run from the pdflib root or tools/, with alr on PATH");
       Ada.Command_Line.Set_Exit_Status (Ada.Command_Line.Failure);
       return;
+   elsif Release and then Project_Tools.Lanes.Filtered then
+      Ada.Text_IO.Put_Line ("check_all: a release run checks every lane; leave out --only");
+      Ada.Command_Line.Set_Exit_Status (Ada.Command_Line.Failure);
+      return;
    end if;
 
    Check_Toolchain;
@@ -558,20 +650,32 @@ begin
    Check_Library_Tokens;
    Check_Smoke_Boundary;
    Command ("P01-01 root build (validation)", Root, [A ("-n"), A ("build"), A ("--validation")]);
-   Command ("alr test (AUnit suite)", Root, [A ("-n"), A ("test")]);
+   Run_Lanes ([Lane ("alr test (AUnit suite)", Alr, [A ("-n"), A ("test")], Stamp => "tests")], Test_Print);
    --  P01-02: with the demonstration variable set the suite registers one
    --  failing test; alr test must then exit nonzero.
-   Ada.Environment_Variables.Set ("PDFLIB_TESTS_DEMONSTRATE_FAILURE", "P01-02");
-   Report ("P01-02 a failing AUnit assertion makes alr test exit nonzero",
-           Processes.Run_Status ("alr test (failure demonstration)", Root, Alr,
-                                 Processes.Arguments ([A ("-n"), A ("test")]), Quiet => True) /= 0);
-   Ada.Environment_Variables.Clear ("PDFLIB_TESTS_DEMONSTRATE_FAILURE");
-   Report ("structural fixtures match generate_fixtures (no drift)",
-           Processes.Run_Status ("generate_fixtures --check", Root, Root & "/tools/bin/generate_fixtures",
-                                 Processes.Arguments ([A ("--check")]), Quiet => True) = 0);
-   Report ("P01-05 share/ checksums match share/ASSETS.md; data units match import_assets (no drift)",
-           Processes.Run_Status ("import_assets --check", Root, Root & "/tools/bin/import_assets",
-                                 Processes.Arguments ([A ("--check")]), Quiet => True) = 0);
+   declare
+      Lane : constant String := "P01-02 a failing AUnit assertion makes alr test exit nonzero";
+      Failed : Boolean;
+   begin
+      if Wanted (Lane) and then not Unchanged (Lane, "tests-failure", Test_Print) then
+         Ada.Environment_Variables.Set ("PDFLIB_TESTS_DEMONSTRATE_FAILURE", "P01-02");
+         Failed := Processes.Run_Status ("alr test (failure demonstration)", Root, Alr,
+                                         Processes.Arguments ([A ("-n"), A ("test")]), Quiet => True) /= 0;
+         Ada.Environment_Variables.Clear ("PDFLIB_TESTS_DEMONSTRATE_FAILURE");
+         Report (Lane, Failed);
+         Remember ("tests-failure", Test_Print, Failed);
+      end if;
+   end;
+   Run_Lanes
+     ([Lane ("structural fixtures match generate_fixtures (no drift)", Root & "/tools/bin/generate_fixtures",
+             [A ("--check")]),
+       Lane ("P01-05 share/ checksums match share/ASSETS.md; data units match import_assets (no drift)",
+             Root & "/tools/bin/import_assets", [A ("--check")]),
+       Lane ("P15-01 feature matrix and completed acceptance IDs map to tests (check_subset)",
+             Root & "/tools/bin/check_subset", [1 .. 0 => <>]),
+       Lane ("P15-02 deterministic fuzz, 10,000 inputs, fixed seed (fuzz_pdf)", Root & "/tools/bin/fuzz_pdf",
+             [A ("--count"), A ("10000"), A ("--seed"), A ("1502")], Stamp => "fuzz")],
+      Fuzz_Print);
    Check_Link_Closure;
    Command ("P01-04 public API smoke build", Root & "/public_api_smoke", [A ("-n"), A ("build")]);
    Command ("public API smoke run", Root & "/public_api_smoke",
@@ -579,6 +683,7 @@ begin
    Command ("examples build", Root & "/examples", [A ("-n"), A ("build")]);
    --  P16-03: the program docs/QUICKSTART.md quotes, as an external caller, renders and extracts an
    --  ordinary document (a corpus file whose every step succeeds; reviewed in tests/fixtures/MANIFEST.md).
+   if Wanted ("P16-03 quickstart example renders and extracts a document through public packages only") then
    declare
       Status : aliased Integer := -1;
       Output : constant String :=
@@ -592,26 +697,24 @@ begin
               Status = 0 and then Ada.Strings.Fixed.Index (Output, "render: SUCCESS") > 0
               and then Ada.Strings.Fixed.Index (Output, "extract: SUCCESS") > 0);
    end;
+   end if;
    --  pdflib's own units only: dependency crates are audited by their own
    --  projects (jpeglib has SPARK_Mode units outside the SPARK subset).
-   Command ("GNATprove check mode", Root,
-            [A ("-n"), A ("exec"), A ("--"), A ("gnatprove"), A ("-P"), A ("pdflib.gpr"), A ("--mode=check"),
-             A ("--level=0"), A ("-j4"), A ("--no-subprojects")]);
+   Run_Lanes
+     ([Lane ("GNATprove check mode", Alr,
+             [A ("-n"), A ("exec"), A ("--"), A ("gnatprove"), A ("-P"), A ("pdflib.gpr"), A ("--mode=check"),
+              A ("--level=0"), A ("-j4"), A ("--no-subprojects")], Stamp => "spark-check")],
+      Proof_Print);
 
    --  Designated SPARK units (docs/SPARK.md). -j2: see AGENTS.md on memory.
    for Unit of Spark_Units loop
-      Command ("GNATprove prove " & To_String (Unit), Root,
-               [A ("-n"), A ("exec"), A ("--"), A ("gnatprove"), A ("-P"), A ("pdflib.gpr"), A ("--mode=prove"),
-                A ("--level=2"), A ("-j2"), A ("--checks-as-errors=on"), A ("--warnings=error"),
-                A ("-u"), Unit]);
+      Run_Lanes
+        ([Lane ("GNATprove prove " & To_String (Unit), Alr,
+                [A ("-n"), A ("exec"), A ("--"), A ("gnatprove"), A ("-P"), A ("pdflib.gpr"), A ("--mode=prove"),
+                 A ("--level=2"), A ("-j2"), A ("--checks-as-errors=on"), A ("--warnings=error"),
+                 A ("-u"), Unit], Stamp => "prove-" & To_String (Unit))],
+         Proof_Print);
    end loop;
-   Report ("P15-01 feature matrix and completed acceptance IDs map to tests (check_subset)",
-           Processes.Run_Status ("check_subset", Root, Root & "/tools/bin/check_subset", Processes.No_Arguments,
-                                 Quiet => True) = 0);
-   Report ("P15-02 deterministic fuzz, 10,000 inputs, fixed seed (fuzz_pdf)",
-           Processes.Run_Status ("fuzz_pdf", Root, Root & "/tools/bin/fuzz_pdf",
-                                 Processes.Arguments ([A ("--count"), A ("10000"), A ("--seed"), A ("1502")]),
-                                 Quiet => True) = 0);
    --  Rebuilds the suite instrumented and then normally again; last, so the
    --  link-closure lane above reads the development binder file. Coverage measures one suite over one
    --  set of sources, and pdflib has no platform-specific code, so it runs on the Linux lane, which every
@@ -622,9 +725,21 @@ begin
       use type Platform_Lanes.Host_Platform;
    begin
       if Platform_Lanes.Host = Platform_Lanes.Linux then
-         Coverage_Passed := Processes.Run_Status ("check_coverage", Root, Root & "/tools/bin/check_coverage",
-                                                  Processes.No_Arguments, Quiet => True) = 0;
-         Report ("P15-03 90% line coverage of src/, no exclusions (check_coverage)", Coverage_Passed);
+         declare
+            Lane : constant String := "P15-03 90% line coverage of src/, no exclusions (check_coverage)";
+         begin
+            if not Wanted (Lane) then
+               null;
+            elsif Unchanged (Lane, "coverage", Test_Print) then
+               Coverage_Passed := True;
+               Coverage_Unchanged := True;
+            else
+               Coverage_Passed := Processes.Run_Status ("check_coverage", Root, Root & "/tools/bin/check_coverage",
+                                                        Processes.No_Arguments, Quiet => True) = 0;
+               Report (Lane, Coverage_Passed);
+               Remember ("coverage", Test_Print, Coverage_Passed);
+            end if;
+         end;
       else
          Ada.Text_IO.Put_Line ("SKIP    P15-03 90% line coverage of src/: runs on the Linux lane");
       end if;
@@ -638,18 +753,29 @@ begin
       Here : constant Platform_Lanes.Host_Platform := Platform_Lanes.Host;
    begin
       if Here = Platform_Lanes.None then
-         Report ("P15-05 host lane: this host is not Linux, Windows or macOS", False);
+         if Wanted ("P15-05 host lane: this host is not Linux, Windows or macOS") then
+            Report ("P15-05 host lane: this host is not Linux, Windows or macOS", False);
+         end if;
       end if;
       for Lane in Platform_Lanes.Platform loop
          if Platform_Lanes.Host_Platform'Val (Platform_Lanes.Platform'Pos (Lane) + 1) = Here then
-            Report ("P15-05 " & Platform_Lanes.Name (Lane) & " lane: every lane above passed on this host",
-                    Failures = 0);
+            if Project_Tools.Lanes.Filtered then
+               Ada.Text_IO.Put_Line ("SKIP    P15-05 " & Platform_Lanes.Name (Lane)
+                                     & " lane: needs a run of every lane, without --only");
+            else
+               if Wanted ("P15-05 " & Platform_Lanes.Name (Lane) & " lane: every lane above passed on this host") then
+                  Report ("P15-05 " & Platform_Lanes.Name (Lane) & " lane: every lane above passed on this host",
+                          Failures = 0);
+               end if;
+            end if;
          else
             declare
                Found : constant Platform_Lanes.Evidence := Platform_Lanes.CI_Result (Root, Lane);
             begin
                if Found.Verified then
-                  Report ("P15-05 " & Platform_Lanes.Name (Lane) & " lane: " & Found.Detail, True);
+                  if Wanted ("P15-05 " & Platform_Lanes.Name (Lane) & " lane: " & Found.Detail) then
+                     Report ("P15-05 " & Platform_Lanes.Name (Lane) & " lane: " & Found.Detail, True);
+                  end if;
                else
                   Report_Pending ("P15-05 " & Platform_Lanes.Name (Lane) & " lane", Found.Detail);
                end if;
@@ -662,7 +788,8 @@ begin
 
    Ada.Text_IO.Put_Line
      ("check_all:" & Failures'Image & " failed," & Pending'Image & " pending"
-      & (if Release then " (release mode: pending lanes fail)" else " (development mode)"));
+      & (if Release then " (release mode: pending lanes fail)" else " (development mode)")
+      & (if Project_Tools.Lanes.Filtered then ", only the lanes named by --only ran" else ""));
    if Failures > 0 or else (Release and then Pending > 0) then
       Ada.Command_Line.Set_Exit_Status (Ada.Command_Line.Failure);
    end if;
