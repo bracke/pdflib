@@ -231,6 +231,10 @@
 - Page turns and navigation in page copies (SPECIFICATION D48): a page choice can turn its page by quarter
   turns, and copies keep each page's label, the outline items whose pages are kept and the first source's named
   destinations.
+- Sound and video (SPECIFICATION D54): `Pdflib.Media.Get_Media` lists the media clips of Screen annotations'
+  rendition actions, Movie annotations, Sound annotations with their sample format and the assets of RichMedia
+  annotations, with each annotation's place on its page; `Read_Media` decodes embedded data for the caller.
+  Nothing is played, launched or fetched.
 - Rebuilt page trees in copies (SPECIFICATION D53): when repair rebuilt the page list from loose page objects,
   the copy's update adds a new page tree node, points the catalog at it and writes every page under it with
   the attributes it inherited, so these documents can be copied with marks too.

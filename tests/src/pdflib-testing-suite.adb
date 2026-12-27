@@ -34,6 +34,7 @@ with Pdflib.Testing.Test_Annotation_Frames;
 with Pdflib.Testing.Test_Page_Copies;
 with Pdflib.Testing.Test_Form_Copies;
 with Pdflib.Testing.Test_Attachments;
+with Pdflib.Testing.Test_Media;
 with Pdflib.Testing.Test_Drawings;
 
 package body Pdflib.Testing.Suite is
@@ -76,6 +77,7 @@ package body Pdflib.Testing.Suite is
       Add (Result, new Pdflib.Testing.Test_Page_Copies.Test);
       Add (Result, new Pdflib.Testing.Test_Form_Copies.Test);
       Add (Result, new Pdflib.Testing.Test_Attachments.Test);
+      Add (Result, new Pdflib.Testing.Test_Media.Test);
       Add (Result, new Pdflib.Testing.Test_Drawings.Test);
       Add (Result, new Pdflib.Testing.Test_Navigation.Test);
       Add (Result, new Pdflib.Testing.Test_Optional_Content.Test);

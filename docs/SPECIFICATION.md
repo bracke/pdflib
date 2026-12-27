@@ -1764,3 +1764,28 @@ during implementation that refine it.
     catalog never reaches, give a copy with the new node and the box on the page that opens strictly with both
     annotations, draws the highlight and keeps the page's size; without the box, or without the catalog
     naming the node, the test fails.
+- D54 (after phase 16, 2026-12-27, at the user's request that a PDF viewer plays a document's embedded sound and
+  video; amends the "multimedia" prohibition of the plan's §1 and §11 for decoding only): `Pdflib.Media.Get_Media`
+  lists the sound and video the document's annotations name and `Read_Media` decodes one entry's embedded data
+  for the caller. Nothing is played, launched, fetched or interpreted; what the bytes hold is the caller's to
+  decode, and the presence reports of `Navigation` and `Annotations` are unchanged.
+  - Listing, page by page in annotation order, at most 1 024 entries (more is Resource_Limit_Exceeded), every
+    annotation and rendition looked at counted against the name-tree entry budget:
+    - Screen: the first rendition action (/S /Rendition with /R) of /A, then of /AA under PO, PV, PC, PI, E, X,
+      D, U, Fo and Bl, whose rendition names a clip. A media rendition (/S /MR) gives its /C; a selector
+      rendition (/S /SR) tries its /R renditions in order; a media clip section (/S /MCS) follows /D; a media
+      clip data dictionary (/S /MCD with /D) gives /CT as the MIME type, /N as the name and /D as the file
+      specification. Chains end after 8 steps, so a rendition or section naming itself lists nothing.
+    - Movie: /Movie /F as the file specification.
+    - Sound: the /Sound stream when /R is a rate of 1 to 1 000 000; /C (1 to 8, default 1), /B (1 to 32,
+      default 8), /E (Raw, Signed, muLaw, ALaw) and whether /CO names a compression, which is not decoded.
+    - RichMedia: one entry per key of /RichMediaContent /Assets, read whole as a name tree, named by its key.
+  - A file specification that is a string, or a dictionary without an /EF /UF or /EF /F stream, is not embedded
+    and gives its name as the location; an embedded stream gives its /Subtype as the MIME type when there was
+    no /CT, and /Params /Size. The name is the clip's /N, else the file name, else the annotation's /T. The
+    annotation's /Rect is placed in canonical page space as for attachments, and /Contents is the description.
+  - Evidence (D54-01..03): a selector rendition that skips a clip without data, an external movie, a turned
+    page's Sound annotation with its format and canonical place, a RichMedia asset and a clip section reached
+    through /AA are listed with their names, types and locations; the clip, the hex-encoded samples and the
+    asset decode, and an external or missing entry is Invalid_Argument; a selector rendition and a clip section
+    that name themselves list nothing.
