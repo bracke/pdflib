@@ -5,6 +5,7 @@ with Pdflib.Internal.Image_Cache;
 with Pdflib.Internal.Objects;
 with Pdflib.Internal.Optional_Content;
 with Pdflib.Internal.Output_Intents;
+with Pdflib.Internal.Redaction_Log;
 with Pdflib.Internal.Resolver;
 
 --  @summary
@@ -62,6 +63,7 @@ package Pdflib.Internal.Content is
    --  @param Keep_Tints Whether images whose components mark plates keep
    --  their tint planes for the overprint simulation (SPECIFICATION D33);
    --  without it, drawing one sets Target.Wants_Tints.
+   --  @param Log When not null, receives what the page shows where, for redaction (SPECIFICATION D55).
    procedure Compile_Page
      (Walk            : in out Resolver.Traversal;
       Page_Dictionary : Objects.Object;
@@ -79,7 +81,8 @@ package Pdflib.Internal.Content is
       Result          : out Status;
       Image_Resolution : Long_Float := 0.0;
       Output_Intent   : access Output_Intents.Cache := null;
-      Keep_Tints      : Boolean := False);
+      Keep_Tints      : Boolean := False;
+      Log             : Redaction_Log.Log_Access := null);
 
    --  The operator table, in a fixed order; exposed for the operator
    --  inventory tests.

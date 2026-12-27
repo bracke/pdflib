@@ -36,6 +36,7 @@ package body Pdflib.Internal.Content is
    use type Display_Commands.Colour_Space_Kind;
    use type Ada.Containers.Count_Type;
    use type Interfaces.Unsigned_32;
+   use type Redaction_Log.Log_Access;
    use type Objects.Object_Number;
    use type Pdflib.Diagnostics.Severity;
    use type Pdflib.Internal.Fonts.Outline_Result;
@@ -276,6 +277,11 @@ package body Pdflib.Internal.Content is
       Offset       : Byte_Count := 0;
       Parts        : Part_Vectors.Vector;   --  content streams of the data being run, by Start
       Part         : Natural := 0;          --  the part holding Offset (0: none known)
+      Log          : Redaction_Log.Log_Access;   --  what is shown where, for redaction (D55); null: not kept
+      Op_First     : Natural := 0;          --  offset of the current operator's first operand (Log only)
+      Op_Last      : Natural := 0;          --  offset just past the current operator (Log only)
+      Element      : Natural := 0;          --  the operand position of the string being shown (Log only)
+      Do_Name      : Ada.Strings.Unbounded.Unbounded_String;   --  the XObject being drawn by Do (Log only)
    end record;
 
    procedure Compile_Page
@@ -295,7 +301,8 @@ package body Pdflib.Internal.Content is
       Result          : out Status;
       Image_Resolution : Long_Float := 0.0;
       Output_Intent   : access Output_Intents.Cache := null;
-      Keep_Tints      : Boolean := False)
+      Keep_Tints      : Boolean := False;
+      Log             : Redaction_Log.Log_Access := null)
    is separate;
 
 end Pdflib.Internal.Content;

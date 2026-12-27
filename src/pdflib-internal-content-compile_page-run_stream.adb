@@ -47,6 +47,16 @@ is
          end if;
          if Code = Op_BI then
             Inline_Image (Lex);
+            if Result = Success and then C.Log /= null and then C.Sub.Is_Empty and then C.In_Glyph = 0 then
+               C.Log.Hits.Append
+                 (Redaction_Log.Hit'(Kind      => Redaction_Log.Inline_Image,
+                   Stream    => C.Form,
+                   Op_First  => C.Op_First,
+                   Op_Last   => Natural (Lex.Position),
+                   Placement => C.GS.CTM,
+                   Box       => Redaction_Log.Placed_Box (C.GS.CTM),
+                   others    => <>));
+            end if;
          end if;
       end if;
    end Run_Word;
@@ -54,6 +64,10 @@ is
    --  Accounts for and runs the operator Token.
    procedure Run_Operator is
    begin
+      if C.Operands.Is_Empty then
+         C.Op_First := Natural (Token.Start);
+      end if;
+      C.Op_Last := Natural (Lex.Position);
       C.Offset := Token.Start;
       Locate;
       C.Operations := C.Operations + 1;
@@ -78,6 +92,9 @@ is
       Item    : Objects.Object;
       Charged : Byte_Count;
    begin
+      if C.Operands.Is_Empty then
+         C.Op_First := Natural (Token.Start);
+      end if;
       if Natural (C.Operands.Length) >= Natural (Op.Profile.Content_Operands) then
          Fail (Diag.Limit_Exceeded, Resource_Limit_Exceeded);
          return;
@@ -139,6 +156,30 @@ begin
    C.Form := Form_Number;
    if Objects.Kind (C.Resources) /= Objects.Dictionary_Object then
       C.Resources := Objects.Null_Value;
+   end if;
+   if C.Log /= null and then not C.Log.Data.Contains (Form_Number) then
+      declare
+         type Data_Access is access Byte_Array;
+         procedure Free is new Ada.Unchecked_Deallocation (Byte_Array, Data_Access);
+         Data : Data_Access := new Byte_Array (1 .. Natural (Source.Length));
+         Done : Natural := 0;
+      begin
+         while Result = Success and then Done < Data'Length loop
+            declare
+               Part : constant Natural := Natural'Min (Data'Length - Done, Natural (Sources.Max_Read));
+            begin
+               Source.Read_At (Byte_Count (Done), Data (Done + 1 .. Done + Part), Result);
+               Done := Done + Part;
+            end;
+         end loop;
+         if Result = Success then
+            C.Log.Data.Insert (Form_Number, Data.all);
+         end if;
+         Free (Data);
+         if Result /= Success then
+            return;
+         end if;
+      end;
    end if;
    Lex.Initialize (Source'Unchecked_Access, Op, 0, Source.Length);
    loop

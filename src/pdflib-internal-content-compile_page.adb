@@ -16,7 +16,8 @@ procedure Compile_Page
    Result          : out Status;
    Image_Resolution : Long_Float := 0.0;
    Output_Intent   : access Output_Intents.Cache := null;
-   Keep_Tints      : Boolean := False)
+   Keep_Tints      : Boolean := False;
+   Log             : Redaction_Log.Log_Access := null)
 is
    Op : constant not null access Budgets.Operation := Walk.Op;
    C  : Compiler;
@@ -775,6 +776,22 @@ is
 
    procedure Paint_Shading is separate;
 
+   --  With a log, records that the current operator draws something hidden, which could lie anywhere.
+   procedure Log_Hidden is
+   begin
+      if C.Log /= null and then C.Sub.Is_Empty and then C.In_Glyph = 0 then
+         C.Log.Hits.Append
+           (Redaction_Log.Hit'(Kind     => Redaction_Log.Hidden_Object,
+             Stream   => C.Form,
+             Op_First => C.Op_First,
+             Op_Last  => C.Op_Last,
+             Name     => C.Do_Name,
+             Box      => ((Long_Float'First / 2.0, Long_Float'First / 2.0),
+                          (Long_Float'Last / 2.0, Long_Float'Last / 2.0)),
+             others   => <>));
+      end if;
+   end Log_Hidden;
+
    --  Paints XObject Stream (reference Raw) in the current state. An
    --  annotation appearance (Appearance) is a form whatever its Subtype.
    procedure Draw_Stream (Raw : Objects.Object; Stream : Objects.Object; Appearance : Boolean := False) is separate;
@@ -787,8 +804,10 @@ is
          Bad_Operands;
          return;
       end if;
+      C.Do_Name := Ada.Strings.Unbounded.To_Unbounded_String (Objects.Name_Text (Arg (1)));
       if C.Hidden_At > 0 then
          Result := Success;   --  hidden optional content: nothing is drawn
+         Log_Hidden;
          return;
       end if;
       Resource ("XObject", Arg (1), Stream, Raw);
@@ -798,6 +817,32 @@ is
       if Objects.Kind (Raw) /= Objects.Reference_Object or else Objects.Kind (Stream) /= Objects.Stream_Object then
          Fail (Diag.Resource_Invalid);
          return;
+      end if;
+      if C.Log /= null and then C.Sub.Is_Empty and then C.In_Glyph = 0 then
+         if Objects.Is_Name (Objects.Get (Objects.Stream_Dictionary (Stream), "Subtype"), "Image") then
+            C.Log.Hits.Append
+              (Redaction_Log.Hit'(Kind      => Redaction_Log.Image,
+                Stream    => C.Form,
+                Op_First  => C.Op_First,
+                Op_Last   => C.Op_Last,
+                Placement => C.GS.CTM,
+                Box       => Redaction_Log.Placed_Box (C.GS.CTM),
+                Name      => C.Do_Name,
+                Ref       => Objects.Reference_Value (Raw),
+                others    => <>));
+         else
+            C.Log.Forms.Include (Natural (Objects.Reference_Value (Raw).Number), Objects.Reference_Value (Raw));
+            C.Log.Hits.Append
+              (Redaction_Log.Hit'
+                 (Kind      => Redaction_Log.Form,
+                  Stream    => C.Form,
+                  Op_First  => C.Op_First,
+                  Op_Last   => C.Op_Last,
+                  Placement => C.GS.CTM,
+                  Name      => C.Do_Name,
+                  Ref       => Objects.Reference_Value (Raw),
+                  others    => <>));
+         end if;
       end if;
       Draw_Stream (Raw, Stream);
    end Draw_XObject;
@@ -943,6 +988,7 @@ is
 begin
    Complete := False;
    C.Mode := Mode;
+   C.Log := Log;
    Target.Built_Event :=
      (if Intent = Optional_Content.View then Optional_Content_States.View else Optional_Content_States.Print);
    Optional_Content.Load (Walk, Catalog, C.Visibility, Target.Layers, Result);

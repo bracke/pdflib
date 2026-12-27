@@ -3,6 +3,9 @@ with Ada.Strings.Wide_Wide_Unbounded;
 with Pdflib.Cancellation;
 with Pdflib.Documents;
 with Pdflib.Geometry;
+private with Ada.Containers.Indefinite_Holders;
+private with Ada.Containers.Ordered_Maps;
+private with Pdflib.Internal.Objects;
 
 --  New documents made of chosen pages of one or two open documents (SPECIFICATION D47).
 package Pdflib.Page_Copies is
@@ -123,5 +126,47 @@ package Pdflib.Page_Copies is
       Cancel : Cancellation.Token_Access := null;
       Outline : Outline_Vectors.Vector := Outline_Vectors.Empty_Vector;
       Replace_Outline : Boolean := False);
+
+private
+
+   package Byte_Holders is new Ada.Containers.Indefinite_Holders (Byte_Array);
+
+   --  An object written in place of the source's object of the same number, or a new object
+   --  whose number the source does not use (SPECIFICATION D55).
+   --  @field Value The object; a stream's dictionary when Is_Stream, without /Length.
+   --  @field Is_Stream Whether the object is a stream whose data is Data.
+   --  @field Data The stream's data as written, filtered as Value's /Filter says.
+   type Replacement is record
+      Value     : Internal.Objects.Object;
+      Is_Stream : Boolean := False;
+      Data      : Byte_Holders.Holder;
+   end record;
+
+   --  Whether two replacements write the same object.
+   --  @param Left A replacement.
+   --  @param Right Another.
+   --  @return Whether their values, kinds and data are equal.
+   function "=" (Left, Right : Replacement) return Boolean is
+     (Internal.Objects."=" (Left.Value, Right.Value) and then Left.Is_Stream = Right.Is_Stream
+      and then Byte_Holders."=" (Left.Data, Right.Data));
+
+   package Replacement_Maps is new Ada.Containers.Ordered_Maps
+     (Internal.Objects.Object_Number, Replacement, Internal.Objects."<");
+
+   --  As Write with every choice from Doc, objects of Doc replaced by those in Replacing: what a
+   --  replaced object referred to and nothing else replaces it is left out.
+   --  @param Doc An open document.
+   --  @param Pages The pages of the new document, in order; Source must be 1.
+   --  @param Replacing The objects written instead, by number.
+   --  @param Emit Receives the new document's bytes.
+   --  @param Result As for Write.
+   --  @param Cancel Optional cancellation token.
+   procedure Write_Replacing
+     (Doc       : Documents.Document;
+      Pages     : Choice_Vectors.Vector;
+      Replacing : Replacement_Maps.Map;
+      Emit      : not null access procedure (Data : Byte_Array);
+      Result    : out Status;
+      Cancel    : Cancellation.Token_Access := null);
 
 end Pdflib.Page_Copies;

@@ -245,6 +245,29 @@ procedure Show (Bytes : Byte_Array; Adjustment : Long_Float) is
              Vertical    => Vertical,
              Marked_Id   => Marked_Id,
              Span        => Span));
+         if C.Log /= null and then C.Sub.Is_Empty and then C.In_Glyph = 0 then
+            declare
+               Space : constant Long_Float := (if G.Length = 1 and then G.Code = 32 then T.Word_Spacing else 0.0);
+               Width : constant Long_Float := Long_Float'Max (G.Width / 1000.0, 0.0);
+            begin
+               C.Log.Hits.Append
+                 (Redaction_Log.Hit'(Kind         => Redaction_Log.Glyph,
+                   Stream       => C.Form,
+                   Op_First     => C.Op_First,
+                   Op_Last      => C.Op_Last,
+                   Element      => C.Element,
+                   Code_First   => Code_At - Bytes'First + 1,
+                   Code_Length  => G.Length,
+                   Displacement =>
+                     (if Vertical then G.Vertical_Advance / 1000.0 * T.Size else G.Width / 1000.0 * T.Size)
+                     + T.Character_Spacing + Space,
+                   Size         => T.Size,
+                   Box          =>
+                     Redaction_Log.Placed_Box
+                       (Target.Clusters.Last_Element.Placement, 0.0, Descent, Width, Ascent),
+                   others       => <>));
+            end;
+         end if;
       end Record_Glyph;
 
       --  Draws glyph G of a bitmap font.

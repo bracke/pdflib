@@ -480,6 +480,8 @@ begin
    Stream_Visible (Proceed);
    if Proceed then
       Draw_Visible;
+   elsif Result = Success and then not Appearance then
+      Log_Hidden;
    end if;
    C.Condition := Saved_Condition;
 end Draw_Stream;

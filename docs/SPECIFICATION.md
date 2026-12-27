@@ -1789,3 +1789,37 @@ during implementation that refine it.
     through /AA are listed with their names, types and locations; the clip, the hex-encoded samples and the
     asset decode, and an external or missing entry is Invalid_Argument; a selector rendition and a clip section
     that name themselves list nothing.
+- D55 (after phase 16, 2026-12-28, at the user's request that a PDF viewer redacts documents; amends the plan's
+  deferral of PDF authoring and editing for redacted copies only): `Pdflib.Page_Copies.Redactions.Write` emits a
+  complete new document of every page of an open document in which what lies under given areas is removed, not covered,
+  and each area is painted black. The source is never changed and the library writes no file.
+  - Input: 1 to 10 000 areas, each a page and a finite, non-empty box in canonical page space; anything else is
+    Invalid_Argument. An encrypted or repaired document is Unsupported_Feature, as for page copies.
+  - Each page with areas is compiled strictly, without annotations, with a log of what it drew: each glyph with
+    its operator's place in the decoded content (the page's contents, concatenated, or a form's stream), the
+    string's position in a TJ array, the code's bytes, its box and its displacement; each image, form, inline
+    image and object that optional content hides; and each BDC or DP whose inline properties hold /ActualText,
+    /Alt or /E. A page whose compile is incomplete is Unsupported_Feature, since what it shows could not all be
+    found.
+  - Glyphs whose box meets an area are removed from their operator, which is written again as TJ (', " as T*
+    with Tw and Tc first) with a number in each removed glyph's place that keeps the text after it where it was.
+    An image drawn by the page itself whose box meets an area is decoded and written again as 8-bit DeviceRGB,
+    each pixel whose centre falls in an area black, with its soft or decoded mask as /SMask; a stencil or an image
+    that cannot be decoded is removed whole. Images in forms, inline images that meet an area and hidden objects
+    on the page are removed whole. The marked-content operators with text become /Span BMC (DP: nothing).
+  - The page gets a new content stream: q, the edited content, Q, then the areas filled black in default user
+    space; its /Resources is a copy without the XObjects nothing draws any more and with the redacted images;
+    /Thumb, /Metadata, /PieceInfo, /B and /SeparationInfo are dropped. A form with something removed is written
+    again with its own resources pruned likewise; a form drawn on several pages loses what it lost on any.
+  - Annotations whose /Rect meets an area, or that have no usable /Rect, are removed with their pop-ups; a field
+    all of whose widgets were removed loses /V, /DV and /RV.
+  - The copy is written by the page copier, with these objects in place of the source's (new ones numbered from
+    the top of the number range down): only objects reachable from the kept pages, outline and form are in it,
+    so the old content of a redacted page, and what only it used, is not. New streams are FlateDecode through
+    zlib's streaming compressor.
+  - Not looked into: glyphs that Type3 glyph procedures and patterns draw, the text of named marked-content
+    properties, and vector graphics, which are painted over.
+  - Evidence (D55-01..02): a page's secret words in a Tj and a TJ, an ActualText span, a note over them and the
+    left half of an image are absent from the copy, compressed streams included, while the other words stay
+    where they were, the other note is kept and the image's right pixels keep their values; no areas, a page
+    outside the document and an empty box are Invalid_Argument with nothing emitted.

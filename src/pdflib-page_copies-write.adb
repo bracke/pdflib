@@ -5,9 +5,10 @@ procedure Write
    Pages  : Choice_Vectors.Vector;
    Emit   : not null access procedure (Data : Byte_Array);
    Result : out Status;
-   Cancel : Cancellation.Token_Access := null;
-   Outline : Outline_Vectors.Vector := Outline_Vectors.Empty_Vector;
-   Replace_Outline : Boolean := False)
+   Cancel : Cancellation.Token_Access;
+   Outline : Outline_Vectors.Vector;
+   Replace_Outline : Boolean;
+   Replacing : Replacement_Maps.Map)
 is
    States : array (Source_Number) of Internal.Document_State.State_Access := [others => null];
    Choices : Choice_Vectors.Vector := Pages;

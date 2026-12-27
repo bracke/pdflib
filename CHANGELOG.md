@@ -235,6 +235,9 @@
   rendition actions, Movie annotations, Sound annotations with their sample format and the assets of RichMedia
   annotations, with each annotation's place on its page; `Read_Media` decodes embedded data for the caller.
   Nothing is played, launched or fetched.
+- Redacted copies (SPECIFICATION D55): `Pdflib.Page_Copies.Redactions.Write` emits a new document in which
+  the glyphs, image pixels, hidden objects, alternate text and annotations under given areas are removed rather
+  than covered, the text around them kept in place, and each area painted black.
 - Rebuilt page trees in copies (SPECIFICATION D53): when repair rebuilt the page list from loose page objects,
   the copy's update adds a new page tree node, points the catalog at it and writes every page under it with
   the attributes it inherited, so these documents can be copied with marks too.

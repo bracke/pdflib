@@ -414,6 +414,7 @@ procedure Execute (Code : Operator) is
                if Objects.Is_Number (E) then
                   Adjust := Adjust + Objects.Number_Value (E);
                elsif Objects.Kind (E) = Objects.String_Object then
+                  C.Element := K;
                   Show (Objects.Bytes (E), Adjust);
                   if Result /= Success then
                      return;
@@ -434,6 +435,7 @@ procedure Execute (Code : Operator) is
    --  Tj, TJ, ' and ".
    procedure Text_Show (Code : Show_Operator) is
    begin
+      C.Element := 1;
       case Code is
          when Op_Tj | Op_Quote =>
             if Count /= 1 or else Objects.Kind (Arg (1)) /= Objects.String_Object then
@@ -646,6 +648,19 @@ procedure Execute (Code : Operator) is
          when Op_BMC | Op_MP =>
             Marked_Without_Properties (Code);
          when Op_BDC | Op_DP =>
+            if C.Log /= null and then C.Sub.Is_Empty and then C.In_Glyph = 0 and then Natural (C.Operands.Length) = 2
+              and then Objects.Kind (Arg (2)) = Objects.Dictionary_Object
+              and then (Objects.Has_Key (Arg (2), "ActualText") or else Objects.Has_Key (Arg (2), "Alt")
+                        or else Objects.Has_Key (Arg (2), "E"))
+            then
+               C.Log.Hits.Append
+                 (Redaction_Log.Hit'(Kind     => Redaction_Log.Marked_Text,
+                                     Stream   => C.Form,
+                                     Op_First => C.Op_First,
+                                     Op_Last  => C.Op_Last,
+                                     Element  => (if Code = Op_BDC then 1 else 0),
+                                     others   => <>));
+            end if;
             Marked_With_Properties (Code);
          when Op_EMC =>
             End_Marked;

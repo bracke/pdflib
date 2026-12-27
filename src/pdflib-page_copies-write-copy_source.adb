@@ -30,7 +30,12 @@ procedure Copy_Source (Source : Source_Number) is
          Result := Resource_Limit_Exceeded;
          return;
       end if;
-      Walk.Resolve (Ref, Item, Result);
+      if Source = 1 and then Replacing.Contains (Ref.Number) then
+         Item := Replacing.Element (Ref.Number).Value;
+         Result := Success;
+      else
+         Walk.Resolve (Ref, Item, Result);
+      end if;
       if Result /= Success then
          return;
       elsif Position = 0 and then (Is_Type (Item, "Pages") or else Is_Type (Item, "Catalog")) then
@@ -41,8 +46,9 @@ procedure Copy_Source (Source : Source_Number) is
       end if;
       Numbers (Source).Insert (Ref.Number, Next);
       Next := Next + 1;
-      Found.Append (Copied'(Ref => Ref, Value => Item, Page => Page, Rotate => -1, Cropped => Cropped and then Page > 0,
-                            Crop => Crop));
+      Found.Append (Copied'(Ref => Ref, Value => Item, Page => Page, Rotate => -1,
+                            Cropped => Cropped and then Page > 0, Crop => Crop,
+                            Replaced => Source = 1 and then Replacing.Contains (Ref.Number)));
       if Page > 0 and then Turn > 0 then
          Found (Found.Last_Index).Rotate := Turned (Walk, Page, Turn);
       end if;
@@ -117,10 +123,19 @@ procedure Copy_Source (Source : Source_Number) is
                declare
                   E : constant Page_Tree.Page_Entry := Page_Tree.Element (State.Pages, Item.Page);
                begin
-                  Scan (Walk, E.Resources);
-                  Scan (Walk, E.Media_Box);
-                  Scan (Walk, E.Crop_Box);
-                  Scan (Walk, E.Rotate);
+                  --  Only what the page inherits: what it has of its own is scanned with it.
+                  if not Objects.Has_Key (Item.Value, "Resources") then
+                     Scan (Walk, E.Resources);
+                  end if;
+                  if not Objects.Has_Key (Item.Value, "MediaBox") then
+                     Scan (Walk, E.Media_Box);
+                  end if;
+                  if not Objects.Has_Key (Item.Value, "CropBox") then
+                     Scan (Walk, E.Crop_Box);
+                  end if;
+                  if not Objects.Has_Key (Item.Value, "Rotate") then
+                     Scan (Walk, E.Rotate);
+                  end if;
                end;
             end if;
             if Result = Success then
@@ -211,6 +226,18 @@ procedure Copy_Source (Source : Source_Number) is
          Output.Put (" 0 obj" & ASCII.LF);
          if Item.Page > 0 then
             Put_Page (Output, Item);
+         elsif Item.Replaced and then Replacing.Element (Item.Ref.Number).Is_Stream then
+            Output.Put ("<<");
+            for I in 1 .. Objects.Length (Item.Value) loop
+               if Objects.Key_At (Item.Value, I) /= "Length" then
+                  Output.Put_Name (Objects.Key_At (Item.Value, I));
+                  Output.Put (" ");
+                  Put_Value (Output, Objects.Value_At (Item.Value, I), Source);
+               end if;
+            end loop;
+            Output.Put ("/Length ");
+            Output.Put_Integer (Long_Long_Integer (Replacing.Element (Item.Ref.Number).Data.Element'Length));
+            Output.Put (">>" & ASCII.LF & "stream" & ASCII.LF);
          elsif Objects.Kind (Item.Value) = Objects.Stream_Object then
             declare
                Dict : constant Objects.Object := Objects.Stream_Dictionary (Item.Value);
@@ -234,7 +261,22 @@ procedure Copy_Source (Source : Source_Number) is
    begin
       Offsets.Append (Written);
       Put_Object (Op'Unchecked_Access, Fill'Access);
-      if Result = Success and then Item.Page = 0 and then Objects.Kind (Item.Value) = Objects.Stream_Object then
+      if Result = Success and then Item.Page = 0 and then Item.Replaced
+        and then Replacing.Element (Item.Ref.Number).Is_Stream
+      then
+         declare
+            Data : Byte_Array renames Replacing.Element (Item.Ref.Number).Data.Element;
+            From : Natural := Data'First;
+         begin
+            while From <= Data'Last loop
+               Send (Data (From .. Natural'Min (Data'Last, From + Chunk_Bytes - 1)));
+               From := From + Chunk_Bytes;
+            end loop;
+         end;
+         if Result = Success then
+            Send (ASCII.LF & "endstream");
+         end if;
+      elsif Result = Success and then Item.Page = 0 and then Objects.Kind (Item.Value) = Objects.Stream_Object then
          Put_Data (Item.Value);
          if Result = Success then
             Send (ASCII.LF & "endstream");
