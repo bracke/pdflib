@@ -235,6 +235,9 @@
   rendition actions, Movie annotations, Sound annotations with their sample format and the assets of RichMedia
   annotations, with each annotation's place on its page; `Read_Media` decodes embedded data for the caller.
   Nothing is played, launched or fetched.
+- Smaller copies (SPECIFICATION D56): `Pdflib.Page_Copies.Compactions.Write` emits a new document without
+  what nothing uses, with uncompressed and Flate streams compressed again at zlib's best level and, unless
+  asked to keep them, images drawn finer than a given resolution scaled down to it.
 - Redacted copies (SPECIFICATION D55): `Pdflib.Page_Copies.Redactions.Write` emits a new document in which
   the glyphs, image pixels, hidden objects, alternate text and annotations under given areas are removed rather
   than covered, the text around them kept in place, and each area painted black.

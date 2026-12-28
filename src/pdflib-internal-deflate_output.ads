@@ -10,7 +10,9 @@ package Pdflib.Internal.Deflate_Output is
    --  @param Input The bytes to compress.
    --  @param Output The compressed bytes on the heap, for the caller to free; null on failure.
    --  @param Result Success, or Resource_Limit_Exceeded when the compressor fails.
-   procedure Compress (Input : Byte_Array; Output : out Byte_Array_Access; Result : out Status);
+   --  @param Best Whether to use zlib's best (slowest) level instead of its usual one.
+   procedure Compress
+     (Input : Byte_Array; Output : out Byte_Array_Access; Result : out Status; Best : Boolean := False);
 
    --  Frees what Compress gave.
    --  @param Item The bytes; null afterwards.

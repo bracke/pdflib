@@ -15,7 +15,9 @@ package body Pdflib.Internal.Deflate_Output is
       Release (Item);
    end Free;
 
-   procedure Compress (Input : Byte_Array; Output : out Byte_Array_Access; Result : out Status) is
+   procedure Compress
+     (Input : Byte_Array; Output : out Byte_Array_Access; Result : out Status; Best : Boolean := False)
+   is
       Filter   : Zlib.Compression_Filter_Type;
       In_Chunk : Stream_Element_Array (1 .. 16_384);
       Out_Data : Stream_Element_Array (1 .. 16_384);
@@ -32,7 +34,11 @@ package body Pdflib.Internal.Deflate_Output is
       end Drain;
    begin
       Output := null;
-      Zlib.Deflate_Init (Filter, Header => Zlib.Zlib_Header, Mode => Zlib.Auto);
+      if Best then
+         Zlib.Deflate_Init (Filter, Header => Zlib.Zlib_Header, Level => 9);
+      else
+         Zlib.Deflate_Init (Filter, Header => Zlib.Zlib_Header, Mode => Zlib.Auto);
+      end if;
       loop
          if Next <= Input'Last then
             declare

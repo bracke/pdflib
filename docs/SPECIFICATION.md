@@ -1823,3 +1823,27 @@ during implementation that refine it.
     left half of an image are absent from the copy, compressed streams included, while the other words stay
     where they were, the other note is kept and the image's right pixels keep their values; no areas, a page
     outside the document and an empty box are Invalid_Argument with nothing emitted.
+- D56 (after phase 16, 2026-12-28, at the user's request that a PDF viewer makes files smaller; amends the plan's
+  deferral of PDF authoring and editing for smaller copies only): `Pdflib.Page_Copies.Compactions.Write` emits a
+  complete new document of every page of an open document that takes less space. The source is never changed and
+  the library writes no file.
+  - An encrypted or repaired document is Unsupported_Feature, as for page copies.
+  - The copy is written by the page copier, so only objects reachable from the pages, outline and form are in it.
+  - Every stream with no filter, or FlateDecode alone, and at least 64 bytes long, other than cross-reference,
+    object and metadata streams and streams with external data, is decoded and compressed again at zlib's best
+    level; the new data takes its place, without /DecodeParms, when it is more than 16 bytes shorter.
+  - With Reduce_Images (the default), every page is compiled strictly with the D55 log, and each image the page or
+    a form on it draws is given the least resolution it is drawn at anywhere: its pixels over the length of its
+    placed edges, at 72 points an inch. An image drawn everywhere at more than 1.5 times Resolution (default 150
+    pixels per inch) is scaled to Resolution by averaging, when it has 8 bits per sample in a device, calibrated or
+    ICC colour space, no /ImageMask or /Mask, a soft mask without /Matte if any, only filters pdflib decodes in
+    full, and decodes without naive CMYK or a skipped profile. It is written as 8-bit DeviceGray (every pixel
+    gray) or DeviceRGB, as JPEG at Quality (default 75) when it was JPEG or the JPEG is under half the Flate data,
+    otherwise Flate, and only when that is shorter than its data was; its soft mask is kept as it is. When a page
+    cannot be read in full no image is scaled, since how finely that page draws them is not known. Images drawn
+    only in patterns, glyphs or annotation appearances are not scaled.
+  - The Report counts the streams compressed again and the images scaled.
+  - Evidence (D56-01..02): an uncompressed page with an unused object, a 400 by 400 image drawn at 288 pixels per
+    inch and an 8 by 8 image drawn large becomes a copy under a tenth of its size without the unused object, the
+    large image scaled to 208 by 208 and the small one kept, rendering within 12 levels inside both images;
+    keeping images, the copy is still under half the size and the large image keeps its 400 by 400 pixels.
