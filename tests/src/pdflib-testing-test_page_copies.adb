@@ -6,6 +6,7 @@ with Ada.Strings.Wide_Wide_Unbounded;
 with AUnit.Assertions;
 with Pdflib.Annotations;
 with Pdflib.Diagnostics;
+with Pdflib.Display_Lists;
 with Pdflib.Documents;
 with Pdflib.Geometry;
 with Pdflib.Limits;
@@ -203,7 +204,7 @@ package body Pdflib.Testing.Test_Page_Copies is
       Given : Copies.Outline_Vectors.Vector;
       Bad_Box : Copies.Choice_Vectors.Vector;
       function Cropped (Page : Positive; Turn : Copies.Quarter_Turns := 0) return Copies.Page_Choice is
-        ((Source => 1, Page => Page, Turn => Turn, Cropped => True, Crop => Box));
+        ((Source => 1, Page => Page, Turn => Turn, Cropped => True, Crop => Box, others => <>));
    begin
       Open (Doc, Labelled);
       Given.Append (Copies.Outline_Entry'(To_Unbounded_Wide_Wide_String ("Intro"), 1, 1, True));
@@ -230,7 +231,7 @@ package body Pdflib.Testing.Test_Page_Copies is
       Assert (Result = Success, "no outline " & Result'Image);
       Expect ("0:i 90:ii |");
       Bad_Box.Append (Copies.Page_Choice'(Source => 1, Page => 1, Turn => 0, Cropped => True,
-                                          Crop => ((10.0, 20.0), (10.0, 90.0))));
+                                          Crop => ((10.0, 20.0), (10.0, 90.0)), others => <>));
       Given.Append (Copies.Outline_Entry'(To_Unbounded_Wide_Wide_String ("Deep"), 4, 1, True));
       Received.Clear;
       Copies.Write (Doc, Bad_Box, Collect'Access, Result);
@@ -342,6 +343,39 @@ package body Pdflib.Testing.Test_Page_Copies is
       Assert (Result = Invalid_Argument, "the same page of one document twice " & Result'Image);
    end Test_Refusals;
 
+   --  Blank pages between and after copied ones: their sizes, an empty page that draws nothing, the labels of
+   --  their places, and the outline still pointing at the copied pages (D59).
+   procedure Test_Blank (T : in out AUnit.Test_Cases.Test_Case'Class) is
+      pragma Unreferenced (T);
+      Doc, Copy : Documents.Document;
+      Result : Status;
+      Page : Pages.Page_Descriptor;
+      Wide : constant Copies.Page_Choice := (Blank => True, Size => (200.0, 100.0), others => <>);
+      Letter : constant Copies.Page_Choice := (Blank => True, others => <>);
+      Tiny : constant Copies.Page_Choice := (Blank => True, Size => (2.0, 100.0), others => <>);
+   begin
+      Open (Doc, Labelled);
+      Received.Clear;
+      Copies.Write (Doc, [Choice (1), Wide, Choice (3), Letter, Letter], Collect'Access, Result);
+      Assert (Result = Success, "blank pages " & Result'Image);
+      Expect ("0:i 0:2 0:A-5 0:4 0:5 | 1Part0 2One1 2Three3");
+      Open (Copy, Bytes_Of (Received));
+      Pages.Get (Copy, 2, Page, Result);
+      Assert (Result = Success and then Page.Width = 200.0 and then Page.Height = 100.0, "the wide blank's size");
+      Pages.Get (Copy, 5, Page, Result);
+      Assert (Result = Success and then Page.Width = 612.0 and then Page.Height = 792.0, "a letter-sized blank");
+      declare
+         List : Display_Lists.Display_List;
+         Messages : Diagnostics.Diagnostic_List;
+      begin
+         Display_Lists.Build (List, Copy, 2, Messages, Result);
+         Assert (Result = Success and then Display_Lists.Length (List) = 0, "a blank page draws nothing");
+      end;
+      Received.Clear;
+      Copies.Write (Doc, [Choice (1), Tiny], Collect'Access, Result);
+      Assert (Result = Invalid_Argument and then Received.Is_Empty, "a blank page too small " & Result'Image);
+   end Test_Blank;
+
    overriding procedure Register_Tests (T : in out Test) is
       use AUnit.Test_Cases.Registration;
    begin
@@ -350,6 +384,7 @@ package body Pdflib.Testing.Test_Page_Copies is
       Register_Routine (T, Test_Refusals'Access, "D47-03 refusals emit nothing");
       Register_Routine (T, Test_Navigation'Access, "D48-01 turned pages, labels, outlines and named destinations");
       Register_Routine (T, Test_Crop_And_Outline'Access, "D49-01 crop boxes and a given outline");
+      Register_Routine (T, Test_Blank'Access, "D59-01 blank pages");
    end Register_Tests;
 
 end Pdflib.Testing.Test_Page_Copies;

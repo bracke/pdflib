@@ -94,7 +94,7 @@ procedure Copy_Source (Source : Source_Number) is
       Done : Natural := 0;
    begin
       for C of Choices loop
-         if C.Source = Source then
+         if C.Source = Source and then not C.Blank then
             Follow (Walk, Page_Tree.Element (State.Pages, C.Page).Ref, C.Page, C.Turn, C.Cropped, C.Crop);
             exit when Result /= Success;
          end if;

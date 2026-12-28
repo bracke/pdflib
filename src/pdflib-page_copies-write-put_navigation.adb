@@ -9,11 +9,12 @@ procedure Put_Navigation (Output : in out Writer.Output) is
       and then Objects.Kind (Before.Prefix) = Objects.Kind (After.Prefix)
       and then (Objects.Is_Null (Before.Prefix) or else Objects.Bytes (Before.Prefix) = Objects.Bytes (After.Prefix)));
 
-   --  The label of choice I: its source's, or its page number there when its source has none.
+   --  The label of choice I: its source's, or its page number there when its source has none; a blank page's
+   --  is its own page number in decimal.
    function Label_Of (I : Positive) return Label_Info is
      (if Labels (I).Has then Labels (I)
       else (Has => False, Style => Objects.Null_Value, Prefix => Objects.Null_Value,
-            Number => Long_Long_Integer (Choices (I).Page)));
+            Number => Long_Long_Integer (if Choices (I).Blank then I else Choices (I).Page)));
 
    procedure Put_Labels is
       Before : Label_Info;

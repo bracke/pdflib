@@ -42,13 +42,23 @@ package Pdflib.Page_Copies is
    --  @field Turn Clockwise quarter turns added to its /Rotate.
    --  @field Cropped Whether Crop replaces the page's crop box.
    --  @field Crop Its new /CropBox in default user space, before any turn; readers clip it to the media box.
+   --  @field Blank Whether the page is a new empty page of Size instead, Source, Page, Turn and crop unused
+   --  (SPECIFICATION D59).
+   --  @field Size A blank page's width and height in points, each from Min_Blank to Max_Blank.
    type Page_Choice is record
       Source  : Source_Number := 1;
       Page    : Positive := 1;
       Turn    : Quarter_Turns := 0;
       Cropped : Boolean := False;
       Crop    : Geometry.Rectangle;
+      Blank   : Boolean := False;
+      Size    : Geometry.Point := (612.0, 792.0);
    end record;
+
+   --  The smallest side of a blank page, in points (ISO 32000-2 Annex C).
+   Min_Blank : constant := 3.0;
+   --  The largest side of a blank page, in points.
+   Max_Blank : constant := 14_400.0;
 
    --  The pages of a new document, in order.
    package Choice_Vectors is new Ada.Containers.Vectors (Positive, Page_Choice);

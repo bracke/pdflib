@@ -226,7 +226,9 @@ is
 
    --  Whether a choice's crop box or the given outline cannot be written.
    function Bad_Arguments return Boolean is
-     ((for some C of Choices => C.Cropped and then not Good_Crop (C.Crop))
+     ((for some C of Choices => C.Cropped and then not C.Blank and then not Good_Crop (C.Crop))
+      or else (for some C of Choices => C.Blank and then not (C.Size.X in Min_Blank .. Max_Blank
+                                                               and then C.Size.Y in Min_Blank .. Max_Blank))
       or else (Replace_Outline and then not Good_Outline (Outline, Natural (Choices.Length))));
 
    --  Takes the sources' states, and refuses choices or sources that cannot be copied.
@@ -248,10 +250,13 @@ is
          return;
       end if;
       for C of Choices loop
-         if C.Page > Page_Tree.Count (States (C.Source).Pages) or else Chosen (C.Source).Contains (C.Page) then
+         if C.Blank then
+            C.Source := 1;
+         elsif C.Page > Page_Tree.Count (States (C.Source).Pages) or else Chosen (C.Source).Contains (C.Page) then
             return;
+         else
+            Chosen (C.Source).Insert (C.Page);
          end if;
-         Chosen (C.Source).Insert (C.Page);
       end loop;
       Result := Success;
       for S in Source_Number loop
@@ -261,15 +266,42 @@ is
       end loop;
    end Validate;
 
+   --  A new empty page of Size, numbered Next, under the new page tree (D59).
+   procedure Put_Blank (Size : Geometry.Point) is
+      procedure Fill (Output : in out Writer.Output) is
+      begin
+         Output.Put_Integer (Long_Long_Integer (Next));
+         Output.Put (" 0 obj" & ASCII.LF & "<</Type/Page/Parent 2 0 R/Resources<<>>/MediaBox[0 0 ");
+         Output.Put_Real (Size.X);
+         Output.Put (" ");
+         Output.Put_Real (Size.Y);
+         Output.Put ("]>>" & ASCII.LF & "endobj" & ASCII.LF);
+      end Fill;
+   begin
+      if Next = Objects.Max_Object_Number then
+         Result := Resource_Limit_Exceeded;
+         return;
+      end if;
+      Kids.Append (Byte_Count (Next));
+      Offsets.Append (Written);
+      Put_Object (Spare'Unchecked_Access, Fill'Access);
+      Next := Next + 1;
+   end Put_Blank;
+
    --  The page tree, the catalog and the cross-reference table after the copied objects.
    procedure Finish is
       Catalog_Offset, Root_Offset : Byte_Count := 0;
    begin
-      for C of Choices loop
-         Kids.Append (Byte_Count (Numbers (C.Source).Element (Page_Tree.Element (States (C.Source).Pages, C.Page)
-           .Ref.Number)));
-      end loop;
       Internal.Document_State.Begin_Query (States (Choices.First_Element.Source), Spare, Cancel, Result);
+      for C of Choices loop
+         exit when Result /= Success;
+         if C.Blank then
+            Put_Blank (C.Size);
+         else
+            Kids.Append (Byte_Count (Numbers (C.Source).Element (Page_Tree.Element (States (C.Source).Pages, C.Page)
+              .Ref.Number)));
+         end if;
+      end loop;
       if Result = Success then
          if Replace_Outline then
             Take_Given_Outline;

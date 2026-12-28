@@ -61,7 +61,7 @@ procedure Read_Navigation (Walk : in out Internal.Resolver.Traversal) is
       Trees.Read_Numbers (Walk, Objects.Get (State.Catalog, "PageLabels"), Budget, Entries, Result);
       for I in 1 .. Choices.Last_Index loop
          exit when Result /= Success;
-         if Choices (I).Source = Source then
+         if Choices (I).Source = Source and then not Choices (I).Blank then
             Labels (I) := Label_For (Entries, Choices (I).Page);
          end if;
       end loop;

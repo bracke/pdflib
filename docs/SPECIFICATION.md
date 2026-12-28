@@ -1892,3 +1892,13 @@ during implementation that refine it.
     reach, is copied at that size and opens strictly.
   - Evidence (D58-03): a redacted copy and a smaller copy of the damaged document open strictly; the redacted
     area is black and the other pages are as they were.
+- D59 (after phase 16, 2026-12-28, at the user's request that a PDF viewer inserts blank pages): a
+  `Page_Choice` of `Pdflib.Page_Copies.Write` (D47) with `Blank` set is a new empty page of `Size` points in
+  place of a source page; `Source`, `Page`, `Turn` and the crop are unused. Each side must lie from `Min_Blank`
+  (3, ISO 32000-2 Annex C) to `Max_Blank` (14 400) points, or the call is Invalid_Argument and emits nothing.
+  - A blank page is written after the copied objects as `<</Type/Page/Parent 2 0 R/Resources<<>>/MediaBox[0 0
+    w h]>>`: no content, nothing inherited. Its label, when the copy has labels, is its own page number in
+    decimal; outline items and destinations keep pointing at the copied pages, wherever the blank pages put
+    them.
+  - Evidence (D59-01): blank pages between and after copied pages have their sizes, draw nothing and take their
+    places' labels while the outline follows the copied pages; a blank page 2 points wide is refused.

@@ -235,6 +235,8 @@
   rendition actions, Movie annotations, Sound annotations with their sample format and the assets of RichMedia
   annotations, with each annotation's place on its page; `Read_Media` decodes embedded data for the caller.
   Nothing is played, launched or fetched.
+- Blank pages in page copies (SPECIFICATION D59): a page choice with `Blank` set is a new empty page of a given
+  size, from 3 to 14 400 points a side, anywhere among the copied pages.
 - Copies of repaired documents (SPECIFICATION D58): page copies, redacted copies and smaller copies accept
   documents that opened with repair, including a reconstructed cross-reference and a rebuilt page tree, and
   copy them as the repair read them; the copies open without repair. Encrypted documents are still refused.
