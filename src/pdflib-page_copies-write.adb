@@ -192,7 +192,8 @@ is
    begin
       if not State.Store.Source.Tracked then
          return Invalid_State;
-      elsif State.Repaired or else Index.Reconstructed or else Objects.Has_Key (Index.Trailer, "Encrypt") then
+      elsif Objects.Has_Key (Index.Trailer, "Encrypt") then
+         --  A repaired source is copied as the repair read it (D58); an encrypted one is not.
          return Unsupported_Feature;
       elsif not State.Store.Source.Current then
          return IO_Error;

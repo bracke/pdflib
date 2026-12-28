@@ -27,8 +27,8 @@ package Pdflib.Page_Copies is
    --  document following the first's, and the first source's named destinations
    --  stay. A page can be given a new crop box, and the outline can be replaced
    --  by one the caller gives (SPECIFICATION D49). The library writes no file and never changes a source: the caller
-   --  stores what Emit receives as a new file. Encrypted and repaired documents
-   --  are refused.
+   --  stores what Emit receives as a new file. Encrypted documents are refused; a
+   --  repaired one is copied as the repair read it (SPECIFICATION D58).
 
    --  Which document a page comes from: the first or the second given to Write.
    type Source_Number is range 1 .. 2;
@@ -94,7 +94,7 @@ package Pdflib.Page_Copies is
    --  not finite, or a given outline that breaks the rules of Outline_Entry,
    --  Max_Outline_Items, Max_Title or Max_Outline_Depth; Invalid_State when a
    --  named document is closed or not tracked; Unsupported_Feature for an
-   --  encrypted or repaired source; IO_Error when a source changed on disk;
+   --  encrypted source; IO_Error when a source changed on disk;
    --  Invalid_Document for an object that cannot be read; Resource_Limit_Exceeded
    --  past Max_Objects or the work limit; Cancelled.
    --  @param Cancel Optional cancellation token.

@@ -32,9 +32,7 @@ begin
    if not Documents.Is_Open (Doc) or else State = null then
       Result := Invalid_State;
       return;
-   elsif State.Repaired or else Internal.Resolver.Index (State.Store'Access).Reconstructed
-     or else Objects.Has_Key (Internal.Resolver.Index (State.Store'Access).Trailer, "Encrypt")
-   then
+   elsif Objects.Has_Key (Internal.Resolver.Index (State.Store'Access).Trailer, "Encrypt") then
       Result := Unsupported_Feature;
       return;
    end if;

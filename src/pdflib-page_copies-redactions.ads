@@ -53,8 +53,8 @@ package Pdflib.Page_Copies.Redactions is
    --  @param Areas What to redact; at least one, at most Max_Areas.
    --  @param Emit Receives the new document's bytes in order, in pieces of at most 64 KiB.
    --  @param Result Success; Invalid_Argument for no areas, too many, a page outside the
-   --  document or a box that is empty or not finite; Unsupported_Feature for an encrypted or
-   --  repaired document, or a page whose content cannot be read in full; otherwise as for
+   --  document or a box that is empty or not finite; Unsupported_Feature for an encrypted
+   --  document, or a page whose content cannot be read in full; otherwise as for
    --  Page_Copies.Write.
    --  @param Removed What was removed.
    --  @param Cancel Optional cancellation token.

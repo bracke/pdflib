@@ -48,8 +48,8 @@ package Pdflib.Page_Copies.Compactions is
    --  @param Doc An open document.
    --  @param Settings How to make it smaller.
    --  @param Emit Receives the new document's bytes in order, in pieces of at most 64 KiB.
-   --  @param Result Success; Unsupported_Feature for an encrypted or repaired document; otherwise as
-   --  for Page_Copies.Write.
+   --  @param Result Success; Unsupported_Feature for an encrypted document; otherwise as for
+   --  Page_Copies.Write.
    --  @param Done What was changed.
    --  @param Cancel Optional cancellation token.
    procedure Write

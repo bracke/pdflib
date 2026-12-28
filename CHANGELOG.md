@@ -235,6 +235,9 @@
   rendition actions, Movie annotations, Sound annotations with their sample format and the assets of RichMedia
   annotations, with each annotation's place on its page; `Read_Media` decodes embedded data for the caller.
   Nothing is played, launched or fetched.
+- Copies of repaired documents (SPECIFICATION D58): page copies, redacted copies and smaller copies accept
+  documents that opened with repair, including a reconstructed cross-reference and a rebuilt page tree, and
+  copy them as the repair read them; the copies open without repair. Encrypted documents are still refused.
 - Signed copies (SPECIFICATION D57): a `Write` of `Pdflib.Annotation_Copies` that takes a
   `Signature_Request` signs the copy in its update with the key of a PKCS#12 bundle: an invisible signature
   field on page 1 and a detached CMS SignedData over every byte but the signature, RSA, ECDSA or Ed25519.

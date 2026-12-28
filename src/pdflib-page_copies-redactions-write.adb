@@ -320,9 +320,7 @@ begin
       end if;
       Pages_Of.Include (A.Page);
    end loop;
-   if State.Repaired or else Internal.Resolver.Index (State.Store'Access).Reconstructed
-     or else Objects.Has_Key (Internal.Resolver.Index (State.Store'Access).Trailer, "Encrypt")
-   then
+   if Objects.Has_Key (Internal.Resolver.Index (State.Store'Access).Trailer, "Encrypt") then
       Result := Unsupported_Feature;
       return;
    end if;

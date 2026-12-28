@@ -1680,11 +1680,11 @@ during implementation that refine it.
     page labels follow D48; the structure tree and /Info are not carried over.
   - The /AcroForm of the first source with one is kept without /XFA and /SigFlags, its /Fields the fields of
     both sources; fields on left-out pages remain as fields without a page.
-  - The output is PDF 1.7 with a classic cross-reference table. Encrypted, repaired and reconstructed sources
-    are Unsupported_Feature; untracked or closed sources Invalid_State; a changed source IO_Error. Refused with
-    Invalid_Argument, emitting nothing: no pages, more than 10 000, a page outside its document and a page
-    chosen twice. The same document given twice counts as one. More than 500 000 objects is
-    Resource_Limit_Exceeded.
+  - The output is PDF 1.7 with a classic cross-reference table. Encrypted sources are Unsupported_Feature
+    (repaired and reconstructed sources were too, until D58); untracked or closed sources Invalid_State; a
+    changed source IO_Error. Refused with Invalid_Argument, emitting nothing: no pages, more than 10 000, a page
+    outside its document and a page chosen twice. The same document given twice counts as one. More than
+    500 000 objects is Resource_Limit_Exceeded.
   - Evidence (D47-01): pages 3 and 1 of three reopen strictly with their widths, the inherited box and font
     written in, only their content streams, a note from an object stream, and the link to page 2 null.
   - Evidence (D47-02): three pages from two documents, and two pages of one document given twice, reopen
@@ -1794,7 +1794,8 @@ during implementation that refine it.
   complete new document of every page of an open document in which what lies under given areas is removed, not covered,
   and each area is painted black. The source is never changed and the library writes no file.
   - Input: 1 to 10 000 areas, each a page and a finite, non-empty box in canonical page space; anything else is
-    Invalid_Argument. An encrypted or repaired document is Unsupported_Feature, as for page copies.
+    Invalid_Argument. An encrypted document is Unsupported_Feature, as for page copies; a repaired one is redacted
+    as the repair read it (D58).
   - Each page with areas is compiled strictly, without annotations, with a log of what it drew: each glyph with
     its operator's place in the decoded content (the page's contents, concatenated, or a form's stream), the
     string's position in a TJ array, the code's bytes, its box and its displacement; each image, form, inline
@@ -1827,7 +1828,8 @@ during implementation that refine it.
   deferral of PDF authoring and editing for smaller copies only): `Pdflib.Page_Copies.Compactions.Write` emits a
   complete new document of every page of an open document that takes less space. The source is never changed and
   the library writes no file.
-  - An encrypted or repaired document is Unsupported_Feature, as for page copies.
+  - An encrypted document is Unsupported_Feature, as for page copies; a repaired one is made smaller as the repair
+    read it (D58).
   - The copy is written by the page copier, so only objects reachable from the pages, outline and form are in it.
   - Every stream with no filter, or FlateDecode alone, and at least 64 bytes long, other than cross-reference,
     object and metadata streams and streams with external data, is decoded and compressed again at zlib's best
@@ -1874,3 +1876,19 @@ during implementation that refine it.
     first free name, in a form that keeps its text field. A wrong password, no bundle, a bad time, a name with a
     period, a name the form uses and an encrypted document are refused. Poppler 24.02's pdfsig reads the RSA,
     P-256 and P-384 signatures as valid and OpenSSL 3.0 verifies the P-256 one; neither can check Ed25519 in CMS.
+- D58 (after phase 16, 2026-12-28, at the user's request that a PDF viewer arranges, redacts and makes smaller
+  repaired documents too): `Pdflib.Page_Copies.Write` (D47), `Pdflib.Page_Copies.Redactions.Write` (D55) and
+  `Pdflib.Page_Copies.Compactions.Write` (D56) accept documents that opened with repair (D28), including those
+  whose cross-reference was reconstructed by scanning and whose page list was rebuilt from loose page objects.
+  Encrypted documents are still Unsupported_Feature.
+  - A repaired document is copied as the repair read it: each object as the repaired cross-reference finds it,
+    each stream with the data up to the end the repair found and that length as its /Length, and each page with
+    the /Resources, /MediaBox, /CropBox and /Rotate it was read with, under the new document's single page tree.
+    Since these writers emit a complete new document with its own cross-reference table, the copy opens without
+    repair; what the repair could not recover is not in it.
+  - Evidence (D58-01): two pages whose content streams declare wrong lengths, behind a startxref that points
+    nowhere, copied in reverse order, open strictly and draw both pages in full in the new order.
+  - Evidence (D58-02): a page that repair found loose, inheriting its MediaBox from a node the catalog does not
+    reach, is copied at that size and opens strictly.
+  - Evidence (D58-03): a redacted copy and a smaller copy of the damaged document open strictly; the redacted
+    area is black and the other pages are as they were.
