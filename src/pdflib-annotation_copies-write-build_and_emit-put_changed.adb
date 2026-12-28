@@ -5,7 +5,8 @@ procedure Put_Changed (Dict : Objects.Object; Item : Change) is
      ((Key = "V" and then Item.Value_Kind /= Unchanged)
       or else (Key = "AS" and then Length (Item.State) > 0)
       or else (Key = "NeedAppearances" and then Item.Need)
-      or else (Key = "AcroForm" and then Item.Form_Need));
+      or else (Key = "AcroForm" and then (Item.Form_Need or else Item.Form_Sign /= 0))
+      or else ((Key = "Fields" or else Key = "SigFlags") and then Item.Sign_Field /= 0));
    --  Entries an annotation edit writes again (D45, D46).
    function Edited (Key : String) return Boolean is
      ((Key = "AP" and then (Item.Look /= 0 or else Item.Drop_Look))
@@ -103,12 +104,33 @@ begin
       Output.Put ("/Pages");
       Put_Reference (Item.Repage);
    end if;
-   if Item.Form_Need then
+   if Item.Sign_Field /= 0 then
+      declare
+         Old : constant Objects.Object := Objects.Get (Dict, "Fields");
+      begin
+         Output.Put ("/Fields[");
+         if Objects.Kind (Old) = Objects.Array_Object then
+            for I in 1 .. Objects.Length (Old) loop
+               Output.Put (" ");
+               Output.Put_Object (Objects.Element (Old, I));
+            end loop;
+         end if;
+         Put_Reference (Item.Sign_Field);
+         Output.Put ("]/SigFlags 3");
+      end;
+   end if;
+   if Item.Form_Need or else Item.Form_Sign /= 0 then
       declare
          Form : constant Objects.Object := Objects.Get (Dict, "AcroForm");
       begin
          Output.Put ("/AcroForm");
-         Put_Changed (Form, (Need => True, others => <>));
+         if Objects.Kind (Form) = Objects.Dictionary_Object then
+            Put_Changed (Form, (Need => Item.Form_Need, Sign_Field => Item.Form_Sign, others => <>));
+         else
+            Output.Put ("<</Fields[");
+            Put_Reference (Item.Form_Sign);
+            Output.Put ("]/SigFlags 3>>");
+         end if;
       end;
    end if;
    Output.Put (">>");

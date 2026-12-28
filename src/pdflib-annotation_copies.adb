@@ -1,5 +1,7 @@
+with Ada.Calendar.Formatting;
 with Ada.Containers.Ordered_Maps;
 with Ada.Containers.Ordered_Sets;
+with Ada.Strings.Fixed;
 with Ada.Strings.Wide_Wide_Unbounded;
 with Ada.Strings.UTF_Encoding.Wide_Wide_Strings;
 with Pdflib.Internal.Budgets;
@@ -12,7 +14,9 @@ with Pdflib.Internal.Object_Writer;
 with Pdflib.Internal.Objects;
 with Pdflib.Internal.Page_Tree;
 with Pdflib.Internal.Resolver;
+with Pdflib.Internal.Signing;
 with Pdflib.Internal.Sources;
+with Pdflib.Diagnostics;
 with Pdflib.Forms;
 with Pdflib.Metadata;
 with Pdflib.Pages;
@@ -217,6 +221,19 @@ package body Pdflib.Annotation_Copies is
       Write (Doc, Items, Fills, Edit_Vectors.Empty_Vector, Emit, Result, Cancel);
    end Write;
 
+   --  The Write of every overload; Signed tells whether Signing is wanted.
+   procedure Write
+     (Doc     : Documents.Document;
+      Items   : Markup_Vectors.Vector;
+      Fills   : Fill_Vectors.Vector;
+      Edits   : Edit_Vectors.Vector;
+      Signing : Signature_Request;
+      Signed  : Boolean;
+      Emit    : not null access procedure (Data : Byte_Array);
+      Result  : out Status;
+      Cancel  : Cancellation.Token_Access)
+   is separate;
+
    procedure Write
      (Doc    : Documents.Document;
       Items  : Markup_Vectors.Vector;
@@ -225,6 +242,23 @@ package body Pdflib.Annotation_Copies is
       Emit   : not null access procedure (Data : Byte_Array);
       Result : out Status;
       Cancel : Cancellation.Token_Access := null)
-   is separate;
+   is
+   begin
+      Write (Doc, Items, Fills, Edits, (others => <>), False, Emit, Result, Cancel);
+   end Write;
+
+   procedure Write
+     (Doc     : Documents.Document;
+      Items   : Markup_Vectors.Vector;
+      Fills   : Fill_Vectors.Vector;
+      Edits   : Edit_Vectors.Vector;
+      Signing : Signature_Request;
+      Emit    : not null access procedure (Data : Byte_Array);
+      Result  : out Status;
+      Cancel  : Cancellation.Token_Access := null)
+   is
+   begin
+      Write (Doc, Items, Fills, Edits, Signing, True, Emit, Result, Cancel);
+   end Write;
 
 end Pdflib.Annotation_Copies;

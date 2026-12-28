@@ -235,6 +235,9 @@
   rendition actions, Movie annotations, Sound annotations with their sample format and the assets of RichMedia
   annotations, with each annotation's place on its page; `Read_Media` decodes embedded data for the caller.
   Nothing is played, launched or fetched.
+- Signed copies (SPECIFICATION D57): a `Write` of `Pdflib.Annotation_Copies` that takes a
+  `Signature_Request` signs the copy in its update with the key of a PKCS#12 bundle: an invisible signature
+  field on page 1 and a detached CMS SignedData over every byte but the signature, RSA, ECDSA or Ed25519.
 - Smaller copies (SPECIFICATION D56): `Pdflib.Page_Copies.Compactions.Write` emits a new document without
   what nothing uses, with uncompressed and Flate streams compressed again at zlib's best level and, unless
   asked to keep them, images drawn finer than a given resolution scaled down to it.

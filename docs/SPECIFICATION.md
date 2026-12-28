@@ -1847,3 +1847,30 @@ during implementation that refine it.
     inch and an 8 by 8 image drawn large becomes a copy under a tenth of its size without the unused object, the
     large image scaled to 208 by 208 and the small one kept, rendering within 12 levels inside both images;
     keeping images, the copy is still under half the size and the large image keeps its 400 by 400 pixels.
+- D57 (after phase 16, 2026-12-28, at the user's request that a PDF viewer signs documents; amends the plan's
+  deferral of digital signature creation for signed copies only): the `Write` of `Pdflib.Annotation_Copies` that
+  takes a `Signature_Request` signs the copy in the same incremental update as its annotations, values and edits.
+  The source is never changed, the library writes no file, and it keeps neither the bundle nor its password once
+  Write returns; the private key is scrubbed when the call ends.
+  - The signer's PKCS#12 bundle is opened with its password through CryptoLib. Its key signs: RSA with PKCS#1
+    v1.5 and SHA-256, ECDSA P-256 with SHA-256, P-384 with SHA-384, P-521 with SHA-512, and Ed25519 with SHA-512
+    as the digest (RFC 8419, ISO/TS 32002). The certificate whose public key is the key's is the signer's; the
+    others are carried as well. A bundle that does not open, has no key or no certificate for it is
+    Invalid_Argument; another kind of key is Unsupported_Feature.
+  - The update adds an invisible signature field and widget on page 1 (/FT /Sig, /Rect [0 0 0 0], /F 132), named
+    as asked or the first SignatureN the form does not use, and joins it to the form's /Fields with /SigFlags 3,
+    making a form when there is none. Its signature dictionary is /Filter /Adobe.PPKLite, /SubFilter
+    /adbe.pkcs7.detached, with /M, the signer's common name as /Name and the given /Reason and /Location.
+  - /Contents is reserved as zeros and /ByteRange as ten-digit numbers; once the update is complete they are
+    filled in: the range is every byte of the copy but /Contents with its delimiters, and /Contents is a DER CMS
+    SignedData without content, whose signer is named by issuer and serial number and whose signed attributes are
+    the content type, the message digest of the range, the signing time and the ESS signing certificate v2.
+  - An encrypted document is Unsupported_Feature, since /Contents is never encrypted and the update would encrypt
+    it. A form whose /Fields is not an array is Unsupported_Feature.
+  - Evidence (D57-01..03): copies signed with RSA, P-256, P-384 and Ed25519 bundles made with CryptoLib read
+    through Pdflib.Signatures as one intact signature covering the whole copy, with the digest, field, signer,
+    reason and place given, the source's bytes unchanged in front; a changed byte reads as altered. A second
+    signature in a later copy covers it and leaves the first intact over its earlier revision, each under the
+    first free name, in a form that keeps its text field. A wrong password, no bundle, a bad time, a name with a
+    period, a name the form uses and an encrypted document are refused. Poppler 24.02's pdfsig reads the RSA,
+    P-256 and P-384 signatures as valid and OpenSSL 3.0 verifies the P-256 one; neither can check Ed25519 in CMS.

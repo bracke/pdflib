@@ -254,4 +254,47 @@ package Pdflib.Annotation_Copies is
       Result : out Status;
       Cancel : Cancellation.Token_Access := null);
 
+   --  A signature to add to the copy (SPECIFICATION D57).
+   --  @field Bundle The signer's PKCS#12 file, its bytes as Latin-1 characters.
+   --  @field Password The bundle's password. The library keeps neither once Write returns.
+   --  @field Field_Name The new signature field's name, UTF-8 without periods; empty for the first of
+   --  Signature1, Signature2 and so on that the form does not use.
+   --  @field Reason Why the document is signed, UTF-8; may be empty.
+   --  @field Location Where it is signed, UTF-8; may be empty.
+   --  @field Time When it is signed, YYYYMMDDHHMMSS in UTC; blanks for now.
+   type Signature_Request is record
+      Bundle     : Ada.Strings.Unbounded.Unbounded_String;
+      Password   : Ada.Strings.Unbounded.Unbounded_String;
+      Field_Name : Ada.Strings.Unbounded.Unbounded_String;
+      Reason     : Ada.Strings.Unbounded.Unbounded_String;
+      Location   : Ada.Strings.Unbounded.Unbounded_String;
+      Time       : String (1 .. 14) := [others => ' '];
+   end record;
+
+   --  Emits the document with the annotations, values and edits as the other Write does, signed in the same
+   --  update (SPECIFICATION D57): an invisible signature field on page 1 whose signature dictionary holds a
+   --  detached CMS SignedData (adbe.pkcs7.detached) over every byte of the copy but the signature itself,
+   --  made with the bundle's RSA, P-256, P-384, P-521 or Ed25519 key and carrying its certificates.
+   --  @param Doc As for the other Write.
+   --  @param Items Annotations to add; may be empty.
+   --  @param Fills Field values; may be empty.
+   --  @param Edits Changes to annotations already in the document; may be empty.
+   --  @param Signing The signature.
+   --  @param Emit As for the other Write.
+   --  @param Result As for the other Write, and also Invalid_Argument for a bundle that does not open with
+   --  the password or holds no private key or no certificate for it, a field name that is not UTF-8, is
+   --  empty after its periods or is already a field of the form, or a time that is not 14 digits;
+   --  Unsupported_Feature for an encrypted document, a key of another kind, or a form whose /Fields is not
+   --  an array.
+   --  @param Cancel Optional cooperative cancellation.
+   procedure Write
+     (Doc     : Documents.Document;
+      Items   : Markup_Vectors.Vector;
+      Fills   : Fill_Vectors.Vector;
+      Edits   : Edit_Vectors.Vector;
+      Signing : Signature_Request;
+      Emit    : not null access procedure (Data : Byte_Array);
+      Result  : out Status;
+      Cancel  : Cancellation.Token_Access := null);
+
 end Pdflib.Annotation_Copies;

@@ -18,6 +18,12 @@ procedure Build_And_Emit (State : not null Internal.Document_State.State_Access)
    Complete : constant Boolean := State.Repaired or else Index.Reconstructed;
    --  The Helvetica font object of this update, once made.
    Font : Objects.Object_Number := 0;
+   --  The signature (D57): its key, its field and dictionary, where in the update its byte range's last three
+   --  numbers start and its /Contents begins with '<', and how many bytes /Contents has room for.
+   Signer : Internal.Signing.Signer;
+   Signature_Field, Signature_Dict : Objects.Object_Number := 0;
+   Range_At, Contents_At : Natural := 0;
+   Room : Natural := 0;
 
    function Here return Byte_Count is (Base + Byte_Count (Update.Length));
 
@@ -639,6 +645,10 @@ procedure Build_And_Emit (State : not null Internal.Document_State.State_Access)
       --  A new /C (D46).
       Recolour   : Boolean := False;
       Colour     : Annotation_Copies.Colour := (0.0, 0.0, 0.0);
+      --  For a form dictionary, a new signature field to add to /Fields, with /SigFlags 3 (D57), or 0.
+      Sign_Field : Objects.Object_Number := 0;
+      --  For the catalog of a form that is not an indirect object, the same, or 0.
+      Form_Sign  : Objects.Object_Number := 0;
    end record;
    package Change_Maps is new Ada.Containers.Ordered_Maps (Objects.Object_Number, Change);
    Changes : Change_Maps.Map;
@@ -710,6 +720,150 @@ procedure Build_And_Emit (State : not null Internal.Document_State.State_Access)
       end loop;
    end Put_Changes;
 
+   --  Signing (D57) ---------------------------------------------------------------------------------
+
+   --  The numbers of the signature field and dictionary, the field on page 1, and the form's /Fields to name it.
+   procedure Plan_Signature (Walk : in out Internal.Resolver.Traversal) is
+      Root_Form : constant Objects.Object := Objects.Get (State.Catalog, "AcroForm");
+      Catalog : constant Objects.Reference :=
+        (if State.Found_Catalog.Number /= 0 then State.Found_Catalog
+         else Objects.Reference_Value (Objects.Get (Trailer, "Root")));
+      Form : Objects.Object;
+      Ref : Objects.Reference;
+      Item : Change;
+   begin
+      Walk.Direct (Root_Form, Form, Result);
+      if Result /= Success then
+         return;
+      elsif Objects.Kind (Form) = Objects.Dictionary_Object
+        and then Objects.Kind (Objects.Get (Form, "Fields")) not in Objects.Array_Object | Objects.Null_Object
+      then
+         Result := Unsupported_Feature;
+         return;
+      elsif Objects.Kind (Form) not in Objects.Dictionary_Object | Objects.Null_Object then
+         Result := Invalid_Document;
+         return;
+      end if;
+      Allocate (Signature_Field);
+      Allocate (Signature_Dict);
+      if not Added.Contains (1) then
+         Added.Insert (1, Number_Vectors.Empty_Vector);
+      end if;
+      Added (1).Append (Signature_Field);
+      if Objects.Kind (Root_Form) = Objects.Reference_Object then
+         Ref := Objects.Reference_Value (Root_Form);
+         Item := Change_Of (Ref);
+         Item.Sign_Field := Signature_Field;
+      else
+         Ref := Catalog;
+         Item := Change_Of (Ref);
+         Item.Form_Sign := Signature_Field;
+      end if;
+      Store (Ref, Item);
+   end Plan_Signature;
+
+   --  The invisible signature field on page 1, and its signature dictionary with room for the signature.
+   procedure Put_Signature is
+      Page_One : constant Objects.Reference := Internal.Page_Tree.Element (State.Pages, 1).Ref;
+      Valid : Boolean;
+      procedure Put_Text (Key, Text : String) is
+      begin
+         if Text'Length > 0 then
+            Output.Put_Name (Key);
+            Output.Put_Hex (Text_String (Text, Valid));
+         end if;
+      end Put_Text;
+   begin
+      Room := Internal.Signing.Most_Bytes (Signer);
+      Begin_Object (Signature_Field);
+      Output.Put ("<</Type/Annot/Subtype/Widget/FT/Sig/F 132/Rect[0 0 0 0]/P");
+      Put_Reference (Page_One.Number, Page_One.Generation);
+      Put_Text ("T", To_String (Chosen_Name));
+      Output.Put ("/V");
+      Put_Reference (Signature_Dict);
+      Output.Put (">>");
+      End_Object;
+      Begin_Object (Signature_Dict);
+      Output.Put ("<</Type/Sig/Filter/Adobe.PPKLite/SubFilter/adbe.pkcs7.detached/ByteRange[0 ");
+      Range_At := Update.Length;
+      Output.Put ("0000000000 0000000000 0000000000]/Contents<");
+      Contents_At := Update.Length;
+      Output.Put (String'(1 .. 2 * Room => '0'));
+      Output.Put (">/M");
+      Output.Put_Hex (Latin_1 ("D:" & Signed_At & "Z"));
+      Put_Text ("Name", Internal.Signing.Name (Signer));
+      Put_Text ("Reason", To_String (Signing.Reason));
+      Put_Text ("Location", To_String (Signing.Location));
+      Output.Put (">>");
+      End_Object;
+   end Put_Signature;
+
+   --  Fills in the finished update's byte range, then signs the source and the update but /Contents.
+   procedure Sign_Update (Data : Internal.Byte_Buffers.Owned) is
+      Bytes : constant Internal.Byte_Array_Access := Data.Data;
+      Total : constant Byte_Count := Base + Byte_Count (Data.Length);
+      Start : constant Byte_Count := Base + Byte_Count (Contents_At) - 1;
+      After : constant Byte_Count := Start + 2 + 2 * Byte_Count (Room);
+      Hash : Internal.Signing.Hasher;
+      Chunk : Byte_Array (1 .. Chunk_Bytes);
+      Offset : Byte_Count := 0;
+      Value : Unbounded_String;
+      Hex : constant String := "0123456789ABCDEF";
+      procedure Put_Number (First : Positive; Number : Byte_Count) is
+         Text : constant String := Padded (Number, 10);
+      begin
+         for I in Text'Range loop
+            Bytes (First + I - Text'First) := Character'Pos (Text (I));
+         end loop;
+      end Put_Number;
+   begin
+      if Total >= 10_000_000_000 then
+         Result := Resource_Limit_Exceeded;
+         return;
+      end if;
+      Put_Number (Range_At + 1, Start);
+      Put_Number (Range_At + 12, After);
+      Put_Number (Range_At + 23, Total - After);
+      Internal.Signing.Start (Hash, Internal.Signing.Digest_Of (Signer));
+      while Result = Success and then Offset < Base loop
+         declare
+            Part : Byte_Array renames Chunk (1 .. Natural (Byte_Count'Min (Chunk_Bytes, Base - Offset)));
+         begin
+            Op.Charge ((Part'Length + 63) / 64, Result);
+            if Result = Success then
+               Result := Op.Poll;
+            end if;
+            if Result = Success then
+               Source.Read_At (Offset, Part, Result);
+            end if;
+            if Result = Success then
+               Internal.Signing.Add (Hash, Part);
+               Offset := Offset + Part'Length;
+            end if;
+         end;
+      end loop;
+      if Result /= Success then
+         return;
+      end if;
+      Internal.Signing.Add (Hash, Bytes (1 .. Contents_At - 1));
+      Internal.Signing.Add (Hash, Bytes (Contents_At + 2 + 2 * Room .. Data.Length));
+      Internal.Signing.Sign (Signer, Internal.Signing.Digest (Hash), Signed_At, Value, Result);
+      if Result = Success and then Length (Value) > Room then
+         Result := Resource_Limit_Exceeded;
+      end if;
+      if Result /= Success then
+         return;
+      end if;
+      for I in 1 .. Length (Value) loop
+         declare
+            Code : constant Natural := Character'Pos (Element (Value, I));
+         begin
+            Bytes (Contents_At + 2 * I - 1) := Character'Pos (Hex (Code / 16 + 1));
+            Bytes (Contents_At + 2 * I) := Character'Pos (Hex (Code mod 16 + 1));
+         end;
+      end loop;
+   end Sign_Update;
+
    --  A page list rebuilt from loose pages (D53): the catalog's /Pages names a new tree node.
    procedure Repage is
       Catalog : constant Objects.Reference :=
@@ -773,6 +927,9 @@ procedure Build_And_Emit (State : not null Internal.Document_State.State_Access)
       if Result = Success then
          Put_Edits (Walk);
       end if;
+      if Result = Success and then Signed then
+         Plan_Signature (Walk);
+      end if;
       if Result = Success and then State.Pages_Rebuilt then
          Repage;
       end if;
@@ -783,6 +940,9 @@ procedure Build_And_Emit (State : not null Internal.Document_State.State_Access)
          return;
       end if;
       Put_Annotations;
+      if Signed then
+         Put_Signature;
+      end if;
       Put_Pages (Walk);
       if Result = Success then
          if Complete then
@@ -845,6 +1005,16 @@ begin
    elsif not Source.Current then
       Result := IO_Error;
       return;
+   elsif Signed and then Objects.Has_Key (Trailer, "Encrypt") then
+      --  A signature's /Contents is never encrypted, which an update encrypting its strings cannot write.
+      Result := Unsupported_Feature;
+      return;
+   end if;
+   if Signed then
+      Internal.Signing.Open (Signer, To_String (Signing.Bundle), To_String (Signing.Password), Result);
+      if Result /= Success then
+         return;
+      end if;
    end if;
    Internal.Document_State.Begin_Query (State, Op, Cancel, Result);
    if Result /= Success then
@@ -863,6 +1033,9 @@ begin
    end if;
    if Result = Success then
       Update.Finish (Finished, Result);
+   end if;
+   if Result = Success and then Signed then
+      Sign_Update (Finished);
    end if;
    if Result = Success then
       Copy (Finished);

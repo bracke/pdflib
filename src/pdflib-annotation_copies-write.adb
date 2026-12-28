@@ -1,12 +1,14 @@
 separate (Pdflib.Annotation_Copies)
 procedure Write
-  (Doc    : Documents.Document;
-   Items  : Markup_Vectors.Vector;
-   Fills  : Fill_Vectors.Vector;
-   Edits  : Edit_Vectors.Vector;
-   Emit   : not null access procedure (Data : Byte_Array);
-   Result : out Status;
-   Cancel : Cancellation.Token_Access := null)
+  (Doc     : Documents.Document;
+   Items   : Markup_Vectors.Vector;
+   Fills   : Fill_Vectors.Vector;
+   Edits   : Edit_Vectors.Vector;
+   Signing : Signature_Request;
+   Signed  : Boolean;
+   Emit    : not null access procedure (Data : Byte_Array);
+   Result  : out Status;
+   Cancel  : Cancellation.Token_Access)
 is
    LF : constant String := [1 => ASCII.LF];
    --  Entries whose points move with a reframed annotation (D46).
@@ -53,6 +55,64 @@ is
       end loop;
    end Read_Transforms;
 
+   --  The signature field's name, and when it is signed (D57).
+   Chosen_Name : Unbounded_String;
+   Signed_At : String (1 .. 14) := Signing.Time;
+
+   --  The name the new signature field gets: the one asked for, or the first SignatureN the form does not use.
+   procedure Choose_Name is
+      Form : Forms.Form_Info;
+      Fields : Forms.Field_List;
+      Messages : Diagnostics.Diagnostic_List;
+      --  Whether a field is named Name, or is under a field so named.
+      function Used (Name : String) return Boolean is
+      begin
+         for I in 1 .. Fields.Length loop
+            declare
+               Full : constant String :=
+                 Ada.Strings.UTF_Encoding.Wide_Wide_Strings.Encode
+                   (Ada.Strings.Wide_Wide_Unbounded.To_Wide_Wide_String (Fields.Element (I).Full_Name));
+            begin
+               if Full = Name or else (Full'Length > Name'Length
+                                       and then Full (Full'First .. Full'First + Name'Length) = Name & ".")
+               then
+                  return True;
+               end if;
+            end;
+         end loop;
+         return False;
+      end Used;
+   begin
+      if Signed_At = [1 .. 14 => ' '] then
+         declare
+            Image : constant String := Ada.Calendar.Formatting.Image (Ada.Calendar.Clock);
+         begin
+            Signed_At := Image (1 .. 4) & Image (6 .. 7) & Image (9 .. 10) & Image (12 .. 13) & Image (15 .. 16)
+              & Image (18 .. 19);
+         end;
+      end if;
+      Forms.Get_Fields (Doc, Form, Fields, Messages, Result, Cancel);
+      if Result /= Success then
+         return;
+      elsif Length (Signing.Field_Name) > 0 then
+         Chosen_Name := Signing.Field_Name;
+         if Used (To_String (Chosen_Name)) then
+            Result := Invalid_Argument;
+         end if;
+         return;
+      end if;
+      for N in 1 .. Fields.Length + 1 loop
+         declare
+            Name : constant String := "Signature" & Ada.Strings.Fixed.Trim (N'Image, Ada.Strings.Left);
+         begin
+            if not Used (Name) then
+               Chosen_Name := To_Unbounded_String (Name);
+               return;
+            end if;
+         end;
+      end loop;
+   end Choose_Name;
+
    procedure Build_And_Emit (State : not null Internal.Document_State.State_Access) is separate;
 
    --  A frame or colour edit names something to change, and its frame is finite and at least a point wide and high.
@@ -68,23 +128,36 @@ is
      (Natural (Edits.Length) <= Max_Edits
       and then (for all E of Edits => E.Page <= Count and then Valid_Text (E.Contents) and then Valid_Edit (E)));
 
+   --  The signature's texts are UTF-8, its name has a part after its periods, and its time is digits.
+   function Valid_Signing return Boolean is
+     (Ada.Strings.Unbounded.Length (Signing.Bundle) > 0
+      and then Valid_Text (Signing.Field_Name) and then Valid_Text (Signing.Reason)
+      and then Valid_Text (Signing.Location)
+      and then Ada.Strings.Fixed.Index (To_String (Signing.Field_Name), ".") = 0
+      and then (Signing.Time = [1 .. 14 => ' '] or else (for all C of Signing.Time => C in '0' .. '9')));
+
 begin
    Result := Invalid_Argument;
    if not Doc.Is_Open then
       Result := Invalid_State;
       return;
-   elsif (Items.Is_Empty and then Fills.Is_Empty and then Edits.Is_Empty) or else Natural (Items.Length) > Max_Markups
+   elsif (not Signed and then Items.Is_Empty and then Fills.Is_Empty and then Edits.Is_Empty)
+     or else Natural (Items.Length) > Max_Markups
      or else not (for all M of Items => Valid_Markup (M, Count))
      or else Natural (Fills.Length) > Max_Fills
      or else not (for all F of Fills => Length (F.Name) > 0 and then Valid_Text (F.Name) and then Valid_Text (F.Value))
      or else (for some I in 1 .. Natural (Fills.Length) =>
                 (for some J in I + 1 .. Natural (Fills.Length) => Fills (I).Name = Fills (J).Name))
      or else not Valid_Edits
+     or else (Signed and then not Valid_Signing)
    then
       return;
    end if;
    Result := Success;
    Read_Transforms;
+   if Result = Success and then Signed then
+      Choose_Name;
+   end if;
    if Result = Success then
       Build_And_Emit (Internal.Document_State.Get (Doc));
    end if;
