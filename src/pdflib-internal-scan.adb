@@ -134,9 +134,7 @@ package body Pdflib.Internal.Scan is
       begin
          if not Touched.Empty then
             for Y in Touched.Y0 .. Touched.Y1 loop
-               for X in Touched.X0 .. Touched.X1 loop
-                  Target (Y * Area.Width + X) := 0;
-               end loop;
+               Target (Y * Area.Width + Touched.X0 .. Y * Area.Width + Touched.X1) := [others => 0];
             end loop;
          end if;
          Touched := (Empty => True, others => 0);
@@ -168,32 +166,44 @@ package body Pdflib.Internal.Scan is
       end Build_Edges;
 
       --  Covers the sample columns First .. Stop - 1 of sample row Bit_Row in pixel row Pixel_Row.
+      --  Both lie within Col_Low .. Col_High, so that they count from the area's left edge.
       procedure Cover_Span (First, Stop : Long_Long_Integer; Pixel_Row, Bit_Row : Natural) is
-         Col : Long_Long_Integer := First;
+         --  The samples Low .. High - 1 of a pixel's row.
+         function Samples (Low, High : Natural) return Unsigned_64 is
+           (Shift_Left (Shift_Left (Unsigned_64'(1), High - Low) - 1, Bit_Row + Low));
       begin
-         while Col < Stop loop
-            declare
-               Pixel     : constant Long_Long_Integer := Floor_Div (Col, LG);
-               Pixel_End : constant Long_Long_Integer := Long_Long_Integer'Min (Stop, (Pixel + 1) * LG);
-               Low       : constant Natural := Natural (Col - Pixel * LG);
-               High      : constant Natural := Natural (Pixel_End - Pixel * LG);
-               Bits      : constant Unsigned_64 :=
-                 Shift_Left (Shift_Left (Unsigned_64'(1), High - Low) - 1, Bit_Row + Low);
-               Local_X   : constant Natural := Natural (Pixel - Long_Long_Integer (Area.X0));
-               Index     : constant Natural := Pixel_Row * Area.Width + Local_X;
-            begin
-               Target (Index) := Target (Index) or Bits;
-               if New_Box.Empty then
-                  New_Box := (False, Local_X, Pixel_Row, Local_X, Pixel_Row);
-               else
-                  New_Box.X0 := Natural'Min (New_Box.X0, Local_X);
-                  New_Box.X1 := Natural'Max (New_Box.X1, Local_X);
-                  New_Box.Y0 := Natural'Min (New_Box.Y0, Pixel_Row);
-                  New_Box.Y1 := Natural'Max (New_Box.Y1, Pixel_Row);
-               end if;
-               Col := Pixel_End;
-            end;
-         end loop;
+         if Stop <= First then
+            return;
+         end if;
+         declare
+            From   : constant Natural := Natural (First - Col_Low);
+            Last   : constant Natural := Natural (Stop - 1 - Col_Low);
+            Left   : constant Natural := From / Grid;
+            Right  : constant Natural := Last / Grid;
+            Start  : constant Natural := Pixel_Row * Area.Width;
+            Low    : constant Natural := From - Left * Grid;
+            High   : constant Natural := Last - Right * Grid + 1;
+            Across : constant Unsigned_64 := Samples (0, Grid);
+         begin
+            if Left = Right then
+               Target (Start + Left) := Target (Start + Left) or Samples (Low, High);
+            else
+               Target (Start + Left) := Target (Start + Left) or Samples (Low, Grid);
+               --  The pixels between are covered from side to side.
+               for Pixel of Target (Start + Left + 1 .. Start + Right - 1) loop
+                  Pixel := Pixel or Across;
+               end loop;
+               Target (Start + Right) := Target (Start + Right) or Samples (0, High);
+            end if;
+            if New_Box.Empty then
+               New_Box := (False, Left, Pixel_Row, Right, Pixel_Row);
+            else
+               New_Box.X0 := Natural'Min (New_Box.X0, Left);
+               New_Box.X1 := Natural'Max (New_Box.X1, Right);
+               New_Box.Y0 := Natural'Min (New_Box.Y0, Pixel_Row);
+               New_Box.Y1 := Natural'Max (New_Box.Y1, Pixel_Row);
+            end if;
+         end;
       end Cover_Span;
 
       --  Fills sample row Row from the Live active edges.

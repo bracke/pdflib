@@ -2,6 +2,8 @@
 
 ## 0.1.0-dev (unreleased; not release-ready, see docs/ROADMAP.md B7 and B8)
 
+- Shapes and clips that cover much of a page fill their inner pixels as one run: pages with many clips draw
+  several times faster, with the same pixels.
 - ada_quality evidence: the gate's last step writes `coverage/gcov-summary.txt` (`tools/evidence`, its own
   crate since it depends on ada_quality), which ada_quality's TST-03 reads; skipped on CI and wherever no
   ada_quality checkout is beside pdflib. 29 of 33 ada_quality indicators pass (B8).

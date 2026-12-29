@@ -500,9 +500,16 @@ is
       end if;
       if not Touched.Empty then
          for Y in Touched.Y0 .. Touched.Y1 loop
-            for X in Touched.X0 .. Touched.X1 loop
-               Fresh (Y * Area.Width + X) := Scratch (Y * Area.Width + X) and Top (Y * Area.Width + X);
-            end loop;
+            declare
+               subtype Across is Natural range Y * Area.Width + Touched.X0 .. Y * Area.Width + Touched.X1;
+               To    : Scan.Mask_Array renames Fresh (Across);
+               Shape : Scan.Mask_Array renames Scratch (Across);
+               Clip  : Scan.Mask_Array renames Top (Across);
+            begin
+               for Index in Across loop
+                  To (Index) := Shape (Index) and Clip (Index);
+               end loop;
+            end;
          end loop;
       end if;
       Clips.Append (Fresh);
