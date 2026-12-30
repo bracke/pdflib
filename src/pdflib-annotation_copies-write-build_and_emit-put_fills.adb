@@ -223,15 +223,10 @@ procedure Put_Fills (Walk : in out Internal.Resolver.Traversal) is
          Content : constant String := Internal.Field_Text.Content
            (Text, To_String (Field.DA), Width, Height, Field.Q,
             (Field.Flags / Forms.Multiline_Flag) mod 2 = 1 and then Objects.Is_Name (Field.Kind, "Tx"),
-            Missing);
+            Missing, (if Embedded then Face'Access else null), Display);
       begin
          Lossy := Lossy or else Missing;
-         if Font = 0 then
-            Allocate (Font);
-            Begin_Object (Font);
-            Output.Put ("<</Type/Font/Subtype/Type1/BaseFont/Helvetica/Encoding/WinAnsiEncoding>>");
-            End_Object;
-         end if;
+         Need_Font;
          Allocate (Item.Look);
          Begin_Object (Item.Look);
          Output.Put ("<</Type/XObject/Subtype/Form/BBox[0 0 ");

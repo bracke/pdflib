@@ -47,22 +47,9 @@ function Stamp_Content (Choice : Positive; Width, Height, Unit : Long_Float) ret
    procedure Glyphs (Text : Wide_Wide_String; Coded : out Ada.Strings.Unbounded.Unbounded_String;
                      Width : out Long_Float)
    is
-      Hex : constant String := "0123456789ABCDEF";
-      Units : constant Long_Float := Long_Float (Textrender.Fonts.Units_Per_Em (Face));
    begin
-      Coded := Ada.Strings.Unbounded.To_Unbounded_String ("<");
-      Width := 0.0;
-      for C of Text loop
-         declare
-            G : constant Natural := Glyph_Of (C);
-         begin
-            Ada.Strings.Unbounded.Append
-              (Coded, [Hex (1 + G / 4096 mod 16), Hex (1 + G / 256 mod 16), Hex (1 + G / 16 mod 16),
-                       Hex (1 + G mod 16)]);
-            Width := Width + Long_Float (Textrender.Fonts.Advance_Width (Face, G)) / Units;
-         end;
-      end loop;
-      Ada.Strings.Unbounded.Append (Coded, ">");
+      Coded := Ada.Strings.Unbounded.To_Unbounded_String (Face.Shown (Text));
+      Width := Face.Width (Text);
    end Glyphs;
 
    Margin : constant Long_Float := Long_Float'Min (36.0 / Unit, Long_Float'Min (Width, Height) / 8.0);

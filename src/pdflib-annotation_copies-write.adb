@@ -1,3 +1,5 @@
+with Pdflib.Internal.Embedded_Fonts;
+
 separate (Pdflib.Annotation_Copies)
 procedure Write
   (Doc     : Documents.Document;
@@ -8,8 +10,14 @@ procedure Write
    Signed  : Boolean;
    Emit    : not null access procedure (Data : Byte_Array);
    Result  : out Status;
-   Cancel  : Cancellation.Token_Access)
+   Cancel  : Cancellation.Token_Access;
+   Font    : Appearance_Font)
 is
+   --  With a font file (D65): its face, and how lines are put in the order they are shown.
+   Embedded : constant Boolean := Length (Font.Font_File) > 0;
+   Face : aliased Internal.Embedded_Fonts.Face;
+   Display : constant Internal.Embedded_Fonts.Display_Function :=
+     Internal.Embedded_Fonts.Display_Function (Font.Display);
    LF : constant String := [1 => ASCII.LF];
    --  Entries whose points move with a reframed annotation (D46).
    subtype Mapped_Index is Positive range 1 .. 6;
@@ -154,6 +162,12 @@ begin
       return;
    end if;
    Result := Success;
+   if Embedded then
+      Face.Load (To_String (Font.Font_File), Max_Font_File, Result);
+      if Result /= Success then
+         return;
+      end if;
+   end if;
    Read_Transforms;
    if Result = Success and then Signed then
       Choose_Name;

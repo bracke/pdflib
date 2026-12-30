@@ -2033,3 +2033,21 @@ during implementation that refine it.
     glyphs in order and the widths used, and its text reads back as omega and alef. A letter the font lacks, a
     missing file and a file that is not a font are refused; a protected copy keeps the font encrypted. Drawing
     the glyphs in reverse fails the order check, and mapping every glyph to a space fails the read-back.
+- D65 (after phase 16, 2026-12-30, at the user's request that comments and form values take other alphabets than
+  Latin): `Annotation_Copies.Write` takes an `Appearance_Font`, a TrueType font file and a display function, and
+  draws the appearances of new free texts, stamps and filled text and choice fields in that font, embedded in the
+  update as D64 embeds a stamp font (`Internal.Embedded_Fonts`, which D64's copies now use too).
+  - The text is laid out as before (D42), lines broken in reading order; each line is then passed to the display
+    function, when given, and drawn as the glyphs it returns. /Contents, /DA and field values keep the text as
+    given, so other readers read it in reading order.
+  - The font's objects are numbered when the update first draws text and written after everything else, with the
+    widths and ToUnicode entries of the glyphs drawn. A character the font lacks is left out of the drawing; a
+    filled field with one is marked for other readers to draw again (/NeedAppearances), as one WinAnsi cannot hold
+    is in Helvetica.
+  - A font file that is missing, larger than `Max_Font_File`, not a font or without TrueType outlines is
+    Unsupported_Feature, and nothing is emitted.
+  - Evidence (D65-01): a text field, a free text and a stamp in a font with digits, omega and alef, with a display
+    function that reverses each line: the copy holds the font, the field's value, the free text and the stamp are
+    drawn reversed, the field keeps its value in reading order, the choice field the font cannot draw asks for
+    appearances, and the page draws strictly; a missing font is refused. Ignoring the display function fails the
+    order checks, and leaving the font's objects out fails the drawing.

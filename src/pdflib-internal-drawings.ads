@@ -1,3 +1,4 @@
+with Pdflib.Internal.Embedded_Fonts;
 with Pdflib.Annotation_Copies;
 with Pdflib.Geometry;
 
@@ -44,8 +45,13 @@ package Pdflib.Internal.Drawings is
    --  The appearance content stream, in canonical page space.
    --  @param Item A valid drawn markup.
    --  @param Box Its Bounds.
-   --  @return The content; a free text character WinAnsiEncoding cannot hold is shown as '?'.
-   function Content (Item : Annotation_Copies.Markup; Box : Geometry.Rectangle) return String
-   with Pre => Item.Kind in Drawn_Kind;
+   --  @param Font A loaded face to draw text in instead of Helvetica (D65); null for Helvetica.
+   --  @param Display With Font: puts each line in the order it is shown; null to show lines as they are.
+   --  @return The content; in Helvetica, a character WinAnsiEncoding cannot hold is shown as '?'.
+   function Content
+     (Item : Annotation_Copies.Markup; Box : Geometry.Rectangle;
+      Font : access constant Embedded_Fonts.Face := null; Display : Embedded_Fonts.Display_Function := null)
+      return String
+   with Pre => Item.Kind in Drawn_Kind, SPARK_Mode => Off;
 
 end Pdflib.Internal.Drawings;

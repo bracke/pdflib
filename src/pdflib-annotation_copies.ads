@@ -109,6 +109,28 @@ package Pdflib.Annotation_Copies is
 
    --  At most this many annotations in one call.
    Max_Markups : constant := 4_096;
+
+   --  Text as it is to be shown, left to right: shaped and reordered (SPECIFICATION D65).
+   --  @param Text One line, in reading order.
+   --  @return The line in the order it is shown.
+   type Display_Function is access function (Text : Wide_Wide_String) return Wide_Wide_String;
+
+   --  The font new free texts, stamps and filled fields are drawn in (SPECIFICATION D65).
+   --  @field Font_File A TrueType font file, at most Max_Font_File bytes, embedded in the update and drawn in
+   --  instead of Helvetica, so the text may hold any character it has; empty for Helvetica.
+   --  @field Display With a font: puts each line of text in the order it is shown, as a caller that knows how
+   --  to shape and reorder it does; null to draw lines as they are. Only the drawing is reordered: /Contents
+   --  and field values keep the text as given.
+   type Appearance_Font is record
+      Font_File : Ada.Strings.Unbounded.Unbounded_String;
+      Display   : Display_Function;
+   end record;
+
+   --  Helvetica.
+   No_Font : constant Appearance_Font := (others => <>);
+
+   --  The most bytes an appearance font file may have.
+   Max_Font_File : constant := 32 * 1_048_576;
    --  At most this many quads in one highlight.
    Max_Quads : constant := 4_096;
    --  At most this many strokes in one ink annotation.
@@ -250,8 +272,10 @@ package Pdflib.Annotation_Copies is
    --  of the page's /Annots, an annotation edited twice, text that is not UTF-8 or
    --  too long, a widget or pop-up annotation, removing a locked annotation (/F
    --  bit 8) or replacing the text of one whose contents are locked (/F bit 10);
-   --  Unsupported_Feature for an annotation that is not an indirect object.
+   --  Unsupported_Feature for an annotation that is not an indirect object, or a
+   --  font file that is missing, larger than Max_Font_File or not a TrueType font.
    --  @param Cancel Optional cooperative cancellation.
+   --  @param Font The font new free texts, stamps and filled fields are drawn in.
    procedure Write
      (Doc    : Documents.Document;
       Items  : Markup_Vectors.Vector;
@@ -259,7 +283,8 @@ package Pdflib.Annotation_Copies is
       Edits  : Edit_Vectors.Vector;
       Emit   : not null access procedure (Data : Byte_Array);
       Result : out Status;
-      Cancel : Cancellation.Token_Access := null);
+      Cancel : Cancellation.Token_Access := null;
+      Font   : Appearance_Font := No_Font);
 
    --  A signature to add to the copy (SPECIFICATION D57).
    --  @field Bundle The signer's PKCS#12 file, its bytes as Latin-1 characters.
@@ -294,6 +319,7 @@ package Pdflib.Annotation_Copies is
    --  Unsupported_Feature for a key of another kind, or a form whose /Fields is not an array. In an
    --  encrypted document the signature's strings are encrypted with the document's key, its /Contents not.
    --  @param Cancel Optional cooperative cancellation.
+   --  @param Font As for the other Write.
    procedure Write
      (Doc     : Documents.Document;
       Items   : Markup_Vectors.Vector;
@@ -302,6 +328,7 @@ package Pdflib.Annotation_Copies is
       Signing : Signature_Request;
       Emit    : not null access procedure (Data : Byte_Array);
       Result  : out Status;
-      Cancel  : Cancellation.Token_Access := null);
+      Cancel  : Cancellation.Token_Access := null;
+      Font    : Appearance_Font := No_Font);
 
 end Pdflib.Annotation_Copies;

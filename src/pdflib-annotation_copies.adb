@@ -220,7 +220,7 @@ package body Pdflib.Annotation_Copies is
       Cancel : Cancellation.Token_Access := null)
    is
    begin
-      Write (Doc, Items, Fills, Edit_Vectors.Empty_Vector, Emit, Result, Cancel);
+      Write (Doc, Items, Fills, Edit_Vectors.Empty_Vector, Emit, Result, Cancel, No_Font);
    end Write;
 
    --  The Write of every overload; Signed tells whether Signing is wanted.
@@ -233,7 +233,8 @@ package body Pdflib.Annotation_Copies is
       Signed  : Boolean;
       Emit    : not null access procedure (Data : Byte_Array);
       Result  : out Status;
-      Cancel  : Cancellation.Token_Access)
+      Cancel  : Cancellation.Token_Access;
+      Font    : Appearance_Font)
    is separate;
 
    procedure Write
@@ -243,10 +244,11 @@ package body Pdflib.Annotation_Copies is
       Edits  : Edit_Vectors.Vector;
       Emit   : not null access procedure (Data : Byte_Array);
       Result : out Status;
-      Cancel : Cancellation.Token_Access := null)
+      Cancel : Cancellation.Token_Access := null;
+      Font   : Appearance_Font := No_Font)
    is
    begin
-      Write (Doc, Items, Fills, Edits, (others => <>), False, Emit, Result, Cancel);
+      Write (Doc, Items, Fills, Edits, (others => <>), False, Emit, Result, Cancel, Font);
    end Write;
 
    procedure Write
@@ -257,10 +259,11 @@ package body Pdflib.Annotation_Copies is
       Signing : Signature_Request;
       Emit    : not null access procedure (Data : Byte_Array);
       Result  : out Status;
-      Cancel  : Cancellation.Token_Access := null)
+      Cancel  : Cancellation.Token_Access := null;
+      Font    : Appearance_Font := No_Font)
    is
    begin
-      Write (Doc, Items, Fills, Edits, Signing, True, Emit, Result, Cancel);
+      Write (Doc, Items, Fills, Edits, Signing, True, Emit, Result, Cancel, Font);
    end Write;
 
 end Pdflib.Annotation_Copies;

@@ -1,6 +1,8 @@
+with Pdflib.Internal.Embedded_Fonts;
+
 --  Appearance streams for filled text and choice fields (SPECIFICATION D42):
---  the value set in Helvetica with WinAnsiEncoding, sized and coloured by the
---  field's default appearance string.
+--  the value set in Helvetica with WinAnsiEncoding, or in a font the caller
+--  embeds (D65), sized and coloured by the field's default appearance string.
 package Pdflib.Internal.Field_Text is
 
    --  Size and colour read from a /DA string.
@@ -50,10 +52,14 @@ package Pdflib.Internal.Field_Text is
    --  @param Quadding 0 left, 1 centred, 2 right.
    --  @param Multiline Break into lines at line feeds and to fit the width.
    --  @param Lossy Set when a character could not be shown.
+   --  @param Font A loaded face to draw in instead of Helvetica, still named /Helv in the stream; null for
+   --  Helvetica.
+   --  @param Display With Font: puts each line in the order it is shown; null to show lines as they are.
    --  @return The content.
    function Content
      (Text : Wide_Wide_String; DA : String; Width, Height : Long_Float; Quadding : Natural; Multiline : Boolean;
-      Lossy : out Boolean) return String
-   with Pre => Width > 0.0 and then Height > 0.0;
+      Lossy : out Boolean; Font : access constant Embedded_Fonts.Face := null;
+      Display : Embedded_Fonts.Display_Function := null) return String
+   with Pre => Width > 0.0 and then Height > 0.0, SPARK_Mode => Off;
 
 end Pdflib.Internal.Field_Text;

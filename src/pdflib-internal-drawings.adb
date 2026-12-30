@@ -100,7 +100,11 @@ package body Pdflib.Internal.Drawings is
       else Standard_Name (To_String (Item.Contents)));
 
    --  A stamp's text, centred: Helvetica as large as fits the box, at most 72 points and at least 4.
-   function Stamp_Text (Item : Annotation_Copies.Markup; Box : Geometry.Rectangle) return String is
+   function Stamp_Text
+     (Item : Annotation_Copies.Markup; Box : Geometry.Rectangle; Font : access constant Embedded_Fonts.Face;
+      Display : Embedded_Fonts.Display_Function) return String
+     with SPARK_Mode => Off
+   is
       Text : constant Wide_Wide_String :=
         Ada.Strings.UTF_Encoding.Wide_Wide_Strings.Decode (To_String (Item.Contents));
       Room : constant Long_Float := (Geometry.Width (Box) - 2.0 * Item.Line_Width) / (0.6 * Long_Float (Text'Length));
@@ -110,7 +114,7 @@ package body Pdflib.Internal.Drawings is
    begin
       return "q 1 0 0 1 " & Pair (Box.Lower_Left.X, Box.Lower_Left.Y) & " cm" & LF
         & Field_Text.Content (Text, "/Helv " & R (Size) & " Tf " & Colour (Item) & " rg", Geometry.Width (Box),
-                              Geometry.Height (Box), 1, False, Missing)
+                              Geometry.Height (Box), 1, False, Missing, Font, Display)
         & "Q";
    end Stamp_Text;
 
@@ -163,7 +167,12 @@ package body Pdflib.Internal.Drawings is
       return To_String (Result);
    end Smooth;
 
-   function Content (Item : Annotation_Copies.Markup; Box : Geometry.Rectangle) return String is
+   function Content
+     (Item : Annotation_Copies.Markup; Box : Geometry.Rectangle;
+      Font : access constant Embedded_Fonts.Face := null; Display : Embedded_Fonts.Display_Function := null)
+      return String
+     with SPARK_Mode => Off
+   is
       Half : constant Long_Float := Item.Line_Width / 2.0;
       Pen : constant String := R (Item.Line_Width) & " w 1 J 1 j " & Colour (Item) & " RG" & LF;
       Inner_Low : constant Geometry.Point := (Box.Lower_Left.X + Half, Box.Lower_Left.Y + Half);
@@ -202,7 +211,7 @@ package body Pdflib.Internal.Drawings is
          when Annotation_Copies.Stamp =>
             Append (Result, Pen & Pair (Inner_Low.X, Inner_Low.Y) & " "
                     & Pair (Inner_High.X - Inner_Low.X, Inner_High.Y - Inner_Low.Y) & " re S" & LF
-                    & Stamp_Text (Item, Box));
+                    & Stamp_Text (Item, Box, Font, Display));
          when Annotation_Copies.Free_Text =>
             declare
                Missing : Boolean;
@@ -210,7 +219,7 @@ package body Pdflib.Internal.Drawings is
                Append (Result, "q 1 0 0 1 " & Pair (Box.Lower_Left.X, Box.Lower_Left.Y) & " cm" & LF
                        & Field_Text.Content
                            (Ada.Strings.UTF_Encoding.Wide_Wide_Strings.Decode (To_String (Item.Contents)),
-                            DA (Item), Geometry.Width (Box), Geometry.Height (Box), 0, True, Missing)
+                            DA (Item), Geometry.Width (Box), Geometry.Height (Box), 0, True, Missing, Font, Display)
                        & "Q");
             end;
       end case;

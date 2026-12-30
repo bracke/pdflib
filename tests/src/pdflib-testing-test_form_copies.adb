@@ -9,7 +9,9 @@ with Pdflib.Diagnostics;
 with Pdflib.Display_Lists;
 with Pdflib.Documents;
 with Pdflib.Forms;
+with Pdflib.Internal.Test_Support;
 with Pdflib.Limits;
+with Pdflib.Testing.Font_Builder;
 with Pdflib.Testing.Font_Files;
 with Pdflib.Testing.Writer;
 
@@ -311,6 +313,64 @@ package body Pdflib.Testing.Test_Form_Copies is
       end;
    end Test_With_Marks;
 
+   --  Each line backwards, as a stand-in for putting right-to-left text in the order it is shown.
+   function Backwards (Text : Wide_Wide_String) return Wide_Wide_String is
+     ([for I in Text'Range => Text (Text'Last - (I - Text'First))]);
+
+   --  Fields, a free text and a stamp drawn in a TrueType font the caller names, embedded (D65).
+   procedure Test_Own_Font (T : in out AUnit.Test_Cases.Test_Case'Class) is
+      pragma Unreferenced (T);
+      package Support renames Pdflib.Internal.Test_Support;
+      Font_Path : constant String := Support.Artifact_Dir & "/d65-font.ttf";
+      Omega : constant Wide_Wide_Character := Wide_Wide_Character'Val (16#3A9#);
+      Alef : constant Wide_Wide_Character := Wide_Wide_Character'Val (16#5D0#);
+      Value : constant Wide_Wide_String := Omega & "1" & Alef;
+      Original : constant Byte_Array := Source;
+      Marks : Copies.Markup_Vectors.Vector;
+      Doc : Documents.Document;
+      Result : Status;
+      function Written (Font : Copies.Appearance_Font; Expect : Status := Success) return Byte_Array is
+         Source_Doc : Documents.Document;
+      begin
+         Open_Strictly (Source_Doc, Original);
+         Received.Clear;
+         Copies.Write (Source_Doc, Marks, Fills (Value), Copies.Edit_Vectors.Empty_Vector, Collect'Access, Result,
+                       Font => Font);
+         Assert (Result = Expect, "write " & Result'Image & ", expected " & Expect'Image);
+         return Bytes_Of (Received);
+      end Written;
+   begin
+      Support.Write_File (Font_Path, Font_Builder.TrueType (Font_Builder.Stamp_Unicode));
+      Marks.Append (Copies.Markup'(Kind => Copies.Free_Text, Box => ((10.0, 50.0), (190.0, 90.0)), Font_Size => 14.0,
+                                   Contents => To_Unbounded_String (UTF8 (Omega & Alef)), others => <>));
+      Marks.Append (Copies.Markup'(Kind => Copies.Stamp, Box => ((150.0, 5.0), (195.0, 30.0)), Line_Width => 2.0,
+                                   Contents => To_Unbounded_String (UTF8 ([1 => Alef])), others => <>));
+      declare
+         Data : constant Byte_Array :=
+           Written ((Font_File => To_Unbounded_String (Font_Path), Display => Backwards'Access));
+         Text : constant String := [for B of Data => Character'Val (B)];
+         function Has (Part : String) return Boolean is
+           (for some I in Text'First .. Text'Last - Part'Length + 1 => Text (I .. I + Part'Length - 1) = Part);
+      begin
+         --  The font has no "M" for the choice field, which other readers are asked to draw.
+         Check_Filled (Original, Data, "own font", Need => True);
+         Assert (Has ("/Subtype/Type0") and then Has ("/FontFile2") and then Has ("/ToUnicode"),
+                 "the font embedded");
+         Assert (Has ("<000300010002> Tj"), "the field's value drawn in the order shown");
+         Assert (Has ("<00030002> Tj"), "the free text drawn in the order shown");
+         Assert (Has ("<0003> Tj"), "the stamp drawn in the font");
+         Open_Strictly (Doc, Data);
+         declare
+            List : constant Forms.Widget_List := Widgets (Doc);
+         begin
+            Assert (To_Wide_Wide_String (List.Element (Named (List, "name")).Value.Text) = Value,
+                    "the value kept in reading order");
+         end;
+      end;
+      Assert (Written ((Font_File => To_Unbounded_String (Support.Artifact_Dir & "/d65-missing.ttf"),
+                        Display => null), Unsupported_Feature)'Length = 0, "a missing font refused");
+   end Test_Own_Font;
+
    overriding procedure Register_Tests (T : in out Test) is
       use AUnit.Test_Cases.Registration;
    begin
@@ -320,6 +380,7 @@ package body Pdflib.Testing.Test_Form_Copies is
       Register_Routine (T, Test_Lossy'Access, "D42-04 text WinAnsi cannot show asks for appearances");
       Register_Routine (T, Test_Refusals'Access, "D42-05 refusals emit nothing");
       Register_Routine (T, Test_With_Marks'Access, "D42-06 annotations and fields in one update");
+      Register_Routine (T, Test_Own_Font'Access, "D65-01 fields, free text and stamps in an embedded font");
    end Register_Tests;
 
 end Pdflib.Testing.Test_Form_Copies;

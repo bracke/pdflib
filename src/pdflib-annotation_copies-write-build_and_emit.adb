@@ -16,8 +16,10 @@ procedure Build_And_Emit (State : not null Internal.Document_State.State_Access)
    --  A repaired document's cross-reference cannot be trusted: the update lists every object, as the
    --  repair found it, without /Prev, so a reader needs no repair (D52).
    Complete : constant Boolean := State.Repaired or else Index.Reconstructed;
-   --  The Helvetica font object of this update, once made.
+   --  The font object of this update's text, once made: Helvetica, or with a font file (D65) the first of
+   --  Font_Numbers, whose objects are written after everything that draws with it.
    Font : Objects.Object_Number := 0;
+   Font_Numbers : Internal.Embedded_Fonts.Numbers := [others => 0];
    --  The signature (D57): its key, its field and dictionary, where in the update its byte range's last three
    --  numbers start and its /Contents begins with '<', and how many bytes /Contents has room for.
    Signer : Internal.Signing.Signer;
@@ -251,20 +253,48 @@ procedure Build_And_Emit (State : not null Internal.Document_State.State_Access)
       end if;
    end Put_Points;
 
+   --  Makes Font when this update first needs it.
+   procedure Need_Font is
+   begin
+      if Font /= 0 then
+         return;
+      elsif Embedded then
+         for K in Font_Numbers'Range loop
+            Allocate (Font_Numbers (K));
+         end loop;
+         Font := Font_Numbers (1);
+      else
+         Allocate (Font);
+         Begin_Object (Font);
+         Output.Put ("<</Type/Font/Subtype/Type1/BaseFont/Helvetica/Encoding/WinAnsiEncoding>>");
+         End_Object;
+      end if;
+   end Need_Font;
+
+   --  An embedded font's objects, for the glyphs drawn.
+   procedure Put_Font is
+   begin
+      if Embedded and then Font /= 0 then
+         for K in Font_Numbers'Range loop
+            Begin_Object (Font_Numbers (K));
+            Face.Put_Object (Output, Font_Numbers, K);
+            End_Object;
+         end loop;
+      end if;
+   end Put_Font;
+
    procedure Put_Drawing (Number : Objects.Object_Number; M : Markup) is
       Look : Objects.Object_Number;
       Transform : constant Geometry.Matrix := Transforms (M.Page);
       Box : constant Geometry.Rectangle := Internal.Drawings.Bounds (M);
       Shown : constant Geometry.Rectangle := Geometry.Transform_Bounds (Transform, Box);
       Content : constant String :=
-        (if M.Marker then "/G0 gs" & LF else "") & Internal.Drawings.Content (M, Box);
+        (if M.Marker then "/G0 gs" & LF else "")
+        & Internal.Drawings.Content (M, Box, (if Embedded then Face'Access else null), Display);
    begin
       Allocate (Look);
-      if M.Kind in Free_Text | Stamp and then Font = 0 then
-         Allocate (Font);
-         Begin_Object (Font);
-         Output.Put ("<</Type/Font/Subtype/Type1/BaseFont/Helvetica/Encoding/WinAnsiEncoding>>");
-         End_Object;
+      if M.Kind in Free_Text | Stamp then
+         Need_Font;
       end if;
       Begin_Object (Number);
       Output.Put ("<</Type/Annot/Subtype/" & Internal.Drawings.Subtype_Name (M.Kind));
@@ -944,6 +974,7 @@ procedure Build_And_Emit (State : not null Internal.Document_State.State_Access)
          Put_Signature;
       end if;
       Put_Pages (Walk);
+      Put_Font;
       if Result = Success then
          if Complete then
             Add_Source_Rows;

@@ -2,6 +2,9 @@
 
 ## 0.1.0-dev (unreleased; not release-ready, see docs/ROADMAP.md B7 and B8)
 
+- Comments and form values in any script (SPECIFICATION D65): `Annotation_Copies.Write` takes an `Appearance_Font`,
+  a TrueType font embedded in the update and a function that puts each line in display order, for new free texts,
+  stamps and filled fields.
 - Stamps in any script (SPECIFICATION D64): `Stamping.Font_File` names a TrueType font, embedded in the copy, in
   which headers, footers and watermarks are drawn, so their text may hold any character the font has.
 - A document's own annotations (SPECIFICATION D63): `Annotation_Exchange.Document_Markups` reads them as markups,

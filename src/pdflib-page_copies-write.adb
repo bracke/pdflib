@@ -1,9 +1,6 @@
-with Ada.Containers.Indefinite_Holders;
-with Ada.Finalization;
-with Ada.Containers.Ordered_Maps;
+with Pdflib.Internal.Embedded_Fonts;
 with Pdflib.Internal.Field_Text;
 with Pdflib.Pages;
-with Textrender.Fonts;
 
 separate (Pdflib.Page_Copies)
 procedure Write
@@ -61,24 +58,10 @@ is
    --  The Helvetica font of the stamps and the stream that saves the graphics state before a page's
    --  content, once numbered.
    Font_Number, Head_Number : Objects.Object_Number := 0;
-   --  With a font file (D64): its bytes and face, the glyphs the stamps draw with the code point each
-   --  stands for, and the numbers of the font's other objects after Head_Number.
+   --  With a font file (D64): its face, and the numbers of the font's other objects after Head_Number.
    Embedded : constant Boolean := Stamping_On and then Ada.Strings.Unbounded.Length (Stamp.Font_File) > 0;
-   package Byte_Holders is new Ada.Containers.Indefinite_Holders (Byte_Array);
-   package Glyph_Maps is new Ada.Containers.Ordered_Maps (Natural, Natural);
-   Face_Bytes : Byte_Holders.Holder;
-   Face : Textrender.Fonts.Font;
-   Used : Glyph_Maps.Map;
-   Font_Objects : constant := 4;
-   --  Frees the face however Write ends.
-   type Face_Guard is new Ada.Finalization.Limited_Controlled with null record;
-   overriding procedure Finalize (Item : in out Face_Guard);
-   overriding procedure Finalize (Item : in out Face_Guard) is
-      pragma Unreferenced (Item);
-   begin
-      Textrender.Fonts.Reset (Face);
-   end Finalize;
-   Guard : Face_Guard with Unreferenced;
+   Face : Internal.Embedded_Fonts.Face;
+   Font_Objects : constant := Internal.Embedded_Fonts.Object_Count - 1;
 
    function Decimal_Image (N : Long_Long_Integer) return String is
       Image : constant String := Long_Long_Integer'Image (N);
@@ -96,18 +79,6 @@ is
       return (if Scaled < 0 then "-" else "") & Decimal_Image (abs Scaled / 10_000) & "."
         & Part (Part'First + 1 .. Part'Last);
    end Fixed;
-
-   --  The font's glyph for C, or 0 when it has none.
-   function Glyph_Of (C : Wide_Wide_Character) return Natural is
-      Index : Natural := 0;
-   begin
-      if Wide_Wide_Character'Pos (C) <= Textrender.Fonts.Codepoint'Last
-        and then Textrender.Fonts.Glyph_Index_Of (Face, Wide_Wide_Character'Pos (C), Index)
-      then
-         return Index;
-      end if;
-      return 0;
-   end Glyph_Of;
 
    --  Reads and loads the stamping's font file and takes the glyphs every stamp needs, with the digits
    --  numbers are written in: Unsupported_Feature for a file that cannot be read, is no TrueType font,

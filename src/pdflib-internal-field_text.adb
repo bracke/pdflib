@@ -1,3 +1,4 @@
+with Ada.Strings.Wide_Wide_Unbounded;
 with Ada.Characters.Latin_1;
 with Ada.Strings.Unbounded;
 
@@ -179,10 +180,31 @@ package body Pdflib.Internal.Field_Text is
 
    function Content
      (Text : Wide_Wide_String; DA : String; Width, Height : Long_Float; Quadding : Natural; Multiline : Boolean;
-      Lossy : out Boolean) return String
+      Lossy : out Boolean; Font : access constant Embedded_Fonts.Face := null;
+      Display : Embedded_Fonts.Display_Function := null) return String
+     with SPARK_Mode => Off
    is
+      use type Embedded_Fonts.Display_Function;
+      WLF : constant Wide_Wide_Character := Wide_Wide_Character'Val (10);
+      WCR : constant Wide_Wide_Character := Wide_Wide_Character'Val (13);
+      WHT : constant Wide_Wide_Character := Wide_Wide_Character'Val (9);
       Look : constant Style := Style_Of (DA);
-      Bytes : constant String := Win_Ansi (Text, Lossy);
+
+      --  In Helvetica the text is first made WinAnsi, one character per byte.
+      function Prepared return Wide_Wide_String is
+      begin
+         if Font = null then
+            declare
+               Bytes : constant String := Win_Ansi (Text, Lossy);
+            begin
+               return [for C of Bytes => Wide_Wide_Character'Val (Character'Pos (C))];
+            end;
+         end if;
+         Lossy := not Font.Draws ([for C of Text => (if C in WLF | WCR | WHT then ' ' else C)]);
+         return Text;
+      end Prepared;
+
+      Wide : constant Wide_Wide_String := Prepared;
       Size : constant Long_Float :=
         (if Look.Size > 0.0 then Look.Size
          elsif Multiline then 10.0
@@ -194,23 +216,32 @@ package body Pdflib.Internal.Field_Text is
         (if Multiline then Height - 2.0 - 0.85 * Size else (Height - 0.925 * Size) / 2.0 + 0.207 * Size);
       Shown : Natural := 0;
 
-      procedure Line (Part : String) is
+      function Bytes_Of (Part : Wide_Wide_String) return String is
+        ([for C of Part => Character'Val (Wide_Wide_Character'Pos (C))]);
+
+      function Measure (Part : Wide_Wide_String) return Long_Float is
+        (if Font = null then Field_Text.Width (Bytes_Of (Part), Size) else Font.Width (Part) * Size);
+
+      procedure Line (Part : Wide_Wide_String) is
+         Drawn : constant Wide_Wide_String :=
+           (if Font /= null and then Display /= null then Display (Part) else Part);
          X : constant Long_Float :=
            (case Quadding is
-               when 1 => (Width - Field_Text.Width (Part, Size)) / 2.0,
-               when 2 => Width - 2.0 - Field_Text.Width (Part, Size),
+               when 1 => (Width - Measure (Drawn)) / 2.0,
+               when 2 => Width - 2.0 - Measure (Drawn),
                when others => 2.0);
       begin
          if Shown > 0 and then Baseline < -Size then
             return;
          end if;
-         Append (Result, "1 0 0 1 " & Real (X) & " " & Real (Baseline) & " Tm " & Literal (Part) & " Tj" & LF);
+         Append (Result, "1 0 0 1 " & Real (X) & " " & Real (Baseline) & " Tm "
+                 & (if Font = null then Literal (Bytes_Of (Drawn)) else Font.Shown (Drawn)) & " Tj" & LF);
          Baseline := Baseline - Leading;
          Shown := Shown + 1;
       end Line;
 
       --  Breaks a paragraph into lines that fit Room, at spaces when it can.
-      procedure Paragraph (Part : String) is
+      procedure Paragraph (Part : Wide_Wide_String) is
          First : Positive := Part'First;
       begin
          if Part'Length = 0 then
@@ -222,7 +253,7 @@ package body Pdflib.Internal.Field_Text is
                Last : Natural := First;
                Break : Natural := 0;
             begin
-               while Last < Part'Last and then Field_Text.Width (Part (First .. Last + 1), Size) <= Room loop
+               while Last < Part'Last and then Measure (Part (First .. Last + 1)) <= Room loop
                   Last := Last + 1;
                   if Part (Last) = ' ' then
                      Break := Last;
@@ -242,21 +273,22 @@ package body Pdflib.Internal.Field_Text is
               & Real (Look.Green) & " " & Real (Look.Blue) & " rg" & LF);
       if Multiline then
          declare
-            Normal : Unbounded_String;
+            use Ada.Strings.Wide_Wide_Unbounded;
+            Normal : Unbounded_Wide_Wide_String;
             First : Positive := 1;
          begin
-            for I in Bytes'Range loop
-               if Bytes (I) /= ASCII.CR then
-                  Append (Normal, Bytes (I));
-               elsif I = Bytes'Last or else Bytes (I + 1) /= LF then
-                  Append (Normal, LF);
+            for I in Wide'Range loop
+               if Wide (I) /= WCR then
+                  Append (Normal, Wide (I));
+               elsif I = Wide'Last or else Wide (I + 1) /= WLF then
+                  Append (Normal, WLF);
                end if;
             end loop;
             declare
-               Lines : constant String := To_String (Normal) & LF;
+               Lines : constant Wide_Wide_String := To_Wide_Wide_String (Normal) & WLF;
             begin
                for I in Lines'Range loop
-                  if Lines (I) = LF then
+                  if Lines (I) = WLF then
                      Paragraph (Lines (First .. I - 1));
                      First := I + 1;
                   end if;
@@ -264,7 +296,7 @@ package body Pdflib.Internal.Field_Text is
             end;
          end;
       else
-         Line ([for C of Bytes => (if C in LF | ASCII.CR | ASCII.HT then ' ' else C)]);
+         Line ([for C of Wide => (if C in WLF | WCR | WHT then ' ' else C)]);
       end if;
       Append (Result, "ET" & LF & "Q" & LF & "EMC" & LF);
       return To_String (Result);
