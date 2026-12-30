@@ -2,6 +2,7 @@ with Ada.Containers.Ordered_Maps;
 with Ada.Strings.Unbounded;
 with Pdflib.Geometry;
 with Pdflib.Internal.Drawings;
+with Pdflib.Internal.Objects;
 with Pdflib.Pages;
 
 package body Pdflib.Annotation_Exchange is
@@ -503,6 +504,54 @@ package body Pdflib.Annotation_Exchange is
       return 12.0;
    end DA_Size;
 
+   --  The text colour a default appearance string sets, "r g b rg" or "g g", into Colour; left as it is
+   --  without one.
+   procedure DA_Colour (DA : String; Colour : in out AC.Colour) is
+      --  The words of DA before position Stop, as many as Count, as numbers.
+      function Before (Stop, Count : Natural; Valid : out Boolean) return AC.Point_Vectors.Vector is
+         Start : Natural := Stop;
+         Seen : Natural := 0;
+      begin
+         while Start > DA'First and then Seen < Count loop
+            Start := Start - 1;
+            while Start > DA'First and then DA (Start) = ' ' loop
+               Start := Start - 1;
+            end loop;
+            while Start > DA'First and then DA (Start - 1) /= ' ' loop
+               Start := Start - 1;
+            end loop;
+            Seen := Seen + 1;
+         end loop;
+         return Numbers (DA (Start .. Stop - 1) & (if Count mod 2 = 1 then " 0" else ""), Valid);
+      end Before;
+      function Clamped (V : Long_Float) return Long_Float is (Long_Float'Max (0.0, Long_Float'Min (1.0, V)));
+      Valid : Boolean;
+   begin
+      for K in DA'First + 1 .. DA'Last loop
+         if (K = DA'Last or else DA (K + 1) = ' ') and then DA (K - 1) = ' ' then
+            if DA (K) = 'g' and then K >= DA'First + 2 and then DA (K - 2) /= ' ' then
+               declare
+                  Grey : constant AC.Point_Vectors.Vector := Before (K - 1, 1, Valid);
+               begin
+                  if Valid and then Natural (Grey.Length) = 1 then
+                     Colour := (Clamped (Grey (1).X), Clamped (Grey (1).X), Clamped (Grey (1).X));
+                  end if;
+               end;
+            end if;
+         elsif K > DA'First + 1 and then DA (K - 1 .. K) = "rg" and then (K = DA'Last or else DA (K + 1) = ' ')
+           and then DA (K - 2) = ' '
+         then
+            declare
+               Parts : constant AC.Point_Vectors.Vector := Before (K - 2, 3, Valid);
+            begin
+               if Valid and then Natural (Parts.Length) = 2 then
+                  Colour := (Clamped (Parts (1).X), Clamped (Parts (1).Y), Clamped (Parts (2).X));
+               end if;
+            end;
+         end if;
+      end loop;
+   end DA_Colour;
+
    --  A stamp's text from its standard name: NotApproved becomes Not Approved.
    function Stamp_Text (Name : String) return String is
       Result : Unbounded_String;
@@ -558,6 +607,16 @@ package body Pdflib.Annotation_Exchange is
       end if;
    end Finish_Line;
 
+   --  An annotation dictionary as a markup in default user space, its entries resolved by Direct: on Page, or
+   --  with Page 0 on the page its zero-based /Page names. Taken is False for a kind Write does not write or
+   --  geometry it does not take.
+   procedure Take_Annotation
+     (Annotation : Internal.Objects.Object;
+      Direct     : not null access function (Value : Internal.Objects.Object) return Internal.Objects.Object;
+      Page       : Natural;
+      Item       : out Markup;
+      Taken      : out Boolean) is separate;
+
    --  The annotations of an XFDF file, in default user space, their pages one-based.
    procedure Read_XFDF
      (Data : Byte_Array; Raw : in out AC.Markup_Vectors.Vector; Skipped : in out Natural; Result : out Status)
@@ -570,6 +629,34 @@ package body Pdflib.Annotation_Exchange is
    is separate;
 
    --  Raw's annotations moved to canonical page space on Doc's pages, the invalid ones counted in Skipped.
+   --  M with every point moved by T, its rectangle to T's bounds of it.
+   function In_Page_Space (M : Markup; T : Geometry.Matrix) return Markup is
+      Moved : Markup := M;
+   begin
+      for Q of Moved.Quads loop
+         for P of Q loop
+            P := Geometry.Apply (T, P);
+         end loop;
+      end loop;
+      for S of Moved.Strokes loop
+         for P of S loop
+            P := Geometry.Apply (T, P);
+         end loop;
+      end loop;
+      Moved.Anchor := Geometry.Apply (T, Moved.Anchor);
+      Moved.Line_End := Geometry.Apply (T, Moved.Line_End);
+      Moved.Box := Geometry.Transform_Bounds (T, Moved.Box);
+      return Moved;
+   end In_Page_Space;
+
+
+   procedure Document_Markups
+     (Doc     : Documents.Document;
+      Edits   : Annotation_Copies.Edit_Vectors.Vector;
+      Markups : out Annotation_Copies.Markup_Vectors.Vector;
+      Skipped : out Natural;
+      Result  : out Status) is separate;
+
    procedure Place
      (Doc : Documents.Document; Raw : AC.Markup_Vectors.Vector; Markups : in out AC.Markup_Vectors.Vector;
       Skipped : in out Natural; Result : out Status)
@@ -594,22 +681,8 @@ package body Pdflib.Annotation_Exchange is
                end;
             end if;
             declare
-               T : constant Geometry.Matrix := To.Element (R.Page);
-               M : Markup := R;
+               M : constant Markup := In_Page_Space (R, To.Element (R.Page));
             begin
-               for Q of M.Quads loop
-                  for P of Q loop
-                     P := Geometry.Apply (T, P);
-                  end loop;
-               end loop;
-               for S of M.Strokes loop
-                  for P of S loop
-                     P := Geometry.Apply (T, P);
-                  end loop;
-               end loop;
-               M.Anchor := Geometry.Apply (T, M.Anchor);
-               M.Line_End := Geometry.Apply (T, M.Line_End);
-               M.Box := Geometry.Transform_Bounds (T, M.Box);
                if AC.Is_Valid (M, Count) then
                   Markups.Append (M);
                else

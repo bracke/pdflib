@@ -62,4 +62,24 @@ package Pdflib.Annotation_Exchange is
       Skipped : out Natural;
       Result  : out Status);
 
+   --  The document's own annotations of the kinds Write writes, as markups in canonical page space, page by page in
+   --  /Annots order, with Edits applied as Annotation_Copies.Write applies them to a copy: a removed annotation
+   --  is left out, a replaced text, colour or frame taken, and a reframed annotation's points moved and
+   --  stretched from its rectangle to the new one (D63). Pop-ups, links and form widgets are not comments and
+   --  are not counted; with these markups, Write puts a document's comments, changed as in a tab, in a file.
+   --  @param Doc An open document.
+   --  @param Edits Changes to the document's annotations, at most Annotation_Copies.Max_Edits, on its pages.
+   --  @param Markups Receives the annotations, at most Annotation_Copies.Max_Markups.
+   --  @param Skipped Receives how many annotations of other kinds, or with geometry Write does not take, or
+   --  past the limit, were left out.
+   --  @param Result Success; Invalid_Argument for an edit past the pages or too many edits; Invalid_State for a
+   --  closed document; Invalid_Document or Resource_Limit_Exceeded when a page or annotation cannot be read,
+   --  Markups then empty.
+   procedure Document_Markups
+     (Doc     : Documents.Document;
+      Edits   : Annotation_Copies.Edit_Vectors.Vector;
+      Markups : out Annotation_Copies.Markup_Vectors.Vector;
+      Skipped : out Natural;
+      Result  : out Status);
+
 end Pdflib.Annotation_Exchange;

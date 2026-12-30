@@ -2,6 +2,8 @@
 
 ## 0.1.0-dev (unreleased; not release-ready, see docs/ROADMAP.md B7 and B8)
 
+- A document's own annotations (SPECIFICATION D63): `Annotation_Exchange.Document_Markups` reads them as markups,
+  with a tab's edits applied, so a comments file can carry them too.
 - Annotation exchange (SPECIFICATION D62): `Pdflib.Annotation_Exchange` writes XFDF and FDF files of the
   annotations `Annotation_Copies` adds and reads them back, so comments travel to and from other PDF readers;
   `Annotation_Copies.Is_Valid` tells whether a markup can be written.

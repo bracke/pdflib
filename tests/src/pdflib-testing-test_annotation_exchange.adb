@@ -320,6 +320,68 @@ package body Pdflib.Testing.Test_Annotation_Exchange is
       Assert (Result = Success and then List.Length = 4, "page 2's four annotations:" & List.Length'Image);
    end Test_Into_Copy;
 
+   --  Whether B is A as a copy's annotation reads back: what Same compares, less name and time.
+   function Alike (A, B : AC.Markup) return Boolean is
+      C : AC.Markup := B;
+   begin
+      C.Name := A.Name;
+      C.Modified := A.Modified;
+      return Same (A, C);
+   end Alike;
+
+   --  A document's own annotations read as markups, as Write writes them, with a tab's edits applied.
+   procedure Test_Own (T : in out AUnit.Test_Cases.Test_Case'Class) is
+      pragma Unreferenced (T);
+      use type AC.Colour;
+      use type AC.Markup_Vectors.Vector;
+      Doc, Copy, Closed : Documents.Document;
+      Given : constant AC.Markup_Vectors.Vector := Every_Kind;
+      Own : AC.Markup_Vectors.Vector;
+      Edits : AC.Edit_Vectors.Vector;
+      Skipped : Natural;
+      Result : Status;
+      --  Given's annotations on Page, in order.
+      function On (Page : Positive) return AC.Markup_Vectors.Vector is
+        ([for M of Given when M.Page = Page => M]);
+   begin
+      Open (Doc);
+      Received.Clear;
+      AC.Write (Doc, Given, Collect'Access, Result);
+      Assert (Result = Success, "the copy written: " & Result'Image);
+      Documents.Open_Memory (Copy, Received_Bytes, Limits.Default_Profile, Result, Repair => False);
+      Assert (Result = Success, "the copy opens: " & Result'Image);
+      Exchange.Document_Markups (Copy, Edits, Own, Skipped, Result);
+      Assert (Result = Success and then Skipped = 0 and then Natural (Own.Length) = Natural (Given.Length),
+              "every annotation read:" & Own.Length'Image & Skipped'Image & " " & Result'Image);
+      declare
+         Wanted : constant AC.Markup_Vectors.Vector := On (1) & On (2);
+      begin
+         for K in Wanted.First_Index .. Wanted.Last_Index loop
+            Assert (Alike (Wanted (K), Own (K)), Wanted (K).Kind'Image & " read back as written");
+         end loop;
+      end;
+      --  On page 1: the highlight, the square, the circle, the free text and the polygon.
+      Edits.Append (AC.Annotation_Edit'(Page => 1, Position => 1, Action => AC.Remove, others => <>));
+      Edits.Append (AC.Annotation_Edit'(Page => 1, Position => 2, Action => AC.Keep_Contents, Recolour => True,
+                     Colour => (0.0, 0.0, 1.0), others => <>));
+      Edits.Append (AC.Annotation_Edit'(Page => 1, Position => 3, Action => AC.Keep_Contents, Reframe => True,
+                     Frame => ((0.0, 0.0), (10.0, 20.0)), others => <>));
+      Edits.Append (AC.Annotation_Edit'(Page => 1, Position => 4, Action => AC.Replace_Contents,
+                     Contents => To_Unbounded_String ("changed"), others => <>));
+      Exchange.Document_Markups (Copy, Edits, Own, Skipped, Result);
+      Assert (Result = Success and then Natural (Own.Length) = Natural (Given.Length) - 1, "the highlight removed");
+      Assert (Own (1).Kind = AC.Square and then Own (1).Colour = (0.0, 0.0, 1.0), "the square recoloured");
+      Assert (Own (2).Kind = AC.Circle and then Near (Own (2).Box, ((0.0, 0.0), (10.0, 20.0))), "the circle moved");
+      Assert (Own (3).Kind = AC.Free_Text and then To_String (Own (3).Contents) = "changed", "the text replaced");
+      Edits.Append (AC.Annotation_Edit'(Page => 3, Position => 1, others => <>));
+      Exchange.Document_Markups (Copy, Edits, Own, Skipped, Result);
+      Assert (Result = Invalid_Argument and then Own.Is_Empty, "an edit past the pages");
+      Exchange.Document_Markups (Closed, AC.Edit_Vectors.Empty_Vector, Own, Skipped, Result);
+      Assert (Result = Invalid_State, "a closed document");
+      Exchange.Document_Markups (Doc, AC.Edit_Vectors.Empty_Vector, Own, Skipped, Result);
+      Assert (Result = Success and then Own.Is_Empty and then Skipped = 0, "a document without annotations");
+   end Test_Own;
+
    overriding procedure Register_Tests (T : in out Test) is
       use AUnit.Test_Cases.Registration;
    begin
@@ -329,6 +391,7 @@ package body Pdflib.Testing.Test_Annotation_Exchange is
       Register_Routine (T, Test_Foreign_FDF'Access, "D62-04 an FDF file other readers write");
       Register_Routine (T, Test_Refusals'Access, "D62-05 what cannot be read or written is refused");
       Register_Routine (T, Test_Into_Copy'Access, "D62-06 comments read are written into a copy");
+      Register_Routine (T, Test_Own'Access, "D63-01 a document's own annotations as markups");
    end Register_Tests;
 
 end Pdflib.Testing.Test_Annotation_Exchange;

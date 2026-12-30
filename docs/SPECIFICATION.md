@@ -2000,3 +2000,20 @@ during implementation that refine it.
     a foreign FDF with objects out of order, a stream, grey and CMYK colours, a widget and a width past 12; each
     refusal above; and markups read from XFDF written into a copy by `Annotation_Copies.Write`. Reading without
     moving points into canonical space fails the round trips, as does reading quads in the file's order.
+- D63 (after phase 16, 2026-12-30, at the user's request that exported comments include the document's own):
+  `Annotation_Exchange.Document_Markups` reads a document's own annotations of the kinds `Write` writes as
+  markups in canonical page space, page by page in /Annots order, with `Annotation_Copies` edits applied as
+  `Annotation_Copies.Write` applies them to a copy.
+  - Each annotation dictionary is read by the routine that reads FDF annotations (D62), its entries resolved
+    through the document, on its own page. A free text without /C takes its colour from the "rg" or "g" of its
+    /DA, as copies write it.
+  - A removed annotation is left out; a replaced text and colour are taken; a reframed one has its points
+    moved and stretched from its rectangle to the new frame, each axis on its own. Pop-ups, links and form
+    widgets are no comments and are not counted; other kinds, geometry `Write` refuses and annotations past
+    `Max_Markups` are counted as skipped.
+  - An edit on a page the document lacks, or more than `Max_Edits`, is Invalid_Argument; a closed document is
+    Invalid_State; an annotation that cannot be resolved ends the call with its status and no markups.
+  - Evidence (D63-01): a copy with one annotation of every kind on a plain and a turned page gives them back as
+    written; removing, recolouring, reframing and retexting annotations on page 1 is applied; an edit past
+    the pages, a closed document and a document without annotations behave as above. Reading without moving
+    points into canonical space fails the round trip, and keeping the old rectangle fails the reframe.
