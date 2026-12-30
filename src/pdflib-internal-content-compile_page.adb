@@ -17,7 +17,8 @@ procedure Compile_Page
    Image_Resolution : Long_Float := 0.0;
    Output_Intent   : access Output_Intents.Cache := null;
    Keep_Tints      : Boolean := False;
-   Log             : Redaction_Log.Log_Access := null)
+   Log             : Redaction_Log.Log_Access := null;
+   Pictures        : Boolean := True)
 is
    Op : constant not null access Budgets.Operation := Walk.Op;
    C  : Compiler;

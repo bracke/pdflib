@@ -4,6 +4,9 @@ procedure Paint_Shading is
    Raw   : Objects.Object;
    Item  : DC.Command;
 begin
+   if not Pictures then
+      return;
+   end if;
    if C.Uncoloured > 0 then
       Fail (Diag.Pattern_Invalid);
       return;

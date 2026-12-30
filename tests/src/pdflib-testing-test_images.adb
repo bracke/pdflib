@@ -928,6 +928,33 @@ package body Pdflib.Testing.Test_Images is
                       Diagnostics.Image_Invalid, "too many candidates");
    end Inline_Image_Edges;
 
+   --  Pictures => False leaves out images and shadings undecoded, so one
+   --  that cannot be decoded is no failure; the rest of the page stays.
+   procedure Without_Pictures (T : in out AUnit.Test_Cases.Test_Case'Class) is
+      pragma Unreferenced (T);
+      File : constant Byte_Array :=
+        Page_File ("/Im Do /Sh sh 0 0 2 2 re f", 4, 4,
+                   "/Width 4 /Height 4 /ColorSpace /DeviceGray /BitsPerComponent 8 /Filter /FlateDecode",
+                   "not a zlib stream",
+                   Extra_Resources => "/Shading << /Sh << /ShadingType 99 >> >>");
+      Doc      : Documents.Document;
+      List     : DL.Display_List;
+      Messages : Diagnostics.Diagnostic_List;
+      Result   : Status;
+   begin
+      Expect_Failure (File, Invalid_Document, Diagnostics.Filter_Data_Corrupt, "with pictures");
+      Documents.Open_Memory (Doc, File, Limits.Default_Profile, Result);
+      Assert (Result = Success, "open: " & Result'Image);
+      DL.Build (List, Doc, 1, Messages, Result, Pictures => False);
+      Assert (Result = Success and then DL.Is_Complete (List), "without pictures: " & Result'Image);
+      Assert (DL.Image_Count (List) = 0, "no image is kept");
+      Assert ((for some K in 1 .. DL.Length (List) =>
+                 DL.Element (List, K).Kind = Pdflib.Display_Commands.Fill_Path), "the path is kept");
+      Assert ((for all K in 1 .. DL.Length (List) =>
+                 DL.Element (List, K).Kind not in
+                   Pdflib.Display_Commands.Draw_Image | Pdflib.Display_Commands.Paint_Shading), "no picture");
+   end Without_Pictures;
+
    overriding procedure Register_Tests (T : in out Test) is
       use AUnit.Test_Cases.Registration;
    begin
@@ -954,6 +981,8 @@ package body Pdflib.Testing.Test_Images is
       Register_Routine (T, Image_Edges'Access,
                         "P10-05 unresolved and malformed image entries, empty codec data, JPX colour, limits, CCITT");
       Register_Routine (T, Frozen_Codec_Seeds'Access, "P10-05 frozen codec seeds");
+      Register_Routine (T, Without_Pictures'Access,
+                        "P10-06 a list built without pictures decodes no image or shading");
    end Register_Tests;
 
 end Pdflib.Testing.Test_Images;

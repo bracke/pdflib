@@ -64,6 +64,8 @@ package Pdflib.Internal.Content is
    --  their tint planes for the overprint simulation (SPECIFICATION D33);
    --  without it, drawing one sets Target.Wants_Tints.
    --  @param Log When not null, receives what the page shows where, for redaction (SPECIFICATION D55).
+   --  @param Pictures False: image XObjects, sh shadings and soft masks are
+   --  left out undecoded (Display_Lists.Build).
    procedure Compile_Page
      (Walk            : in out Resolver.Traversal;
       Page_Dictionary : Objects.Object;
@@ -82,7 +84,8 @@ package Pdflib.Internal.Content is
       Image_Resolution : Long_Float := 0.0;
       Output_Intent   : access Output_Intents.Cache := null;
       Keep_Tints      : Boolean := False;
-      Log             : Redaction_Log.Log_Access := null);
+      Log             : Redaction_Log.Log_Access := null;
+      Pictures        : Boolean := True);
 
    --  The operator table, in a fixed order; exposed for the operator
    --  inventory tests.

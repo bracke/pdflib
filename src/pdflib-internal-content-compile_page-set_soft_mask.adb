@@ -98,6 +98,9 @@ procedure Set_Soft_Mask (Value : Objects.Object) is
       end if;
    end Read_Mask_Group;
 begin
+   if not Pictures then
+      return;
+   end if;
    Read_Kind;
    if Result /= Success then
       return;

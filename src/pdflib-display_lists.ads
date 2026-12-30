@@ -78,6 +78,10 @@ package Pdflib.Display_Lists is
    --  DeviceRGB and are not flagged Approximate_Colour; an unusable profile
    --  is a warning and DeviceCMYK stays naive (SPECIFICATION D30). False:
    --  DeviceCMYK stays DeviceCMYK and the renderer converts it naively.
+   --  @param Pictures False builds a list to read text from, much faster on
+   --  pages with pictures: image XObjects, shadings painted by sh and soft
+   --  masks are left out without being decoded. That alone does not make
+   --  the list incomplete, but drawn it lacks them.
    procedure Build
      (List     : in out Display_List;
       Doc      : Documents.Document;
@@ -89,7 +93,8 @@ package Pdflib.Display_Lists is
       Intent   : Render_Intent := View;
       Annotations : Boolean := True;
       Image_Resolution : Long_Float := 0.0;
-      Use_Output_Intent : Boolean := True)
+      Use_Output_Intent : Boolean := True;
+      Pictures : Boolean := True)
    with Pre => Doc.Is_Open;
 
    --  Releases the snapshot. Idempotent.

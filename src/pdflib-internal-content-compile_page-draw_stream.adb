@@ -462,7 +462,9 @@ procedure Draw_Stream (Raw : Objects.Object; Stream : Objects.Object; Appearance
    procedure Draw_Visible is
    begin
       if not Appearance and then Objects.Is_Name (Objects.Get (Dict, "Subtype"), "Image") then
-         Draw_Image_XObject;
+         if Pictures then
+            Draw_Image_XObject;
+         end if;
       elsif Objects.Is_Name (Objects.Get (Dict, "Subtype"), "PS") then
          --  PostScript XObjects are never executed (§5).
          Op.Note (Diag.Active_Content_Present, Diag.Warning, Local_Offset);

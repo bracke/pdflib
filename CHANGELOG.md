@@ -2,6 +2,8 @@
 
 ## 0.1.0-dev (unreleased; not release-ready, see docs/ROADMAP.md B7 and B8)
 
+- `Display_Lists.Build` with `Pictures => False` leaves out images, shadings and soft masks without decoding
+  them: a list to read text from, built many times faster on scanned or illustrated pages.
 - Shapes and clips that cover much of a page fill their inner pixels as one run: pages with many clips draw
   several times faster, with the same pixels.
 - ada_quality evidence: the gate's last step writes `coverage/gcov-summary.txt` (`tools/evidence`, its own
