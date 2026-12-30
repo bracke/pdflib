@@ -47,7 +47,7 @@ procedure Limits_And_Painting (T : in out AUnit.Test_Cases.Test_Case'Class) is
       Assert (DL.Element (List, 1).Image = 1 and then DL.Element (List, 2).Image = 1, "shared image");
       Assert (DL.Image_Count (List) = 1, "one stored image");
       Assert (DL.Image (List, 1) = (Width => 2, Height => 1, Stencil => False, Has_Alpha => False,
-                                    Interpolate => False), "image info");
+                                    Interpolate => False, Reduced => False), "image info");
       R.Render (List, 72.0, S, Messages, Result);
       Assert (Grey (S, 0, 0) = 0 and then Grey (S, 1, 0) = 255 and then Grey (S, 2, 0) = 0
               and then Grey (S, 3, 0) = 255, "two placements");

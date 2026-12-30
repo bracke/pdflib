@@ -63,7 +63,7 @@ package Pdflib.Internal.Image_Cache is
    --  @field Generation Its generation.
    --  @field Context Object number of the /ColorSpace resource dictionary
    --  (0 when the resources have none).
-   --  @field Want_Width With Want_Height, the drawn size a JPXDecode image
+   --  @field Want_Width With Want_Height, the drawn size a JPXDecode or DCTDecode image
    --  was decoded at a reduced resolution for (0 and 0: in full).
    --  @field Want_Height See Want_Width.
    --  @field Intent_Profile The OutputIntent profile stream DeviceCMYK was

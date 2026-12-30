@@ -50,6 +50,7 @@ package Pdflib.Internal.Images is
 
    type Image is limited record
       Width, Height : Positive := 1;
+      Reduced       : Boolean := False;    --  decoded with fewer samples than it has (Want_Width, Want_Height)
       Stencil       : Boolean := False;
       Interpolate   : Boolean := False;
       Colour        : Byte_Array_Access;   --  RGB, 3 bytes per pixel, top row first; null for stencils
@@ -111,7 +112,10 @@ package Pdflib.Internal.Images is
    --  Decodes an Image XObject stream. Want_Width and Want_Height, when
    --  positive, are the samples the image is drawn with: a JPXDecode image
    --  without /SMask or /Mask is then decoded at the lowest resolution level
-   --  that still has as many, and the image reports that reduced size.
+   --  that still has as many, and a DCTDecode image of one or three
+   --  components, unless Indexed, colour-keyed or under an /SMask with a
+   --  /Matte, at a half, a quarter or an eighth of its size; the image
+   --  reports that reduced size.
    --  Keep_Partial, Output_Intent and Keep_Tints are as for Load.
    procedure Load_Stream
      (Walk      : in out Resolver.Traversal;

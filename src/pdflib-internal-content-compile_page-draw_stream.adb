@@ -26,16 +26,20 @@ procedure Draw_Stream (Raw : Objects.Object; Stream : Objects.Object; Appearance
       end if;
    end Stream_Visible;
 
-   --  With Image_Resolution, a JPXDecode image is decoded for the samples it is drawn with.
-   function Is_Reducible return Boolean is
+   --  Whether Filter is the image's last.
+   function Ends_With (Filter : String) return Boolean is
       Last_Filter : constant Objects.Object :=
         (if Objects.Kind (Objects.Get (Dict, "Filter")) = Objects.Array_Object
            and then Objects.Length (Objects.Get (Dict, "Filter")) > 0
          then Objects.Element (Objects.Get (Dict, "Filter"), Objects.Length (Objects.Get (Dict, "Filter")))
          else Objects.Get (Dict, "Filter"));
    begin
-      return Image_Resolution > 0.0 and then Objects.Is_Name (Last_Filter, "JPXDecode");
-   end Is_Reducible;
+      return Objects.Is_Name (Last_Filter, Filter);
+   end Ends_With;
+
+   --  With Image_Resolution, a JPXDecode or DCTDecode image is decoded for the samples it is drawn with.
+   Is_JPEG      : constant Boolean := Image_Resolution > 0.0 and then Ends_With ("DCTDecode");
+   Is_Reducible : constant Boolean := Is_JPEG or else (Image_Resolution > 0.0 and then Ends_With ("JPXDecode"));
 
    --  The image cache key of the image XObject Ref decoded with the
    --  colour-space resources Spaces for Want_W by Want_H samples.
@@ -90,6 +94,21 @@ procedure Draw_Stream (Raw : Objects.Object; Stream : Objects.Object; Appearance
       end if;
    end Obtain_Image;
 
+   --  The image's Width or Height (Key), 1 when it is none.
+   function Size_Entry (Key : String) return Positive is
+      Value : Objects.Object;
+      Read  : Status;
+   begin
+      Walk.Direct (Objects.Get (Dict, Key), Value, Read);
+      return (if Read = Success and then Objects.Kind (Value) = Objects.Integer_Object
+                and then Objects.Integer_Value (Value) in 1 .. 2 ** 30
+              then Positive (Objects.Integer_Value (Value)) else 1);
+   end Size_Entry;
+
+   --  How far a JPEG image drawn with Drawn_W by Drawn_H samples is reduced.
+   function JPEG_Reduction (Drawn_W, Drawn_H : Natural) return DCT.Reduction is
+     (if Is_JPEG then DCT.Largest_Reduction (Size_Entry ("Width"), Size_Entry ("Height"), Drawn_W, Drawn_H) else 1);
+
    --  Draws an image XObject.
    procedure Draw_Image_XObject is
       --  The decoded image depends on the image stream and on the
@@ -103,15 +122,21 @@ procedure Draw_Stream (Raw : Objects.Object; Stream : Objects.Object; Appearance
       Shareable : constant Boolean :=
         (Objects.Is_Null (Spaces) or else Objects.Kind (Spaces) = Objects.Reference_Object)
         and then not (OI.Found and then OI.Reference.Number = 0);
-      Reducible : constant Boolean := Is_Reducible;
       --  Device pixels along an image axis of canonical length |(X, Y)|.
       function Samples_For (X, Y : Long_Float) return Natural is
-        (if not Reducible then 0
+        (if not Is_Reducible then 0
          else Natural (Long_Float'Ceiling
            (Long_Float'Min
               (Image_Resolution * Ada.Numerics.Long_Elementary_Functions.Sqrt (X * X + Y * Y), 2.0 ** 30))));
-      Want_W    : constant Natural := Samples_For (C.GS.CTM.A, C.GS.CTM.B);
-      Want_H    : constant Natural := Samples_For (C.GS.CTM.C, C.GS.CTM.D);
+      Drawn_W   : constant Natural := Samples_For (C.GS.CTM.A, C.GS.CTM.B);
+      Drawn_H   : constant Natural := Samples_For (C.GS.CTM.C, C.GS.CTM.D);
+      --  A JPEG image has four sizes, so the sizes it is drawn at that take the same one share a decode: the
+      --  samples wanted are those of that size, and none in particular (0) where it is the image's own.
+      By        : constant DCT.Reduction := JPEG_Reduction (Drawn_W, Drawn_H);
+      Want_W    : constant Natural :=
+        (if not Is_JPEG then Drawn_W elsif By = 1 then 0 else DCT.Reduced (Size_Entry ("Width"), By));
+      Want_H    : constant Natural :=
+        (if not Is_JPEG then Drawn_H elsif By = 1 then 0 else DCT.Reduced (Size_Entry ("Height"), By));
       Name      : constant Image_Cache.Key := Image_Key (Ref, Spaces, Want_W, Want_H);
       Image     : Image_Cache.Handle;
       Id        : Natural;

@@ -5,6 +5,11 @@
 - Comments and form values in any script (SPECIFICATION D65): `Annotation_Copies.Write` takes an `Appearance_Font`,
   a TrueType font embedded in the update and a function that puts each line in display order, for new free texts,
   stamps and filled fields.
+- Reduced JPEG images (SPECIFICATION D26): `Display_Lists.Build` with `Image_Resolution` also decodes JPEG images
+  at a half, a quarter or an eighth of their size where the page shows no more, so scanned and illustrated pages
+  open faster and take less memory. `Image_Info.Reduced` tells which images were reduced.
+- Images repeat few colours, which are now converted once and remembered while an image is decoded: images with
+  an ICC profile or a tint transform decode several times faster, to the same pixels.
 - Stamps in any script (SPECIFICATION D64): `Stamping.Font_File` names a TrueType font, embedded in the copy, in
   which headers, footers and watermarks are drawn, so their text may hold any character the font has.
 - A document's own annotations (SPECIFICATION D63): `Annotation_Exchange.Document_Markups` reads them as markups,

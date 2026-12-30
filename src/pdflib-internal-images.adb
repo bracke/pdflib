@@ -84,9 +84,10 @@ package body Pdflib.Internal.Images is
       Decode_Max    : CS.Value_Array := [others => 1.0];
       Interpolate   : Boolean := False;
       JPX           : Boolean := False;   --  the last filter is JPXDecode (SPECIFICATION D19)
+      DCT           : Boolean := False;   --  the last filter is DCTDecode
       From_Data     : Boolean := False;   --  JPX without /ColorSpace: the space comes from the data
       SMask_In_Data : Natural := 0;       --  JPX /SMaskInData: 0, 1 or 2 (premultiplied)
-      Want_Width    : Natural := 0;       --  JPX: samples enough for drawing (0: decode in full)
+      Want_Width    : Natural := 0;       --  JPX, DCT: samples enough for drawing (0: decode in full)
       Want_Height   : Natural := 0;
    end record;
 
@@ -168,6 +169,7 @@ package body Pdflib.Internal.Images is
             end if;
          end if;
          Item.JPX := Objects.Is_Name (V, "JPXDecode");
+         Item.DCT := Objects.Is_Name (V, "DCTDecode");
          if Item.JPX then
             if Inline then
                Bad;   --  JPXDecode is not allowed in inline images
@@ -554,10 +556,11 @@ package body Pdflib.Internal.Images is
       Result := Success;
    end JBIG2_Samples;
 
-   --  DCTDecode: the samples, which must match the image dictionary.
+   --  DCTDecode: the samples, which must match the image dictionary; of a reduced decode, H is the smaller
+   --  grid from here on.
    procedure DCT_Samples
      (Walk   : in out Resolver.Traversal;
-      H      : Header;
+      H      : in out Header;
       Params : Objects.Object;
       Bytes  : in out Byte_Buffers.Owned;
       Output : in out Byte_Buffers.Owned;
@@ -565,18 +568,22 @@ package body Pdflib.Internal.Images is
    is
       Op       : constant not null access Budgets.Operation := Walk.Op;
       W, Ht, N : Natural;
+      By       : constant DCT.Reduction := DCT.Largest_Reduction (H.Width, H.Height, H.Want_Width, H.Want_Height);
    begin
       if Byte_Buffers.Is_Empty (Bytes) then
          Op.Fail (Diagnostics.Filter_Data_Corrupt, Invalid_Document, Result);
          return;
       end if;
-      DCT.Decode (Op.all, Byte_Buffers.Data (Bytes).all, Params, Output, W, Ht, N, Result);
+      DCT.Decode (Op.all, Byte_Buffers.Data (Bytes).all, Params, Output, W, Ht, N, Result, By);
       if Result /= Success then
          return;
       end if;
       if W /= H.Width or else Ht /= H.Height or else N /= H.N or else H.BPC /= 8 or else H.Stencil then
          Op.Fail (Diagnostics.Image_Invalid, Invalid_Document, Result);   --  codec/dictionary mismatch
+         return;
       end if;
+      H.Width := DCT.Reduced (H.Width, By);
+      H.Height := DCT.Reduced (H.Height, By);
    end DCT_Samples;
 
    --  CCITTFaxDecode: one bit per sample, as many columns (and rows, when given) as the image.

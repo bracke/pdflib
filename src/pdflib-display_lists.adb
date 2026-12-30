@@ -211,7 +211,7 @@ package body Pdflib.Display_Lists is
    begin
       return (Width => Item.Width, Height => Item.Height, Stencil => Item.Stencil,
               Has_Alpha => (not Item.Stencil and then Item.Alpha /= null) or else Item.Mask /= null,
-              Interpolate => Item.Interpolate);
+              Interpolate => Item.Interpolate, Reduced => Item.Reduced);
    end Image;
 
    procedure Visit (List : Display_List; Self : in out Visitor'Class) is

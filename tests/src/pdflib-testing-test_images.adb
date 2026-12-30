@@ -717,6 +717,7 @@ package body Pdflib.Testing.Test_Images is
 
    --  Display_Lists.Build's Image_Resolution: JPEG 2000 images decoded at reduced resolution levels.
    procedure JPX_Reduced (T : in out AUnit.Test_Cases.Test_Case'Class) is separate;
+   procedure JPEG_Reduced (T : in out AUnit.Test_Cases.Test_Case'Class) is separate;
 
    procedure JPX_Images (T : in out AUnit.Test_Cases.Test_Case'Class) is separate;
 
@@ -974,6 +975,8 @@ package body Pdflib.Testing.Test_Images is
                         "P10-05 JPXDecode memory: compressed copy, planes and jpeglib work are operation work");
       Register_Routine (T, JPX_Reduced'Access,
                         "P10-05 JPXDecode at reduced resolution levels for Image_Resolution and thumbnails");
+      Register_Routine (T, JPEG_Reduced'Access,
+                        "P10-05 DCTDecode at a half, a quarter and an eighth of the size for Image_Resolution");
       Register_Routine (T, JPX_Images'Access,
                         "P10-05 JPXDecode: codestreams and JP2, palettes, sYCC, 16-bit, SMaskInData, ICC, limits");
       Register_Routine (T, JBIG2_Images'Access,
