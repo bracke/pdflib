@@ -66,9 +66,12 @@ package Pdflib.Display_Lists is
    --  meant for (DPI / 72; Rendering.Thumbnail_Resolution for a thumbnail):
    --  a JPEG 2000 image without /SMask or /Mask is then decoded at the
    --  lowest of its resolution levels that still has at least as many
-   --  samples as it covers pixels there, which is faster and smaller. The
+   --  samples as it covers pixels there, which is faster and smaller, and
+   --  so is a JPEG image of one or three components at a half, a quarter
+   --  or an eighth of its size, unless it is Indexed, colour-keyed or
+   --  under an /SMask with a /Matte. The
    --  list renders at any resolution, those images coarser above this one;
-   --  Image reports the size decoded. Negative or non-finite values are
+   --  Image reports the size decoded and whether it is Reduced. Negative or non-finite values are
    --  Invalid_Argument.
    --  @param Use_Output_Intent True (the default): when the page's own
    --  /OutputIntents (PDF 2.0), else the catalog's, has a usable CMYK
@@ -189,12 +192,16 @@ package Pdflib.Display_Lists is
    --  @field Stencil Whether the image is a stencil mask painted in the fill colour.
    --  @field Has_Alpha Whether a colour key, Mask or SMask makes parts of it transparent.
    --  @field Interpolate Whether the image is sampled bilinearly.
+   --  @field Reduced Whether it was decoded with fewer samples than it has
+   --  (Build's Image_Resolution). A list without such an image is as sharp
+   --  at any resolution as one built for it.
    type Image_Info is record
       Width       : Positive := 1;
       Height      : Positive := 1;
       Stencil     : Boolean := False;
       Has_Alpha   : Boolean := False;
       Interpolate : Boolean := False;
+      Reduced     : Boolean := False;
    end record;
 
    --  Size and kind of one decoded image of the list.

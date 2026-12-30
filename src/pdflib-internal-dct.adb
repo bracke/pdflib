@@ -105,6 +105,19 @@ package body Pdflib.Internal.DCT is
       end case;
    end Set_Model;
 
+   function Largest_Reduction (Width, Height : Positive; Want_Width, Want_Height : Natural) return Reduction is
+      Result : Reduction := 1;
+   begin
+      if Want_Width > 0 and then Want_Height > 0 then
+         for By in Reduction loop
+            if Reduced (Width, By) >= Want_Width and then Reduced (Height, By) >= Want_Height then
+               Result := By;
+            end if;
+         end loop;
+      end if;
+      return Result;
+   end Largest_Reduction;
+
    procedure Decode
      (Op         : in out Budgets.Operation;
       Input      : Byte_Array;
@@ -113,7 +126,8 @@ package body Pdflib.Internal.DCT is
       Width      : out Natural;
       Height     : out Natural;
       Components : out Natural;
-      Result     : out Status)
+      Result     : out Status;
+      By         : Reduction := 1)
    is
       Profile   : constant Pdflib.Limits.Limit_Profile := Op.Profile;
       Data      : Jpeglib.Streams.Byte_Array_Access := new Jpeglib.Streams.Byte_Array (1 .. Input'Length);
@@ -204,9 +218,17 @@ package body Pdflib.Internal.DCT is
          Transform := Adobe_Transform (Input);
       end if;
       Set_Model (Components, Transform, Options);
+      Options.IDCT_Scaling :=
+        (case By is
+            when 1 => Jpeglib.Decoding.Full_Size,
+            when 2 => Jpeglib.Decoding.Half_Size,
+            when 4 => Jpeglib.Decoding.Quarter_Size,
+            when 8 => Jpeglib.Decoding.Eighth_Size);
 
       declare
-         Bytes   : constant Byte_Count := Byte_Count (Width) * Byte_Count (Height) * Byte_Count (Components);
+         Columns : constant Positive := Reduced (Width, By);
+         Rows    : constant Positive := Reduced (Height, By);
+         Bytes   : constant Byte_Count := Byte_Count (Columns) * Byte_Count (Rows) * Byte_Count (Components);
          Pixels  : aliased Jpeglib.Streams.Byte_Array_Access;
          View    : Jpeglib.Images.Mutable_Image_View;
          Builder : Byte_Buffers.Builder;
@@ -218,10 +240,10 @@ package body Pdflib.Internal.DCT is
             return;
          end if;
          Pixels := new Jpeglib.Streams.Byte_Array (1 .. Natural (Bytes));
-         View := (Descriptor => (Width            => Info.Width,
-                                 Height           => Info.Height,
+         View := (Descriptor => (Width            => Jpeglib.Image_Width (Columns),
+                                 Height           => Jpeglib.Image_Height (Rows),
                                  Format           => Options.Output_Format,
-                                 Stride           => Jpeglib.Row_Stride (Width * Components),
+                                 Stride           => Jpeglib.Row_Stride (Columns * Components),
                                  Accessible_Bytes => Jpeglib.Byte_Count (Bytes)),
                   Storage    => Pixels);
          --  Pass 2: the pixels, polling cancellation and the deadline as

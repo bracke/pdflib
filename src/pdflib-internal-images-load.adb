@@ -23,6 +23,7 @@ is
    Key_Lo, Key_Hi : array (1 .. CS.Max_Components) of Natural := [others => 0];
    Has_Key_Mask   : Boolean := False;
    Soft           : Image_Access;          --  SMask image (gray in Colour)
+   Full_Width, Full_Height : Positive := 1;   --  the image's own size
    Matte          : CS.Value_Array := [others => 0.0];
    Has_Matte      : Boolean := False;
    Tints          : Functions.Store;       --  the space's tint transform, while converting
@@ -36,11 +37,31 @@ is
       return (if Objects.Kind (Own) = Objects.Name_Object then ICC.Intent_Of (Objects.Name_Text (Own)) else Intent);
    end Own_Intent;
 
-   --  Whether reduced decoding applies: it keeps the image's own grid for its masks, so only a JPX image
-   --  XObject without them.
+   --  Whether the image's Mask or SMask (Key) needs its own grid: a colour key, compared with its samples, or
+   --  a /Matte, taken out pixel by pixel. So does one that cannot be read: Read_Masks says what is wrong.
+   function Mask_Forbids (Key : String) return Boolean is
+      Before : constant Diagnostics.Diagnostic_List := Op.Messages.all;
+      Mask   : Objects.Object;
+      Read   : Status;
+   begin
+      Walk.Direct (Objects.Get (Dict, Key), Mask, Read);
+      if Read /= Success then
+         Op.Messages.all := Before;
+         return True;
+      end if;
+      return not Objects.Is_Null (Mask)
+        and then (Objects.Kind (Mask) /= Objects.Stream_Object
+                  or else Objects.Has_Key (Objects.Stream_Dictionary (Mask), "Matte"));
+   end Mask_Forbids;
+
+   --  Whether reduced decoding applies: to a JPX image XObject without masks, and to a DCT one whose samples
+   --  may be averaged (not indices, nor compared with a colour key) and whose masks need not be on its grid.
    function May_Reduce return Boolean is
-     (H.JPX and then not Inline and then not Objects.Has_Key (Dict, "SMask")
-      and then not Objects.Has_Key (Dict, "Mask"));
+     (not Inline and then (Want_Width > 0 or else Want_Height > 0)
+      and then
+        (if H.JPX then not Objects.Has_Key (Dict, "SMask") and then not Objects.Has_Key (Dict, "Mask")
+         else H.DCT and then H.N in 1 | 3 and then not H.Space.Indexed
+              and then not Mask_Forbids ("Mask") and then not Mask_Forbids ("SMask")));
 
    --  Whether the samples a non-JPX header describes exceed the decoded-bytes limit.
    function Too_Many_Bytes return Boolean is
@@ -381,6 +402,48 @@ is
          return CS.To_Colour (H.Space, Tints, Values);
       end Colour_Of;
 
+      --  Colours converted before, by their raw samples: the pixels of a picture repeat them, and a colour
+      --  through a profile or a tint transform takes far longer to convert than to look up. Not with a Matte,
+      --  where a pixel's colour depends on its mask too.
+      Remembers : constant Boolean := H.N <= 4 and then H.BPC <= 8 and then not H.Stencil and then not Has_Matte;
+
+      type Known_Colour is record
+         Samples : Interfaces.Unsigned_32 := 0;
+         Known   : Boolean := False;
+         R, G, B : Byte := 0;
+      end record;
+
+      type Known_Colours is array (Interfaces.Unsigned_32 range 0 .. 4_095) of Known_Colour;
+
+      Colours : Known_Colours;
+
+      --  Stores pixel P's colour, the current raw samples and Values converted.
+      procedure Store_Colour (P : Natural) is
+         use type Interfaces.Unsigned_32;
+         Samples : Interfaces.Unsigned_32 := 0;
+      begin
+         if not Remembers then
+            Store_RGB (P, Colour_Of (P));
+            return;
+         end if;
+         for K in 1 .. H.N loop
+            Samples := Interfaces.Shift_Left (Samples, 8) or Interfaces.Unsigned_32 (Raw (K));
+         end loop;
+         declare
+            Item_Known : Known_Colour renames Colours (Interfaces.Shift_Right (Samples * 2_654_435_761, 20));
+         begin
+            if Item_Known.Known and then Item_Known.Samples = Samples then
+               Item.Colour (P * 3 + 1) := Item_Known.R;
+               Item.Colour (P * 3 + 2) := Item_Known.G;
+               Item.Colour (P * 3 + 3) := Item_Known.B;
+            else
+               Store_RGB (P, Colour_Of (P));
+               Item_Known := (Samples => Samples, Known => True, R => Item.Colour (P * 3 + 1),
+                              G => Item.Colour (P * 3 + 2), B => Item.Colour (P * 3 + 3));
+            end if;
+         end;
+      end Store_Colour;
+
       --  Stores the component values of pixel P (after Decode, the Indexed lookup and Matte) as tints.
       procedure Store_Tints (P : Natural) is
          V : constant CS.Value_Array :=
@@ -409,7 +472,7 @@ is
             if Has_Key_Mask then
                Item.Alpha (P + 1) := Key_Alpha;
             end if;
-            Store_RGB (P, Colour_Of (P));
+            Store_Colour (P);
             if Item.Tints /= null then
                Store_Tints (P);
             end if;
@@ -423,6 +486,7 @@ is
          return;
       end if;
       Item := new Image'(Width => H.Width, Height => H.Height, Stencil => H.Stencil,
+                         Reduced => H.Width /= Full_Width or else H.Height /= Full_Height,
                          Interpolate => H.Interpolate, ICC => H.Space.ICC,
                          No_Marks => H.Space.No_Marks and then not H.Stencil, others => <>);
       if H.Stencil then
@@ -478,6 +542,8 @@ begin
    if Result /= Success then
       return;
    end if;
+   Full_Width := H.Width;
+   Full_Height := H.Height;
    Samples (Walk, Dict, H, Encoded, Inline, Tints, Data, Opacity, Premult, Result, Keep_Partial, Truncated);
    if Result /= Success then
       return;

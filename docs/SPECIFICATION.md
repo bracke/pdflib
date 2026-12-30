@@ -367,7 +367,14 @@ during implementation that refine it.
   separately, and the list renders at any resolution, those images coarser above the intended one.
   `Rendering.Thumbnail_Resolution` gives the scale `Thumbnail` uses, and `examples/pdf_render` passes its
   DPI. Tests compare reduced decodes pixel for pixel with OpenJPEG's (Pillow `reduce`) and check the
-  level choice, the mask rule, the cache and invalid values (P10-05).
+  level choice, the mask rule, the cache and invalid values (P10-05). Extended 2026-12-30 to DCTDecode
+  image XObjects of one or three components: decoded at a half, a quarter or an eighth of their size
+  (jpeglib's `IDCT_Scaling`, which averages in the inverse transform), the smallest that still covers the
+  device pixels, sizes rounded up. Indexed images, colour keys and an /SMask with /Matte need the image's
+  own samples and are decoded in full, as are four components, which jpeglib reduces by leaving samples out;
+  other masks keep their own grid. Uses of one image that take the same size share a decode.
+  `Image_Info.Reduced` tells which images were reduced, so a viewer rebuilds a list for a larger scale only
+  when that shows. Tests: the four sizes against the encoder's input, the exceptions and the sharing (P10-05).
 - D27 (after phase 16, 2026-12-23, deviates from the plan's §8.1 defaults at the user's decision): the
   default `Operation_Work_Bytes` is 1 GiB (plan: 256 MiB) and `Total_Live_Bytes` 1.5 GiB (plan: 768
   MiB), so that a JPEG 2000 image of the default `Image_Pixels` (32 million) decodes in one tile with up to

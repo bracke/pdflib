@@ -13,6 +13,7 @@ with Pdflib.Internal.Appearances;
 with Pdflib.Internal.Budgets;
 with Pdflib.Internal.Byte_Buffers;
 with Pdflib.Internal.Colour_Spaces.Plates;
+with Pdflib.Internal.DCT;
 with Pdflib.Internal.Filters;
 with Pdflib.Internal.Fonts;
 with Pdflib.Internal.Functions;

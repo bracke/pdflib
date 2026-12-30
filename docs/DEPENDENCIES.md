@@ -90,7 +90,7 @@ versions without paths (checked by `check_all` in the release lane, phase 16).
 - Later jpeglib commits, also for pdflib: the extended generic template of T.88 Amendment 2 (d3dcc08),
   JPEG 2000 resolution reduction (`Options.Reduce`, `Read_Reduced_Header`, 6fb6692) and the JPX file
   format's first codestream (Annex M of ISO/IEC 15444-2, c063ae2). pdflib uses resolution reduction for
-  `Display_Lists.Build`'s `Image_Resolution` (SPECIFICATION D26).
+  `Display_Lists.Build`'s `Image_Resolution` (SPECIFICATION D26), and for JPEG images `IDCT_Scaling`.
 - jpeglib 0050ac1, for pdflib's memory bounds (SPECIFICATION D27): tile-component planes of 32 bits where
   a bound derived from the codestream proves no overflow (64 bits otherwise), `Decode_Tiles`, which hands
   each tile to the caller without a whole-image buffer, and `Working_Bytes_Needed`, the exact working
