@@ -31,7 +31,9 @@ versions without paths (checked by `check_all` in the release lane, phase 16).
   link closure even though pdflib calls only the inflate filter. They are native Ada and OS calls,
   not foreign codecs, so this is not a §4 blocker; `check_all` (lane "dependency link closure")
   fails if any linked unit comes from another hierarchy or if any external entry point outside the
-  allowlisted OS file primitives appears in zlib or cryptolib. A possible upstream improvement is a
+  allowlisted OS file primitives, compiler intrinsics (`__builtin_*`, instructions the compiler emits
+  for zlib's Zstandard codec, with no library behind them) and the macOS clock `clock_gettime_nsec_np`
+  appears in zlib or cryptolib. A possible upstream improvement is a
   codec-only zlib library project that leaves archive and file units out of the closure.
 - One-shot `Inflate_With_Header (Input, Zlib_Header, Status)` verifies the strict RFC 1950 header and
   Adler-32 but has **no output limit** and **silently accepts trailing bytes**. pdflib therefore does
