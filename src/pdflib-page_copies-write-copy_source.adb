@@ -219,6 +219,95 @@ procedure Copy_Source (Source : Source_Number) is
       end loop;
    end Put_Data;
 
+   Guarded : constant Boolean := Internal.Sources.Security (State.Store.Source).Active;
+
+   --  Whether a stream dictionary names a crypt filter of its own (ISO 32000-2 §7.4.10).
+   function Names_Crypt (Dict : Objects.Object) return Boolean is
+      Filter : constant Objects.Object := Objects.Get (Dict, "Filter");
+   begin
+      return Objects.Is_Name (Filter, "Crypt")
+        or else (Objects.Kind (Filter) = Objects.Array_Object
+                 and then (for some I in 1 .. Objects.Length (Filter) =>
+                             Objects.Is_Name (Objects.Element (Filter, I), "Crypt")));
+   end Names_Crypt;
+
+   --  A stream's data as the copy holds it when it is not copied byte for byte (D60): decrypted from
+   --  an encrypted source, then encrypted for the new document when it is sealed. Clear holds the
+   --  data the source gives, or that replaces it; Data what is written.
+   Clear, Sealed : Internal.Byte_Buffers.Owned;
+   Recoded : Boolean := False;
+
+   procedure Seal_Clear is
+   begin
+      if not Sealing or else Result /= Success then
+         return;
+      end if;
+      declare
+         Size : constant Natural :=
+           Internal.Security.Sealed_Length (Internal.Security.AES_256, Clear.Length);
+      begin
+         Sealed.Allocate (Op'Unchecked_Access, Size, Result);
+         if Result = Success then
+            Seal.Encrypt (Op, Internal.Security.AES_256, 1, 0,
+                          (if Clear.Is_Empty then Byte_Array'(1 .. 0 => 0) else Clear.Data.all),
+                          Sealed.Data.all, Result);
+         end if;
+         Clear.Free;
+      end;
+   end Seal_Clear;
+
+   --  The bytes Recode prepared.
+   function Recoded_Length return Natural is (if Sealing then Sealed.Length else Clear.Length);
+
+   procedure Send_Recoded is
+      procedure Send_All (Data : Byte_Array) is
+         From : Natural := Data'First;
+      begin
+         while From <= Data'Last loop
+            Send (Data (From .. Natural'Min (Data'Last, From + Chunk_Bytes - 1)));
+            From := From + Chunk_Bytes;
+         end loop;
+      end Send_All;
+   begin
+      if Sealing and then not Sealed.Is_Empty then
+         Send_All (Sealed.Data.all);
+      elsif not Sealing and then not Clear.Is_Empty then
+         Send_All (Clear.Data.all);
+      end if;
+      Clear.Free;
+      Sealed.Free;
+   end Send_Recoded;
+
+   --  Prepares Item's stream data when it cannot be copied byte for byte.
+   procedure Recode (Item : Copied) is
+   begin
+      Recoded := False;
+      if Item.Page > 0 then
+         return;
+      elsif Item.Replaced and then Replacing.Element (Item.Ref.Number).Is_Stream then
+         if Sealing then
+            declare
+               Data : Byte_Array renames Replacing.Element (Item.Ref.Number).Data.Element;
+            begin
+               Clear.Allocate (Op'Unchecked_Access, Data'Length, Result);
+               if Result = Success and then Data'Length > 0 then
+                  Clear.Data.all := Data;
+               end if;
+            end;
+            Seal_Clear;
+            Recoded := True;
+         end if;
+      elsif Objects.Kind (Item.Value) = Objects.Stream_Object and then (Guarded or else Sealing) then
+         if Guarded and then Names_Crypt (Objects.Stream_Dictionary (Item.Value)) then
+            Result := Unsupported_Feature;
+            return;
+         end if;
+         Internal.Filters.Read_Encoded (Op, State.Store.Source.all, Item.Value, Clear, Result);
+         Seal_Clear;
+         Recoded := True;
+      end if;
+   end Recode;
+
    procedure Put_Found (Item : Copied) is
       procedure Fill (Output : in out Writer.Output) is
       begin
@@ -236,7 +325,9 @@ procedure Copy_Source (Source : Source_Number) is
                end if;
             end loop;
             Output.Put ("/Length ");
-            Output.Put_Integer (Long_Long_Integer (Replacing.Element (Item.Ref.Number).Data.Element'Length));
+            Output.Put_Integer
+              (Long_Long_Integer
+                 (if Recoded then Recoded_Length else Replacing.Element (Item.Ref.Number).Data.Element'Length));
             Output.Put (">>" & ASCII.LF & "stream" & ASCII.LF);
          elsif Objects.Kind (Item.Value) = Objects.Stream_Object then
             declare
@@ -251,7 +342,9 @@ procedure Copy_Source (Source : Source_Number) is
                   end if;
                end loop;
                Output.Put ("/Length ");
-               Output.Put_Integer (Long_Long_Integer (Objects.Stream_Length (Item.Value)));
+               Output.Put_Integer
+                 (Long_Long_Integer
+                    (if Recoded then Byte_Count (Recoded_Length) else Objects.Stream_Length (Item.Value)));
                Output.Put (">>" & ASCII.LF & "stream" & ASCII.LF);
             end;
          else
@@ -259,9 +352,18 @@ procedure Copy_Source (Source : Source_Number) is
          end if;
       end Fill;
    begin
+      Recode (Item);
+      if Result /= Success then
+         return;
+      end if;
       Offsets.Append (Written);
       Put_Object (Op'Unchecked_Access, Fill'Access);
-      if Result = Success and then Item.Page = 0 and then Item.Replaced
+      if Result = Success and then Recoded then
+         Send_Recoded;
+         if Result = Success then
+            Send (ASCII.LF & "endstream");
+         end if;
+      elsif Result = Success and then Item.Page = 0 and then Item.Replaced
         and then Replacing.Element (Item.Ref.Number).Is_Stream
       then
          declare

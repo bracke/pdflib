@@ -8,7 +8,8 @@ procedure Write
    Cancel : Cancellation.Token_Access;
    Outline : Outline_Vectors.Vector;
    Replace_Outline : Boolean;
-   Replacing : Replacement_Maps.Map)
+   Replacing : Replacement_Maps.Map;
+   Protect : access constant Security.Protection)
 is
    States : array (Source_Number) of Internal.Document_State.State_Access := [others => null];
    Choices : Choice_Vectors.Vector := Pages;
@@ -28,6 +29,13 @@ is
    Written : Byte_Count := 0;
    Next : Objects.Object_Number := First_Copied;
    Spare : aliased Internal.Budgets.Operation;
+   --  The new document's encryption, when Protect is set (D60): its handler, what its dictionary
+   --  holds and that dictionary's number. Plain writes an object without it (the dictionary).
+   Seal : aliased Internal.Security.Handler;
+   Sealing : Boolean := False;
+   Plain : Boolean := False;
+   Entries : Internal.Security.Revision_6_Entries;
+   Encrypt_Number : Objects.Object_Number := 0;
 
    procedure Send (Data : Byte_Array) is
    begin
@@ -91,6 +99,12 @@ is
       Done : Internal.Byte_Buffers.Owned;
    begin
       Text.Start (Op, Object_Ceiling);
+      if Sealing and then not Plain then
+         --  Revision 6 encrypts every object with the file key, whatever its number.
+         Output.Guard := Seal'Unchecked_Access;
+         Output.Work := Op;
+         Output.Number := 1;
+      end if;
       Fill (Output);
       Result := Output.Result;
       if Result = Success then
@@ -125,6 +139,10 @@ is
          end if;
       end loop;
       Output.Put ("1 0 obj" & ASCII.LF & "<</Type/Catalog/Pages 2 0 R");
+      if Sealing then
+         --  AES-256 in a PDF 1.7 file is Adobe's extension level 8.
+         Output.Put ("/Extensions<</ADBE<</BaseVersion/1.7/ExtensionLevel 8>>>>");
+      end if;
       Put_Navigation (Output);
       if Any then
          Output.Put ("/AcroForm<<");
@@ -175,6 +193,50 @@ is
       return [1 .. 10 - Digits_Only'Length => '0'] & Digits_Only;
    end Padded;
 
+   function Hex (Data : Byte_Array) return String is
+      Digit : constant String := "0123456789ABCDEF";
+   begin
+      return Text : String (1 .. 2 * Data'Length) do
+         for K in Data'Range loop
+            Text (2 * (K - Data'First) + 1) := Digit (Natural (Data (K)) / 16 + 1);
+            Text (2 * (K - Data'First) + 2) := Digit (Natural (Data (K)) mod 16 + 1);
+         end loop;
+      end return;
+   end Hex;
+
+   --  The new document's encryption dictionary, numbered Next, its strings as they are (D60).
+   procedure Put_Encryption is
+      procedure Fill (Output : in out Writer.Output) is
+      begin
+         Output.Put_Integer (Long_Long_Integer (Next));
+         Output.Put (" 0 obj" & ASCII.LF & "<</Filter/Standard/V 5/R 6/Length 256"
+                     & "/CF<</StdCF<</AuthEvent/DocOpen/CFM/AESV3/Length 32>>>>/StmF/StdCF/StrF/StdCF/P ");
+         Output.Put_Integer (Long_Long_Integer (Entries.P));
+         Output.Put ("/O");
+         Output.Put_Hex (Entries.O);
+         Output.Put ("/U");
+         Output.Put_Hex (Entries.U);
+         Output.Put ("/OE");
+         Output.Put_Hex (Entries.OE);
+         Output.Put ("/UE");
+         Output.Put_Hex (Entries.UE);
+         Output.Put ("/Perms");
+         Output.Put_Hex (Entries.Perms);
+         Output.Put ("/EncryptMetadata true>>" & ASCII.LF & "endobj" & ASCII.LF);
+      end Fill;
+   begin
+      if Next = Objects.Max_Object_Number then
+         Result := Resource_Limit_Exceeded;
+         return;
+      end if;
+      Encrypt_Number := Next;
+      Offsets.Append (Written);
+      Plain := True;
+      Put_Object (Spare'Unchecked_Access, Fill'Access);
+      Plain := False;
+      Next := Next + 1;
+   end Put_Encryption;
+
    procedure Put_Table is
       At_Table : constant Byte_Count := Written;
       Count : constant Positive := Natural (Next);
@@ -183,18 +245,19 @@ is
       for Offset of Offsets loop
          Send (Padded (Offset) & " 00000 n" & ASCII.CR & ASCII.LF);
       end loop;
-      Send ("trailer" & ASCII.LF & "<</Size" & Count'Image & "/Root 1 0 R>>" & ASCII.LF & "startxref" & ASCII.LF
-            & Padded (At_Table) & ASCII.LF & "%%EOF" & ASCII.LF);
+      Send ("trailer" & ASCII.LF & "<</Size" & Count'Image & "/Root 1 0 R");
+      if Sealing then
+         --  The file identifier: the random salts at the end of /U, written twice.
+         Send ("/Encrypt" & Encrypt_Number'Image & " 0 R/ID[<" & Hex (Entries.U (33 .. 48)) & "><"
+               & Hex (Entries.U (33 .. 48)) & ">]");
+      end if;
+      Send (">>" & ASCII.LF & "startxref" & ASCII.LF & Padded (At_Table) & ASCII.LF & "%%EOF" & ASCII.LF);
    end Put_Table;
 
    function Refused (State : Internal.Document_State.State_Access) return Status is
-      Index : constant not null access Internal.Cross_References.Index := State.Store.Index;
    begin
       if not State.Store.Source.Tracked then
          return Invalid_State;
-      elsif Objects.Has_Key (Index.Trailer, "Encrypt") then
-         --  A repaired source is copied as the repair read it (D58); an encrypted one is not.
-         return Unsupported_Feature;
       elsif not State.Store.Source.Current then
          return IO_Error;
       end if;
@@ -316,6 +379,9 @@ is
          Root_Offset := Written;
          Put_Object (Spare'Unchecked_Access, Put_Root'Access);
       end if;
+      if Result = Success and then Sealing then
+         Put_Encryption;
+      end if;
       if Result = Success then
          Offsets.Prepend (Root_Offset);
          Offsets.Prepend (Catalog_Offset);
@@ -327,6 +393,21 @@ begin
    Validate;
    if Result /= Success then
       return;
+   end if;
+   if Protect /= null and then Security.Is_Set (Protect.all) then
+      declare
+         Setup : aliased Internal.Budgets.Operation;
+      begin
+         Internal.Document_State.Begin_Query (States (Choices.First_Element.Source), Setup, Cancel, Result);
+         if Result = Success then
+            Seal.Create (Setup, Security.User_Password (Protect.all), Security.Owner_Password (Protect.all),
+                         Security.Permission_Flags (Security.Allowed (Protect.all)), Entries, Result);
+         end if;
+         if Result /= Success then
+            return;
+         end if;
+         Sealing := True;
+      end;
    end if;
    Labels.Set_Length (Choices.Length);
    Send ("%PDF-1.7" & ASCII.LF & "%" & Character'Val (16#E2#) & Character'Val (16#E3#) & Character'Val (16#CF#)

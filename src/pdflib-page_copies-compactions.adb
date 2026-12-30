@@ -72,6 +72,7 @@ package body Pdflib.Page_Copies.Compactions is
       Emit     : not null access procedure (Data : Byte_Array);
       Result   : out Status;
       Done     : out Report;
-      Cancel   : Cancellation.Token_Access := null) is separate;
+      Cancel   : Cancellation.Token_Access := null;
+      Protect  : access constant Security.Protection := null) is separate;
 
 end Pdflib.Page_Copies.Compactions;

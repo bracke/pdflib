@@ -1,11 +1,12 @@
 with Ada.Containers.Ordered_Sets;
 with Pdflib.Internal.Budgets;
 with Pdflib.Internal.Byte_Buffers;
-with Pdflib.Internal.Cross_References;
 with Pdflib.Internal.Document_State;
 with Pdflib.Internal.Object_Writer;
 with Pdflib.Internal.Page_Tree;
+with Pdflib.Internal.Filters;
 with Pdflib.Internal.Resolver;
+with Pdflib.Internal.Security;
 with Pdflib.Internal.Sources;
 
 package body Pdflib.Page_Copies is
@@ -95,7 +96,8 @@ package body Pdflib.Page_Copies is
       Cancel : Cancellation.Token_Access;
       Outline : Outline_Vectors.Vector;
       Replace_Outline : Boolean;
-      Replacing : Replacement_Maps.Map) is separate;
+      Replacing : Replacement_Maps.Map;
+      Protect : access constant Security.Protection) is separate;
 
    procedure Write
      (First  : Documents.Document;
@@ -105,10 +107,12 @@ package body Pdflib.Page_Copies is
       Result : out Status;
       Cancel : Cancellation.Token_Access := null;
       Outline : Outline_Vectors.Vector := Outline_Vectors.Empty_Vector;
-      Replace_Outline : Boolean := False)
+      Replace_Outline : Boolean := False;
+      Protect : access constant Security.Protection := null)
    is
    begin
-      Write (First, Second, Pages, Emit, Result, Cancel, Outline, Replace_Outline, Replacement_Maps.Empty_Map);
+      Write (First, Second, Pages, Emit, Result, Cancel, Outline, Replace_Outline, Replacement_Maps.Empty_Map,
+             Protect);
    end Write;
 
    procedure Write_Replacing
@@ -117,14 +121,15 @@ package body Pdflib.Page_Copies is
       Replacing : Replacement_Maps.Map;
       Emit      : not null access procedure (Data : Byte_Array);
       Result    : out Status;
-      Cancel    : Cancellation.Token_Access := null)
+      Cancel    : Cancellation.Token_Access := null;
+      Protect   : access constant Security.Protection := null)
    is
    begin
       if (for some C of Pages => C.Source /= 1) then
          Result := Invalid_Argument;
          return;
       end if;
-      Write (Doc, Doc, Pages, Emit, Result, Cancel, Outline_Vectors.Empty_Vector, False, Replacing);
+      Write (Doc, Doc, Pages, Emit, Result, Cancel, Outline_Vectors.Empty_Vector, False, Replacing, Protect);
    end Write_Replacing;
 
    procedure Write
@@ -134,14 +139,15 @@ package body Pdflib.Page_Copies is
       Result : out Status;
       Cancel : Cancellation.Token_Access := null;
       Outline : Outline_Vectors.Vector := Outline_Vectors.Empty_Vector;
-      Replace_Outline : Boolean := False)
+      Replace_Outline : Boolean := False;
+      Protect : access constant Security.Protection := null)
    is
    begin
       if (for some C of Pages => C.Source /= 1) then
          Result := Invalid_Argument;
          return;
       end if;
-      Write (Doc, Doc, Pages, Emit, Result, Cancel, Outline, Replace_Outline);
+      Write (Doc, Doc, Pages, Emit, Result, Cancel, Outline, Replace_Outline, Protect);
    end Write;
 
 end Pdflib.Page_Copies;

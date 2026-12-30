@@ -50,6 +50,33 @@ package Pdflib.Internal.Security is
       Result         : out Status)
    with Pre => not Item.Active;
 
+   --  The entries of a new revision 6 encryption dictionary (ISO 32000-2 §7.6.4.4): /O and /U with
+   --  their salts, /OE and /UE wrapping the file key, /Perms sealing /P, and /P itself.
+   type Revision_6_Entries is record
+      O, U   : Byte_Array (1 .. 48) := [others => 0];
+      OE, UE : Byte_Array (1 .. 32) := [others => 0];
+      Perms  : Byte_Array (1 .. 16) := [others => 0];
+      P      : Interfaces.Integer_32 := 0;
+   end record;
+
+   --  Sets Item up to encrypt a new document with revision 6 (AES-256): a random file key, sealed
+   --  for User and Owner (Algorithms 8, 9 and 10), strings, streams and metadata all AESV3, and
+   --  owner access. Revision 6 encrypts every object with the file key, so the object number given
+   --  to Encrypt does not matter. The passwords are prepared as Setup prepares them (SASLprep,
+   --  UTF-8, at most 127 bytes); an empty Owner stands for User.
+   --  @param Permissions The /P bits (Table 22); the bits ISO 32000-2 reserves are set as it requires.
+   --  @param Entries What the encryption dictionary must hold.
+   --  @param Result Success, or IO_Error when the operating system gave no random bytes.
+   procedure Create
+     (Item        : in out Handler;
+      Op          : in out Budgets.Operation;
+      User        : String;
+      Owner       : String;
+      Permissions : Interfaces.Unsigned_32;
+      Entries     : out Revision_6_Entries;
+      Result      : out Status)
+   with Pre => not Item.Active;
+
    --  Returns Value with every string decrypted, for the indirect object
    --  Number Generation read from the file (never for members of object
    --  streams, whose container is decrypted instead). The encryption
@@ -90,7 +117,8 @@ package Pdflib.Internal.Security is
      (if Which in AES_128 | AES_256 then 16 + (Size / 16 + 1) * 16 else Size);
    --  Encrypts Input with Which for object Number Generation into Output, the inverse of Decrypt:
    --  RC4 as it is, AES-CBC after a random IV from the operating system with PKCS#5 padding.
-   --  Output must be Sealed_Length (Which, Input'Length) long.
+   --  Output must be Sealed_Length (Which, Input'Length) long. Input and Output are not copied, so
+   --  a stream of any length may be encrypted in place of the heap.
    --  @param Result Success, or IO_Error when the operating system gave no random bytes.
    procedure Encrypt
      (Item       : Handler;

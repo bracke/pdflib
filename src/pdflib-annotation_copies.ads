@@ -284,8 +284,8 @@ package Pdflib.Annotation_Copies is
    --  @param Result As for the other Write, and also Invalid_Argument for a bundle that does not open with
    --  the password or holds no private key or no certificate for it, a field name that is not UTF-8, is
    --  empty after its periods or is already a field of the form, or a time that is not 14 digits;
-   --  Unsupported_Feature for an encrypted document, a key of another kind, or a form whose /Fields is not
-   --  an array.
+   --  Unsupported_Feature for a key of another kind, or a form whose /Fields is not an array. In an
+   --  encrypted document the signature's strings are encrypted with the document's key, its /Contents not.
    --  @param Cancel Optional cooperative cancellation.
    procedure Write
      (Doc     : Documents.Document;

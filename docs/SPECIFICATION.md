@@ -1867,8 +1867,9 @@ during implementation that refine it.
     filled in: the range is every byte of the copy but /Contents with its delimiters, and /Contents is a DER CMS
     SignedData without content, whose signer is named by issuer and serial number and whose signed attributes are
     the content type, the message digest of the range, the signing time and the ESS signing certificate v2.
-  - An encrypted document is Unsupported_Feature, since /Contents is never encrypted and the update would encrypt
-    it. A form whose /Fields is not an array is Unsupported_Feature.
+  - An encrypted document is signed since D60: the update's strings are encrypted with the document's own key
+    (D52) and the /Contents placeholder is written as it is, never through the encrypting output, so it stays
+    in the clear as §7.6.2 requires. A form whose /Fields is not an array is Unsupported_Feature.
   - Evidence (D57-01..03): copies signed with RSA, P-256, P-384 and Ed25519 bundles made with CryptoLib read
     through Pdflib.Signatures as one intact signature covering the whole copy, with the digest, field, signer,
     reason and place given, the source's bytes unchanged in front; a changed byte reads as altered. A second
@@ -1902,3 +1903,37 @@ during implementation that refine it.
     them.
   - Evidence (D59-01): blank pages between and after copied pages have their sizes, draw nothing and take their
     places' labels while the outline follows the copied pages; a blank page 2 points wide is refused.
+- D60 (after phase 16, 2026-12-30, at the user's request that a PDF viewer edits encrypted documents and adds
+  passwords; amends D47, D55, D56 and D57): page copies, redacted copies and smaller copies accept encrypted
+  sources, and any of them can be protected with a password.
+  - An encrypted source is copied as it was decrypted: strings arrive decrypted from the resolver, and a stream
+    that is not copied byte for byte is read whole with `Filters.Read_Encoded`, which decrypts it with the method
+    its source gives it, so its /Filter chain and /DecodeParms stay as they were. Such a stream is bounded by the
+    profile's `Encoded_Stream_Bytes`. A stream naming a crypt filter of its own in /Filter is Unsupported_Feature,
+    since writing the filter would leave the new document to decrypt data that is no longer encrypted. The
+    source's encryption dictionary and /ID are not carried over.
+  - `Pdflib.Security.Protection` holds a user password, an owner password (empty for the user's) and the
+    permissions the user password gives; the `Write` calls take it as `Protect`. A set protection encrypts the
+    new document with the standard security handler, V 5 R 6 (ISO 32000-2 §7.6.4.4): a random 32-byte file key
+    from the operating system, /U and /UE by Algorithm 8, /O and /OE by Algorithm 9 and /Perms by Algorithm 10,
+    with Algorithm 2.B as authentication uses it and passwords prepared the same way (SASLprep, UTF-8, at most
+    127 bytes). /StdCF is /AESV3 for streams and strings, metadata included; /P has the reserved bits set as
+    Table 22 requires. Every string and stream of every object is encrypted with the file key under a random IV;
+    the encryption dictionary is written last, as the highest object, in the clear. The trailer names it and
+    gives /ID as two copies of the 16 random salt bytes ending /U. The catalog declares Adobe extension level 8
+    over PDF 1.7, the level that brought AES-256. Each write makes a new key, so two copies differ.
+  - A protection is not inherited: a copy of an encrypted source without one is written in the clear, and the
+    caller decides whether that is allowed (pdflib reports permissions and does not enforce them, D24).
+    `Protection` keeps its passwords on the heap and wipes them when cleared or finalized; the security handler
+    wipes the prepared passwords, intermediate keys and its file key as before.
+  - Evidence (D60-01..06): RC4 40-bit, AES-128 and AES-256 sources are copied with their streams and notes
+    decrypted and draw as before; a protected copy of two sources does not open without a password or with a
+    wrong one, opens with the user password with exactly the permissions given and no owner access and with the
+    owner password with owner access, and holds no stream in the clear; an empty user password opens for anyone
+    with the permissions given; a cleared protection writes in the clear; two protected copies differ and, given
+    no owner password, the user password opens with owner access; encrypted sources are signed with their own
+    key, the signature intact with its reason and place decrypted and the reason not in the clear; encrypted
+    sources are redacted and made smaller, plain and protected; a stream with its own crypt filter is refused.
+    On 2026-12-30 a protected copy from D60-02 was read by three other readers: poppler 24.02's pdfinfo refused
+    it without a password and reported AES-256 with print and notes allowed and copy and change not, MuPDF's
+    mutool drew its three pages and showed its note and contents decrypted, and Ghostscript read it without error.

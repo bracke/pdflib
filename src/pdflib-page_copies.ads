@@ -3,6 +3,7 @@ with Ada.Strings.Wide_Wide_Unbounded;
 with Pdflib.Cancellation;
 with Pdflib.Documents;
 with Pdflib.Geometry;
+with Pdflib.Security;
 private with Ada.Containers.Indefinite_Holders;
 private with Ada.Containers.Ordered_Maps;
 private with Pdflib.Internal.Objects;
@@ -27,8 +28,10 @@ package Pdflib.Page_Copies is
    --  document following the first's, and the first source's named destinations
    --  stay. A page can be given a new crop box, and the outline can be replaced
    --  by one the caller gives (SPECIFICATION D49). The library writes no file and never changes a source: the caller
-   --  stores what Emit receives as a new file. Encrypted documents are refused; a
-   --  repaired one is copied as the repair read it (SPECIFICATION D58).
+   --  stores what Emit receives as a new file. An encrypted source is copied as it was
+   --  decrypted, and a repaired one as the repair read it (SPECIFICATION D58). The new
+   --  document is encrypted only when a Protection is given, with AES-256 under a new key
+   --  (SPECIFICATION D60); a source's own encryption is never carried over.
 
    --  Which document a page comes from: the first or the second given to Write.
    type Source_Number is range 1 .. 2;
@@ -103,13 +106,17 @@ package Pdflib.Page_Copies is
    --  a page outside its document, a page chosen twice, a crop box that is empty or
    --  not finite, or a given outline that breaks the rules of Outline_Entry,
    --  Max_Outline_Items, Max_Title or Max_Outline_Depth; Invalid_State when a
-   --  named document is closed or not tracked; Unsupported_Feature for an
-   --  encrypted source; IO_Error when a source changed on disk;
-   --  Invalid_Document for an object that cannot be read; Resource_Limit_Exceeded
-   --  past Max_Objects or the work limit; Cancelled.
+   --  named document is closed or not tracked; Unsupported_Feature for a stream
+   --  of an encrypted source that names a crypt filter of its own; Encrypted_Document
+   --  for one whose encryption cannot be read; IO_Error when a source changed on disk or
+   --  the operating system gave no random bytes for Protect; Invalid_Document for an
+   --  object that cannot be read; Resource_Limit_Exceeded past Max_Objects, a stream
+   --  past the work profile's encoded stream size when it must be decrypted or
+   --  encrypted, or the work limit; Cancelled.
    --  @param Cancel Optional cancellation token.
    --  @param Outline The outline that replaces the sources' when Replace_Outline is True.
    --  @param Replace_Outline Whether Outline replaces the outline; an empty Outline then leaves none.
+   --  @param Protect When given and set, the password and permissions of the new document.
    procedure Write
      (First  : Documents.Document;
       Second : Documents.Document;
@@ -118,7 +125,8 @@ package Pdflib.Page_Copies is
       Result : out Status;
       Cancel : Cancellation.Token_Access := null;
       Outline : Outline_Vectors.Vector := Outline_Vectors.Empty_Vector;
-      Replace_Outline : Boolean := False);
+      Replace_Outline : Boolean := False;
+      Protect : access constant Security.Protection := null);
 
    --  As Write, with every choice taken from Doc.
    --  @param Doc An open document.
@@ -128,6 +136,7 @@ package Pdflib.Page_Copies is
    --  @param Cancel Optional cancellation token.
    --  @param Outline As for Write.
    --  @param Replace_Outline As for Write.
+   --  @param Protect As for Write.
    procedure Write
      (Doc    : Documents.Document;
       Pages  : Choice_Vectors.Vector;
@@ -135,7 +144,8 @@ package Pdflib.Page_Copies is
       Result : out Status;
       Cancel : Cancellation.Token_Access := null;
       Outline : Outline_Vectors.Vector := Outline_Vectors.Empty_Vector;
-      Replace_Outline : Boolean := False);
+      Replace_Outline : Boolean := False;
+      Protect : access constant Security.Protection := null);
 
 private
 
@@ -171,12 +181,14 @@ private
    --  @param Emit Receives the new document's bytes.
    --  @param Result As for Write.
    --  @param Cancel Optional cancellation token.
+   --  @param Protect As for Write.
    procedure Write_Replacing
      (Doc       : Documents.Document;
       Pages     : Choice_Vectors.Vector;
       Replacing : Replacement_Maps.Map;
       Emit      : not null access procedure (Data : Byte_Array);
       Result    : out Status;
-      Cancel    : Cancellation.Token_Access := null);
+      Cancel    : Cancellation.Token_Access := null;
+      Protect   : access constant Security.Protection := null);
 
 end Pdflib.Page_Copies;

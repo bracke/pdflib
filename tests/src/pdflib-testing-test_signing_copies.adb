@@ -127,13 +127,13 @@ package body Pdflib.Testing.Test_Signing_Copies is
       return [for I in 1 .. Natural (Received.Length) => Received (I)];
    end Signed;
 
-   function Signatures_Of (Data : Byte_Array) return Sig.Signature_List is
+   function Signatures_Of (Data : Byte_Array; Password : String := "") return Sig.Signature_List is
       Doc : Documents.Document;
       Result : Status;
       List : Sig.Signature_List;
       Messages : Diagnostics.Diagnostic_List;
    begin
-      Documents.Open_Memory (Doc, Data, Limits.Default_Profile, Result, Repair => False);
+      Documents.Open_Memory (Doc, Data, Limits.Default_Profile, Result, Repair => False, Password => Password);
       Assert (Result = Success, "the signed copy opens without repair: " & Result'Image);
       Sig.Get_Signatures (Doc, Sig.Empty_Store, (others => <>), List, Messages, Result);
       Assert (Result = Success, "its signatures are read: " & Result'Image);
@@ -225,14 +225,52 @@ package body Pdflib.Testing.Test_Signing_Copies is
               = "Approval", "a name asked for is used");
    end Test_Second_Signature;
 
-   --  A wrong password, an empty bundle, a bad time, a name with a period and an encrypted document are refused.
+   --  An encrypted document is signed (D60): the signature's strings are encrypted with the document's key and
+   --  its /Contents is not, so the copy opens with the password and the signature reads as intact, with its
+   --  reason and place, for AES-128 and AES-256.
+   procedure Test_Encrypted (T : in out AUnit.Test_Cases.Test_Case'Class) is
+      pragma Unreferenced (T);
+      ID : constant String := "0123456789abcdef";
+      Kinds : constant array (1 .. 2) of Enc.Config :=
+        [(others => <>),
+         (Version => 5, Revision => 6, Key_Bytes => 32, Strings => Enc.AESV3, Streams => Enc.AESV3, others => <>)];
+   begin
+      for Settings of Kinds loop
+         declare
+            E : constant Enc.Encryption := Enc.Make (Settings, "u", "owner", ID);
+            W : Writer.Writer;
+            Label : constant String := "revision" & Settings.Revision'Image;
+         begin
+            W.Header;
+            W.Object (1, "<< /Type /Catalog /Pages 2 0 R >>");
+            W.Object (2, "<< /Type /Pages /Kids [3 0 R] /Count 1 /MediaBox [0 0 200 100] >>");
+            W.Object (3, "<< /Type /Page /Parent 2 0 R >>");
+            W.Object (4, Enc.Dictionary (E));
+            W.Classic_Xref ("<< /Size 5 /Root 1 0 R /Encrypt 4 0 R /ID [" & Enc.Hex (ID) & " " & Enc.Hex (ID)
+                            & "] >>");
+            declare
+               Copy : constant Byte_Array := Signed (W.Bytes, Request (P256), Password => "u");
+               List : constant Sig.Signature_List := Signatures_Of (Copy, Password => "u");
+            begin
+               Assert (List.Length = 1, Label & ": one signature, not" & List.Length'Image);
+               Assert (List.Element (1).Integrity = Sig.Intact,
+                       Label & ": intact, not " & List.Element (1).Integrity'Image);
+               Assert (List.Element (1).Coverage = Sig.Whole_Document, Label & ": covers the copy");
+               Assert (Wide (List.Element (1).Reason) = "Approved"
+                       and then Wide (List.Element (1).Location) = To_String (Request (P256).Location),
+                       Label & ": the reason and place decrypt");
+               Assert (Ada.Strings.Unbounded.Index (To_Unbounded_String (Text_Of (Copy)), "Approved") = 0,
+                       Label & ": the reason is not written in the clear");
+            end;
+         end;
+      end loop;
+   end Test_Encrypted;
+
+   --  A wrong password, an empty bundle, a bad time and a name with a period are refused.
    procedure Test_Refusals (T : in out AUnit.Test_Cases.Test_Case'Class) is
       pragma Unreferenced (T);
       Good : constant Copies.Signature_Request := Request (P256);
       Wrong : Copies.Signature_Request := Good;
-      ID : constant String := "0123456789abcdef";
-      E : constant Enc.Encryption := Enc.Make ((others => <>), "u", "owner", ID);
-      W : Writer.Writer;
    begin
       Wrong.Password := To_Unbounded_String ("guess");
       Assert (Signed (Source, Wrong, Invalid_Argument)'Length = 0, "a wrong password gives nothing");
@@ -245,13 +283,6 @@ package body Pdflib.Testing.Test_Signing_Copies is
       Wrong := Good;
       Wrong.Field_Name := To_Unbounded_String ("a.b");
       Assert (Signed (Source, Wrong, Invalid_Argument)'Length = 0, "a name with a period");
-      W.Header;
-      W.Object (1, "<< /Type /Catalog /Pages 2 0 R >>");
-      W.Object (2, "<< /Type /Pages /Kids [3 0 R] /Count 1 /MediaBox [0 0 200 100] >>");
-      W.Object (3, "<< /Type /Page /Parent 2 0 R >>");
-      W.Object (4, Enc.Dictionary (E));
-      W.Classic_Xref ("<< /Size 5 /Root 1 0 R /Encrypt 4 0 R /ID [" & Enc.Hex (ID) & " " & Enc.Hex (ID) & "] >>");
-      Assert (Signed (W.Bytes, Good, Unsupported_Feature, Password => "u")'Length = 0, "an encrypted document");
    end Test_Refusals;
 
    overriding procedure Register_Tests (T : in out Test) is
@@ -260,6 +291,7 @@ package body Pdflib.Testing.Test_Signing_Copies is
       Register_Routine (T, Test_Keys'Access, "D57-01 every kind of key signs the whole copy");
       Register_Routine (T, Test_Second_Signature'Access, "D57-02 a later signature keeps the earlier one");
       Register_Routine (T, Test_Refusals'Access, "D57-03 what cannot be signed is refused");
+      Register_Routine (T, Test_Encrypted'Access, "D60-04 an encrypted document is signed with its own key");
    end Register_Tests;
 
 end Pdflib.Testing.Test_Signing_Copies;

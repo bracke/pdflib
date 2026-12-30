@@ -48,16 +48,18 @@ package Pdflib.Page_Copies.Compactions is
    --  @param Doc An open document.
    --  @param Settings How to make it smaller.
    --  @param Emit Receives the new document's bytes in order, in pieces of at most 64 KiB.
-   --  @param Result Success; Unsupported_Feature for an encrypted document; otherwise as for
-   --  Page_Copies.Write.
+   --  @param Result Success, otherwise as for Page_Copies.Write. An encrypted document is
+   --  made smaller as it was decrypted.
    --  @param Done What was changed.
    --  @param Cancel Optional cancellation token.
+   --  @param Protect As for Page_Copies.Write: the new document's password, when set.
    procedure Write
      (Doc      : Documents.Document;
       Settings : Options;
       Emit     : not null access procedure (Data : Byte_Array);
       Result   : out Status;
       Done     : out Report;
-      Cancel   : Cancellation.Token_Access := null);
+      Cancel   : Cancellation.Token_Access := null;
+      Protect  : access constant Security.Protection := null);
 
 end Pdflib.Page_Copies.Compactions;

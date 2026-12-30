@@ -11,7 +11,8 @@ procedure Write
    Emit     : not null access procedure (Data : Byte_Array);
    Result   : out Status;
    Done     : out Report;
-   Cancel   : Cancellation.Token_Access := null)
+   Cancel   : Cancellation.Token_Access := null;
+   Protect  : access constant Security.Protection := null)
 is
    State     : constant Internal.Document_State.State_Access := Internal.Document_State.Get (Doc);
    Replacing : Replacement_Maps.Map;
@@ -31,9 +32,6 @@ begin
    Done := (others => <>);
    if not Documents.Is_Open (Doc) or else State = null then
       Result := Invalid_State;
-      return;
-   elsif Objects.Has_Key (Internal.Resolver.Index (State.Store'Access).Trailer, "Encrypt") then
-      Result := Unsupported_Feature;
       return;
    end if;
    Result := Success;
@@ -61,5 +59,5 @@ begin
    for P in 1 .. Pages.Count (Doc) loop
       Choices.Append (Page_Choice'(Source => 1, Page => P, others => <>));
    end loop;
-   Write_Replacing (Doc, Choices, Replacing, Emit, Result, Cancel);
+   Write_Replacing (Doc, Choices, Replacing, Emit, Result, Cancel, Protect);
 end Write;

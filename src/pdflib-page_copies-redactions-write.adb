@@ -10,7 +10,8 @@ procedure Write
    Emit    : not null access procedure (Data : Byte_Array);
    Result  : out Status;
    Removed : out Report;
-   Cancel  : Cancellation.Token_Access := null)
+   Cancel  : Cancellation.Token_Access := null;
+   Protect : access constant Security.Protection := null)
 is
    use type Ada.Containers.Count_Type;
    use type Internal.Document_State.State_Access;
@@ -320,10 +321,6 @@ begin
       end if;
       Pages_Of.Include (A.Page);
    end loop;
-   if Objects.Has_Key (Internal.Resolver.Index (State.Store'Access).Trailer, "Encrypt") then
-      Result := Unsupported_Feature;
-      return;
-   end if;
    Result := Success;
    for P of Pages_Of loop
       Redact_Page (P);
@@ -341,5 +338,5 @@ begin
    for P in 1 .. Pages.Count (Doc) loop
       Choices.Append (Page_Choice'(Source => 1, Page => P, others => <>));
    end loop;
-   Write_Replacing (Doc, Choices, Replacing, Emit, Result, Cancel);
+   Write_Replacing (Doc, Choices, Replacing, Emit, Result, Cancel, Protect);
 end Write;

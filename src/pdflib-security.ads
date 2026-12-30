@@ -13,7 +13,9 @@
 --  protect nothing by themselves; Owner_Access tells whether the owner
 --  password opened it.
 
+with Interfaces;
 with Pdflib.Documents;
+private with Ada.Finalization;
 
 package Pdflib.Security is
 
@@ -77,4 +79,77 @@ package Pdflib.Security is
    function Info (Doc : Documents.Document) return Security_Info
    with Pre => Documents.Is_Open (Doc);
 
+
+   --  A password, and what it allows, for a new document pdflib writes (Page_Copies, its
+   --  redactions and compactions): the new document is encrypted with the standard security
+   --  handler's revision 6, AES-256 for strings, streams and metadata (ISO 32000-2 §7.6.4.4),
+   --  under a new random key. The user password opens it with Allowed; the owner password opens
+   --  it with every permission. A Protection holds the passwords until it is cleared or
+   --  finalized, and wipes them then; pdflib keeps no copy.
+   type Protection is limited private;
+
+   --  The longest password accepted, in bytes of UTF-8. Revision 6 uses the first 127 bytes of
+   --  the password once prepared (SASLprep); longer ones are cut there, as other readers cut them.
+   Max_Password_Bytes : constant := 1_024;
+
+   --  Whether Item protects a new document.
+   --  @param Item The protection.
+   --  @return True once Protect set it, until Clear.
+   function Is_Set (Item : Protection) return Boolean;
+
+   --  Sets Item to protect a new document.
+   --  @param Item The protection to set.
+   --  @param User_Password Opens the document with Allowed; empty lets anyone open it so.
+   --  @param Owner_Password Opens it with every permission; empty for the same as User_Password.
+   --  @param Allowed What the user password allows.
+   procedure Protect
+     (Item           : in out Protection;
+      User_Password  : String;
+      Owner_Password : String;
+      Allowed        : Permissions := (others => True))
+   with Pre => User_Password'Length + Owner_Password'Length > 0
+     and then User_Password'Length <= Max_Password_Bytes and then Owner_Password'Length <= Max_Password_Bytes,
+     Post => Is_Set (Item);
+
+   --  Forgets and wipes the passwords; a new document is then written without encryption.
+   --  @param Item The protection to clear.
+   procedure Clear (Item : in out Protection)
+   with Post => not Is_Set (Item);
+
+   --  The user password Protect set ("" when not set).
+   --  @param Item The protection.
+   --  @return The password, UTF-8.
+   function User_Password (Item : Protection) return String;
+
+   --  The owner password Protect set ("" when not set or left empty).
+   --  @param Item The protection.
+   --  @return The password, UTF-8.
+   function Owner_Password (Item : Protection) return String;
+
+   --  What the user password allows (every permission when not set).
+   --  @param Item The protection.
+   --  @return The permissions.
+   function Allowed (Item : Protection) return Permissions;
+
+   --  The /P bits of Allowed (Table 22): print 3, modify 4, copy 5, annotate 6, fill forms 9,
+   --  extract for accessibility 10, assemble 11, print in high quality 12 (with print only).
+   --  @param Allowed The permissions.
+   --  @return The bits, the others clear.
+   function Permission_Flags (Allowed : Permissions) return Interfaces.Unsigned_32;
+
+private
+   type Password_Access is access String;
+   --  @field Set Whether Protect set it.
+   --  @field User The user password, on the heap so it can be wiped.
+   --  @field Owner The owner password, likewise.
+   --  @field Granted What the user password allows.
+   type Protection is new Ada.Finalization.Limited_Controlled with record
+      Set     : Boolean := False;
+      User    : Password_Access;
+      Owner   : Password_Access;
+      Granted : Permissions;
+   end record;
+   --  Wipes the passwords.
+   --  @param Item The protection going away.
+   overriding procedure Finalize (Item : in out Protection);
 end Pdflib.Security;

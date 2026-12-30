@@ -2,6 +2,10 @@
 
 ## 0.1.0-dev (unreleased; not release-ready, see docs/ROADMAP.md B7 and B8)
 
+- Encrypted documents and passwords in new documents (SPECIFICATION D60): page copies, redacted copies, smaller
+  copies and signed copies accept encrypted documents, copying them as they were decrypted. A
+  `Pdflib.Security.Protection` given as `Protect` encrypts a new document with AES-256 (revision 6) under a new
+  key, with a user password, an owner password and the permissions the user password gives.
 - `Display_Lists.Build` with `Pictures => False` leaves out images, shadings and soft masks without decoding
   them: a list to read text from, built many times faster on scanned or illustrated pages.
 - Shapes and clips that cover much of a page fill their inner pixels as one run: pages with many clips draw
@@ -243,7 +247,7 @@
   size, from 3 to 14 400 points a side, anywhere among the copied pages.
 - Copies of repaired documents (SPECIFICATION D58): page copies, redacted copies and smaller copies accept
   documents that opened with repair, including a reconstructed cross-reference and a rebuilt page tree, and
-  copy them as the repair read them; the copies open without repair. Encrypted documents are still refused.
+  copy them as the repair read them; the copies open without repair. Encrypted documents are accepted since D60.
 - Signed copies (SPECIFICATION D57): a `Write` of `Pdflib.Annotation_Copies` that takes a
   `Signature_Request` signs the copy in its update with the key of a PKCS#12 bundle: an invisible signature
   field on page 1 and a detached CMS SignedData over every byte but the signature, RSA, ECDSA or Ed25519.

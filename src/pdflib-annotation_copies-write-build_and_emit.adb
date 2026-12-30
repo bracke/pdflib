@@ -1005,10 +1005,6 @@ begin
    elsif not Source.Current then
       Result := IO_Error;
       return;
-   elsif Signed and then Objects.Has_Key (Trailer, "Encrypt") then
-      --  A signature's /Contents is never encrypted, which an update encrypting its strings cannot write.
-      Result := Unsupported_Feature;
-      return;
    end if;
    if Signed then
       Internal.Signing.Open (Signer, To_String (Signing.Bundle), To_String (Signing.Password), Result);

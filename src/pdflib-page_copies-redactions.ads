@@ -53,17 +53,19 @@ package Pdflib.Page_Copies.Redactions is
    --  @param Areas What to redact; at least one, at most Max_Areas.
    --  @param Emit Receives the new document's bytes in order, in pieces of at most 64 KiB.
    --  @param Result Success; Invalid_Argument for no areas, too many, a page outside the
-   --  document or a box that is empty or not finite; Unsupported_Feature for an encrypted
-   --  document, or a page whose content cannot be read in full; otherwise as for
-   --  Page_Copies.Write.
+   --  document or a box that is empty or not finite; Unsupported_Feature for a page whose
+   --  content cannot be read in full; otherwise as for Page_Copies.Write. An encrypted
+   --  document is redacted as it was decrypted.
    --  @param Removed What was removed.
    --  @param Cancel Optional cancellation token.
+   --  @param Protect As for Page_Copies.Write: the new document's password, when set.
    procedure Write
      (Doc     : Documents.Document;
       Areas   : Area_Vectors.Vector;
       Emit    : not null access procedure (Data : Byte_Array);
       Result  : out Status;
       Removed : out Report;
-      Cancel  : Cancellation.Token_Access := null);
+      Cancel  : Cancellation.Token_Access := null;
+      Protect : access constant Security.Protection := null);
 
 end Pdflib.Page_Copies.Redactions;

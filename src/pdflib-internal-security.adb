@@ -570,6 +570,82 @@ package body Pdflib.Internal.Security is
       Result := Success;
    end Decrypt;
 
+   procedure Create
+     (Item        : in out Handler;
+      Op          : in out Budgets.Operation;
+      User        : String;
+      Owner       : String;
+      Permissions : Interfaces.Unsigned_32;
+      Entries     : out Revision_6_Entries;
+      Result      : out Status)
+   is
+      --  Bits 1, 2 clear; 7, 8 and 13 to 32 set (Table 22, revision 3 and later).
+      Bits : constant Interfaces.Unsigned_32 := (Permissions and 16#0000_0F3C#) or 16#FFFF_F0C0#;
+      Source : CryptoLib.Random.Random_Source;
+      Random : Bytes (1 .. 32 + 8 * 4 + 4);
+      User_Bytes : Bytes := UTF8_Password (User);
+      Owner_Bytes : Bytes := UTF8_Password (if Owner'Length = 0 then User else Owner);
+   begin
+      Entries := (others => <>);
+      Op.Charge (64, Result);
+      if Result /= Success then
+         Wipe (User_Bytes);
+         Wipe (Owner_Bytes);
+         return;
+      end if;
+      CryptoLib.Random.Initialize_Production (Source);
+      if CryptoLib.Random.Fill (Source, Random) /= CryptoLib.Errors.Ok then
+         Wipe (User_Bytes);
+         Wipe (Owner_Bytes);
+         Result := IO_Error;
+         return;
+      end if;
+      declare
+         File_Key : Bytes renames Random (1 .. 32);
+         User_Check : Bytes renames Random (33 .. 40);
+         User_Salt : Bytes renames Random (41 .. 48);
+         Owner_Check : Bytes renames Random (49 .. 56);
+         Owner_Salt : Bytes renames Random (57 .. 64);
+         Spare : Bytes renames Random (65 .. 68);
+         --  Algorithm 8: /U, then the key it wraps into /UE.
+         U : constant Bytes := Hash (6, User_Bytes, User_Check, No_Bytes) & User_Check & User_Salt;
+         User_Key : Bytes := Hash (6, User_Bytes, User_Salt, No_Bytes);
+         --  Algorithm 9: /O over /U, then /OE.
+         O : constant Bytes := Hash (6, Owner_Bytes, Owner_Check, U) & Owner_Check & Owner_Salt;
+         Owner_Key : Bytes := Hash (6, Owner_Bytes, Owner_Salt, U);
+         --  Algorithm 10: /P, four bytes of FF, T for encrypted metadata, "adb", four spare bytes.
+         Perms : Bytes := Little_Endian (Bits, 4) & [1 .. 4 => 16#FF#]
+                          & [SE.Stream_Element (Character'Pos ('T')), SE.Stream_Element (Character'Pos ('a')),
+                             SE.Stream_Element (Character'Pos ('d')), SE.Stream_Element (Character'Pos ('b'))]
+                          & Spare;
+      begin
+         Entries.U := From_SE (U);
+         Entries.O := From_SE (O);
+         Entries.UE := From_SE (AES_Encrypt (User_Key, Zero_IV, File_Key));
+         Entries.OE := From_SE (AES_Encrypt (Owner_Key, Zero_IV, File_Key));
+         Entries.Perms := From_SE (AES_Encrypt (File_Key, Zero_IV, Perms));
+         Entries.P := Interfaces.Integer_32'Val
+           (Long_Long_Integer (Bits) - (if Bits >= 2 ** 31 then 2 ** 32 else 0));
+         Item.Key (1 .. 32) := From_SE (File_Key);
+         Wipe (User_Key);
+         Wipe (Owner_Key);
+         Wipe (Perms);
+      end;
+      Wipe (Random);
+      Wipe (User_Bytes);
+      Wipe (Owner_Bytes);
+      Item.Ready := True;
+      Item.Rev := 6;
+      Item.Length := 32;
+      Item.Strings := AES_256;
+      Item.Streams := AES_256;
+      Item.Files := AES_256;
+      Item.Metadata := True;
+      Item.Owner := True;
+      Item.Permissions := Bits;
+      Result := Success;
+   end Create;
+
    procedure Encrypt
      (Item       : Handler;
       Op         : in out Budgets.Operation;
@@ -599,11 +675,16 @@ package body Pdflib.Internal.Security is
             end;
          end if;
       else
+         --  The whole blocks straight into Output after the IV, then the last block padded; the
+         --  input is never copied, so a stream of any size fits.
          declare
             Source : CryptoLib.Random.Random_Source;
             IV : Bytes (1 .. 16);
+            Whole : constant Natural := Input'Length - Input'Length mod 16;
             Pad : constant Offset := 16 - Offset (Input'Length) mod 16;
-            Plain : Bytes (1 .. Offset (Input'Length) + Pad);
+            Out_View : Bytes (1 .. Offset (Output'Length)) with Import, Address => Output (Output'First)'Address;
+            Tail : Bytes (1 .. 16);
+            Chain : Bytes (1 .. 16);
          begin
             CryptoLib.Random.Initialize_Production (Source);
             if CryptoLib.Random.Fill (Source, IV) /= CryptoLib.Errors.Ok then
@@ -611,11 +692,32 @@ package body Pdflib.Internal.Security is
                Result := IO_Error;
                return;
             end if;
-            Plain (1 .. Offset (Input'Length)) := To_SE (Input);
-            Plain (Offset (Input'Length) + 1 .. Plain'Last) := [others => SE.Stream_Element (Pad)];
-            Output (Output'First .. Output'First + 15) := From_SE (IV);
-            Output (Output'First + 16 .. Output'Last) := From_SE (AES_Encrypt (Key, IV, Plain));
-            Wipe (Plain);
+            Out_View (1 .. 16) := IV;
+            Chain := IV;
+            if Whole > 0 then
+               declare
+                  In_View : Bytes (1 .. Offset (Whole)) with Import, Address => Input (Input'First)'Address;
+               begin
+                  if CryptoLib.Ciphers.Encrypt_CBC_Raw
+                      (AES_Name (Key'Length), Key, IV, In_View, Out_View (17 .. 16 + Offset (Whole)))
+                    /= CryptoLib.Errors.Ok
+                  then
+                     raise Program_Error with "AES object key outside its domain";
+                  end if;
+               end;
+               Chain := Out_View (Offset (Whole) + 1 .. Offset (Whole) + 16);
+            end if;
+            for K in 1 .. Offset (Input'Length - Whole) loop
+               Tail (K) := SE.Stream_Element (Input (Input'First + Whole + Natural (K) - 1));
+            end loop;
+            Tail (Offset (Input'Length - Whole) + 1 .. 16) := [others => SE.Stream_Element (Pad)];
+            if CryptoLib.Ciphers.Encrypt_CBC_Raw
+                (AES_Name (Key'Length), Key, Chain, Tail, Out_View (Out_View'Last - 15 .. Out_View'Last))
+              /= CryptoLib.Errors.Ok
+            then
+               raise Program_Error with "AES object key outside its domain";
+            end if;
+            Wipe (Tail);
          end;
       end if;
       Wipe (Key);
