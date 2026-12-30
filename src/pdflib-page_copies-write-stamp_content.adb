@@ -43,6 +43,28 @@ function Stamp_Content (Choice : Positive; Width, Height, Unit : Long_Float) ret
       return To_Wide_Wide_String (Done);
    end Expanded;
 
+   --  Text as the font's glyphs, each four hexadecimal digits (Identity-H), and its width at size 1.
+   procedure Glyphs (Text : Wide_Wide_String; Coded : out Ada.Strings.Unbounded.Unbounded_String;
+                     Width : out Long_Float)
+   is
+      Hex : constant String := "0123456789ABCDEF";
+      Units : constant Long_Float := Long_Float (Textrender.Fonts.Units_Per_Em (Face));
+   begin
+      Coded := Ada.Strings.Unbounded.To_Unbounded_String ("<");
+      Width := 0.0;
+      for C of Text loop
+         declare
+            G : constant Natural := Glyph_Of (C);
+         begin
+            Ada.Strings.Unbounded.Append
+              (Coded, [Hex (1 + G / 4096 mod 16), Hex (1 + G / 256 mod 16), Hex (1 + G / 16 mod 16),
+                       Hex (1 + G mod 16)]);
+            Width := Width + Long_Float (Textrender.Fonts.Advance_Width (Face, G)) / Units;
+         end;
+      end loop;
+      Ada.Strings.Unbounded.Append (Coded, ">");
+   end Glyphs;
+
    Margin : constant Long_Float := Long_Float'Min (36.0 / Unit, Long_Float'Min (Width, Height) / 8.0);
    Done : Ada.Strings.Unbounded.Unbounded_String;
 begin
@@ -50,19 +72,27 @@ begin
       declare
          Item : constant Page_Stamp := Stamp.Stamps (K);
          Lossy : Boolean;
-         Text : constant String := Internal.Field_Text.Win_Ansi (Expanded (To_Wide_Wide_String (Item.Text)), Lossy);
-         One : constant Long_Float := Internal.Field_Text.Width (Text, 1.0);
+         Full : constant Wide_Wide_String := Expanded (To_Wide_Wide_String (Item.Text));
+         Text : constant String := (if Embedded then "" else Internal.Field_Text.Win_Ansi (Full, Lossy));
+         Coded : Ada.Strings.Unbounded.Unbounded_String;
+         One : Long_Float := (if Embedded then 0.0 else Internal.Field_Text.Width (Text, 1.0));
          Diagonal : constant Long_Float := Sqrt (Width * Width + Height * Height);
-         Size : constant Long_Float :=
-           (if Item.Place = Across and then Item.Size = 0.0 and then One > 0.0
-            then Long_Float'Min (0.8 * Diagonal / One, Long_Float'Min (Width, Height) / 3.0)
-            else Item.Size / Unit);
-         Wide : constant Long_Float := One * Size;
+         Size : Long_Float;
+         Wide : Long_Float;
          Cos_A : Long_Float := 1.0;
          Sin_A : Long_Float := 0.0;
          X, Y : Long_Float;
       begin
-         if Text'Length > 0 then
+         if Embedded then
+            Glyphs (Full, Coded, One);
+         else
+            Coded := Ada.Strings.Unbounded.To_Unbounded_String (Internal.Field_Text.Literal (Text));
+         end if;
+         Size := (if Item.Place = Across and then Item.Size = 0.0 and then One > 0.0
+                  then Long_Float'Min (0.8 * Diagonal / One, Long_Float'Min (Width, Height) / 3.0)
+                  else Item.Size / Unit);
+         Wide := One * Size;
+         if Full'Length > 0 then
             case Item.Place is
                when Across =>
                   Cos_A := Width / Diagonal;
@@ -86,7 +116,7 @@ begin
             Ada.Strings.Unbounded.Append
               (Done, Fixed (Item.Gray) & " g" & LF & "BT /Helv " & Fixed (Size) & " Tf " & Fixed (Cos_A) & " "
                & Fixed (Sin_A) & " " & Fixed (-Sin_A) & " " & Fixed (Cos_A) & " " & Fixed (X) & " " & Fixed (Y)
-               & " Tm " & Internal.Field_Text.Literal (Text) & " Tj ET" & LF & "Q" & LF);
+               & " Tm " & Ada.Strings.Unbounded.To_String (Coded) & " Tj ET" & LF & "Q" & LF);
          end if;
       end;
    end loop;

@@ -1,5 +1,6 @@
 with Ada.Containers.Vectors;
 with Ada.Strings.Fixed;
+with Ada.Strings.Unbounded;
 with Ada.Strings.Wide_Wide_Fixed;
 with Ada.Strings.Wide_Wide_Unbounded;
 with AUnit.Assertions;
@@ -11,6 +12,8 @@ with Pdflib.Limits;
 with Pdflib.Page_Copies;
 with Pdflib.Pages;
 with Pdflib.Security;
+with Pdflib.Internal.Test_Support;
+with Pdflib.Testing.Font_Builder;
 with Pdflib.Testing.Font_Files;
 with Pdflib.Testing.Writer;
 with Pdflib.Text;
@@ -159,7 +162,7 @@ package body Pdflib.Testing.Test_Stamped_Copies is
       Stamped ([Choice (1), Choice (2), Choice (3), (Blank => True, Size => (300.0, 400.0), others => <>)],
                (Stamps => [Text_Stamp ("Page {page} of {pages}", Copies.Bottom_Center),
                            Text_Stamp ("ABC{bates}", Copies.Top_Left)],
-                Bates_Start => 41, Bates_Digits => 6));
+                Bates_Start => 41, Bates_Digits => 6, others => <>));
       Open (Doc, Bytes_Of (Received));
       Assert (Pdflib.Pages.Count (Doc) = 4, "four pages");
       for K in 1 .. 4 loop
@@ -266,6 +269,38 @@ package body Pdflib.Testing.Test_Stamped_Copies is
                 others => <>));
    end Test_Refusals;
 
+   --  Stamps in a TrueType font the caller names, embedded, for text Helvetica cannot draw (D64).
+   procedure Test_Own_Font (T : in out AUnit.Test_Cases.Test_Case'Class) is
+      pragma Unreferenced (T);
+      package Support renames Pdflib.Internal.Test_Support;
+      Font : constant String := Support.Artifact_Dir & "/d64-stamp.ttf";
+      Omega : constant Wide_Wide_Character := Wide_Wide_Character'Val (16#3A9#);
+      Alef : constant Wide_Wide_Character := Wide_Wide_Character'Val (16#5D0#);
+      function In_Font (Text : Wide_Wide_String; File : String := Font) return Copies.Stamping is
+        ((Stamps => [Text_Stamp (Text, Copies.Bottom_Center)],
+          Font_File => Ada.Strings.Unbounded.To_Unbounded_String (File), others => <>));
+      Copy : Documents.Document;
+      Lock : aliased Security.Protection;
+   begin
+      Support.Write_File (Font, Pdflib.Testing.Font_Builder.TrueType (Pdflib.Testing.Font_Builder.Stamp_Unicode));
+      Stamped ([Choice (1), Choice (2)], In_Font (Omega & " " & Alef & " {page}"));
+      Assert (Has ("/Subtype/Type0") and then Has ("/CIDFontType2") and then Has ("/Identity-H")
+              and then Has ("/FontFile2") and then Has ("/ToUnicode") and then Has ("/CIDToGIDMap/Identity"),
+              "the font embedded as a Type 0 font");
+      Assert (Has ("<00020005000300050001> Tj"), "the glyphs drawn in the order given, the page number in digits");
+      Assert (Has ("/W[1[") and then Has ("2[") and then Has ("3["), "the widths of the glyphs used");
+      Open (Copy, Bytes_Of (Received));
+      Assert (Holds (Copy, 1, [1 => Omega]) and then Holds (Copy, 2, [1 => Alef]),
+              "the letters read back through the ToUnicode map");
+      Stamped ([Choice (1)], In_Font ("B" & Omega), Unsupported_Feature);
+      Stamped ([Choice (1)], In_Font ([1 => Omega], Support.Artifact_Dir & "/d64-missing.ttf"), Unsupported_Feature);
+      Support.Write_File (Support.Artifact_Dir & "/d64-broken.ttf", "not a font");
+      Stamped ([Choice (1)], In_Font ([1 => Omega], Support.Artifact_Dir & "/d64-broken.ttf"), Unsupported_Feature);
+      Security.Protect (Lock, "user", "owner");
+      Stamped ([Choice (1)], In_Font (Omega & " {pages}"), Protect => Lock'Access);
+      Assert (Has ("/FontFile2") and then not Has ("(Adobe)"), "a protected copy's font strings are encrypted");
+   end Test_Own_Font;
+
    overriding procedure Register_Tests (T : in out Test) is
       use AUnit.Test_Cases.Registration;
    begin
@@ -274,6 +309,7 @@ package body Pdflib.Testing.Test_Stamped_Copies is
       Register_Routine (T, Test_Watermark'Access, "D61-03 a watermark along the diagonal, faded");
       Register_Routine (T, Test_Protected'Access, "D61-04 stamps in a protected copy");
       Register_Routine (T, Test_Refusals'Access, "D61-05 stamps that break the rules are refused");
+      Register_Routine (T, Test_Own_Font'Access, "D64-01 stamps in an embedded font of the caller's");
    end Register_Tests;
 
 end Pdflib.Testing.Test_Stamped_Copies;

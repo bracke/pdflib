@@ -1,6 +1,9 @@
+with Ada.Containers.Indefinite_Holders;
+with Ada.Finalization;
 with Ada.Containers.Ordered_Maps;
 with Pdflib.Internal.Field_Text;
 with Pdflib.Pages;
+with Textrender.Fonts;
 
 separate (Pdflib.Page_Copies)
 procedure Write
@@ -58,6 +61,24 @@ is
    --  The Helvetica font of the stamps and the stream that saves the graphics state before a page's
    --  content, once numbered.
    Font_Number, Head_Number : Objects.Object_Number := 0;
+   --  With a font file (D64): its bytes and face, the glyphs the stamps draw with the code point each
+   --  stands for, and the numbers of the font's other objects after Head_Number.
+   Embedded : constant Boolean := Stamping_On and then Ada.Strings.Unbounded.Length (Stamp.Font_File) > 0;
+   package Byte_Holders is new Ada.Containers.Indefinite_Holders (Byte_Array);
+   package Glyph_Maps is new Ada.Containers.Ordered_Maps (Natural, Natural);
+   Face_Bytes : Byte_Holders.Holder;
+   Face : Textrender.Fonts.Font;
+   Used : Glyph_Maps.Map;
+   Font_Objects : constant := 4;
+   --  Frees the face however Write ends.
+   type Face_Guard is new Ada.Finalization.Limited_Controlled with null record;
+   overriding procedure Finalize (Item : in out Face_Guard);
+   overriding procedure Finalize (Item : in out Face_Guard) is
+      pragma Unreferenced (Item);
+   begin
+      Textrender.Fonts.Reset (Face);
+   end Finalize;
+   Guard : Face_Guard with Unreferenced;
 
    function Decimal_Image (N : Long_Long_Integer) return String is
       Image : constant String := Long_Long_Integer'Image (N);
@@ -75,6 +96,23 @@ is
       return (if Scaled < 0 then "-" else "") & Decimal_Image (abs Scaled / 10_000) & "."
         & Part (Part'First + 1 .. Part'Last);
    end Fixed;
+
+   --  The font's glyph for C, or 0 when it has none.
+   function Glyph_Of (C : Wide_Wide_Character) return Natural is
+      Index : Natural := 0;
+   begin
+      if Wide_Wide_Character'Pos (C) <= Textrender.Fonts.Codepoint'Last
+        and then Textrender.Fonts.Glyph_Index_Of (Face, Wide_Wide_Character'Pos (C), Index)
+      then
+         return Index;
+      end if;
+      return 0;
+   end Glyph_Of;
+
+   --  Reads and loads the stamping's font file and takes the glyphs every stamp needs, with the digits
+   --  numbers are written in: Unsupported_Feature for a file that cannot be read, is no TrueType font,
+   --  or lacks a glyph.
+   procedure Load_Stamp_Font is separate;
 
    --  What draws the stamps on the page at Choice, in a box of Width by Height shown upright.
    function Stamp_Content (Choice : Positive; Width, Height, Unit : Long_Float) return String is separate;
@@ -338,6 +376,9 @@ is
         or else S.Gray not in 0.0 .. 1.0 or else S.Opacity not in 0.0 .. 1.0
       then
          return False;
+      elsif Embedded then
+         --  The font decides which characters it draws.
+         return True;
       end if;
       declare
          Text : constant String := Internal.Field_Text.Win_Ansi (To_Wide_Wide_String (S.Text), Lossy) with Unreferenced;
@@ -427,6 +468,10 @@ is
    function Reference (Number : Objects.Object_Number) return String is
      (Decimal_Image (Long_Long_Integer (Number)) & " 0 R");
 
+   --  Writes the stamping's font as a Type 0 font numbered Font_Number, its descendant, descriptor,
+   --  program and ToUnicode map after Head_Number.
+   procedure Put_Stamp_Font (Output : in out Writer.Output; Number : Objects.Object_Number) is separate;
+
    --  The name a page's stamp has among its /XObject resources: one they do not use.
    function Stamp_Name (XObjects : Objects.Object) return String is
    begin
@@ -479,13 +524,17 @@ is
       end if;
       Font_Number := Next;
       Head_Number := Next + 1;
-      Next := Next + 2;
+      Next := Next + 2 + (if Embedded then Font_Objects else 0);
       return True;
    end Number_Shared;
 
    procedure Put_Shared (Op : not null access Internal.Budgets.Operation) is
       procedure Fill_Font (Output : in out Writer.Output) is
       begin
+         if Embedded then
+            Put_Stamp_Font (Output, Font_Number);
+            return;
+         end if;
          Output.Put (Decimal_Image (Long_Long_Integer (Font_Number)) & " 0 obj" & ASCII.LF
                      & "<</Type/Font/Subtype/Type1/BaseFont/Helvetica/Encoding/WinAnsiEncoding>>" & ASCII.LF
                      & "endobj" & ASCII.LF);
@@ -503,6 +552,18 @@ is
          Offsets.Append (Written);
          Put_Object (Op, Fill_Head'Access);
       end if;
+      for K in 1 .. (if Embedded then Font_Objects else 0) loop
+         exit when Result /= Success;
+         declare
+            procedure Fill_Part (Output : in out Writer.Output) is
+            begin
+               Put_Stamp_Font (Output, Head_Number + Objects.Object_Number (K));
+            end Fill_Part;
+         begin
+            Offsets.Append (Written);
+            Put_Object (Op, Fill_Part'Access);
+         end;
+      end loop;
    end Put_Shared;
 
    --  The stamp of the page at Choice as a form numbered Form, then the stream Tail that ends the
@@ -584,7 +645,7 @@ is
          Output.Put ("]>>" & ASCII.LF & "endobj" & ASCII.LF);
       end Fill;
    begin
-      if Natural (Next) + 4 >= Objects.Max_Object_Number then
+      if Natural (Next) + 4 + Font_Objects >= Objects.Max_Object_Number then
          Result := Resource_Limit_Exceeded;
          return;
       end if;
@@ -655,6 +716,9 @@ is
 
 begin
    Validate;
+   if Result = Success and then Embedded then
+      Load_Stamp_Font;
+   end if;
    if Result = Success and then Stamping_On then
       Frame_Pages;
    end if;

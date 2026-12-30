@@ -31,8 +31,11 @@ package Pdflib.Testing.Font_Builder is
    --  Unicode_And_Mac, and U+1F600 and U+1F601 for glyphs 3 and 4.
    --  @value Unicode_Glyph_Array (3,1) format 4 whose segment U+0041 .. U+0045 maps through the glyph
    --  index array (glyphs 1 .. 4, and none for U+0045).
+   --  @value Stamp_Unicode One format 12 subtable as both (3,1) and (3,10): U+0020 to glyph 5, the digits U+0030 .. U+0039 each
+   --  to glyph 1, U+03A9 (Greek omega) to glyph 2 and U+05D0 (Hebrew alef) to glyph 3: a stand-in font for stamps
+   --  in other alphabets.
    type Cmap_Kind is (Unicode_And_Mac, Mac_Only, Symbol_Only, No_Cmap, CJK_Unicode, Unicode_Trimmed, Unicode_Groups,
-                      Unicode_Glyph_Array);
+                      Unicode_Glyph_Array, Stamp_Unicode);
 
    --  A TrueType (glyf) font.
    --  @param Maps Its character maps.

@@ -176,6 +176,18 @@ package body Pdflib.Testing.Font_Builder is
                return U16 (0) & U16 (2) & U16 (3) & U16 (1) & U32 (20) & U16 (3) & U16 (10) & U32 (20)
                  & U16 (12) & U16 (0) & U32 (16 + Groups'Length) & U32 (0) & U32 (3) & Groups;
             end;
+         when Stamp_Unicode =>
+            declare
+               function Group (First, Last, Glyph : Natural) return String is (U32 (First) & U32 (Last) & U32 (Glyph));
+               Groups : Unbounded_String := To_Unbounded_String (Group (16#20#, 16#20#, 5));
+            begin
+               for D in 16#30# .. 16#39# loop
+                  Append (Groups, Group (D, D, 1));
+               end loop;
+               Append (Groups, Group (16#3A9#, 16#3A9#, 2) & Group (16#5D0#, 16#5D0#, 3));
+               return U16 (0) & U16 (2) & U16 (3) & U16 (1) & U32 (20) & U16 (3) & U16 (10) & U32 (20)
+                 & U16 (12) & U16 (0) & U32 (16 + Length (Groups)) & U32 (0) & U32 (13) & To_String (Groups);
+            end;
          when Unicode_Glyph_Array =>
             declare
                --  Segments U+0020 (by delta), U+0041 .. U+0045 (offset 4: the glyph array follows the

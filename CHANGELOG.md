@@ -2,6 +2,8 @@
 
 ## 0.1.0-dev (unreleased; not release-ready, see docs/ROADMAP.md B7 and B8)
 
+- Stamps in any script (SPECIFICATION D64): `Stamping.Font_File` names a TrueType font, embedded in the copy, in
+  which headers, footers and watermarks are drawn, so their text may hold any character the font has.
 - A document's own annotations (SPECIFICATION D63): `Annotation_Exchange.Document_Markups` reads them as markups,
   with a tab's edits applied, so a comments file can carry them too.
 - Annotation exchange (SPECIFICATION D62): `Pdflib.Annotation_Exchange` writes XFDF and FDF files of the

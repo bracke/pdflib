@@ -2017,3 +2017,19 @@ during implementation that refine it.
     written; removing, recolouring, reframing and retexting annotations on page 1 is applied; an edit past
     the pages, a closed document and a document without annotations behave as above. Reading without moving
     points into canonical space fails the round trip, and keeping the old rectangle fails the reframe.
+- D64 (after phase 16, 2026-12-30, at the user's request that stamps take other alphabets than Latin):
+  `Stamping.Font_File` names a TrueType font file; when it is set, every stamp is drawn in that font, embedded
+  whole, instead of Helvetica, so the text may hold any character the font has.
+  - The font is embedded as a Type 0 font with Identity-H encoding: a CIDFontType2 descendant with
+    /CIDToGIDMap /Identity and widths for the glyphs used, a descriptor with the font's box and metrics, the
+    program as /FontFile2 and a ToUnicode map from each glyph used to its character, so the text extracts.
+  - The text is drawn as glyph numbers in the order given, each character its cmap glyph: no shaping, no
+    reordering. A caller that wants Arabic joined or a right-to-left line shown so passes the text in display
+    order, already shaped; {page}, {pages} and {bates} become digits, which the font must have too.
+  - A file that is missing, larger than `Max_Stamp_Font`, not a font or without TrueType outlines, and a
+    character the font has no glyph for, is Unsupported_Feature. In a protected copy the font's streams and
+    strings are encrypted with it.
+  - Evidence (D64-01): a font with digits, omega and alef stamps two pages; the copy holds the Type 0 font, the
+    glyphs in order and the widths used, and its text reads back as omega and alef. A letter the font lacks, a
+    missing file and a file that is not a font are refused; a protected copy keeps the font encrypted. Drawing
+    the glyphs in reverse fails the order check, and mapping every glyph to a space fails the read-back.

@@ -1,4 +1,5 @@
 with Ada.Containers.Vectors;
+with Ada.Strings.Unbounded;
 with Ada.Strings.Wide_Wide_Unbounded;
 with Pdflib.Cancellation;
 with Pdflib.Documents;
@@ -109,10 +110,11 @@ package Pdflib.Page_Copies is
    --  @enum Across Along the diagonal from the lower left corner to the upper right one, centred.
    type Stamp_Place is (Top_Left, Top_Center, Top_Right, Bottom_Left, Bottom_Center, Bottom_Right, Across);
 
-   --  A line of text drawn on every page of the new document in Helvetica, over the page's content
-   --  (SPECIFICATION D61). In Text, {page} is the page's number in the new document, {pages} their
-   --  count and {bates} its Bates number.
-   --  @field Text The text, of characters in Windows-1252, at most Max_Stamp_Text of them.
+   --  A line of text drawn on every page of the new document in Helvetica, or in the stamping's font,
+   --  over the page's content (SPECIFICATION D61, D64). In Text, {page} is the page's number in the new
+   --  document, {pages} their count and {bates} its Bates number.
+   --  @field Text The text, at most Max_Stamp_Text characters: in Windows-1252 for Helvetica; with a font,
+   --  characters it has glyphs for, drawn left to right in the order given.
    --  @field Place Where it goes.
    --  @field Size Its size in points, from Min_Stamp_Size to Max_Stamp_Size; 0.0 across the page
    --  makes it as large as fits.
@@ -143,14 +145,22 @@ package Pdflib.Page_Copies is
    --  The digits of a Bates number, zeros filling those it does not need.
    subtype Bates_Width is Positive range 1 .. 12;
 
+   --  The largest font file a stamping may name.
+   Max_Stamp_Font : constant := 32 * 1_048_576;
+
    --  What is stamped on the pages of a new document (SPECIFICATION D61).
    --  @field Stamps The stamps, none for no stamping.
    --  @field Bates_Start The Bates number of the first page; each page after has one more.
    --  @field Bates_Digits The least digits of a Bates number.
+   --  @field Font_File A TrueType font file, at most Max_Stamp_Font bytes, to draw every stamp in instead of
+   --  Helvetica, embedded whole (D64); empty for Helvetica. Its glyphs are drawn one after the other as the
+   --  text gives them, without shaping or reordering: a caller stamping right-to-left text passes it in the
+   --  order it is shown, its letters in the forms they are shown in.
    type Stamping is record
       Stamps       : Stamp_Vectors.Vector;
       Bates_Start  : Long_Long_Integer range 0 .. Max_Bates := 1;
       Bates_Digits : Bates_Width := 6;
+      Font_File    : Ada.Strings.Unbounded.Unbounded_String;
    end record;
 
    --  Writes a new document of the chosen pages of First and Second.
