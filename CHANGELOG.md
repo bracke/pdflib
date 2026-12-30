@@ -2,6 +2,12 @@
 
 ## 0.1.0-dev (unreleased; not release-ready, see docs/ROADMAP.md B7 and B8)
 
+- Annotation exchange (SPECIFICATION D62): `Pdflib.Annotation_Exchange` writes XFDF and FDF files of the
+  annotations `Annotation_Copies` adds and reads them back, so comments travel to and from other PDF readers;
+  `Annotation_Copies.Is_Valid` tells whether a markup can be written.
+- Stamped pages (SPECIFICATION D61): `Page_Copies.Write` takes a `Stamping` of up to 16 lines of Helvetica text
+  for every page of the new document: headers and footers in the corners and edge middles, page numbers ({page},
+  {pages}), Bates numbers ({bates}) and faded watermarks across the page, placed on the page as shown.
 - Encrypted documents and passwords in new documents (SPECIFICATION D60): page copies, redacted copies, smaller
   copies and signed copies accept encrypted documents, copying them as they were decrypted. A
   `Pdflib.Security.Protection` given as `Protect` encrypts a new document with AES-256 (revision 6) under a new

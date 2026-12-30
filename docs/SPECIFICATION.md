@@ -1937,3 +1937,66 @@ during implementation that refine it.
     On 2026-12-30 a protected copy from D60-02 was read by three other readers: poppler 24.02's pdfinfo refused
     it without a password and reported AES-256 with print and notes allowed and copy and change not, MuPDF's
     mutool drew its three pages and showed its note and contents decrypted, and Ghostscript read it without error.
+- D61 (after phase 16, 2026-12-30, at the user's request for headers, footers, page and Bates numbers and
+  watermarks as other PDF editors stamp them; amends D47 and D59): `Page_Copies.Write` takes a `Stamping`, up to
+  `Max_Stamps` lines of text drawn on every page of the new document, blank pages too.
+  - A stamp is Helvetica in WinAnsiEncoding, not embedded, as the form appearances of D42 are; text with a
+    character that encoding cannot hold, longer than `Max_Stamp_Text` characters, a size outside
+    `Min_Stamp_Size .. Max_Stamp_Size` (0.0 only across the page, for as large as fits), or a grey or opacity
+    outside 0.0 .. 1.0 is Invalid_Argument. In the text {page} is the page's position in the new document,
+    {pages} their count and {bates} `Bates_Start` plus the position less one, with zeros up to `Bates_Digits`.
+  - The stamp is placed on the page as it is shown: its crop box (or the choice's new one) clipped to the media
+    box, turned by its /Rotate plus the choice's turn. A corner or edge stamp's baseline is a margin of 36 points,
+    or an eighth of the shorter side when that is less, from the edges, a top one a further 0.72 of its size down;
+    UserUnit scales sizes and the margin back to points. Across the page the text runs along the diagonal from
+    lower left to upper right, its middle on the page's middle, at 0.8 of the diagonal or a third of the shorter
+    side when no size is given.
+  - Each stamped page gets a form XObject of the stamps (its own /Resources: the shared font and, for faded
+    stamps, an /ExtGState per stamp with /ca and /CA), named in its /XObject resources by a name they do not use
+    (PdflibStamp, then PdflibStamp1 and on). Its /Contents becomes an array: a shared stream "q", the page's own
+    streams, and a stream "Q q matrix cm /Name Do Q" whose matrix maps the shown page to default user space, so a
+    page whose content leaves the graphics state changed is stamped as placed. The page's /Resources are written
+    into it with the stamp added, as is the /XObject dictionary within. Stamps are numbered after each source's
+    copied objects; a stamped protected copy encrypts them with the rest (D60).
+  - Evidence (D61-01..05): page and Bates numbers on each of four pages, one of them blank, every page keeping
+    its text and the page with an XObject named PdflibStamp using PdflibStamp1; a footer and a header at the
+    bottom middle and top right of a page whose content leaves the scale doubled, of a page with /Rotate 90 and
+    of one turned in the copy; a watermark along the diagonal at a slope of a half on a page twice as wide as
+    tall, faded through /G1 with /ca 0.3; stamps in a protected copy not in the clear and read with the
+    password; each rule of Page_Stamp and Max_Stamps refused, and Latin-1 text accepted. Without the "Q" that
+    restores the page's graphics state the copy no longer draws, and without the turn the footer of a turned
+    page is misplaced.
+- D62 (after phase 16, 2026-12-30, at the user's request to exchange comments with other PDF readers): a new
+  public package `Pdflib.Annotation_Exchange` writes and reads XFDF (ISO 19444-1) and FDF (ISO 32000-1 §12.7.8)
+  files of the annotations `Annotation_Copies` adds (D41, D44 and after), and `Annotation_Copies.Is_Valid` tells
+  whether a markup is one `Annotation_Copies.Write` takes.
+  - The files hold each page's default user space, a page by its zero-based number; markups are in canonical
+    page space, moved through each page's descriptor as `Annotation_Copies` moves them. Highlight quads run from
+    the upper left as /QuadPoints do; a note is a 20-point square around its anchor; drawings take their
+    `Drawings.Bounds` as rectangle; widths, a marker's opacity 0.5, a line's ends and /LE, a polygon's vertices,
+    a free text's default appearance and a standard stamp's name are written as both formats name them. XFDF is
+    UTF-8 with the five XML characters escaped and the document named in f href; FDF has one catalog object,
+    one object per annotation, text strings as literals for printable ASCII and otherwise UTF-16BE, and a trailer
+    without a cross-reference table. Nothing is read from or written to a file: the caller gives bytes and
+    receives them through Emit.
+  - Read tells the formats apart by their first bytes after a UTF-8 byte order mark and white space ("%FDF" or
+    "<"), takes at most `Max_Exchange_Bytes`, and refuses UTF-16 and XML declaring another encoding with
+    Unsupported_Feature. XML is read without a DTD: a document type with an internal subset, an undefined
+    entity, a character reference outside Unicode scalars, broken UTF-8, a root other than xfdf or unbalanced
+    tags is Invalid_Document; namespaces prefixes are dropped, comments, processing instructions and CDATA
+    sections are handled, and children other than contents, inklist/gesture, vertices and defaultappearance
+    (pop-ups, rich text) are ignored. FDF is read with the PDF lexer and parser over the bytes: every "N G obj"
+    in file order and the trailer, stream data skipped by a direct /Length or to its "endstream", the catalog
+    from /Root or the first object with /FDF, annotations by reference or direct.
+  - Annotations of other kinds, on pages the document lacks, with geometry `Annotation_Copies` would refuse or
+    past `Max_Markups` are counted as skipped. Widths are brought into 0.25 .. 12 and font sizes into 4 .. 72;
+    grey and CMYK colours become RGB; a date keeps its first 14 digits, taken as UTC; an opacity below 0.99 makes
+    ink a marker; an arrow only at a line's start swaps its ends; a stamp with a standard name and no text shows
+    its name with spaces (Not Approved).
+  - Evidence (D62-01..06): one annotation of every kind on a plain and a turned page written to XFDF and to FDF
+    and read back as written, colours to a 255th and points to a hundredth, with the turned page's points in
+    default user space and text outside ASCII in UTF-16BE; a foreign XFDF with a byte order mark, comments, rich
+    text, a pop-up, references, a caret, a page the document lacks, an arrow at the start and a stamp by name;
+    a foreign FDF with objects out of order, a stream, grey and CMYK colours, a widget and a width past 12; each
+    refusal above; and markups read from XFDF written into a copy by `Annotation_Copies.Write`. Reading without
+    moving points into canonical space fails the round trips, as does reading quads in the file's order.

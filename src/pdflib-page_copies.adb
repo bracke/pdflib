@@ -35,6 +35,11 @@ package body Pdflib.Page_Copies is
    --  @field Page Its position in the source's page tree when it is a chosen page, else 0.
    --  @field Rotate The page's new /Rotate when it is turned, else -1.
    --  @field Cropped, Crop The page's new /CropBox when it is cropped.
+   --  @field Replaced Whether the object is written from Replacing.
+   --  @field Choice The page's position in the new document when it is a chosen page, else 0.
+   --  @field Resources, XObjects A stamped page's resources and their /XObject, resolved.
+   --  @field Contents A stamped page's /Contents: its array, resolved, or its own value.
+   --  @field Form, Tail A stamped page's stamp and the content stream that draws it (D61).
    type Copied is record
       Ref    : Objects.Reference;
       Value  : Objects.Object;
@@ -43,6 +48,9 @@ package body Pdflib.Page_Copies is
       Cropped : Boolean := False;
       Crop   : Geometry.Rectangle;
       Replaced : Boolean := False;
+      Choice : Natural := 0;
+      Resources, XObjects, Contents : Objects.Object := Objects.Null_Value;
+      Form, Tail : Objects.Object_Number := 0;
    end record;
    package Copied_Vectors is new Ada.Containers.Vectors (Positive, Copied);
 
@@ -97,7 +105,8 @@ package body Pdflib.Page_Copies is
       Outline : Outline_Vectors.Vector;
       Replace_Outline : Boolean;
       Replacing : Replacement_Maps.Map;
-      Protect : access constant Security.Protection) is separate;
+      Protect : access constant Security.Protection;
+      Stamp : Stamping) is separate;
 
    procedure Write
      (First  : Documents.Document;
@@ -108,11 +117,12 @@ package body Pdflib.Page_Copies is
       Cancel : Cancellation.Token_Access := null;
       Outline : Outline_Vectors.Vector := Outline_Vectors.Empty_Vector;
       Replace_Outline : Boolean := False;
-      Protect : access constant Security.Protection := null)
+      Protect : access constant Security.Protection := null;
+      Stamp   : Stamping := (others => <>))
    is
    begin
       Write (First, Second, Pages, Emit, Result, Cancel, Outline, Replace_Outline, Replacement_Maps.Empty_Map,
-             Protect);
+             Protect, Stamp);
    end Write;
 
    procedure Write_Replacing
@@ -129,7 +139,8 @@ package body Pdflib.Page_Copies is
          Result := Invalid_Argument;
          return;
       end if;
-      Write (Doc, Doc, Pages, Emit, Result, Cancel, Outline_Vectors.Empty_Vector, False, Replacing, Protect);
+      Write (Doc, Doc, Pages, Emit, Result, Cancel, Outline_Vectors.Empty_Vector, False, Replacing, Protect,
+             (others => <>));
    end Write_Replacing;
 
    procedure Write
@@ -140,14 +151,15 @@ package body Pdflib.Page_Copies is
       Cancel : Cancellation.Token_Access := null;
       Outline : Outline_Vectors.Vector := Outline_Vectors.Empty_Vector;
       Replace_Outline : Boolean := False;
-      Protect : access constant Security.Protection := null)
+      Protect : access constant Security.Protection := null;
+      Stamp   : Stamping := (others => <>))
    is
    begin
       if (for some C of Pages => C.Source /= 1) then
          Result := Invalid_Argument;
          return;
       end if;
-      Write (Doc, Doc, Pages, Emit, Result, Cancel, Outline, Replace_Outline, Protect);
+      Write (Doc, Doc, Pages, Emit, Result, Cancel, Outline, Replace_Outline, Protect, Stamp);
    end Write;
 
 end Pdflib.Page_Copies;

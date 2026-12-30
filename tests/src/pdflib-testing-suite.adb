@@ -33,6 +33,8 @@ with Pdflib.Testing.Test_Annotation_Edits;
 with Pdflib.Testing.Test_Annotation_Frames;
 with Pdflib.Testing.Test_Page_Copies;
 with Pdflib.Testing.Test_Protected_Copies;
+with Pdflib.Testing.Test_Stamped_Copies;
+with Pdflib.Testing.Test_Annotation_Exchange;
 with Pdflib.Testing.Test_Redactions;
 with Pdflib.Testing.Test_Compactions;
 with Pdflib.Testing.Test_Copying_Repaired;
@@ -81,6 +83,8 @@ package body Pdflib.Testing.Suite is
       Add (Result, new Pdflib.Testing.Test_Annotation_Frames.Test);
       Add (Result, new Pdflib.Testing.Test_Page_Copies.Test);
       Add (Result, new Pdflib.Testing.Test_Protected_Copies.Test);
+      Add (Result, new Pdflib.Testing.Test_Stamped_Copies.Test);
+      Add (Result, new Pdflib.Testing.Test_Annotation_Exchange.Test);
       Add (Result, new Pdflib.Testing.Test_Redactions.Test);
       Add (Result, new Pdflib.Testing.Test_Compactions.Test);
       Add (Result, new Pdflib.Testing.Test_Copying_Repaired.Test);

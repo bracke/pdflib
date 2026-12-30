@@ -48,7 +48,7 @@ procedure Copy_Source (Source : Source_Number) is
       Next := Next + 1;
       Found.Append (Copied'(Ref => Ref, Value => Item, Page => Page, Rotate => -1,
                             Cropped => Cropped and then Page > 0, Crop => Crop,
-                            Replaced => Source = 1 and then Replacing.Contains (Ref.Number)));
+                            Replaced => Source = 1 and then Replacing.Contains (Ref.Number), others => <>));
       if Page > 0 and then Turn > 0 then
          Found (Found.Last_Index).Rotate := Turned (Walk, Page, Turn);
       end if;
@@ -88,6 +88,30 @@ procedure Copy_Source (Source : Source_Number) is
    --  The labels of this source's chosen pages, its outline entries whose pages are kept and its named
    --  destinations, with everything they reach.
    procedure Read_Navigation (Walk : in out Internal.Resolver.Traversal) is separate;
+
+   --  The resources, their /XObject and the content of the stamped page Found (At), resolved (D61).
+   procedure Take_Stamped (Walk : in out Internal.Resolver.Traversal; At_Index : Positive) is
+      Item : Copied renames Found (At_Index);
+      E : constant Page_Tree.Page_Entry := Page_Tree.Element (State.Pages, Item.Page);
+      Resources, XObjects, Contents : Objects.Object := Objects.Null_Value;
+   begin
+      Walk.Direct ((if Objects.Has_Key (Item.Value, "Resources") then Objects.Get (Item.Value, "Resources")
+                    else E.Resources), Resources, Result);
+      if Result = Success and then Objects.Kind (Resources) = Objects.Dictionary_Object then
+         Walk.Direct (Objects.Get (Resources, "XObject"), XObjects, Result);
+      end if;
+      if Result = Success then
+         Walk.Direct (Objects.Get (Item.Value, "Contents"), Contents, Result);
+      end if;
+      if Result = Success then
+         Item.Resources := Resources;
+         Item.XObjects := (if Objects.Kind (XObjects) = Objects.Dictionary_Object then XObjects
+                           else Objects.Null_Value);
+         Item.Contents := (if Objects.Kind (Contents) = Objects.Array_Object then Contents
+                           else Objects.Get (Item.Value, "Contents"));
+         Item.Choice := Places (Source).Element (Item.Page);
+      end if;
+   end Take_Stamped;
 
    --  The chosen pages first, in order, then everything they and the form reach.
    procedure Discover (Walk : in out Internal.Resolver.Traversal) is
@@ -141,6 +165,9 @@ procedure Copy_Source (Source : Source_Number) is
             if Result = Success then
                Scan (Walk, Item.Value, Is_Page => Item.Page > 0);
             end if;
+            if Result = Success and then Stamping_On and then Item.Page > 0 then
+               Take_Stamped (Walk, Done);
+            end if;
          end;
       end loop;
    end Discover;
@@ -162,6 +189,7 @@ procedure Copy_Source (Source : Source_Number) is
          if Objects.Key_At (Item.Value, I) /= "Parent"
            and then not (Item.Rotate >= 0 and then Objects.Key_At (Item.Value, I) = "Rotate")
            and then not (Item.Cropped and then Objects.Key_At (Item.Value, I) = "CropBox")
+           and then not (Item.Form > 0 and then Objects.Key_At (Item.Value, I) in "Resources" | "Contents")
          then
             Output.Put_Name (Objects.Key_At (Item.Value, I));
             Output.Put (" ");
@@ -169,7 +197,23 @@ procedure Copy_Source (Source : Source_Number) is
          end if;
       end loop;
       Output.Put ("/Parent 2 0 R");
-      Inherit ("Resources", E.Resources);
+      if Item.Form > 0 then
+         --  The page's content between a saved and a restored graphics state, then its stamp.
+         Put_Resources (Output, Item.Resources, Item.XObjects, Item.Form, Source);
+         Output.Put ("/Contents[" & Reference (Head_Number));
+         if Objects.Kind (Item.Contents) = Objects.Array_Object then
+            for I in 1 .. Objects.Length (Item.Contents) loop
+               Output.Put (" ");
+               Put_Value (Output, Objects.Element (Item.Contents, I), Source);
+            end loop;
+         elsif Objects.Kind (Item.Contents) /= Objects.Null_Object then
+            Output.Put (" ");
+            Put_Value (Output, Item.Contents, Source);
+         end if;
+         Output.Put (" " & Reference (Item.Tail) & "]");
+      else
+         Inherit ("Resources", E.Resources);
+      end if;
       Inherit ("MediaBox", E.Media_Box);
       if Item.Cropped then
          Output.Put ("/CropBox[");
@@ -390,6 +434,7 @@ procedure Copy_Source (Source : Source_Number) is
    end Put_Found;
 
    Source_Data : constant not null access Internal.Sources.Source := State.Store.Source;
+   Shared : Boolean := False;
 begin
    Internal.Document_State.Begin_Query (State, Op, Cancel, Result);
    if Result /= Success then
@@ -404,9 +449,33 @@ begin
    begin
       Discover (Walk);
    end;
+   if Result = Success and then Stamping_On then
+      --  The stamps' shared objects and each page's stamp, numbered after the copied objects.
+      if Natural (Next) + 2 + 2 * Natural (Found.Length) >= Objects.Max_Object_Number then
+         Result := Resource_Limit_Exceeded;
+      else
+         Shared := Number_Shared;
+         for Item of Found loop
+            if Item.Page > 0 then
+               Item.Form := Next;
+               Item.Tail := Next + 1;
+               Next := Next + 2;
+            end if;
+         end loop;
+      end if;
+   end if;
    for Item of Found loop
       exit when Result /= Success;
       Put_Found (Item);
+   end loop;
+   if Result = Success and then Shared then
+      Put_Shared (Op'Unchecked_Access);
+   end if;
+   for Item of Found loop
+      exit when Result /= Success;
+      if Item.Form > 0 then
+         Put_Stamp (Op'Unchecked_Access, Item.Choice, Item.Form, Item.Tail, Item.XObjects);
+      end if;
    end loop;
    if Result = Success and then not Source_Data.Current then
       Result := IO_Error;

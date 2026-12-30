@@ -1,3 +1,7 @@
+with Ada.Containers.Ordered_Maps;
+with Pdflib.Internal.Field_Text;
+with Pdflib.Pages;
+
 separate (Pdflib.Page_Copies)
 procedure Write
   (First  : Documents.Document;
@@ -9,7 +13,8 @@ procedure Write
    Outline : Outline_Vectors.Vector;
    Replace_Outline : Boolean;
    Replacing : Replacement_Maps.Map;
-   Protect : access constant Security.Protection)
+   Protect : access constant Security.Protection;
+   Stamp : Stamping)
 is
    States : array (Source_Number) of Internal.Document_State.State_Access := [others => null];
    Choices : Choice_Vectors.Vector := Pages;
@@ -36,6 +41,43 @@ is
    Plain : Boolean := False;
    Entries : Internal.Security.Revision_6_Entries;
    Encrypt_Number : Objects.Object_Number := 0;
+
+   --  A chosen page as it is shown, when stamping (D61): its crop box clipped to its media box in
+   --  default user space, its rotation with the turn added, and its user unit.
+   type Page_Frame is record
+      Box      : Geometry.Rectangle;
+      Rotation : Natural := 0;
+      Unit     : Long_Float := 1.0;
+   end record;
+   package Frame_Vectors is new Ada.Containers.Vectors (Positive, Page_Frame);
+   package Place_Maps is new Ada.Containers.Ordered_Maps (Positive, Positive);
+   Stamping_On : constant Boolean := not Stamp.Stamps.Is_Empty;
+   --  Each choice's frame, by its position, and each source's chosen pages' positions.
+   Frames : Frame_Vectors.Vector;
+   Places : array (Source_Number) of Place_Maps.Map;
+   --  The Helvetica font of the stamps and the stream that saves the graphics state before a page's
+   --  content, once numbered.
+   Font_Number, Head_Number : Objects.Object_Number := 0;
+
+   function Decimal_Image (N : Long_Long_Integer) return String is
+      Image : constant String := Long_Long_Integer'Image (N);
+   begin
+      return Image (Image'First + 1 .. Image'Last);
+   end Decimal_Image;
+
+   function Decimal_Image (N : Natural) return String is (Decimal_Image (Long_Long_Integer (N)));
+
+   --  Value for a content stream, with four decimals: enough for a turned text matrix to stay square.
+   function Fixed (Value : Long_Float) return String is
+      Scaled : constant Long_Long_Integer := Long_Long_Integer (Value * 10_000.0);
+      Part : constant String := Decimal_Image (abs Scaled mod 10_000 + 10_000);
+   begin
+      return (if Scaled < 0 then "-" else "") & Decimal_Image (abs Scaled / 10_000) & "."
+        & Part (Part'First + 1 .. Part'Last);
+   end Fixed;
+
+   --  What draws the stamps on the page at Choice, in a box of Width by Height shown upright.
+   function Stamp_Content (Choice : Positive; Width, Height, Unit : Long_Float) return String is separate;
 
    procedure Send (Data : Byte_Array) is
    begin
@@ -114,9 +156,6 @@ is
          Send (Done.Data (1 .. Done.Length));
       end if;
    end Put_Object;
-
-   --  Copies the objects of one source.
-   procedure Copy_Source (Source : Source_Number) is separate;
 
    --  The catalog, with the sources' forms combined.
    --  The outline entries kept, as new objects after the copied ones, and their root.
@@ -288,11 +327,32 @@ is
    end Good_Outline;
 
    --  Whether a choice's crop box or the given outline cannot be written.
+   --  Whether a stamp keeps the rules of Page_Stamp.
+   function Good_Stamp (S : Page_Stamp) return Boolean is
+      use Ada.Strings.Wide_Wide_Unbounded;
+      Lossy : Boolean;
+   begin
+      if Length (S.Text) > Max_Stamp_Text
+        or else not (S.Size'Valid and then S.Gray'Valid and then S.Opacity'Valid)
+        or else not (S.Size in Min_Stamp_Size .. Max_Stamp_Size or else (S.Place = Across and then S.Size = 0.0))
+        or else S.Gray not in 0.0 .. 1.0 or else S.Opacity not in 0.0 .. 1.0
+      then
+         return False;
+      end if;
+      declare
+         Text : constant String := Internal.Field_Text.Win_Ansi (To_Wide_Wide_String (S.Text), Lossy) with Unreferenced;
+      begin
+         return not Lossy;
+      end;
+   end Good_Stamp;
+
    function Bad_Arguments return Boolean is
      ((for some C of Choices => C.Cropped and then not C.Blank and then not Good_Crop (C.Crop))
       or else (for some C of Choices => C.Blank and then not (C.Size.X in Min_Blank .. Max_Blank
                                                                and then C.Size.Y in Min_Blank .. Max_Blank))
-      or else (Replace_Outline and then not Good_Outline (Outline, Natural (Choices.Length))));
+      or else (Replace_Outline and then not Good_Outline (Outline, Natural (Choices.Length)))
+      or else Natural (Stamp.Stamps.Length) > Max_Stamps
+      or else (for some S of Stamp.Stamps => not Good_Stamp (S)));
 
    --  Takes the sources' states, and refuses choices or sources that cannot be copied.
    procedure Validate is
@@ -329,41 +389,245 @@ is
       end loop;
    end Validate;
 
-   --  A new empty page of Size, numbered Next, under the new page tree (D59).
-   procedure Put_Blank (Size : Geometry.Point) is
+   --  The frame of each choice and the positions of each source's chosen pages (D61).
+   procedure Frame_Pages is
+      Page : Pdflib.Pages.Page_Descriptor;
+   begin
+      for K in Choices.First_Index .. Choices.Last_Index loop
+         exit when Result /= Success;
+         declare
+            C : constant Page_Choice := Choices (K);
+         begin
+            if C.Blank then
+               Frames.Append (Page_Frame'(Box => ((0.0, 0.0), C.Size), Rotation => 0, Unit => 1.0));
+            else
+               Places (C.Source).Insert (C.Page, K);
+               Pdflib.Pages.Get ((if C.Source = 1 then First else Second), C.Page, Page, Result);
+               if Result = Success then
+                  declare
+                     Media : constant Geometry.Rectangle := Page.Boxes (Pdflib.Pages.Media_Box);
+                     Box : Geometry.Rectangle := (if C.Cropped then C.Crop else Page.Boxes (Pdflib.Pages.Crop_Box));
+                  begin
+                     Box := ((Long_Float'Max (Box.Lower_Left.X, Media.Lower_Left.X),
+                              Long_Float'Max (Box.Lower_Left.Y, Media.Lower_Left.Y)),
+                             (Long_Float'Min (Box.Upper_Right.X, Media.Upper_Right.X),
+                              Long_Float'Min (Box.Upper_Right.Y, Media.Upper_Right.Y)));
+                     if Box.Upper_Right.X <= Box.Lower_Left.X or else Box.Upper_Right.Y <= Box.Lower_Left.Y then
+                        Box := Media;
+                     end if;
+                     Frames.Append (Page_Frame'(Box => Box, Rotation => (Page.Rotation + 90 * Natural (C.Turn)) mod 360,
+                                                 Unit => Page.User_Unit));
+                  end;
+               end if;
+            end if;
+         end;
+      end loop;
+   end Frame_Pages;
+
+   function Reference (Number : Objects.Object_Number) return String is
+     (Decimal_Image (Long_Long_Integer (Number)) & " 0 R");
+
+   --  The name a page's stamp has among its /XObject resources: one they do not use.
+   function Stamp_Name (XObjects : Objects.Object) return String is
+   begin
+      for N in 0 .. 999 loop
+         declare
+            Name : constant String := "PdflibStamp" & (if N = 0 then "" else Decimal_Image (N));
+         begin
+            if Objects.Kind (XObjects) /= Objects.Dictionary_Object or else not Objects.Has_Key (XObjects, Name) then
+               return Name;
+            end if;
+         end;
+      end loop;
+      return "PdflibStampX";
+   end Stamp_Name;
+
+   --  A stamped page's /Resources: Resources with its /XObject, and the stamp Form among them.
+   procedure Put_Resources
+     (Output : in out Writer.Output; Resources, XObjects : Objects.Object; Form : Objects.Object_Number;
+      Source : Source_Number)
+   is
+   begin
+      Output.Put ("/Resources<<");
+      if Objects.Kind (Resources) = Objects.Dictionary_Object then
+         for I in 1 .. Objects.Length (Resources) loop
+            if Objects.Key_At (Resources, I) /= "XObject" then
+               Output.Put_Name (Objects.Key_At (Resources, I));
+               Output.Put (" ");
+               Put_Value (Output, Objects.Value_At (Resources, I), Source);
+            end if;
+         end loop;
+      end if;
+      Output.Put ("/XObject<<");
+      if Objects.Kind (XObjects) = Objects.Dictionary_Object then
+         for I in 1 .. Objects.Length (XObjects) loop
+            Output.Put_Name (Objects.Key_At (XObjects, I));
+            Output.Put (" ");
+            Put_Value (Output, Objects.Value_At (XObjects, I), Source);
+         end loop;
+      end if;
+      Output.Put_Name (Stamp_Name (XObjects));
+      Output.Put (" " & Reference (Form) & ">>>>");
+   end Put_Resources;
+
+   --  Numbers the stamps' font and the stream that saves the graphics state, when not yet numbered.
+   --  @return Whether they were numbered now, and are to be written next.
+   function Number_Shared return Boolean is
+   begin
+      if Font_Number > 0 then
+         return False;
+      end if;
+      Font_Number := Next;
+      Head_Number := Next + 1;
+      Next := Next + 2;
+      return True;
+   end Number_Shared;
+
+   procedure Put_Shared (Op : not null access Internal.Budgets.Operation) is
+      procedure Fill_Font (Output : in out Writer.Output) is
+      begin
+         Output.Put (Decimal_Image (Long_Long_Integer (Font_Number)) & " 0 obj" & ASCII.LF
+                     & "<</Type/Font/Subtype/Type1/BaseFont/Helvetica/Encoding/WinAnsiEncoding>>" & ASCII.LF
+                     & "endobj" & ASCII.LF);
+      end Fill_Font;
+      procedure Fill_Head (Output : in out Writer.Output) is
+      begin
+         Output.Put (Decimal_Image (Long_Long_Integer (Head_Number)) & " 0 obj" & ASCII.LF & "<<");
+         Output.Put_Stream_Data ("q" & ASCII.LF);
+         Output.Put (ASCII.LF & "endobj" & ASCII.LF);
+      end Fill_Head;
+   begin
+      Offsets.Append (Written);
+      Put_Object (Op, Fill_Font'Access);
+      if Result = Success then
+         Offsets.Append (Written);
+         Put_Object (Op, Fill_Head'Access);
+      end if;
+   end Put_Shared;
+
+   --  The stamp of the page at Choice as a form numbered Form, then the stream Tail that ends the
+   --  page's content and draws it, upright as the page is shown.
+   procedure Put_Stamp
+     (Op : not null access Internal.Budgets.Operation; Choice : Positive; Form, Tail : Objects.Object_Number;
+      XObjects : Objects.Object)
+   is
+      F : constant Page_Frame := Frames (Choice);
+      X0 : constant Long_Float := F.Box.Lower_Left.X;
+      Y0 : constant Long_Float := F.Box.Lower_Left.Y;
+      X1 : constant Long_Float := F.Box.Upper_Right.X;
+      Y1 : constant Long_Float := F.Box.Upper_Right.Y;
+      Upright : constant Boolean := F.Rotation in 0 | 180;
+      Width : constant Long_Float := (if Upright then X1 - X0 else Y1 - Y0);
+      Height : constant Long_Float := (if Upright then Y1 - Y0 else X1 - X0);
+      procedure Fill_Form (Output : in out Writer.Output) is
+         Faded : Boolean := False;
+      begin
+         Output.Put (Decimal_Image (Long_Long_Integer (Form)) & " 0 obj" & ASCII.LF
+                     & "<</Type/XObject/Subtype/Form/BBox[0 0 ");
+         Output.Put_Real (Width);
+         Output.Put (" ");
+         Output.Put_Real (Height);
+         Output.Put ("]/Resources<</Font<</Helv " & Reference (Font_Number) & ">>");
+         for K in Stamp.Stamps.First_Index .. Stamp.Stamps.Last_Index loop
+            if Stamp.Stamps (K).Opacity < 1.0 then
+               Output.Put ((if Faded then "" else "/ExtGState<<") & "/G" & Decimal_Image (K) & "<</ca ");
+               Output.Put_Real (Stamp.Stamps (K).Opacity);
+               Output.Put ("/CA ");
+               Output.Put_Real (Stamp.Stamps (K).Opacity);
+               Output.Put (">>");
+               Faded := True;
+            end if;
+         end loop;
+         Output.Put ((if Faded then ">>" else "") & ">>");
+         Output.Put_Stream_Data (Stamp_Content (Choice, Width, Height, F.Unit));
+         Output.Put (ASCII.LF & "endobj" & ASCII.LF);
+      end Fill_Form;
+      procedure Fill_Tail (Output : in out Writer.Output) is
+         function N (V : Long_Float) return String renames Fixed;
+         Matrix : constant String :=
+           (case F.Rotation is
+               when 90 => "0 1 -1 0 " & N (X1) & " " & N (Y0),
+               when 180 => "-1 0 0 -1 " & N (X1) & " " & N (Y1),
+               when 270 => "0 -1 1 0 " & N (X0) & " " & N (Y1),
+               when others => "1 0 0 1 " & N (X0) & " " & N (Y0));
+      begin
+         Output.Put (Decimal_Image (Long_Long_Integer (Tail)) & " 0 obj" & ASCII.LF & "<<");
+         Output.Put_Stream_Data (ASCII.LF & "Q q " & Matrix & " cm /" & Stamp_Name (XObjects) & " Do Q" & ASCII.LF);
+         Output.Put (ASCII.LF & "endobj" & ASCII.LF);
+      end Fill_Tail;
+   begin
+      Offsets.Append (Written);
+      Put_Object (Op, Fill_Form'Access);
+      if Result = Success then
+         Offsets.Append (Written);
+         Put_Object (Op, Fill_Tail'Access);
+      end if;
+   end Put_Stamp;
+
+   --  A new empty page of Size at Choice, numbered Next, under the new page tree (D59), and its stamp.
+   procedure Put_Blank (Size : Geometry.Point; Choice : Positive) is
+      Form, Tail : Objects.Object_Number := 0;
       procedure Fill (Output : in out Writer.Output) is
       begin
          Output.Put_Integer (Long_Long_Integer (Next));
-         Output.Put (" 0 obj" & ASCII.LF & "<</Type/Page/Parent 2 0 R/Resources<<>>/MediaBox[0 0 ");
+         Output.Put (" 0 obj" & ASCII.LF & "<</Type/Page/Parent 2 0 R");
+         if Stamping_On then
+            Put_Resources (Output, Objects.Null_Value, Objects.Null_Value, Form, 1);
+            Output.Put ("/Contents[" & Reference (Head_Number) & " " & Reference (Tail) & "]");
+         else
+            Output.Put ("/Resources<<>>");
+         end if;
+         Output.Put ("/MediaBox[0 0 ");
          Output.Put_Real (Size.X);
          Output.Put (" ");
          Output.Put_Real (Size.Y);
          Output.Put ("]>>" & ASCII.LF & "endobj" & ASCII.LF);
       end Fill;
    begin
-      if Next = Objects.Max_Object_Number then
+      if Natural (Next) + 4 >= Objects.Max_Object_Number then
          Result := Resource_Limit_Exceeded;
          return;
+      end if;
+      if Stamping_On and then Number_Shared then
+         Put_Shared (Spare'Unchecked_Access);
+         if Result /= Success then
+            return;
+         end if;
+      end if;
+      if Stamping_On then
+         Form := Next + 1;
+         Tail := Next + 2;
       end if;
       Kids.Append (Byte_Count (Next));
       Offsets.Append (Written);
       Put_Object (Spare'Unchecked_Access, Fill'Access);
       Next := Next + 1;
+      if Result = Success and then Stamping_On then
+         Put_Stamp (Spare'Unchecked_Access, Choice, Form, Tail, Objects.Null_Value);
+         Next := Next + 2;
+      end if;
    end Put_Blank;
+
+   --  Copies the objects of one source.
+   procedure Copy_Source (Source : Source_Number) is separate;
 
    --  The page tree, the catalog and the cross-reference table after the copied objects.
    procedure Finish is
       Catalog_Offset, Root_Offset : Byte_Count := 0;
    begin
       Internal.Document_State.Begin_Query (States (Choices.First_Element.Source), Spare, Cancel, Result);
-      for C of Choices loop
+      for K in Choices.First_Index .. Choices.Last_Index loop
          exit when Result /= Success;
-         if C.Blank then
-            Put_Blank (C.Size);
-         else
-            Kids.Append (Byte_Count (Numbers (C.Source).Element (Page_Tree.Element (States (C.Source).Pages, C.Page)
-              .Ref.Number)));
-         end if;
+         declare
+            C : constant Page_Choice := Choices (K);
+         begin
+            if C.Blank then
+               Put_Blank (C.Size, K);
+            else
+               Kids.Append (Byte_Count (Numbers (C.Source).Element
+                 (Page_Tree.Element (States (C.Source).Pages, C.Page).Ref.Number)));
+            end if;
+         end;
       end loop;
       if Result = Success then
          if Replace_Outline then
@@ -391,6 +655,9 @@ is
 
 begin
    Validate;
+   if Result = Success and then Stamping_On then
+      Frame_Pages;
+   end if;
    if Result /= Success then
       return;
    end if;

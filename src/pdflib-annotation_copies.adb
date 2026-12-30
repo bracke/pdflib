@@ -158,6 +158,8 @@ package body Pdflib.Annotation_Copies is
                                     /= ""))
       and then ((for all C of Item.Modified => C = ' ') or else (for all C of Item.Modified => C in '0' .. '9')));
 
+   function Is_Valid (Item : Markup; Page_Count : Natural) return Boolean is (Valid_Markup (Item, Page_Count));
+
    --  The offset after the last "startxref" in the final kilobyte of Source.
    procedure Last_Start
      (Source : not null access Internal.Sources.Source; Offset : out Byte_Count; Result : out Status)

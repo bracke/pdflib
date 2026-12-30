@@ -31,7 +31,9 @@ package Pdflib.Page_Copies is
    --  stores what Emit receives as a new file. An encrypted source is copied as it was
    --  decrypted, and a repaired one as the repair read it (SPECIFICATION D58). The new
    --  document is encrypted only when a Protection is given, with AES-256 under a new key
-   --  (SPECIFICATION D60); a source's own encryption is never carried over.
+   --  (SPECIFICATION D60); a source's own encryption is never carried over. Text can be
+   --  stamped on every page: headers, footers, page and Bates numbers and watermarks
+   --  (SPECIFICATION D61).
 
    --  Which document a page comes from: the first or the second given to Write.
    type Source_Number is range 1 .. 2;
@@ -96,6 +98,61 @@ package Pdflib.Page_Copies is
    --  An outline the caller gives.
    package Outline_Vectors is new Ada.Containers.Vectors (Positive, Outline_Entry);
 
+   --  Where a stamp goes on every page, as the page is shown after its rotation and crop box:
+   --  a corner or the middle of its top or bottom edge, or across the page's diagonal.
+   --  @enum Top_Left The upper left corner.
+   --  @enum Top_Center The middle of the top edge.
+   --  @enum Top_Right The upper right corner.
+   --  @enum Bottom_Left The lower left corner.
+   --  @enum Bottom_Center The middle of the bottom edge.
+   --  @enum Bottom_Right The lower right corner.
+   --  @enum Across Along the diagonal from the lower left corner to the upper right one, centred.
+   type Stamp_Place is (Top_Left, Top_Center, Top_Right, Bottom_Left, Bottom_Center, Bottom_Right, Across);
+
+   --  A line of text drawn on every page of the new document in Helvetica, over the page's content
+   --  (SPECIFICATION D61). In Text, {page} is the page's number in the new document, {pages} their
+   --  count and {bates} its Bates number.
+   --  @field Text The text, of characters in Windows-1252, at most Max_Stamp_Text of them.
+   --  @field Place Where it goes.
+   --  @field Size Its size in points, from Min_Stamp_Size to Max_Stamp_Size; 0.0 across the page
+   --  makes it as large as fits.
+   --  @field Gray Its colour, from 0.0 black to 1.0 white.
+   --  @field Opacity Its opacity, from 0.0 to 1.0.
+   type Page_Stamp is record
+      Text    : Ada.Strings.Wide_Wide_Unbounded.Unbounded_Wide_Wide_String;
+      Place   : Stamp_Place := Bottom_Center;
+      Size    : Long_Float := 10.0;
+      Gray    : Long_Float := 0.0;
+      Opacity : Long_Float := 1.0;
+   end record;
+
+   --  The stamps of a new document.
+   package Stamp_Vectors is new Ada.Containers.Vectors (Positive, Page_Stamp);
+
+   --  The most stamps of one new document.
+   Max_Stamps : constant := 16;
+   --  The most characters of a stamp's text.
+   Max_Stamp_Text : constant := 256;
+   --  The smallest stamp size, in points.
+   Min_Stamp_Size : constant := 1.0;
+   --  The largest stamp size, in points.
+   Max_Stamp_Size : constant := 500.0;
+   --  The largest first Bates number.
+   Max_Bates : constant := 999_999_999_999;
+
+   --  The digits of a Bates number, zeros filling those it does not need.
+   subtype Bates_Width is Positive range 1 .. 12;
+
+   --  What is stamped on the pages of a new document (SPECIFICATION D61).
+   --  @field Stamps The stamps, none for no stamping.
+   --  @field Bates_Start The Bates number of the first page; each page after has one more.
+   --  @field Bates_Digits The least digits of a Bates number.
+   type Stamping is record
+      Stamps       : Stamp_Vectors.Vector;
+      Bates_Start  : Long_Long_Integer range 0 .. Max_Bates := 1;
+      Bates_Digits : Bates_Width := 6;
+   end record;
+
    --  Writes a new document of the chosen pages of First and Second.
    --  @param First An open document, the source of choices with Source 1.
    --  @param Second The source of choices with Source 2; it may be closed when no
@@ -104,8 +161,9 @@ package Pdflib.Page_Copies is
    --  @param Emit Receives the new document's bytes in order, in pieces of at most 64 KiB.
    --  @param Result Success; Invalid_Argument for no pages, more than Max_Pages,
    --  a page outside its document, a page chosen twice, a crop box that is empty or
-   --  not finite, or a given outline that breaks the rules of Outline_Entry,
-   --  Max_Outline_Items, Max_Title or Max_Outline_Depth; Invalid_State when a
+   --  not finite, a given outline that breaks the rules of Outline_Entry,
+   --  Max_Outline_Items, Max_Title or Max_Outline_Depth, or stamps that break the
+   --  rules of Page_Stamp or Max_Stamps; Invalid_State when a
    --  named document is closed or not tracked; Unsupported_Feature for a stream
    --  of an encrypted source that names a crypt filter of its own; Encrypted_Document
    --  for one whose encryption cannot be read; IO_Error when a source changed on disk or
@@ -117,6 +175,7 @@ package Pdflib.Page_Copies is
    --  @param Outline The outline that replaces the sources' when Replace_Outline is True.
    --  @param Replace_Outline Whether Outline replaces the outline; an empty Outline then leaves none.
    --  @param Protect When given and set, the password and permissions of the new document.
+   --  @param Stamp The text stamped on every page of the new document.
    procedure Write
      (First  : Documents.Document;
       Second : Documents.Document;
@@ -126,7 +185,8 @@ package Pdflib.Page_Copies is
       Cancel : Cancellation.Token_Access := null;
       Outline : Outline_Vectors.Vector := Outline_Vectors.Empty_Vector;
       Replace_Outline : Boolean := False;
-      Protect : access constant Security.Protection := null);
+      Protect : access constant Security.Protection := null;
+      Stamp   : Stamping := (others => <>));
 
    --  As Write, with every choice taken from Doc.
    --  @param Doc An open document.
@@ -137,6 +197,7 @@ package Pdflib.Page_Copies is
    --  @param Outline As for Write.
    --  @param Replace_Outline As for Write.
    --  @param Protect As for Write.
+   --  @param Stamp As for Write.
    procedure Write
      (Doc    : Documents.Document;
       Pages  : Choice_Vectors.Vector;
@@ -145,7 +206,8 @@ package Pdflib.Page_Copies is
       Cancel : Cancellation.Token_Access := null;
       Outline : Outline_Vectors.Vector := Outline_Vectors.Empty_Vector;
       Replace_Outline : Boolean := False;
-      Protect : access constant Security.Protection := null);
+      Protect : access constant Security.Protection := null;
+      Stamp   : Stamping := (others => <>));
 
 private
 

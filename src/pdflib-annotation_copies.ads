@@ -122,6 +122,13 @@ package Pdflib.Annotation_Copies is
    --  At most this many bytes of UTF-8 in Contents or Name.
    Max_Text_Bytes : constant := 65_536;
 
+   --  Whether Write takes an annotation: its page, geometry, widths, sizes, texts, stamp name and time keep
+   --  the rules of Markup and the limits above.
+   --  @param Item The annotation.
+   --  @param Page_Count The pages of the document it goes into.
+   --  @return Whether it is valid.
+   function Is_Valid (Item : Markup; Page_Count : Natural) return Boolean;
+
    --  A new value for a form field.
    --  @field Name The terminal field's fully qualified name, UTF-8, as
    --  Pdflib.Forms gives it.
