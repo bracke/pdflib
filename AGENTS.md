@@ -65,3 +65,13 @@ Work phase by phase (§18). A phase is complete only when its acceptance IDs (P<
 whose names contain the ID, those tests pass under `alr test`, `docs/PDF_SUBSET.md` and `docs/ROADMAP.md`
 state the status truthfully, and `check_all` passes. Do not mark a phase complete when any child task or
 gate is outstanding; record blockers in `docs/ROADMAP.md` instead.
+
+## Ada automation
+
+Use Ada 2022 for automation, including builds, tests, fixture generators,
+benchmarks, release checks and CI helpers. Do not create, generate, restore
+or run scripts. This includes temporary wrappers and inline interpreter
+commands. Use the existing compiled tools and pass arguments directly.
+If a tool is missing, implement it in Ada and document how to build and
+test it. Keep test inputs as data and use compiled helpers for executable
+fixtures.
