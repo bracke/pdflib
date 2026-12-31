@@ -10,7 +10,8 @@ specification is `pdflib_implementation_plan.md` (§ numbers below refer to it);
   No C/C++/Rust/Java/Python/shell programs or scripts are committed. Alire, GNAT tools and GPR files are allowed.
 - No bindings to Poppler, PDFium, MuPDF, Ghostscript, FreeType, Cairo, libjpeg or system zlib.
   No subprocesses from the library.
-- No scripting of any kind (§5). Fixed operator set only; no Type 4 functions, no TrueType bytecode,
+- No scripting of any kind (§5). Fixed operator set only; Type 4 functions only as the closed
+  arithmetic of `Internal.Calculators` (SPECIFICATION D66: no loops, names or I/O), no TrueType bytecode,
   no actions, no document-originated I/O. No option or backend may change this.
 - Correctness and security before performance. Never remove assertion, range, validity or overflow checks.
 - Public specs carry GNATdoc comments in the leading style (`@summary`, `@description`, `@param`, `@return`,

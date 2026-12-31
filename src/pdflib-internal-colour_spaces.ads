@@ -25,9 +25,8 @@ with Pdflib.Internal.Resolver;
 --
 --  Separation and DeviceN (with or without an attributes dictionary; at most
 --  Max_Components colorants) are drawn as a composite device without those
---  inks draws them: the tint transform, a function of types 0, 2 or 3 parsed
---  into the caller's store (Type 4 is never run: Unsupported_Feature), maps
---  the tints to the alternate space, which may be any space above except
+--  inks draws them: the tint transform, a function parsed into the
+--  caller's store, maps the tints to the alternate space, which may be any space above except
 --  Indexed and Pattern. The colorant names select nothing else, except that a
 --  Separation /None, or a DeviceN of only None, never marks the page
 --  (No_Marks); /All is drawn through its tint transform like any colorant.

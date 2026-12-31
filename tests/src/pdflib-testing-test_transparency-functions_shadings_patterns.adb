@@ -58,9 +58,9 @@ begin
    Draw (File ("/Sh sh", 100, 1, "/Shading << /Sh << /ShadingType 2 /ColorSpace /DeviceGray /BBox [0 0 30 1]"
                & " /Coords [0 0 100 0] /Function " & Linear & " >> >>"), S, "bbox");
    Assert (Ramp_At (50) = 255 and then Ramp_At (20) < 255, "shading BBox");
-   --  Function validation: Type 4 is never run; bad domains and orders are explicit.
-   Expect_Failure (Ramp ("5 0 R", Objects => [Str ("/FunctionType 4 /Domain [0 1] /Range [0 1]", "{ }")]),
-                   Unsupported_Feature, Diagnostics.Function_Invalid, "Type 4");
+   --  Function validation: bad domains and orders are explicit.
+   Expect_Failure (Ramp ("5 0 R", Objects => [Str ("/FunctionType 4 /Domain [0 1] /Range [0 1]", "{ run }")]),
+                   Invalid_Document, Diagnostics.Function_Invalid, "a word that is no calculator operator");
    Expect_Failure (Ramp ("<< /FunctionType 2 /Domain [1 0] /C0 [0] /C1 [1] /N 1 >>"), Invalid_Document,
                    Diagnostics.Function_Invalid, "reversed domain");
    Expect_Failure (Ramp ("<< /FunctionType 2 /Domain [-1 1] /C0 [0] /C1 [1] /N 0.5 >>"), Invalid_Document,

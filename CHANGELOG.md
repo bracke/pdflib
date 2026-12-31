@@ -2,6 +2,9 @@
 
 ## 0.1.0-dev (unreleased; not release-ready, see docs/ROADMAP.md B7 and B8)
 
+- Calculator functions (SPECIFICATION D66): type 4 functions, the small formulas many PDF printers write for
+  their colours, are computed instead of refused, so pages with them are drawn. They are arithmetic from a closed
+  table with fixed limits; scripts and PostScript are still never run.
 - Comments and form values in any script (SPECIFICATION D65): `Annotation_Copies.Write` takes an `Appearance_Font`,
   a TrueType font embedded in the update and a function that puts each line in display order, for new free texts,
   stamps and filled fields.
@@ -223,7 +226,7 @@
   and shading patterns; BG, BG2, UCR and UCR2 apply where RGB is converted to CMYK on the plates
   (`Display_Commands.Command.Black_Generation`); a page whose group is /CS /DeviceCMYK and that uses
   transparency blends on the CMYK plates, as Ghostscript and MuPDF do. None of these is reported as
-  unsupported any more; Type 4 functions are still never run.
+  unsupported any more.
 - More annotation appearances without an appearance stream (SPECIFICATION D38): Redact outlines in /C; push-button
   /MK /I icons arranged with the caption by /TP and placed by /IF; Screen /MK backgrounds and icons; Movie /Poster
   images; text-field values held in text streams; form text in Type3 and horizontal Type0 /DR fonts. 3D, RichMedia,

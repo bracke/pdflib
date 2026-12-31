@@ -41,6 +41,15 @@ package body Pdflib.Internal.Shadings is
    type Patch_Points is array (0 .. 3, 0 .. 3) of Geometry.Point;
    type Corner_Values is array (0 .. 1, 0 .. 1) of CS.Value_Array;   --  at (3 i, 3 j)
 
+   function Extra_Cost (Item : Shading; Store : Functions.Store) return Byte_Count is
+      Total : Byte_Count := Functions.Extra_Cost (Store, Item.Space.Tint);
+   begin
+      for Id of Item.Funcs loop
+         Total := Total + Functions.Extra_Cost (Store, Id);
+      end loop;
+      return Total;
+   end Extra_Cost;
+
    --  The colour values of Item's function(s) at Input.
    function Function_Values (Item : Shading; Store : Functions.Store; Input : Functions.Value_Array)
                              return CS.Value_Array

@@ -113,6 +113,13 @@ package Pdflib.Internal.Shadings is
    --  Whether Item is painted by Rasterize rather than Colour_At.
    function Is_Mesh (Item : Shading) return Boolean is (Item.Kind in Triangles | Patches);
 
+   --  The work of one colour of Item beyond that of table functions
+   --  (Functions.Extra_Cost of its functions and of its space's tint transform).
+   --  @param Item The shading.
+   --  @param Store Its functions.
+   --  @return The work units to charge for each colour.
+   function Extra_Cost (Item : Shading; Store : Functions.Store) return Byte_Count;
+
    --  Bytes the mesh data of Item holds (for accounting).
    function Mesh_Bytes (Item : Shading) return Byte_Count is (Byte_Count (Item.Mesh.Length) * 8);
 

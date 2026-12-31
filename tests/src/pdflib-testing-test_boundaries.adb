@@ -184,8 +184,8 @@ package body Pdflib.Testing.Test_Boundaries is
       Invalid ("<< /FunctionType 3 /Domain [0 1] /Functions [" & F2 & " " & F2 & " " & F2 & "] /Bounds [0.7 0.3]"
                & " /Encode [0 1 0 1 0 1] >>", "decreasing Bounds");
       Assert (Build_Status (Shading ("<< /FunctionType 4 /Domain [0 1] /Range [0 1 0 1 0 1] >>"),
-                            Expect => Diag.Function_Invalid) = Unsupported_Feature,
-              "PostScript calculator functions are never run");
+                            Expect => Diag.Function_Invalid) = Invalid_Document,
+              "a calculator function is a stream");
       --  Nesting beyond Function_Depth is a limit.
       Assert (Build_Status (Shading ("<< /FunctionType 3 /Domain [0 1] /Functions [<< /FunctionType 3 /Domain [0 1]"
                                      & " /Functions [" & F2 & "] /Bounds [] /Encode [0 1] >>] /Bounds [] /Encode [0 1]"
@@ -850,7 +850,7 @@ package body Pdflib.Testing.Test_Boundaries is
       Register_Routine (T, Test_Text_Strings'Access,
                         "P15-03 text strings: malformed UTF-16 and UTF-8, language escapes, PDFDoc gaps");
       Register_Routine (T, Test_Functions'Access,
-                        "P15-03 functions: every malformed form Invalid_Document, Type 4 unsupported, limits");
+                        "P15-03 functions: every malformed form Invalid_Document, limits");
       Register_Routine (T, Test_Colour'Access,
                         "P15-03 colour: Lab and Indexed-stream values rendered, Default spaces, malformed spaces");
       Register_Routine (T, Test_Function_Paths'Access,

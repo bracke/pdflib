@@ -197,8 +197,7 @@ is
       --  An image XObject or inline image is malformed (Invalid_Document), or a JPEG has an
       --  unsupported precision or component count (Unsupported_Feature).
       Image_Invalid,
-      --  A function is malformed (Invalid_Document) or of an unsupported type, including
-      --  PostScript calculator functions, which are never run (Unsupported_Feature).
+      --  A function is malformed (Invalid_Document): its entries, its samples or its calculator program.
       Function_Invalid,
       --  A pattern or shading is malformed or used where it is not allowed (Invalid_Document); in
       --  Best_Effort mode damaged mesh-shading data is a warning and the complete pieces are drawn.

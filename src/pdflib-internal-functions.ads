@@ -1,12 +1,13 @@
 with Ada.Containers.Ordered_Maps;
 with Ada.Containers.Vectors;
 with Ada.Strings.Unbounded;
+with Pdflib.Internal.Calculators;
 with Pdflib.Internal.ICC;
 with Pdflib.Internal.Objects;
 with Pdflib.Internal.Resolver;
 
 --  @summary
---  PDF functions of types 0 (sampled), 2 (exponential) and 3 (stitching).
+--  PDF functions of types 0 (sampled), 2 (exponential), 3 (stitching) and 4 (calculator).
 --
 --  @description
 --  Functions are parsed once into a Store and evaluated without further
@@ -19,8 +20,10 @@ with Pdflib.Internal.Resolver;
 --  needs a non-negative domain, a negative N a domain excluding 0); type 3
 --  with one input, ordered Bounds inside the Domain, Encode and subfunctions
 --  of one input and equal output counts, nested at most Function_Depth.
---  Type 4 (PostScript calculator) functions are never parsed or run (§5):
---  Unsupported_Feature, whatever the options.
+--  Type 4 (calculator) functions are compiled by Calculators into steps of a
+--  closed table of arithmetic (SPECIFICATION D66); one that faults at the
+--  ends or the middle of its Domain is refused. One that faults elsewhere
+--  gives zeros, clipped to its Range.
 --
 --  Evaluation clips inputs to the Domain and outputs to the Range; sampled
 --  functions interpolate multilinearly between the neighbouring samples; a
@@ -50,7 +53,7 @@ package Pdflib.Internal.Functions is
    type Function_Id is new Natural;
    No_Function : constant Function_Id := 0;
 
-   type Value_Array is array (Positive range <>) of Long_Float;
+   subtype Value_Array is Calculators.Value_Array;
 
    type Store is limited private;
 
@@ -83,6 +86,12 @@ package Pdflib.Internal.Functions is
    --  @param Output Output values (Output'Length >= the function's outputs).
    procedure Evaluate (Source : Store; Id : Function_Id; Input : Value_Array; Output : out Value_Array)
    with Pre => Id /= No_Function;
+
+   --  The work of one evaluation beside a table function's.
+   --  @param Source The store.
+   --  @param Id A function of Source, or No_Function.
+   --  @return 0 for table functions, else the calculator steps in work units.
+   function Extra_Cost (Source : Store; Id : Function_Id) return Byte_Count;
 
    --  Bytes held by the store (for accounting).
    function Footprint (Source : Store) return Byte_Count;
@@ -192,7 +201,7 @@ package Pdflib.Internal.Functions is
 
 private
 
-   type Function_Kind is (Sampled, Exponential, Stitching);
+   type Function_Kind is (Sampled, Exponential, Stitching, Calculator);
 
    type Range_Array is array (1 .. Max_Outputs) of Long_Float;
    type Input_Array is array (1 .. Max_Inputs) of Long_Float;
@@ -224,6 +233,8 @@ private
       --  encode values at Floats (First ..)
       K          : Natural := 0;
       First_Id   : Positive := 1;
+      --  Calculator: its steps are Steps (First .. First + K - 1)
+      Extra      : Natural := 0;   --  Extra_Cost
    end record;
 
    package Node_Vectors is new Ada.Containers.Vectors (Positive, Node);
@@ -268,6 +279,7 @@ private
       Nodes    : Node_Vectors.Vector;
       Floats   : Float_Vectors.Vector;
       Ids      : Id_Vectors.Vector;
+      Steps    : Calculators.Step_Vectors.Vector;   --  of the calculator functions
       Parsed   : Parsed_Maps.Map;          --  indirect functions already parsed
       Profiles : Profile_Vectors.Vector;   --  ICC profiles
       Read     : Profile_Maps.Map;         --  indirect profile streams already read

@@ -18,6 +18,7 @@ is
    Count      : constant Positive := Item.Values;
    Inv        : Geometry.Matrix := Geometry.Identity;
    Invertible : Boolean := True;
+   Extra      : constant Byte_Count := Extra_Cost (Item, Store);   --  per colour
 
    type Device_Vertex is record
       X, Y : Long_Float := 0.0;
@@ -228,7 +229,7 @@ is
          return;
       end if;
       for Row in R0 .. R1 loop
-         Op.Charge (Byte_Count (C1 - C0 + 1) * Byte_Count (Grid), Result);
+         Op.Charge (Byte_Count (C1 - C0 + 1) * (Byte_Count (Grid) + Extra), Result);
          exit when Result /= Success;
          declare
             Top        : constant Long_Float := Long_Float (Y0 + Row);

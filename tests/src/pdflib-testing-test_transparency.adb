@@ -622,12 +622,12 @@ package body Pdflib.Testing.Test_Transparency is
                       Success, Diagnostics.Resource_Invalid, "a Lab group space: excluded (11.3.4), inherited (D39)");
       Expect_Failure (State ("/OPM 3"), Invalid_Document, Diagnostics.Resource_Invalid, "OPM domain");
       Expect_Failure (State ("/AIS 1"), Invalid_Document, Diagnostics.Resource_Invalid, "AIS type");
-      --  Type 4 in a soft-mask transfer.
+      --  A faulty calculator function in a soft-mask transfer.
       Expect_Failure (File ("/SM gs 0 0 1 1 re f", 1, 1, "/ExtGState << /SM << /SMask << /S /Luminosity /G 5 0 R"
                             & " /TR 6 0 R >> >> >>",
                             [Str ("/Type /XObject /Subtype /Form /BBox [0 0 1 1] /Group << /S /Transparency >>", ""),
-                             Str ("/FunctionType 4 /Domain [0 1] /Range [0 1]", "{ }")]),
-                      Unsupported_Feature, Diagnostics.Function_Invalid, "Type 4 transfer");
+                             Str ("/FunctionType 4 /Domain [0 1] /Range [0 1]", "{ pop }")]),
+                      Invalid_Document, Diagnostics.Function_Invalid, "a calculator transfer without a result");
       --  Cycles: a stitching function containing itself, a pattern using
       --  itself, a soft-mask group using its own ExtGState.
       Expect_Failure (Ramp ("5 0 R", Objects => [Obj ("<< /FunctionType 3 /Domain [0 1] /Bounds [] /Encode [0 1]"
@@ -799,6 +799,10 @@ package body Pdflib.Testing.Test_Transparency is
    --  images, shadings, transparency, output profiles, invalid functions.
    procedure Transfer_Functions (T : in out AUnit.Test_Cases.Test_Case'Class) is separate;
 
+   --  D66 calculator functions: the language, then their uses.
+   procedure Calculator_Programs (T : in out AUnit.Test_Cases.Test_Case'Class) is separate;
+   procedure Calculator_Uses (T : in out AUnit.Test_Cases.Test_Case'Class) is separate;
+
    --  D32: the transfer of an object painting a tiling pattern, by the opacity of the cell's objects.
    procedure Transfer_Tiling (T : in out AUnit.Test_Cases.Test_Case'Class) is separate;
 
@@ -854,9 +858,13 @@ package body Pdflib.Testing.Test_Transparency is
                         "P11-02 tiling patterns with negative steps, a singular matrix and cells outside the area");
       Register_Routine (T, Nonseparable_Blend'Access,
                         "D32 Hue/Saturation/Color/Luminosity: vectors, ClipColor, groups, knockout, BM array");
+      Register_Routine (T, Calculator_Programs'Access,
+                        "D66-01 calculator functions: every operator, conditionals, limits and faults");
+      Register_Routine (T, Calculator_Uses'Access,
+                        "D66-02 calculator functions in Separation, DeviceN, shadings, transfers and soft masks");
       Register_Routine (T, Transfer_Functions'Access,
                         "D32 TR/TR2: functions 0/2/3, arrays, TR2 precedence, Identity/Default, images, shadings, "
-                        & "opacity rule, output profile, tiles, invalid and Type 4 functions");
+                        & "opacity rule, output profile, tiles, invalid functions");
       Register_Routine (T, Transfer_Tiling'Access,
                         "D32 TR on a tiling pattern only when every object of the cell is fully opaque (11.7.5.2)");
       Register_Routine (T, Group_Spaces'Access,

@@ -104,7 +104,7 @@ during implementation that refine it.
   DeviceN and allowed a later profile "only if finite non-script tint transform is supported"):
   Separation and DeviceN are drawn the way ISO 32000-2 §8.6.6.4–5 says a device without the named
   colorants draws them, through the tint transform to the alternate space. Only function types 0, 2 and
-  3 are run; a Type 4 tint transform is still Unsupported_Feature (§5), so nothing is scripted. The
+  3 were run until D66, which added the calculator functions of type 4. The
   colorant names are not matched against any device: there are no separations, overprint is not
   simulated, and NChannel /Colorants and /Process entries are not used. The result is flagged
   Approximate_Colour, as the plan requires ("do not silently map"). /None makes no marks, as the
@@ -469,7 +469,7 @@ during implementation that refine it.
   (function-based) and 4–7 (meshes) are implemented, for `sh` and for shading patterns in fill and stroke.
   - Type 1: Domain (default [0 1 0 1], ordered), Matrix (default identity; singular is `Pattern_Invalid`) and
     a Function of two inputs, one with as many outputs as the colour space has components or that many
-    one-output functions; only Type 0 sampled functions take two inputs (Type 4 stays prohibited). The
+    one-output functions; type 0 and type 4 (D66) functions take two inputs. The
     colour is evaluated at pixel centres through the inverse of Matrix; nothing is painted outside Domain.
     With more than one sample per pixel the coverage is that of the Domain's parallelogram in device space
     on the ordinary sample grid (the scan converter's half-open rule), and a pixel whose centre lies
@@ -844,8 +844,8 @@ during implementation that refine it.
     one dictionary TR2 is used and TR ignored. The value is a function, an array of four functions (an
     element may also be /Identity), /Identity or /Default; /Default (TR2's "in effect at the start of the
     page") is the identity, pdflib's device default, and pdflib also accepts it in TR as before. Functions
-    are types 0, 2 and 3 through `Pdflib.Internal.Functions` with exactly one input and one output; Type 4
-    is never parsed or run (§5). pdflib's output device is RGB, so a single function applies to red, green
+    are read through `Pdflib.Internal.Functions` with exactly one input and one output (type 4 since
+    D66). pdflib's output device is RGB, so a single function applies to red, green
     and blue and an array's first three to red, green and blue; the fourth (gray) is parsed and checked
     but not used, an RGB device having no gray component (§10.5: "An RGB device shall use the first
     three"). The transfer is applied in the output device's space: after compositing and after conversion
@@ -872,7 +872,7 @@ during implementation that refine it.
     transfer; tiles equal whole renders. `Display_Commands.Command` gains `Transfer` (0: identity).
   - Failures: a value of another type, an array not of four, or a function with another number of inputs
     or outputs is `Function_Invalid` with `Invalid_Document` in both modes, like other malformed ExtGState
-    entries; a Type 4 function is `Function_Invalid` with `Unsupported_Feature` in Strict, and in
+    entries; one whose stream needs an unknown filter is `Unsupported_Feature` in Strict, and in
     Best_Effort a warning of the same code that keeps the identity and makes the list incomplete
     (`Incomplete_Rendering`).
   - Tests (`D32` in the names, `Test_Transparency`): each non-separable mode against vectors computed by
@@ -2058,3 +2058,23 @@ during implementation that refine it.
     drawn reversed, the field keeps its value in reading order, the choice field the font cannot draw asks for
     appearances, and the page draws strictly; a missing font is refused. Ignoring the display function fails the
     order checks, and leaving the font's objects out fails the drawing.
+- D66 (after phase 16, 2026-12-31, at the user's request; deviates from the plan's §5 and §11, which prohibited
+  type 4 functions): calculator functions are computed. Common PDF printers write one for every Separation
+  colour (`{dup 0 mul exch dup 0 mul exch dup 0 mul exch 1 mul}`: this ink is that much black), and refusing it
+  refused the whole page.
+  - Why it is no script: the language of ISO 32000-2 §7.10.5 has 42 operators on numbers and truths, constants
+    and forward conditionals. It has no names, definitions, strings, arrays, files or loops. `Internal.Calculators`
+    compiles the text into steps of that closed table; another word is `Function_Invalid`. PostScript XObjects,
+    JavaScript, actions and font programs' PostScript stay prohibited, with no option to change that.
+  - Limits: 65,536 bytes of text, 4,096 steps and 32 nested blocks (`Limit_Exceeded` beyond them), 100 stack
+    values (annex C). Steps jump forwards only, so a run is never longer than its program. One run is charged 1
+    unit per 16 steps for each colour of an image or shading and each value of a soft mask it is run for.
+  - Values: integers are 32 bits and become reals beyond that; reals stay within +/- 1.0E30. An undefined result
+    (0 / 0, the logarithm or root of a negative number, idiv by 0) is 0 and never an exception; n / 0 is the
+    largest magnitude. Division by zero is an error in PostScript, where readers differ; this keeps the page.
+  - Faults (stack underflow or overflow, an operand of the wrong kind, too few or non-numeric results): the program
+    is run at the low end, the middle and the high end of its Domain when it is read, and a fault there is
+    `Function_Invalid`, Invalid_Document. A fault only elsewhere gives zeros, clipped to the Range. Values left
+    under the results are ignored, as other readers do.
+  - Evidence (D66-01, D66-02): every operator against values computed by hand, the conditionals, the limits and each
+    fault; Separation, DeviceN, shading types 1 and 2, transfer and soft-mask functions drawn through one.

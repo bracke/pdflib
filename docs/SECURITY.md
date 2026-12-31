@@ -3,9 +3,15 @@
 pdflib treats every document as hostile input.
 
 - **No execution.** Content streams are compiled from a closed operator table into typed records. No
-  JavaScript, actions, Type 4 calculator functions, TrueType bytecode, PostScript, XFA, XML processing or
+  JavaScript, actions, TrueType bytecode, PostScript, XFA, XML processing or
   plugin callbacks exist in the code base; `tools/check_all` scans the library for forbidden tokens
   (imports, process launch, sockets, file creation, environment access).
+- **Calculator functions are arithmetic.** A type 4 function (SPECIFICATION D66) is a formula, not a
+  script: `Internal.Calculators` compiles it into steps of a closed table of 42 operators that only
+  compute with numbers. The language has no names, definitions, strings, files or loops; steps jump
+  forwards only, so a run ends after at most 4,096 of them. The text (65,536 bytes), nesting (32) and stack
+  (100 values) are bounded, every operand is checked, and arithmetic never raises. Any other word makes the
+  function malformed. PostScript itself (XObjects, Type 1 font programs) is still never run.
 - **No document-originated I/O.** Only the caller opens a file. External stream references, file
   specifications, URIs and attachments are reported as inert data. The only files pdflib opens are the
   caller's document, from the caller's standard-font directory the 14 fixed substitute names, and the CJK
@@ -40,7 +46,7 @@ deadline are polled at least every 4,096 units and at each stream block and majo
 | Glyph outline point | 1 |
 | Font cmap inversion (text of fonts without ToUnicode) | 1 per glyph, plus 1 per code read (codes bounded by `CMap_Entries`) |
 | Text extraction | 1 per shown glyph; 1 per output character and per text scalar; reading order: 3·n·⌈log₂ n⌉ for its sorts (n glyphs and spans) and 1 per segment–block comparison; 1 per character for words |
-| Function evaluation | 1 per evaluation, plus 1 per sample touched |
+| Function evaluation | 1 per evaluation, plus 1 per sample touched; a calculator function (SPECIFICATION D66) 1 per byte of its text when read, and for each colour or mask value it computes 1 plus 1 per 16 steps |
 | Mesh shading (SPECIFICATION D29) | build: 1 per value stored (coordinates, colours), mesh and lattice rows reserved as work while read; render: 1 per pixel centre tested in a triangle's bounds, 64 per patch subdivision, 4 per pixel composited; triangles and patch pieces bounded by `Shading_Pieces` |
 | Text normalization / search | per page: 1 per 16 scalars of its text normalized, 1 per 16 normalized scalars matched and 1 per 16 at the end (plus its build and extraction); normalization storage (48 bytes per scalar) reserved as work; results (64 bytes per match, 80 per quad, 4 per character) charged to the session |
 

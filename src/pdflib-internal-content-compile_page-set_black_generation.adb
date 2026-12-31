@@ -66,8 +66,8 @@ begin
       end if;
       Functions.Parse (Walk, Raw, Target.Functions, 1, 1, Id, Result);
       if Result /= Success then
-         --  A Type 4 function is never run (§5): Best_Effort keeps the
-         --  default and marks the list incomplete.
+         --  A function that cannot be used: Best_Effort keeps the default
+         --  and marks the list incomplete.
          Image_Failed (Before);
          return;
       end if;

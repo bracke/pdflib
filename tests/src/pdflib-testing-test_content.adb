@@ -84,7 +84,7 @@ package body Pdflib.Testing.Test_Content is
                    "/Me Do");
          W.Stream (23, "/Type /XObject /Subtype /Form /BBox [0 0 1 1]", "q");
          W.Stream (24, "/Type /XObject /Subtype /Form /BBox [0 0 1 1]", "Q");
-         W.Stream (30, "/FunctionType 4 /Domain [0 1] /Range [0 1]", "{ dup mul }");
+         W.Stream (30, "/FunctionType 4 /Domain [0 1] /Range [0 1]", "{ (x) run }");
          W.Object (31, "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>");
          W.Stream (32, "/Type /XObject /Subtype /PS", "showpage");
       end if;
@@ -357,7 +357,7 @@ package body Pdflib.Testing.Test_Content is
       Assert (Build_Status ("/G1 gs") = Success, "ExtGState accepted");
       Assert (Build_Status ("BT /F1 1 Tf 7 Tr (a) Tj ET", DL.Best_Effort) = Unsupported_Feature,
               "clipping text mode omitted although it changes the clip");
-      Assert (Build_Status ("/T4 gs") = Unsupported_Feature, "transfer function used");
+      Assert (Build_Status ("/T4 gs") = Invalid_Document, "a transfer function that is no arithmetic");
       --  Unknown operators.
       Assert (Build_Status ("foo") = Unsupported_Feature, "unknown operator outside BX accepted");
       Assert (Build_Status ("0 0 1 1 r e f") = Unsupported_Feature, "unknown r");
@@ -507,8 +507,8 @@ package body Pdflib.Testing.Test_Content is
       Assert (R = Success and then DL.Is_Complete (List), "static content complete: " & R'Image);
       Assert (Kinds (List) = [1 => DC.Fill_Path], "PostScript XObject not executed, rectangle kept");
       Assert (Messages.Flags (Diag.Active_Content_Ignored), "active content flag");
-      --  A Type 4 transfer function is never evaluated.
-      Assert (Build_Status ("/T4 gs 0 0 1 1 re f") = Unsupported_Feature, "Type 4 function evaluated");
+      --  A calculator function holding PostScript that is no arithmetic is refused, never run.
+      Assert (Build_Status ("/T4 gs 0 0 1 1 re f") = Invalid_Document, "PostScript in a calculator function refused");
       --  An external stream reference is never read.
       declare
          W : Writer.Writer;
@@ -791,7 +791,7 @@ package body Pdflib.Testing.Test_Content is
       Register_Routine (T, Operator_Rules'Access,
                         "P06-02 operator inventory, arity, types, contexts, BX/EX and limits");
       Register_Routine (T, Streams_And_Forms'Access, "P06-03 concatenated streams, nested and shared forms, cycles");
-      Register_Routine (T, No_Execution'Access, "P06-04 actions, PostScript, Type 4 and external streams never run");
+      Register_Routine (T, No_Execution'Access, "P06-04 actions, PostScript and external streams never run");
       Register_Routine (T, Snapshots'Access, "P06-05 deterministic detached snapshots, accounting and cleanup");
       Register_Routine (T, Malformed_Operands_And_Resources'Access,
                         "P06-02 malformed operands, ExtGState entries, patterns, forms and masks: status and code");

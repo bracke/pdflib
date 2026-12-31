@@ -94,7 +94,7 @@ begin
    Scan.Fill (Corners, DC.Nonzero, Area, Grid, Domain.all, Box, Op, Result);
    for Y in Y0 .. Y1 loop
       exit when Result /= Success;
-      Op.Charge (Byte_Count (X1 - X0 + 1) * 4, Result);
+      Op.Charge (Byte_Count (X1 - X0 + 1) * (4 + Shadings.Extra_Cost (S, Data.Functions)), Result);
       exit when Result /= Success;
       for X in X0 .. X1 loop
          Paint_Pixel (X, Y);

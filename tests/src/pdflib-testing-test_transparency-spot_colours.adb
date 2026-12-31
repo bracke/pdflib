@@ -125,8 +125,8 @@ begin
 
    --  What is refused.
    Expect_Failure (Swatch ("[/Separation /Spot /DeviceGray << /FunctionType 4 /Domain [0 1] /Range [0 1]"
-                           & " /Length 5 >>]", "1"), Unsupported_Feature, Diagnostics.Function_Invalid,
-                   "a PostScript tint transform is never run");
+                           & " /Length 5 >>]", "1"), Invalid_Document, Diagnostics.Function_Invalid,
+                   "a calculator function without a program");
    Expect_Failure (Swatch ("[/DeviceN [/A /B /C /D /E /F /G /H /I] /DeviceGray 5 0 R]", "1 1 1 1 1 1 1 1 1",
                            [Two_Inputs]), Unsupported_Feature, Diagnostics.Colour_Space_Unsupported,
                    "more than eight colorants");

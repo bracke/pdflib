@@ -342,7 +342,8 @@ is
       --  A multilinear tint transform reads 2 ** colorants samples per output.
       Cost    : constant Byte_Count := (if H.Space.Tinted > 1 then 2 ** H.Space.Tinted else 1)
         + (if H.Space.Profile = Functions.No_Profile then 0
-           else Byte_Count (Functions.Profile_Cost (Tints, H.Space.Profile)));
+           else Byte_Count (Functions.Profile_Cost (Tints, H.Space.Profile)))
+        + (if H.Space.Tinted = 0 then 0 else Functions.Extra_Cost (Tints, H.Space.Tint));
 
       --  The colour-key alpha of the current raw samples.
       function Key_Alpha return Byte is

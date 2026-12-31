@@ -37,6 +37,13 @@ begin
          Dispose (Values);
          return;
       end if;
+      Op.Charge (Byte_Count (Cells) * Functions.Extra_Cost (Data.Functions, M.Transfer), Result);
+      if Result /= Success then
+         Pop_Layer (Paint => False);
+         Drop_Mask;
+         Dispose (Values);
+         return;
+      end if;
       declare
          P : Float_Array renames Layers.Last_Element.Pixels.all;
       begin

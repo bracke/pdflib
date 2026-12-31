@@ -60,7 +60,7 @@ begin
       return;
    end if;
    for Y in Y0 .. Y1 loop
-      Op.Charge (Byte_Count (X1 - X0 + 1) * 4, Result);
+      Op.Charge (Byte_Count (X1 - X0 + 1) * (4 + Shadings.Extra_Cost (S, Data.Functions)), Result);
       exit when Result /= Success;
       for X in X0 .. X1 loop
          Shade_Pixel (X, Y);

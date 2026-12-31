@@ -15,6 +15,9 @@ package body Pdflib.Internal.Functions is
 
    Number_Ceiling : constant := 1.0E9;
 
+   --  Calculator steps to a work unit.
+   Steps_Per_Unit : constant := 16;
+
    function Interpolate (X, X0, X1, Y0, Y1 : Long_Float) return Long_Float is
      (if X1 = X0 then Y0 else Y0 + (X - X0) * (Y1 - Y0) / (X1 - X0));
 
@@ -111,7 +114,7 @@ package body Pdflib.Internal.Functions is
             end if;
          end Resolve_Dictionary;
 
-         --  /FunctionType: 0 (a stream), 2 or 3 (dictionaries); type 4 is never run.
+         --  /FunctionType: 0 or 4 (streams), 2 or 3 (dictionaries).
          procedure Read_Type is
          begin
             Walk.Direct (Objects.Get (Dict, "FunctionType"), V, Result);
@@ -130,19 +133,17 @@ package body Pdflib.Internal.Functions is
                when 3 =>
                   Item.Kind := Stitching;
                when 4 =>
-                  --  PostScript calculator functions are never run (§5).
-                  Op.Fail (Diagnostics.Function_Invalid, Unsupported_Feature, Result);
-                  return;
+                  Item.Kind := Calculator;
                when others =>
                   Bad;
                   return;
             end case;
-            if (Item.Kind = Sampled) = (Objects.Kind (Object) /= Objects.Stream_Object) then
-               Bad;   --  type 0 is a stream; types 2 and 3 are dictionaries
+            if (Item.Kind in Sampled | Calculator) = (Objects.Kind (Object) /= Objects.Stream_Object) then
+               Bad;   --  types 0 and 4 are streams; types 2 and 3 are dictionaries
             end if;
          end Read_Type;
 
-         --  Domain: M ordered pairs (one input unless sampled).
+         --  Domain: M ordered pairs (one input unless sampled or a calculator).
          procedure Read_Domain is
             D : Value_Array (1 .. 2 * M);
          begin
@@ -158,7 +159,7 @@ package body Pdflib.Internal.Functions is
                end if;
             end loop;
             Item.M := M;
-            if Item.Kind /= Sampled and then M /= 1 then
+            if Item.Kind not in Sampled | Calculator and then M /= 1 then
                Bad;
             end if;
          end Read_Domain;
@@ -197,7 +198,7 @@ package body Pdflib.Internal.Functions is
                end if;
                Item.N := Objects.Length (V) / 2;
                Read_Range_Pairs;
-            elsif Item.Kind = Sampled then
+            elsif Item.Kind in Sampled | Calculator then
                Bad;
             end if;
          end Read_Range;
@@ -342,6 +343,7 @@ package body Pdflib.Internal.Functions is
             end loop;
             Item.First_Id := Natural (Target.Ids.Length) + 1;
             for J in 1 .. K loop
+               Item.Extra := Natural'Max (Item.Extra, Target.Nodes (Positive (Sub_Ids (J))).Extra);
                Target.Ids.Append (Sub_Ids (J));
             end loop;
          end Parse_Subfunctions;
@@ -556,6 +558,57 @@ package body Pdflib.Internal.Functions is
             end if;
             Read_Samples (Data, Positive (Objects.Integer_Value (BPS)), Total);
          end Parse_Sampled;
+
+         --  Type 4: compiled, then tried at the low end, the middle and the high end of its Domain.
+         procedure Parse_Calculator is
+            use type Calculators.Outcome;
+            Data    : Byte_Buffers.Owned;
+            Outcome : Calculators.Outcome := Calculators.Malformed;
+            Input   : Value_Array (1 .. M);
+            Output  : Value_Array (1 .. Item.N);
+            Valid   : Boolean;
+         begin
+            Filters.Decode_Stream (Op.all, Walk.Owner.Source.all, Object, Data, Result);
+            if Result /= Success then
+               return;
+            end if;
+            Op.Charge (Byte_Count (Byte_Buffers.Length (Data)), Result);
+            if Result /= Success then
+               return;
+            end if;
+            Item.First := Natural (Target.Steps.Length) + 1;
+            if Byte_Buffers.Length (Data) > 0 then
+               declare
+                  Bytes : constant Byte_Array_Access := Byte_Buffers.Data (Data);
+               begin
+                  Calculators.Compile
+                    (Bytes (Bytes'First .. Bytes'First + Byte_Buffers.Length (Data) - 1), Target.Steps, Outcome);
+               end;
+            end if;
+            if Outcome = Calculators.Too_Large then
+               Op.Fail (Diagnostics.Limit_Exceeded, Resource_Limit_Exceeded, Result);
+               return;
+            elsif Outcome /= Calculators.Compiled then
+               Bad;
+               return;
+            end if;
+            Item.K := Natural (Target.Steps.Length) - Item.First + 1;
+            Item.Extra := Item.K / Steps_Per_Unit + 1;
+            Op.Charge (3 * Byte_Count (Item.Extra), Result);
+            if Result /= Success then
+               return;
+            end if;
+            for Place in 0 .. 2 loop
+               for J in Input'Range loop
+                  Input (J) := Interpolate (Long_Float (Place), 0.0, 2.0, Item.Domain_Lo (J), Item.Domain_Hi (J));
+               end loop;
+               Calculators.Run (Target.Steps, Item.First, Item.First + Item.K - 1, Input, Output, Valid);
+               if not Valid then
+                  Bad;
+                  return;
+               end if;
+            end loop;
+         end Parse_Calculator;
       begin
          Item_Id := No_Function;
          Resolve_Dictionary;
@@ -581,6 +634,8 @@ package body Pdflib.Internal.Functions is
                Parse_Stitching;
             when Sampled =>
                Parse_Sampled;
+            when Calculator =>
+               Parse_Calculator;
          end case;
          if Result /= Success then
             return;
@@ -615,7 +670,7 @@ package body Pdflib.Internal.Functions is
 
    procedure Evaluate (Source : Store; Id : Function_Id; Input : Value_Array; Output : out Value_Array) is
       Item : constant Node := Source.Nodes (Positive (Id));
-      X    : Input_Array := [others => 0.0];
+      X    : Value_Array (1 .. Max_Inputs) := [others => 0.0];
 
       --  Type 2: C0 + X ** N * (C1 - C0).
       procedure Exponential_Value is
@@ -773,6 +828,16 @@ package body Pdflib.Internal.Functions is
             Stitched_Value;
          when Sampled =>
             Sampled_Value;
+         when Calculator =>
+            declare
+               Valid : Boolean;
+            begin
+               Calculators.Run (Source.Steps, Item.First, Item.First + Item.K - 1, X (1 .. Item.M),
+                                Output (Output'First .. Output'First + Item.N - 1), Valid);
+               if not Valid then
+                  Output := [others => 0.0];
+               end if;
+            end;
       end case;
       if Item.Has_Range then
          for J in 1 .. Item.N loop
@@ -781,9 +846,13 @@ package body Pdflib.Internal.Functions is
       end if;
    end Evaluate;
 
+   function Extra_Cost (Source : Store; Id : Function_Id) return Byte_Count is
+     (if Id = No_Function then 0 else Byte_Count (Source.Nodes (Positive (Id)).Extra));
+
    function Footprint (Source : Store) return Byte_Count is
      (Byte_Count (Source.Nodes.Length) * 512 + Byte_Count (Source.Floats.Length) * 8
-      + Byte_Count (Source.Ids.Length) * 8 + Byte_Count (Source.Profiles.Length) * 1_024
+      + Byte_Count (Source.Ids.Length) * 8 + Byte_Count (Source.Steps.Length) * 24
+      + Byte_Count (Source.Profiles.Length) * 1_024
       + Byte_Count (Source.Profile_Floats) * 8 + Byte_Count (Source.Plates.Length) * 4_096);
 
    function Find_Profile (Source : Store; Reference : Objects.Reference; Channels : Positive) return Profile_Id is

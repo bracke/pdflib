@@ -211,9 +211,9 @@ package body Pdflib.Testing.Directed is
             At_Build, Invalid_Document, D.Filter_Data_Corrupt),
          C ("unknown filter", Image ("/Width 1 /Height 1 /ColorSpace /DeviceGray /BitsPerComponent 8 /Filter /Zip",
                                      "x"), At_Build, Unsupported_Feature, D.Filter_Unknown),
-         C ("PostScript tint transform", Page ("/ColorSpace << /S [/Separation /X /DeviceGray << /FunctionType 4"
+         C ("calculator without a program", Page ("/ColorSpace << /S [/Separation /X /DeviceGray << /FunctionType 4"
                                                & " /Domain [0 1] /Range [0 1] >>] >>", "/S cs 1 scn 0 0 1 1 re f"),
-            At_Build, Unsupported_Feature, D.Function_Invalid),
+            At_Build, Invalid_Document, D.Function_Invalid),
          C ("DeviceN of nine colorants", Page ("/ColorSpace << /S [/DeviceN [/A /B /C /D /E /F /G /H /I] /DeviceGray"
                                                & " << /FunctionType 2 /Domain [0 1] /C0 [0] /C1 [1] /N 1 >>] >>",
                                                "/S cs 0 0 1 1 re f"),

@@ -154,7 +154,7 @@ begin
       end loop;
    end;
 
-   --  Invalid functions: one input and one output are required; Type 4 is never run.
+   --  Invalid functions: one input and one output are required.
    Expect_Failure (State ("/TR << /FunctionType 2 /Domain [0 1] /C0 [0 0] /C1 [1 1] /N 1 >>"), Invalid_Document,
                    Diagnostics.Function_Invalid, "D32 two outputs");
    Expect_Failure (State ("/TR << /FunctionType 2 /Domain [0 1 0 1] /C0 [0] /C1 [1] /N 1 >>"), Invalid_Document,
@@ -165,18 +165,20 @@ begin
    Expect_Build (State ("/TR << /FunctionType 2 /Domain [0 1] /C0 [0 0] /C1 [1 1] /N 1 >>"), DL.Best_Effort,
                  Invalid_Document, "D32 two outputs, Best_Effort");
    declare
-      Type_4 : constant Byte_Array :=
+      Unknown : constant Byte_Array :=
         File ("/G gs" & Colour, 1, 1, "/ExtGState << /G << /TR 5 0 R >> >>",
-              [Str ("/FunctionType 4 /Domain [0 1] /Range [0 1]", "{ 1 exch sub }")]);
+              [Str ("/FunctionType 4 /Domain [0 1] /Range [0 1] /Filter /Zip", "{ 1 exch sub }")]);
       List     : DL.Display_List;
       Messages : Diagnostics.Diagnostic_List;
       Result   : Status;
    begin
-      Expect_Build (Type_4, DL.Strict, Unsupported_Feature, "D32 Type 4, Strict");
-      Build (Type_4, List, Messages, Result, DL.Best_Effort);
-      Assert (Result = Incomplete_Rendering and then not DL.Is_Complete (List), "D32 Type 4, Best_Effort: incomplete");
-      Assert (Messages.Contains (Diagnostics.Function_Invalid), "D32 Type 4, Best_Effort: Function_Invalid");
+      Expect_Failure (Unknown, Unsupported_Feature, Diagnostics.Filter_Unknown, "D32 unknown filter, Strict");
+      Build (Unknown, List, Messages, Result, DL.Best_Effort);
+      Assert (Result = Incomplete_Rendering and then not DL.Is_Complete (List),
+              "D32 unknown filter, Best_Effort: incomplete");
+      Assert (Messages.Contains (Diagnostics.Filter_Unknown),
+              "D32 unknown filter, Best_Effort: Filter_Unknown");
       R.Render (List, 72.0, S, Messages, Result);
-      Check_Pixel (S, 0, 0, 51, 128, 204, 1, "D32 Type 4, Best_Effort: never run, the identity kept");
+      Check_Pixel (S, 0, 0, 51, 128, 204, 1, "D32 unknown filter, Best_Effort: the identity kept");
    end;
 end Transfer_Functions;
