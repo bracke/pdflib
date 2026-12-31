@@ -2091,3 +2091,18 @@ during implementation that refine it.
   - Signatures: readers may differ in the value they take, so an object that repeats a key never counts as a
     permitted change: the result is `Not_Checked` where it would be `Permitted`.
   - Tests D67-01 (values, warnings, object streams, trailers, `Repair => False`) and D67-02 (signatures).
+- D68 (2026-12-31, at the user's request for documents saved as Word and web pages that keep their look): the
+  style of a page's fonts, and the run each glyph comes from, so a caller can write text in the fonts, sizes and
+  colours it had.
+  - `Display_Lists.Font_Count`, `Font_Name` and `Style` describe each font a list's glyphs use
+    (`Text.Text_Cluster.Font`). The name is the /BaseFont (a Type0 font's descendant's) without a subset prefix
+    (six capitals and a plus sign). `Font_Style` is Bold, Italic, Serif and Fixed_Pitch, as the dictionary says
+    them: the FontDescriptor's Flags (FixedPitch, Serif, Italic, ForceBold), a FontWeight of 600 or more, a
+    nonzero ItalicAngle, and words of the name (Bold, Italic, Oblique, Mono, Courier, the standard serif
+    names). Nothing is measured from glyphs; a font without a descriptor is styled by its name alone.
+  - The style is worked out once, when a font is loaded for a page, and kept in the list, so it costs nothing
+    while text is extracted. A font that fails to load has the default style, all False.
+  - `Text.Text_Cluster.Run` is the Text_Run command of the glyph's string, whose `Fill_Colour` and text size
+    the caller reads with `Display_Lists.Element`; 0 when the string lies in a form, pattern or Type 3 glyph
+    procedure, for which the list keeps no run.
+  - Test D68-01 (flags, weight and names to styles, a subset prefix taken off, a glyph's run).

@@ -2,6 +2,9 @@
 
 ## 0.1.0-dev (unreleased; not release-ready, see docs/ROADMAP.md B7 and B8)
 
+- Font styles (SPECIFICATION D68): `Display_Lists.Font_Name` and `Style` tell a page's fonts apart by name,
+  weight, slant, serif and fixed pitch, and `Text.Text_Cluster.Run` names the text run a glyph comes from, with
+  its colour and size, so text can be written out in the look it had.
 - Repeated keys (SPECIFICATION D67): a document whose dictionaries repeat a key opens, using the key's last value
   and reporting `Duplicate_Key_Repaired`; with `Repair => False` it is refused as before.
 - Calculator functions (SPECIFICATION D66): type 4 functions, the small formulas many PDF printers write for

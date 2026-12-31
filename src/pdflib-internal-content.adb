@@ -186,6 +186,7 @@ package body Pdflib.Internal.Content is
       Reported   : Boolean := False;
       Language   : Font_Substitutes.Language_Choice;
       Variant_Of : Natural := 0;
+      Style      : DD.Font_Style;   --  set when it loads (D68)
    end record;
 
    package Font_Vectors is new Ada.Containers.Vectors (Positive, Font_Entry);
