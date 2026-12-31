@@ -101,3 +101,11 @@ All run by `tools/bin/check_all` (lane names carry the acceptance ID):
   the Linux lane only: it measures one suite over one set of sources, and pdflib has no platform-specific
   code, while gcov miscounts on macOS (lines attributed to the wrong file) and names files with
   backslashes on Windows.
+
+## Diagnostic tools
+
+- **`tools/bin/linearize_pdf INPUT OUTPUT [PASSWORD [USER OWNER]]`** writes a linearized copy of INPUT
+  (SPECIFICATION D74, D75) with `Linearized_Copies.Write`, so that other programs can check its layout. PASSWORD
+  opens an encrypted INPUT, and USER and OWNER protect the copy. `pdfinfo` reports such a copy as "Optimized: yes"
+  (with `-upw` for a protected one), and `mutool draw` renders its pages as it renders the source's. It exits with 0
+  when the copy was written and prints the status.

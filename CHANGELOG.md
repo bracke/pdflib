@@ -2,6 +2,11 @@
 
 ## 0.1.0-dev (unreleased; not release-ready, see docs/ROADMAP.md B7 and B8)
 
+- Linearized copies of encrypted documents (SPECIFICATION D75): `Linearized_Copies.Write` decrypts them and
+  takes `Protect`, sealing the copy with AES-256 as the other copies are.
+- Linearized copies (SPECIFICATION D74): `Linearized_Copies.Write` writes a copy laid out for fast web view, so that
+  a browser can show its first page before the rest has arrived, with the hint tables Annex F describes.
+  `tools/bin/linearize_pdf` writes one of a file.
 - Pictures on pages (SPECIFICATION D73): `Page_Copies.Stamping` takes `Pictures`, PNG, JPEG and the other
   formats Imagelib reads, each drawn in a box on one page or on every page of a copy, fitted with its
   proportions kept, its transparency kept, faded when asked.

@@ -2190,3 +2190,47 @@ during implementation that refine it.
     Resource_Limit_Exceeded.
   - Tests D73-01 (a picture on its page only, fitted and transparent where it is; a faded one on every page,
     one of them turned by /Rotate) and D73-02 (refusals).
+- D74 (2026-12-31): linearized copies, for fast web view (ISO 32000-2 Annex F). `Linearized_Copies.Write` hands
+  the caller a new PDF of an open document as it now reads, laid out so that a reader fetching it over a network
+  can show the first page before the rest arrives.
+  - The objects are those the catalog, the trailer's /Info and the pages reach, renumbered; what nothing reaches
+    and older revisions are left out. Objects in object streams are written as ordinary objects and stream data
+    is copied byte for byte with its filters, so the copy holds no object or cross-reference streams. A page
+    carries the /Resources, /MediaBox, /CropBox and /Rotate it inherited, and page tree nodes drop them.
+  - What a page uses is what its dictionary reaches without its /Parent, stopping at pages, page tree nodes and
+    the catalog. In order: the header; the linearization dictionary, its /L, /H, /E and /T written in ten digits;
+    the first page's cross-reference section, whose trailer has /Size, /Root, /Info, /ID and /Prev; the catalog;
+    the primary hint stream; the first page and everything it uses; each later page with what only it uses; what
+    several later pages use; what no page uses; the main cross-reference section from object 0, whose trailer has
+    only /Size. The last startxref gives the first page's section. The later pages, the shared and the other
+    objects are numbered from 1, then the linearization dictionary, the catalog, the hint stream and the first
+    page's objects.
+  - The hint stream holds the page offset hint table (F.4.1) and, at /S, the shared object hint table (F.4.2),
+    offsets in both given as if the hint stream were not there. The first page's objects are the first shared
+    entries and every shared object a group of its own; a later page lists the first page's and the shared
+    objects it uses. Content stream offsets are 0 and their lengths the pages' lengths, as qpdf writes them.
+  - Refused: Invalid_State for a closed document, IO_Error when its file changed, Unsupported_Feature for one
+    without pages, Invalid_Document for a page that is not a dictionary or values nested past 64 levels. An
+    encrypted document was refused here until D75.
+  - Tests D74-01 (three pages, one inheriting from the page tree and an image two pages share, an outline and the
+    document information in an object stream: the dictionary's values, every cross-reference entry, /E and /T,
+    the hint tables' first page and shared object, and the pages reading as before) and D74-02 (refusals).
+    `tools/bin/linearize_pdf` writes such a copy of any file for other programs to check.
+- D75 (2026-12-31, at the user's request for fast web view of protected documents; amends D74): linearized copies of
+  encrypted documents, in the clear or protected. `Linearized_Copies.Write` takes `Protect`, as the other copies do.
+  - An encrypted source is copied as it was decrypted, as D60 copies one: strings arrive decrypted from the
+    resolver, and every stream is read whole with `Filters.Read_Encoded`, which decrypts it, so its /Filter chain and
+    /DecodeParms stay as they were. A stream naming a crypt filter of its own is Unsupported_Feature. The source's
+    encryption dictionary and /ID are not carried over. Without a protection the copy is written in the clear.
+  - A set protection seals the copy as D60 seals one: revision 6, AES-256 under a new random file key, every string
+    and stream encrypted, the hint stream too, whose /S counts in its decrypted bytes. Since revision 6 encrypts every
+    object with the file key alone, renumbering the objects changes nothing. The encryption dictionary, in the clear,
+    is the last object of the first page's cross-reference section and is written after the catalog, as Annex F
+    places it among the document-level objects; the first page's trailer names it and gives /ID as two copies of the
+    salt ending /U. The catalog declares Adobe extension level 8 beside its other extensions, and a header below PDF
+    1.7 is raised to it.
+  - Tests D75-01 (a source protected with AES-256 linearized in the clear, opening without a password with its
+    content decrypted, and sealed again with other passwords: it opens with neither no password nor the source's,
+    with the new user and owner passwords reads as before, its encryption dictionary before /E, its content and
+    hint stream encrypted and its identifier new). D74-02 now covers the closed document only.
+    `tools/bin/linearize_pdf INPUT OUTPUT [PASSWORD [USER OWNER]]` opens an encrypted file and can protect the copy.
