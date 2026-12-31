@@ -144,23 +144,6 @@ package Pdflib.Internal.Display_Data is
    package Name_Vectors is new Ada.Containers.Vectors
      (Positive, Ada.Strings.Unbounded.Unbounded_String, Ada.Strings.Unbounded."=");
 
-   --  How a font of the build looks, as its dictionary describes it
-   --  (Display_Lists.Style, SPECIFICATION D68).
-   --  @field Name Its /BaseFont without a subset prefix ("" when it has none).
-   --  @field Bold Weight 600 or more, the ForceBold flag, or a bold name.
-   --  @field Italic The Italic flag, a nonzero /ItalicAngle, or an italic name.
-   --  @field Serif The Serif flag, or a serif name.
-   --  @field Fixed_Pitch The FixedPitch flag, or a monospaced name.
-   type Font_Style is record
-      Name        : Ada.Strings.Unbounded.Unbounded_String;
-      Bold        : Boolean := False;
-      Italic      : Boolean := False;
-      Serif       : Boolean := False;
-      Fixed_Pitch : Boolean := False;
-   end record;
-
-   package Font_Style_Vectors is new Ada.Containers.Vectors (Positive, Font_Style);
-
    --  Where a glyph's text comes from (Fonts.Text_Source).
    type Text_Source is
      (From_To_Unicode, From_Unicode_Encoding, From_Collection, From_Glyph_Name, From_Font_Cmap, No_Text,
@@ -271,7 +254,6 @@ package Pdflib.Internal.Display_Data is
       Transfers   : Transfer_Vectors.Vector;  --  transfer function sets (DC.Command.Transfer)
       Blacks      : Black_Vectors.Vector;     --  BG and UCR pairs (DC.Command.Black_Generation)
       Clusters    : Cluster_Vectors.Vector; --  shown glyphs in order
-      Fonts       : Font_Style_Vectors.Vector;   --  styles of the font entries (Cluster.Font, D68)
       Scalars     : Scalar_Vectors.Vector;  --  their text, and ActualText
       Spans       : Span_Vectors.Vector;
       Text_Complete : Boolean := True;      --  no shown text was lost (font, annotation)

@@ -195,8 +195,7 @@ is
                    Vertical          => C.Vertical,
                    Right_To_Left     => It.Reversed,
                    Source            => Source_Of (C),
-                   Marked_Content_Id => C.Marked_Id,
-                   Run               => C.Run));
+                   Marked_Content_Id => C.Marked_Id));
             end;
          end loop;
       end Add_Clusters;

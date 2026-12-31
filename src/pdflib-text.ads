@@ -140,9 +140,6 @@ package Pdflib.Text is
    --  its text begins at its Baseline_End side.
    --  @field Source Where its text comes from.
    --  @field Marked_Content_Id The MCID of its innermost marked content with one, or -1.
-   --  @field Run The Text_Run command of its string in the display list
-   --  (Display_Lists.Element: its fill colour and size), 0 when the string
-   --  lies in a form, pattern or glyph procedure the list keeps no run for.
    type Text_Cluster is record
       Text_First        : Positive := 1;
       Text_Last         : Natural := 0;
@@ -162,7 +159,6 @@ package Pdflib.Text is
       Right_To_Left     : Boolean := False;
       Source            : Mapping_Source := Unmapped;
       Marked_Content_Id : Integer := -1;
-      Run               : Natural := 0;
    end record;
 
    --  A line (or line segment) of the text, without its line break.

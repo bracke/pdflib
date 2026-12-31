@@ -585,14 +585,6 @@ is
 
    --  Loads font entry K on its first use, with the language in effect;
    --  Index is K, or 0 when it is not usable (Best_Effort, reported).
-   --  How the font of Dictionary looks (DD.Font_Style, SPECIFICATION D68):
-   --  from its /BaseFont (a Type0 font's descendant's) and its descriptor's
-   --  /Flags, /FontWeight and /ItalicAngle, and from words of the name. A
-   --  reference that cannot be resolved leaves that part out.
-   --  @param Dictionary A font dictionary.
-   --  @return Its style.
-   function Style_Of (Dictionary : Objects.Object) return DD.Font_Style is separate;
-
    procedure Load_Entry (K : Positive; Index : out Natural) is separate;
 
    --  The loaded font of the current text state, loading it on first use.

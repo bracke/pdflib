@@ -2081,7 +2081,7 @@ during implementation that refine it.
     fault; Separation, DeviceN, shading types 1 and 2, transfer and soft-mask functions drawn through one.
 - D67 (2026-12-31, extends D28 at the user's decision): a dictionary that repeats a key. ISO 32000-1 §7.3.7
   forbids it and leaves its meaning undefined; some CAD programs write one all the same.
-  - Opened with `Repair` (the default), the last value is used, as MuPDF and Poppler do, with a warning
+  - Opened with `Repair` (the default), the last value is used, with a warning
     (`duplicate_key_repaired`: object = the one that holds the dictionary, offset = the first repeated key,
     argument 1 = repeated entries), one for each dictionary, emitted where the object is read. This holds for
     objects in the file, members of object streams and scanned trailers. `Was_Repaired` is True when such an

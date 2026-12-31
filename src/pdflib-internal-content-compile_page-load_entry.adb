@@ -29,8 +29,6 @@ begin
                return;
             end if;
             Op.Messages.all := Saved;   --  reported below as a warning
-         else
-            E.Style := Style_Of (E.Dictionary);
          end if;
       end;
    end if;

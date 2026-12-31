@@ -202,17 +202,6 @@ package body Pdflib.Display_Lists is
    function Name (List : Display_List; Name : DC.Name_Id) return String is
      (if Name = DC.No_Name then "" else Ada.Strings.Unbounded.To_String (Data (List).Names (Positive (Name))));
 
-   function Font_Count (List : Display_List) return Natural is (Natural (Data (List).Fonts.Length));
-
-   function Font_Name (List : Display_List; Font : Positive) return String is
-     (Ada.Strings.Unbounded.To_String (Data (List).Fonts (Font).Name));
-
-   function Style (List : Display_List; Font : Positive) return Font_Style is
-      Item : constant DD.Font_Style := Data (List).Fonts (Font);
-   begin
-      return (Bold => Item.Bold, Italic => Item.Italic, Serif => Item.Serif, Fixed_Pitch => Item.Fixed_Pitch);
-   end Style;
-
    function Image_Count (List : Display_List) return Natural is (Natural (Data (List).Images.Length));
 
    function Image (List : Display_List; Image : Positive) return Image_Info is
