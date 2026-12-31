@@ -141,8 +141,8 @@ package Pdflib.Signatures is
    --  @enum No_Changes Nothing follows the signed revision.
    --  @enum Permitted Every change is permitted.
    --  @enum Not_Permitted Some change is not permitted.
-   --  @enum Not_Checked Not analysed (an encrypted or repaired document, or
-   --  integrity failed).
+   --  @enum Not_Checked Not analysed (an encrypted or repaired document, a
+   --  changed object that repeats a key, or integrity failed).
    type Modification_Result is (No_Changes, Permitted, Not_Permitted, Not_Checked);
 
    --  Kinds of change found after the signed revision.

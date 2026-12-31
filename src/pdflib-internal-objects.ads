@@ -171,8 +171,16 @@ package Pdflib.Internal.Objects is
       Key      : String;
       Value    : Object;
       Inserted : out Boolean);
+   --  Gives Key, which is present, the value Value; the dictionary Finish
+   --  makes then Has_Repeated_Key.
+   procedure Replace (Builder : in out Dictionary_Builder; Key : String; Value : Object);
    function Count (Builder : Dictionary_Builder) return Natural;
    procedure Finish (Builder : in out Dictionary_Builder; Result : out Object);
+
+   --  Whether Item, or an object within it, is a dictionary that repeated a
+   --  key in the file, so that other readers may see another value than its
+   --  last (SPECIFICATION D67). References are not followed.
+   function Has_Repeated_Key (Item : Object) return Boolean;
 
    --  Approximate retained bytes of Item, for accounting.
    function Footprint (Item : Object) return Byte_Count;
@@ -194,7 +202,7 @@ private
 
    type Object is record
       Kind       : Object_Kind := Null_Object;
-      Flag       : Boolean := False;              --  boolean value, or hex string marker
+      Flag       : Boolean := False;              --  boolean value, hex string marker, or Has_Repeated_Key
       Int        : Long_Long_Integer := 0;        --  integer value, or reference number
       Real       : Long_Float := 0.0;
       Generation : Generation_Number := 0;
@@ -211,11 +219,13 @@ private
    package Entry_Maps is new Ada.Containers.Indefinite_Ordered_Maps (String, Object);
 
    type Array_Builder is tagged limited record
-      Items : Object_Vectors.Vector;
+      Items    : Object_Vectors.Vector;
+      Repeated : Boolean := False;    --  an element Has_Repeated_Key
    end record;
 
    type Dictionary_Builder is tagged limited record
-      Entries : Entry_Maps.Map;
+      Entries  : Entry_Maps.Map;
+      Repeated : Boolean := False;    --  a key was replaced, or a value Has_Repeated_Key
    end record;
 
 end Pdflib.Internal.Objects;

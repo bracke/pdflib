@@ -291,6 +291,26 @@ package body Pdflib.Testing.Test_Signatures is
       Make.Finish_Update (W, 13);
    end Add_Store;
 
+   --  As Fill_Name, with a key repeated in the changed object.
+   procedure Fill_Name_Twice (W : in out Writer.Writer) is
+      Field : constant String := Make.Name_Field ("Bob");
+   begin
+      W.Object (6, "<< /V (Eve)" & Field (Field'First + 2 .. Field'Last));
+      Make.Finish_Update (W, 11);
+   end Fill_Name_Twice;
+
+   procedure Repeated_Keys (T : in out AUnit.Test_Cases.Test_Case'Class) is
+      pragma Unreferenced (T);
+      Info : Sig.Signature_Info;
+   begin
+      Info := Updated ((others => <>), Fill_Name_Twice'Access);
+      Assert (Info.Integrity = Sig.Intact, "the signed revision is intact");
+      Assert (Info.Modifications = Sig.Not_Checked, "not called permitted: " & Info.Modifications'Image);
+      Info := Updated ((Certify => 1, others => <>), Fill_Name_Twice'Access);
+      Assert (Info.Modifications in Sig.Not_Permitted | Sig.Not_Checked,
+              "P 1: never permitted: " & Info.Modifications'Image);
+   end Repeated_Keys;
+
    procedure Changes (T : in out AUnit.Test_Cases.Test_Case'Class) is
       pragma Unreferenced (T);
       Info : Sig.Signature_Info;
@@ -385,6 +405,7 @@ package body Pdflib.Testing.Test_Signatures is
       Register_Routine (T, Timestamps'Access, "D40-05 a signature time stamp gives the signing time");
       Register_Routine (T, Revocation'Access, "D40-06 offline revocation from the store and the document");
       Register_Routine (T, Changes'Access, "D40-07 changes after signing against DocMDP and FieldMDP");
+      Register_Routine (T, Repeated_Keys'Access, "D67-02 a change that repeats a key is never permitted");
       Register_Routine (T, Malformed'Access, "D40-08 malformed values, missing ranges and field cycles");
       Register_Routine (T, Sources'Access, "D51-01 revocation sources of a trusted path without revocation data");
    end Register_Tests;

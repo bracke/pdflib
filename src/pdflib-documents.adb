@@ -472,7 +472,8 @@ package body Pdflib.Documents is
       end if;
       Doc.Session := Session;
       Doc.Settings := Profile;
-      Doc.Repaired := Repaired or else Op.Messages.Contains (Diagnostics.Stream_Length_Repaired);
+      Doc.Repaired := Repaired or else Op.Messages.Contains (Diagnostics.Stream_Length_Repaired)
+        or else Op.Messages.Contains (Diagnostics.Duplicate_Key_Repaired);
       Item.Messages := Op.Messages.all;
       Item.Core := Core;
    end Open;

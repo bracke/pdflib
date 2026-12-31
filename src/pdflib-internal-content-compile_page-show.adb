@@ -478,6 +478,15 @@ begin
       Without_Font;
       return;
    end if;
+   --  The style of the entry, for its glyphs' Cluster.Font (D68).
+   while Natural (Target.Fonts.Length) < Index loop
+      Reserve (DD.Name_Bytes);
+      if Result /= Success then
+         return;
+      end if;
+      Target.Fonts.Append (DD.Font_Style'(others => <>));
+   end loop;
+   Target.Fonts.Replace_Element (Index, C.Font_Set.Items (Index).Style);
    Show_Glyphs;
    if Result /= Success then
       return;

@@ -30,7 +30,7 @@ is
    --  graphics (Font_Invalid .. Transparency_Unsupported), navigation
    --  (Text_Unmapped .. Optional_Content_Unsupported), active
    --  (Active_Content_Present .. Signature_Present) and repair
-   --  (Xref_Reconstructed .. Stream_Truncated_Kept). Each literal below names
+   --  (Xref_Reconstructed .. Duplicate_Key_Repaired). Each literal below names
    --  the condition that emits it and the usual status; "Reserved" marks a
    --  code that the current library never emits. Error diagnostics end the
    --  operation; Warning and Information ones accompany a result.
@@ -96,7 +96,7 @@ is
       Token_Malformed,
       --  A numeric token overflows the supported range (Invalid_Document).
       Number_Out_Of_Range,
-      --  A dictionary repeats a key (Invalid_Document).
+      --  A dictionary repeats a key (Invalid_Document); see Duplicate_Key_Repaired.
       Duplicate_Key,
       --  A stream /Length is missing, invalid or inconsistent with its data, or the "stream"
       --  keyword is not followed by an end of line (Invalid_Document).
@@ -253,7 +253,11 @@ is
       --  and what was decoded before the error is used; a warning, the result is incomplete.
       --  Object_Number names the stream; Offset is the position in its encoded data where decoding
       --  stopped; argument 1 is the number of bytes kept.
-      Stream_Truncated_Kept);
+      Stream_Truncated_Kept,
+      --  Repair: a dictionary repeats a key, whose last value is used; a warning. Object_Number names
+      --  the object that holds it; Offset is the first repeated key; argument 1 is the number of
+      --  repeated entries in the dictionary.
+      Duplicate_Key_Repaired);
 
    --  Stable textual identifier for a code, "pdf." & group & "." & the
    --  lowercase literal, e.g. "pdf.syntax.xref_bad_offset".

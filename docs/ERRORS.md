@@ -55,6 +55,7 @@ classification below says.
 | `Stream_Length_Repaired` | a stream's /Length did not lead to `endstream` (emitted where the stream is read) | `Object_Number`, `Generation`: the stream; `Offset`: its data start; argument 1: the length used; argument 2: the declared /Length, or -1 when unusable |
 | `Page_Tree_Rebuilt` | the page tree was missing or broken; the pages are the page objects in file order | argument 1: pages found; argument 2: pages that had no MediaBox and got US Letter |
 | `Stream_Truncated_Kept` | Best_Effort only: Flate or LZW data ended or broke; the bytes before were kept | `Object_Number`, `Generation`: the stream; `Offset`: position in its encoded data; argument 1: decoded bytes kept |
+| `Duplicate_Key_Repaired` | a dictionary repeats a key; its last value is used (emitted where the object is read, D67) | `Object_Number`, `Generation`: the object holding it; `Offset`: the first repeated key; argument 1: repeated entries in the dictionary |
 
 Quality flags: Active_Content_Ignored,
 Font_Substituted, Unmapped_Text, Approximate_Colour, Unsupported_Visible_Content,

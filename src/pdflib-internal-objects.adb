@@ -189,6 +189,7 @@ package body Pdflib.Internal.Objects is
          Result.Size := Length;
          Result.Int := Long_Long_Integer (Number);
          Result.Generation := Generation;
+         Result.Flag := Has_Repeated_Key (Dictionary);
          Result.Ref := Wrap (Target);
       end return;
    end Make_Stream;
@@ -196,6 +197,7 @@ package body Pdflib.Internal.Objects is
    procedure Append (Builder : in out Array_Builder; Item : Object) is
    begin
       Builder.Items.Append (Item);
+      Builder.Repeated := Builder.Repeated or else Has_Repeated_Key (Item);
    end Append;
 
    function Count (Builder : Array_Builder) return Natural is (Natural (Builder.Items.Length));
@@ -206,6 +208,8 @@ package body Pdflib.Internal.Objects is
       Object_Vectors.Move (Target => Target.Items, Source => Builder.Items);
       Result := Null_Value;
       Result.Kind := Array_Object;
+      Result.Flag := Builder.Repeated;
+      Builder.Repeated := False;
       Result.Ref := Wrap (Target);
    end Finish;
 
@@ -218,7 +222,14 @@ package body Pdflib.Internal.Objects is
       Position : Entry_Maps.Cursor;
    begin
       Builder.Entries.Insert (Key, Value, Position, Inserted);
+      Builder.Repeated := Builder.Repeated or else Has_Repeated_Key (Value);
    end Insert;
+
+   procedure Replace (Builder : in out Dictionary_Builder; Key : String; Value : Object) is
+   begin
+      Builder.Entries.Replace (Key, Value);
+      Builder.Repeated := True;
+   end Replace;
 
    function Count (Builder : Dictionary_Builder) return Natural is (Natural (Builder.Entries.Length));
 
@@ -234,8 +245,13 @@ package body Pdflib.Internal.Objects is
       Builder.Entries.Clear;
       Result := Null_Value;
       Result.Kind := Dictionary_Object;
+      Result.Flag := Builder.Repeated;
+      Builder.Repeated := False;
       Result.Ref := Wrap (Target);
    end Finish;
+
+   function Has_Repeated_Key (Item : Object) return Boolean is
+     (Item.Kind in Array_Object | Dictionary_Object | Stream_Object and then Item.Flag);
 
    function Footprint (Item : Object) return Byte_Count is
       Base : constant Byte_Count := 64;

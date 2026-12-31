@@ -50,6 +50,7 @@ package body Pdflib.Internal.Parser is
       Op      : in out Budgets.Operation;
       First   : Lexer.Token;
       Depth   : Natural;
+      Repair  : Boolean;
       Item    : out Objects.Object;
       Charged : in out Byte_Count;
       Result  : out Status);
@@ -98,6 +99,7 @@ package body Pdflib.Internal.Parser is
       Op      : in out Budgets.Operation;
       Start   : Byte_Count;
       Depth   : Natural;
+      Repair  : Boolean;
       Item    : out Objects.Object;
       Charged : in out Byte_Count;
       Result  : out Status)
@@ -124,7 +126,7 @@ package body Pdflib.Internal.Parser is
                   Op.Fail (Diag.Limit_Exceeded, Resource_Limit_Exceeded, Result, Long_Long_Integer (Start));
                   return;
                end if;
-               Parse_Value (Lex, Op, Current, Depth + 1, Element, Charged, Result);
+               Parse_Value (Lex, Op, Current, Depth + 1, Repair, Element, Charged, Result);
                if Result /= Success then
                   return;
                end if;
@@ -142,6 +144,7 @@ package body Pdflib.Internal.Parser is
       Op      : in out Budgets.Operation;
       Start   : Byte_Count;
       Depth   : Natural;
+      Repair  : Boolean;
       Item    : out Objects.Object;
       Charged : in out Byte_Count;
       Result  : out Status)
@@ -150,6 +153,8 @@ package body Pdflib.Internal.Parser is
       Current  : Lexer.Token;
       Value    : Objects.Object;
       Inserted : Boolean;
+      Repeats  : Natural := 0;           --  entries whose key was there already (Repair)
+      First_Repeat : Byte_Count := 0;    --  where the first of them starts
    begin
       Item := Objects.Null_Value;
       loop
@@ -159,6 +164,10 @@ package body Pdflib.Internal.Parser is
          end if;
          case Current.Kind is
             when Lexer.Dictionary_Close =>
+               if Repeats > 0 then
+                  Op.Note (Diag.Duplicate_Key_Repaired, Diag.Warning, Long_Long_Integer (First_Repeat),
+                           [Long_Long_Integer (Repeats)]);
+               end if;
                Builder.Finish (Item);
                return;
             when Lexer.Name_Token =>
@@ -178,7 +187,7 @@ package body Pdflib.Internal.Parser is
                      Fail (Op, Diag.Object_Malformed, Key_Start, Result);
                      return;
                   end if;
-                  Parse_Value (Lex, Op, Current, Depth + 1, Value, Charged, Result);
+                  Parse_Value (Lex, Op, Current, Depth + 1, Repair, Value, Charged, Result);
                   if Result /= Success then
                      return;
                   end if;
@@ -188,8 +197,13 @@ package body Pdflib.Internal.Parser is
                   end if;
                   Builder.Insert (Key, Value, Inserted);
                   if not Inserted then
-                     Fail (Op, Diag.Duplicate_Key, Key_Start, Result);
-                     return;
+                     if not Repair then
+                        Fail (Op, Diag.Duplicate_Key, Key_Start, Result);
+                        return;
+                     end if;
+                     Builder.Replace (Key, Value);
+                     Repeats := Repeats + 1;
+                     First_Repeat := (if Repeats = 1 then Key_Start else First_Repeat);
                   end if;
                end;
             when others =>
@@ -227,6 +241,7 @@ package body Pdflib.Internal.Parser is
       Op      : in out Budgets.Operation;
       First   : Lexer.Token;
       Depth   : Natural;
+      Repair  : Boolean;
       Item    : out Objects.Object;
       Charged : in out Byte_Count;
       Result  : out Status)
@@ -254,9 +269,9 @@ package body Pdflib.Internal.Parser is
                Item := Objects.Make_String (Lex.Text, Hex => First.Kind = Lexer.Hex_String_Token);
             end if;
          when Lexer.Array_Open =>
-            Parse_Array (Lex, Op, First.Start, Depth, Item, Charged, Result);
+            Parse_Array (Lex, Op, First.Start, Depth, Repair, Item, Charged, Result);
          when Lexer.Dictionary_Open =>
-            Parse_Dictionary (Lex, Op, First.Start, Depth, Item, Charged, Result);
+            Parse_Dictionary (Lex, Op, First.Start, Depth, Repair, Item, Charged, Result);
          when Lexer.Keyword_Token =>
             Keyword_Value (Lex, Op, First, Item, Result);
          when Lexer.End_Of_Input | Lexer.Array_Close | Lexer.Dictionary_Close
@@ -271,11 +286,12 @@ package body Pdflib.Internal.Parser is
       First   : Lexer.Token;
       Item    : out Objects.Object;
       Charged : out Byte_Count;
-      Result  : out Status)
+      Result  : out Status;
+      Repair  : Boolean := False)
    is
    begin
       Charged := 0;
-      Parse_Value (Lex, Op, First, 0, Item, Charged, Result);
+      Parse_Value (Lex, Op, First, 0, Repair, Item, Charged, Result);
       if Result /= Success and then Charged > 0 then
          Op.Release_Work (Charged);
          Charged := 0;
@@ -287,7 +303,8 @@ package body Pdflib.Internal.Parser is
       Op      : in out Budgets.Operation;
       Item    : out Objects.Object;
       Charged : out Byte_Count;
-      Result  : out Status)
+      Result  : out Status;
+      Repair  : Boolean := False)
    is
       First : Lexer.Token;
    begin
@@ -297,7 +314,7 @@ package body Pdflib.Internal.Parser is
       if Result /= Success then
          return;
       end if;
-      Parse_Object_From (Lex, Op, First, Item, Charged, Result);
+      Parse_Object_From (Lex, Op, First, Item, Charged, Result, Repair);
    end Parse_Object;
 
    --  Expects the keyword Word as the next token.
@@ -694,7 +711,7 @@ package body Pdflib.Internal.Parser is
          return;
       end if;
 
-      Parse_Object (Lex, Op, Item, Charged, Result);
+      Parse_Object (Lex, Op, Item, Charged, Result, Repair);
       if Result /= Success then
          return;
       end if;

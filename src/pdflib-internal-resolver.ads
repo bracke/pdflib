@@ -54,8 +54,8 @@ package Pdflib.Internal.Resolver is
    --  Number of cached objects.
    function Cached_Objects (Item : Store) return Natural;
 
-   --  Whether streams are parsed with repair of their /Length (SPECIFICATION
-   --  D28). Set while the document opens, read-only afterwards.
+   --  Whether objects are parsed with repair of a stream's /Length and of
+   --  repeated keys (SPECIFICATION D28, D67). Set while the document opens, read-only afterwards.
    procedure Set_Repair (Item : in out Store; Value : Boolean);
    function Repair (Item : Store) return Boolean;
 

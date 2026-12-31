@@ -470,7 +470,7 @@ package body Pdflib.Internal.Resolver is
             Charged     : Byte_Count;
          begin
             Member.Initialize (Local'Unchecked_Access, Walk.Op, Slice_Start, Slice_End);
-            Parser.Parse_Object (Member, Walk.Op.all, Item, Charged, Result);
+            Parser.Parse_Object (Member, Walk.Op.all, Item, Charged, Result, Repair => Walk.Owner.Repairing);
             if Result = Success then
                --  Exactly one object, and no stream/obj/endobj syntax.
                Member.Next (Token, Result);

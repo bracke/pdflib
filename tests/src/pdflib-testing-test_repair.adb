@@ -39,7 +39,7 @@ package body Pdflib.Testing.Test_Repair is
 
    Repair_Codes : constant array (Positive range <>) of Diag.Code :=
      [Diag.Xref_Reconstructed, Diag.Header_Offset_Applied, Diag.Stream_Length_Repaired, Diag.Page_Tree_Rebuilt,
-      Diag.Stream_Truncated_Kept];
+      Diag.Stream_Truncated_Kept, Diag.Duplicate_Key_Repaired];
 
    function Any_Repair (List : Diag.Diagnostic_List) return Boolean is
      (for some C of Repair_Codes => List.Contains (C));
@@ -424,6 +424,71 @@ package body Pdflib.Testing.Test_Repair is
    end Catalog_Candidate;
 
 
+   --  A repeated key keeps its last value, in an object of the file, a member of an object stream and a
+   --  trailer; without repair the document is refused.
+   procedure Repeated_Keys (T : in out AUnit.Test_Cases.Test_Case'Class) is
+      pragma Unreferenced (T);
+
+      Plain_Catalog : constant String := "<< /Type /Catalog /Pages 2 0 R >>";
+      Twice_Catalog : constant String :=
+        "<< /Type /Catalog /PageMode /UseNone /Pages 9 0 R /PageMode /UseOC /Pages 2 0 R >>";
+      Twice_Page    : constant String :=
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 50 50] /MediaBox [0 0 100 100] >>";
+      Root          : constant String := "<< /Size 6 /Root 1 0 R >>";
+
+      function File (Catalog, Page, Trailer : String) return String is
+         W : Writer.Writer;
+      begin
+         W.Header;
+         W.Object (1, Catalog);
+         W.Object (2, "<< /Type /Pages /Kids [3 0 R] /Count 1 >>");
+         W.Object (3, Page);
+         W.Classic_Xref (Trailer);
+         return W.Text;
+      end File;
+
+      function In_Object_Stream return String is
+         W    : Writer.Writer;
+         Page : aliased constant String := Twice_Page;
+      begin
+         W.Header;
+         W.Object (1, Plain_Catalog);
+         W.Object (2, "<< /Type /Pages /Kids [3 0 R] /Count 1 >>");
+         W.Object_Stream (4, 3, [1 => Page'Unchecked_Access]);
+         W.Stream_Xref (5, "/Root 1 0 R");
+         return W.Text;
+      end In_Object_Stream;
+
+      --  Data is refused without repair and opens with it; its page is 100 points wide.
+      procedure Check (Data, Name : String; Object : Long_Long_Integer; Repeats : Long_Long_Integer) is
+         Doc : Documents.Document;
+         R   : Status;
+         D   : Diag.Diagnostic;
+      begin
+         Documents.Open_Memory (Doc, Support.To_Bytes (Data), Limits.Default_Profile, R, Repair => False);
+         Assert (R = Invalid_Document and then Doc.Open_Diagnostics.Contains (Diag.Duplicate_Key),
+                 Name & " without repair: " & R'Image);
+         Documents.Open_Memory (Doc, Support.To_Bytes (Data), Limits.Default_Profile, R);
+         Assert (R = Success, Name & ": " & R'Image & Summary (Doc.Open_Diagnostics));
+         Assert (Doc.Was_Repaired, Name & ": reported");
+         Assert (Pages.Count (Doc) = 1 and then Media_Width (Doc, 1) = 100.0, Name & ": the last value");
+         if Object > 0 then
+            D := Find (Doc.Open_Diagnostics, Diag.Duplicate_Key_Repaired);
+            Assert (D.Level = Diag.Warning and then D.Object_Number = Object, Name & ": object");
+            Assert (D.Arguments (1) = Repeats, Name & ": repeats" & D.Arguments (1)'Image);
+            Assert (not Doc.Open_Diagnostics.Has_Error, Name & ": no error");
+         end if;
+      end Check;
+
+      Page : constant String := "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] >>";
+   begin
+      Check (File (Twice_Catalog, Page, Root), "catalog", 1, 2);
+      Check (File (Plain_Catalog, Twice_Page, Root), "page", 3, 1);
+      Check (In_Object_Stream, "object stream", 3, 1);
+      Check (File (Plain_Catalog, Page, "<< /Size 6 /Root 9 0 R /Root 1 0 R >>"), "trailer", 0, 0);
+      Assert (Diag.Identifier (Diag.Duplicate_Key_Repaired) = "pdf.repair.duplicate_key_repaired", "identifier");
+   end Repeated_Keys;
+
    --  Reconstruction scans past one read window, from a file without a header, and within Object_Count.
    procedure Scan_Bounds (T : in out AUnit.Test_Cases.Test_Case'Class) is
       pragma Unreferenced (T);
@@ -532,6 +597,7 @@ package body Pdflib.Testing.Test_Repair is
       Register_Routine (T, Encrypted'Access, "D28-09 an encrypted file with a broken cross-reference table");
       Register_Routine (T, Catalog_Candidate'Access,
                         "D28-10 a consistent table whose /Root is unusable: the scanned catalog is used");
+      Register_Routine (T, Repeated_Keys'Access, "D67-01 a repeated key keeps its last value, with a warning");
    end Register_Tests;
 
 end Pdflib.Testing.Test_Repair;

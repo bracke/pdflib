@@ -55,10 +55,11 @@ package Pdflib.Documents is
    --  (SPECIFICATION D28): cross-reference data that cannot be used is
    --  rebuilt by scanning the file for objects, a header after offset 0 is
    --  accepted, a page tree that cannot be used is rebuilt from the page
-   --  objects, and streams whose /Length is wrong are delimited by their
-   --  "endstream" whenever they are read. Each repair is reported by a
-   --  warning (Xref_Reconstructed, Header_Offset_Applied, Page_Tree_Rebuilt,
-   --  Stream_Length_Repaired) and Was_Repaired. With False, such a file fails
+   --  objects, streams whose /Length is wrong are delimited by their
+   --  "endstream" whenever they are read, and a key that a dictionary repeats
+   --  keeps its last value (D67). Each repair is reported by a warning
+   --  (Xref_Reconstructed, Header_Offset_Applied, Page_Tree_Rebuilt,
+   --  Stream_Length_Repaired, Duplicate_Key_Repaired) and Was_Repaired. With False, such a file fails
    --  with Invalid_Document. Limits, cancellation, I/O errors, unsupported
    --  versions and features, and encryption are never repaired.
    procedure Open_File
@@ -253,8 +254,8 @@ package Pdflib.Documents is
 
    --  Whether opening repaired the document (see Open_File's Repair): its
    --  index was rebuilt or patched by scanning, its header was found after
-   --  offset 0, its page list was rebuilt, or a stream read while it opened
-   --  had a wrong /Length. Open_Diagnostics says what was repaired.
+   --  offset 0, its page list was rebuilt, or an object read while it opened
+   --  had a wrong stream /Length or repeated a key. Open_Diagnostics says what was repaired.
    --  @param Item An open document.
    --  @return True when a repair was applied while it opened.
    function Was_Repaired (Item : Document) return Boolean

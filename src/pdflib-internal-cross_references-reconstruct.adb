@@ -64,7 +64,7 @@ is
    begin
       Lex.Initialize (Source'Unchecked_Access, Op'Unchecked_Access, Offset, Length);
       Op.Set_Quiet (True);
-      Parser.Parse_Object (Lex, Op, Dict, Charged, Probe);
+      Parser.Parse_Object (Lex, Op, Dict, Charged, Probe, Repair => True);
       Op.Set_Quiet (Was_Quiet);
       Result := (if Fatal (Probe) then Probe else Success);
       if Probe = Success then
@@ -134,7 +134,7 @@ is
          exit when Probe /= Success;
       end loop;
       if Probe = Success then
-         Parser.Parse_Object (Lex, Op, Value, Charged, Probe);
+         Parser.Parse_Object (Lex, Op, Value, Charged, Probe, Repair => True);
       end if;
       if Probe = Success then
          Lex.Next (Token, Probe);

@@ -2,6 +2,8 @@
 
 ## 0.1.0-dev (unreleased; not release-ready, see docs/ROADMAP.md B7 and B8)
 
+- Repeated keys (SPECIFICATION D67): a document whose dictionaries repeat a key opens, using the key's last value
+  and reporting `Duplicate_Key_Repaired`; with `Repair => False` it is refused as before.
 - Calculator functions (SPECIFICATION D66): type 4 functions, the small formulas many PDF printers write for
   their colours, are computed instead of refused, so pages with them are drawn. They are arithmetic from a closed
   table with fixed limits; scripts and PostScript are still never run.

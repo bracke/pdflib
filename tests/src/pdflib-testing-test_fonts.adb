@@ -801,6 +801,45 @@ package body Pdflib.Testing.Test_Fonts is
    ---------------------------------------------------------------------------
    --  P08-05: sbix pictures of other kinds
 
+   --  D68: a font's style from its descriptor, its name, and a glyph's run.
+   procedure Font_Styles (T : in out AUnit.Test_Cases.Test_Case'Class) is
+      pragma Unreferenced (T);
+
+      procedure Check (Flags : Natural; Bold, Italic, Serif, Fixed : Boolean; Label : String) is
+         List     : DL.Display_List;
+         Messages : Diag.Diagnostic_List;
+         Result   : Status;
+         Text     : Pdflib.Text.Extracted_Text;
+      begin
+         Build (File ("BT /F1 12 Tf 20 30 Td (A) Tj ET", "/F1 5 0 R", TrueType_Objects (Flags => Flags)), List,
+                Messages, Result);
+         Assert (Result = Success, Label & ": build " & Result'Image);
+         Assert (DL.Font_Count (List) = 1, Label & ": one font, not" & DL.Font_Count (List)'Image);
+         Assert (DL.Font_Name (List, 1) = "TestTT", Label & ": name " & DL.Font_Name (List, 1));
+         declare
+            S : constant DL.Font_Style := DL.Style (List, 1);
+         begin
+            Assert (S.Bold = Bold and then S.Italic = Italic and then S.Serif = Serif and then S.Fixed_Pitch = Fixed,
+                    Label & ": style");
+         end;
+         Pdflib.Text.Extract (List, Text, Messages, Result);
+         Assert (Result = Success and then Pdflib.Text.Cluster_Count (Text) = 1, Label & ": extracted");
+         declare
+            C   : constant Pdflib.Text.Text_Cluster := Pdflib.Text.Cluster (Text, 1);
+            Run : DC.Command;
+         begin
+            Assert (C.Font = 1 and then C.Run in 1 .. DL.Length (List), Label & ": the glyph's run");
+            Run := DL.Element (List, C.Run);
+            Assert (Run.Kind = DC.Text_Run and then Run.Text.Size = 12.0 and then DL.Name (List, Run.Text.Font) = "F1",
+                    Label & ": the run's font and size");
+         end;
+      end Check;
+   begin
+      Check (32, False, False, False, False, "symbolic");
+      Check (32 + 2 + 64 + 262_144, True, True, True, False, "serif, italic, force bold");
+      Check (1 + 32, False, False, False, True, "fixed pitch");
+   end Font_Styles;
+
    procedure Sbix_Pictures (T : in out AUnit.Test_Cases.Test_Case'Class) is
       pragma Unreferenced (T);
       Show : constant String := "BT /F1 10 Tf 20 30 Td (A) Tj ET";
@@ -913,6 +952,8 @@ package body Pdflib.Testing.Test_Fonts is
                         "P08-05 malformed font dictionaries, encodings, metrics and CMaps; cmap formats 6, 12, 4");
       Register_Routine (T, CMap_Syntax'Access,
                         "P08-02 CMap syntax errors, notdef ranges, bfrange limits, counted text map values");
+      Register_Routine (T, Font_Styles'Access,
+                        "D68 font styles from descriptor flags, names without subset prefix, a glyph's run");
       Register_Routine (T, Sbix_Pictures'Access,
                         "P08-05 sbix pictures: grey and CMYK JPEG, an unsupported TIFF compression");
    end Register_Tests;

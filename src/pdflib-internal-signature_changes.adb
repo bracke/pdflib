@@ -180,6 +180,10 @@ package body Pdflib.Internal.Signature_Changes is
 
       Old_Walk : Pdflib.Internal.Resolver.Traversal (Old'Access, Op);
 
+      --  A looked-at object of the current revision repeats a key (D67): other readers may show another
+      --  of its values, so what it changes is not known.
+      Unclear : Boolean := False;
+
       function Resolved (Ref : Objects.Reference; Previous : Boolean := False) return Objects.Object is
          Value : Objects.Object := Objects.Make_Integer (0);
       begin
@@ -194,6 +198,7 @@ package body Pdflib.Internal.Signature_Changes is
                Result := Success;
                Value := Objects.Make_Integer (0);
             end if;
+            Unclear := Unclear or else (not Previous and then Objects.Has_Repeated_Key (Value));
          end if;
          return Value;
       end Resolved;
@@ -565,6 +570,7 @@ package body Pdflib.Internal.Signature_Changes is
             or else (Info.Permission < 2 and then (Found (Form_Filled) or else Found (Signature_Added)))
             or else (Info.Permission < 3 and then Found (Annotations_Changed))
          then Not_Permitted
+         elsif Unclear then Not_Checked
          else Permitted);
    begin
       Result := Success;

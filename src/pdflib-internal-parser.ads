@@ -47,12 +47,15 @@ package Pdflib.Internal.Parser is
    --  @param Item The parsed object.
    --  @param Charged Work bytes reserved for Item; release when dropped.
    --  @param Result Success, Invalid_Document, Resource_Limit_Exceeded, Cancelled or IO_Error.
+   --  @param Repair SPECIFICATION D67: a key a dictionary repeats keeps its last
+   --  value, with a Duplicate_Key_Repaired warning, instead of failing.
    procedure Parse_Object
      (Lex     : in out Lexer.Lexer;
       Op      : in out Budgets.Operation;
       Item    : out Objects.Object;
       Charged : out Byte_Count;
-      Result  : out Status);
+      Result  : out Status;
+      Repair  : Boolean := False);
 
    --  As Parse_Object, but the first token has already been read.
    procedure Parse_Object_From
@@ -61,7 +64,8 @@ package Pdflib.Internal.Parser is
       First   : Lexer.Token;
       Item    : out Objects.Object;
       Charged : out Byte_Count;
-      Result  : out Status);
+      Result  : out Status;
+      Repair  : Boolean := False);
 
    --  Parses "N G obj ... endobj" at the lexer position.
    --  @param Expected Required object number and generation.
@@ -72,6 +76,7 @@ package Pdflib.Internal.Parser is
    --  that precedes the first "endstream" after it (or at the end of the
    --  input), found by scanning at most Encoded_Stream_Bytes, with a
    --  Stream_Length_Repaired warning; endobj may then be missing.
+   --  A repeated key keeps its last value, as for Parse_Object.
    procedure Parse_Indirect
      (Lex      : in out Lexer.Lexer;
       Op       : in out Budgets.Operation;

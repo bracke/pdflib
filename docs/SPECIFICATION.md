@@ -1496,7 +1496,8 @@ during implementation that refine it.
     P 2; annotations at P 3; never `Other_Changes` or a field a FieldMDP transform or a signature field's /Lock
     locks (`Locked_Field_Changed`: All, Include or Exclude over full names and their descendants; signature
     fields are not locked against signing). An encrypted or repaired document, or one whose signed revision does
-    not load, is `Not_Checked`.
+    not load, is `Not_Checked`; so is one whose changes would be permitted but include an object that repeats a
+    key (D67).
   - Trust: a certification path from the signer (its certificate found in the SignedData or the pool by issuer
     and serial or key identifier) through the caller's certificates, the SignedData's and /DSS /Certs, to a
     trust anchor of the caller's `Trust_Store` (`CryptoLib.X509.Path_Building`), validated at the validation
@@ -2078,3 +2079,15 @@ during implementation that refine it.
     under the results are ignored, as other readers do.
   - Evidence (D66-01, D66-02): every operator against values computed by hand, the conditionals, the limits and each
     fault; Separation, DeviceN, shading types 1 and 2, transfer and soft-mask functions drawn through one.
+- D67 (2026-12-31, extends D28 at the user's decision): a dictionary that repeats a key. ISO 32000-1 §7.3.7
+  forbids it and leaves its meaning undefined; some CAD programs write one all the same.
+  - Opened with `Repair` (the default), the last value is used, as MuPDF and Poppler do, with a warning
+    (`duplicate_key_repaired`: object = the one that holds the dictionary, offset = the first repeated key,
+    argument 1 = repeated entries), one for each dictionary, emitted where the object is read. This holds for
+    objects in the file, members of object streams and scanned trailers. `Was_Repaired` is True when such an
+    object was read while the document opened. Every value is parsed and charged, so limits hold.
+  - With `Repair => False` it is `Duplicate_Key` and `Invalid_Document` as before. So it is in content streams,
+    in a cross-reference section (which repair then rebuilds by scanning) and in FDF files.
+  - Signatures: readers may differ in the value they take, so an object that repeats a key never counts as a
+    permitted change: the result is `Not_Checked` where it would be `Permitted`.
+  - Tests D67-01 (values, warnings, object streams, trailers, `Repair => False`) and D67-02 (signatures).
