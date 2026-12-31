@@ -254,6 +254,8 @@ private
    --  @param Result As for Write.
    --  @param Cancel Optional cancellation token.
    --  @param Protect As for Write.
+   --  @param Drop_Form Leave out the interactive form (/AcroForm), for a copy whose fields are part of
+   --  its pages (D70).
    procedure Write_Replacing
      (Doc       : Documents.Document;
       Pages     : Choice_Vectors.Vector;
@@ -261,6 +263,7 @@ private
       Emit      : not null access procedure (Data : Byte_Array);
       Result    : out Status;
       Cancel    : Cancellation.Token_Access := null;
-      Protect   : access constant Security.Protection := null);
+      Protect   : access constant Security.Protection := null;
+      Drop_Form : Boolean := False);
 
 end Pdflib.Page_Copies;

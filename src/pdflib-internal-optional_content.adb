@@ -15,7 +15,8 @@ package body Pdflib.Internal.Optional_Content is
       Catalog : Objects.Object;
       Config  : out Configuration;
       Table   : in out Optional_Content_States.Table;
-      Result  : out Status) is separate;
+      Result  : out Status;
+      Choices : Pdflib.Optional_Content.Layer_Choices := Pdflib.Optional_Content.No_Layer_Choices) is separate;
 
    --  A value of a visibility expression while it is decided: Absent when
    --  it has no groups (no effect), Known when no usage setting can change

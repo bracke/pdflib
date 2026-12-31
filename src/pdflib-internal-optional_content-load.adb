@@ -10,7 +10,8 @@ procedure Load
    Catalog : Objects.Object;
    Config  : out Configuration;
    Table   : in out Optional_Content_States.Table;
-   Result  : out Status)
+   Result  : out Status;
+   Choices : Pdflib.Optional_Content.Layer_Choices := Pdflib.Optional_Content.No_Layer_Choices)
 is
    Properties : Objects.Object;
    Default    : Objects.Object;
@@ -275,8 +276,10 @@ is
          Malformed;
          return;
       end if;
-      if not Config.Groups.Contains (Objects.Reference_Value (Ref).Number) then
-         return;   --  not an optional content group of the document: no effect
+      if not Config.Groups.Contains (Objects.Reference_Value (Ref).Number)
+        or else Config.Chosen.Contains (Objects.Reference_Value (Ref).Number)
+      then
+         return;   --  not a group of the document (no effect), or one the user chose a state for
       end if;
       Walk.Direct (Objects.Get (Group, "Usage"), Usage, Result);
       if Result /= Success then
@@ -422,6 +425,23 @@ begin
    if Result = Success then
       Read_Intent;
    end if;
+   for Choice of Choices loop
+      if Natural (Choice.Layer) in 1 .. Natural (Objects.Max_Object_Number)
+        and then Config.Groups.Contains (Objects.Object_Number (Choice.Layer))
+      then
+         declare
+            Number : constant Objects.Object_Number := Objects.Object_Number (Choice.Layer);
+         begin
+            Config.Chosen.Include (Number);
+            if Choice.On then
+               Config.Off.Exclude (Number);
+               Config.On.Include (Number);
+            else
+               Config.Off.Include (Number);
+            end if;
+         end;
+      end if;
+   end loop;
    if Result = Success then
       Read_Usage;
    end if;

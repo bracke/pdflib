@@ -1,10 +1,12 @@
 with Ada.Strings.Unbounded;
+with Ada.Strings.Wide_Wide_Unbounded;
 with Interfaces;
 with AUnit.Assertions;
 with Pdflib.Diagnostics;
 with Pdflib.Display_Commands;
 with Pdflib.Display_Lists;
 with Pdflib.Documents;
+with Pdflib.Layers;
 with Pdflib.Limits;
 with Pdflib.Optional_Content;
 with Pdflib.Rendering;
@@ -101,13 +103,14 @@ package body Pdflib.Testing.Test_Optional_Content is
       Messages : in out Diagnostics.Diagnostic_List;
       Result   : out Status;
       Mode     : DL.Build_Mode := DL.Strict;
-      Intent   : DL.Render_Intent := DL.View)
+      Intent   : DL.Render_Intent := DL.View;
+      Layers   : OC.Layer_Choices := OC.No_Layer_Choices)
    is
       Doc : Documents.Document;
    begin
       Documents.Open_Memory (Doc, Data, Limits.Default_Profile, Result);
       Assert (Result = Success, "open: " & Result'Image);
-      DL.Build (List, Doc, 1, Messages, Result, Mode, Intent => Intent);
+      DL.Build (List, Doc, 1, Messages, Result, Mode, Intent => Intent, Layers => Layers);
    end Build;
 
    --  'r' where square K of Count is red, 'w' where it is white, '?' otherwise.
@@ -145,13 +148,14 @@ package body Pdflib.Testing.Test_Optional_Content is
       Count   : Positive;
       DPI     : Long_Float := 72.0;
       Options : R.Render_Options := R.Default_Options;
-      Intent  : DL.Render_Intent := DL.View) return String
+      Intent  : DL.Render_Intent := DL.View;
+      Layers  : OC.Layer_Choices := OC.No_Layer_Choices) return String
    is
       List     : DL.Display_List;
       Messages : Diagnostics.Diagnostic_List;
       Result   : Status;
    begin
-      Build (Data, List, Messages, Result, Intent => Intent);
+      Build (Data, List, Messages, Result, Intent => Intent, Layers => Layers);
       Assert (Result = Success and then DL.Is_Complete (List),
               "build: " & Result'Image & " " & Messages.Primary_Failure.Id'Image);
       return Rendered (List, Count, DPI, Options);
@@ -530,6 +534,92 @@ package body Pdflib.Testing.Test_Optional_Content is
       Assert (Result = Invalid_Argument, "extraction with a negative zoom");
    end Followers;
 
+   ------------------------------------------------------------------
+   --  D69-01 the layer list; D69-02 the user's layer choices
+
+   --  The layers of Data, and the call's status.
+   procedure List_Of (Data : Byte_Array; Layers : out Pdflib.Layers.Layer_List; Result : out Status) is
+      Doc      : Documents.Document;
+      Messages : Diagnostics.Diagnostic_List;
+   begin
+      Documents.Open_Memory (Doc, Data, Limits.Default_Profile, Result);
+      Assert (Result = Success, "open: " & Result'Image);
+      Pdflib.Layers.Get_Layers (Doc, Layers, Messages, Result);
+   end List_Of;
+
+   --  An entry as "<id>:<name>:<level>:<on/off><L when locked><radio group>".
+   function Image (Info : Pdflib.Layers.Layer_Info) return String is
+     (Info.Layer'Image & ":"
+      & Ada.Strings.Unbounded.To_String
+          (Ada.Strings.Unbounded.To_Unbounded_String
+             (String'([for C of Ada.Strings.Wide_Wide_Unbounded.To_Wide_Wide_String (Info.Name)
+                       => Character'Val (Wide_Wide_Character'Pos (C))])))
+      & ":" & Info.Level'Image & ":" & (if Info.Initially_On then "on" else "off")
+      & (if Info.Locked then "L" else "") & Info.Radio_Group'Image);
+
+   --  All entries, separated by "|".
+   function Image (List : Pdflib.Layers.Layer_List) return String is
+      Text : Unbounded_String;
+   begin
+      for K in 1 .. List.Length loop
+         Append (Text, (if K > 1 then "|" else "") & Image (List.Element (K)));
+      end loop;
+      return To_String (Text);
+   end Image;
+
+   procedure Layer_List (T : in out AUnit.Test_Cases.Test_Case'Class) is
+      pragma Unreferenced (T);
+      Groups : constant Item_List :=
+        [O ("<< /Type /OCG /Name (A) >>"), O ("<< /Type /OCG /Name (B) >>"),
+         O ("<< /Type /OCG /Name (C) >>"), O ("<< /Type /OCG /Name (D) >>")];
+      All_Of : constant String := "/OCGs [10 0 R 11 0 R 12 0 R 13 0 R] ";
+      List   : Pdflib.Layers.Layer_List;
+      Result : Status;
+      Deep   : Unbounded_String;
+   begin
+      List_Of (File ("<< " & All_Of & "/D << /OFF [11 0 R] /Locked [12 0 R] /RBGroups [[12 0 R 13 0 R]]"
+                     & " /Order [10 0 R [11 0 R] [(Maps) 12 0 R 13 0 R]] >> >>", 4, Groups), List, Result);
+      Assert (Result = Success, "order: " & Result'Image);
+      Assert (Image (List) = " 10:A: 0:on 0| 11:B: 1:off 0| 0:Maps: 0:on 0| 12:C: 1:onL 1| 13:D: 1:on 1",
+              "order: " & Image (List));
+      List_Of (File ("<< " & All_Of & "/D << /BaseState /OFF /ON [13 0 R] /Order [13 0 R 99 0 R] >> >>",
+                     4, Groups), List, Result);
+      Assert (Result = Success and then Image (List) = " 13:D: 0:on 0",
+              "only the groups /Order lists, and only groups of /OCGs: " & Image (List));
+      List_Of (File ("<< " & All_Of & "/D << /BaseState /OFF >> >>", 4, Groups), List, Result);
+      Assert (Result = Success and then Image (List) = " 10:A: 0:off 0| 11:B: 0:off 0| 12:C: 0:off 0| 13:D: 0:off 0",
+              "no /Order: every group of /OCGs: " & Image (List));
+      for K in 1 .. Pdflib.Layers.Max_Order_Depth + 1 loop
+         Append (Deep, "[");
+      end loop;
+      Append (Deep, "10 0 R");
+      for K in 1 .. Pdflib.Layers.Max_Order_Depth + 1 loop
+         Append (Deep, "]");
+      end loop;
+      List_Of (File ("<< " & All_Of & "/D << /Order " & To_String (Deep) & " >> >>", 4, Groups), List, Result);
+      Assert (Result = Invalid_Document, "an /Order nested too deep: " & Result'Image);
+      List_Of (File ("<< " & All_Of & "/D 5 >>", 4, Groups), List, Result);
+      Assert (Result = Invalid_Document, "a /D that is no dictionary: " & Result'Image);
+   end Layer_List;
+
+   procedure Layer_Choices (T : in out AUnit.Test_Cases.Test_Case'Class) is
+      pragma Unreferenced (T);
+      Data    : constant Byte_Array := Event_File;
+      Choices : OC.Layer_Choices := OC.No_Layer_Choices;
+   begin
+      Assert (Shown (Data, 6, Layers => Choices) = "wrrrrw", "no choices: the document's states");
+      Choices (1) := (10, True);    --  hidden by its View usage: the choice wins
+      Choices (2) := (15, True);    --  OFF in /D
+      Choices (3) := (11, False);
+      Choices (4) := (99, False);   --  no group of the document: ignored
+      Assert (Shown (Data, 6, Layers => Choices) = "rwrrrr", "choices: " & Shown (Data, 6, Layers => Choices));
+      Choices (5) := (15, False);   --  the later choice of a group wins
+      Assert (Shown (Data, 6, Layers => Choices) = "rwrrrw", "a later choice: " & Shown (Data, 6, Layers => Choices));
+      Assert (Shown (Data, 6, Intent => DL.Print, Layers => Choices) = "rwrwrw",
+              "printing: chosen groups keep their choice, X its Print usage "
+              & Shown (Data, 6, Intent => DL.Print, Layers => Choices));
+   end Layer_Choices;
+
    overriding procedure Register_Tests (T : in out Test) is
       use AUnit.Test_Cases.Registration;
    begin
@@ -546,6 +636,10 @@ package body Pdflib.Testing.Test_Optional_Content is
       Register_Routine (T, Combined'Access, "D34-09 categories and applications combine: ON only when all are ON");
       Register_Routine (T, Followers'Access,
                         "D34-10 extraction, forms, images, nesting and visitors follow the usage settings");
+      Register_Routine (T, Layer_List'Access,
+                        "D69-01 the layer list: /Order nesting and labels, states, /Locked, /RBGroups, limits");
+      Register_Routine (T, Layer_Choices'Access,
+                        "D69-02 the user's layer choices replace /D and usage application; the later one wins");
    end Register_Tests;
 
 end Pdflib.Testing.Test_Optional_Content;

@@ -31,7 +31,8 @@ package body Pdflib.Display_Lists is
       Annotations : Boolean := True;
       Image_Resolution : Long_Float := 0.0;
       Use_Output_Intent : Boolean := True;
-      Pictures : Boolean := True)
+      Pictures : Boolean := True;
+      Layers   : Optional_Content.Layer_Choices := Optional_Content.No_Layer_Choices)
    is
       State      : constant Internal.Document_State.State_Access := Internal.Document_State.Get (Doc);
       Descriptor : Pages.Page_Descriptor;
@@ -73,7 +74,7 @@ package body Pdflib.Display_Lists is
                Annotations, Descriptor.Rotation /= 0, State.Images'Access, State.Fonts.Get,
                Into.all, Done, Outcome, Image_Resolution,
                (if Use_Output_Intent and then Pictures then State.Output_Intent'Access else null), Keep_Tints,
-               Pictures => Pictures);
+               Pictures => Pictures, Layers => Layers);
          end Compile;
 
          Before : Diagnostics.Diagnostic_List;

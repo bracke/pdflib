@@ -37,6 +37,7 @@ with Pdflib.Testing.Test_Stamped_Copies;
 with Pdflib.Testing.Test_Annotation_Exchange;
 with Pdflib.Testing.Test_Redactions;
 with Pdflib.Testing.Test_Compactions;
+with Pdflib.Testing.Test_Flattenings;
 with Pdflib.Testing.Test_Copying_Repaired;
 with Pdflib.Testing.Test_Signing_Copies;
 with Pdflib.Testing.Test_Form_Copies;
@@ -87,6 +88,7 @@ package body Pdflib.Testing.Suite is
       Add (Result, new Pdflib.Testing.Test_Annotation_Exchange.Test);
       Add (Result, new Pdflib.Testing.Test_Redactions.Test);
       Add (Result, new Pdflib.Testing.Test_Compactions.Test);
+      Add (Result, new Pdflib.Testing.Test_Flattenings.Test);
       Add (Result, new Pdflib.Testing.Test_Copying_Repaired.Test);
       Add (Result, new Pdflib.Testing.Test_Signing_Copies.Test);
       Add (Result, new Pdflib.Testing.Test_Form_Copies.Test);

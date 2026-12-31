@@ -1,6 +1,7 @@
 with Ada.Containers.Vectors;
 with Ada.Characters.Conversions;
 with Ada.Strings.Fixed;
+with Ada.Strings.Unbounded;
 with Ada.Strings.Wide_Wide_Fixed;
 with Ada.Strings.Wide_Wide_Unbounded;
 with AUnit.Assertions;
@@ -9,6 +10,7 @@ with Pdflib.Diagnostics;
 with Pdflib.Display_Lists;
 with Pdflib.Documents;
 with Pdflib.Geometry;
+with Pdflib.Layers;
 with Pdflib.Limits;
 with Pdflib.Navigation;
 with Pdflib.Page_Copies;
@@ -345,6 +347,61 @@ package body Pdflib.Testing.Test_Page_Copies is
 
    --  Blank pages between and after copied ones: their sizes, an empty page that draws nothing, the labels of
    --  their places, and the outline still pointing at the copied pages (D59).
+   --  A page drawing one rectangle in each of two layers named First and Second, which /D sets as Settings says.
+   function Layered (First, Second, Settings : String) return Byte_Array is
+      W : Writer.Writer;
+   begin
+      W.Header;
+      W.Object (1, "<< /Type /Catalog /Pages 2 0 R /OCProperties << /OCGs [5 0 R 6 0 R] /D << " & Settings
+                & " >> >> >>");
+      W.Object (2, "<< /Type /Pages /Kids [3 0 R] /Count 1 >>");
+      W.Object (3, "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /Contents 4 0 R"
+                & " /Resources << /Properties << /A 5 0 R /B 6 0 R >> >> >>");
+      W.Stream (4, "", "/OC /A BDC 0 0 10 10 re f EMC /OC /B BDC 20 0 10 10 re f EMC");
+      W.Object (5, "<< /Type /OCG /Name (" & First & ") >>");
+      W.Object (6, "<< /Type /OCG /Name (" & Second & ") >>");
+      W.Classic_Xref ("<< /Size 7 /Root 1 0 R >>");
+      return W.Bytes;
+   end Layered;
+
+   --  The layers of Doc as "name:on" or "name:off", in order.
+   function Layer_States (Doc : Documents.Document) return String is
+      List : Pdflib.Layers.Layer_List;
+      Messages : Diagnostics.Diagnostic_List;
+      Result : Status;
+      Text : Ada.Strings.Unbounded.Unbounded_String;
+   begin
+      Pdflib.Layers.Get_Layers (Doc, List, Messages, Result);
+      Assert (Result = Success, "layers " & Result'Image);
+      for I in 1 .. List.Length loop
+         Ada.Strings.Unbounded.Append
+           (Text, Ada.Characters.Conversions.To_String (To_Wide_Wide_String (List.Element (I).Name))
+            & (if List.Element (I).Initially_On then ":on " else ":off "));
+      end loop;
+      return Ada.Strings.Unbounded.To_String (Text);
+   end Layer_States;
+
+   procedure Test_Layers (T : in out AUnit.Test_Cases.Test_Case'Class) is
+      pragma Unreferenced (T);
+      One, Two, Copy : Documents.Document;
+      Result : Status;
+   begin
+      Open (One, Layered ("X", "Y", "/OFF [5 0 R]"));
+      Open (Two, Layered ("P", "Q", "/BaseState /OFF /ON [5 0 R]"));
+      Received.Clear;
+      Copies.Write (One, [Choice (1)], Collect'Access, Result);
+      Assert (Result = Success, "a copy " & Result'Image);
+      Open (Copy, Bytes_Of (Received));
+      Assert (Layer_States (Copy) = "X:off Y:on ", "the copy keeps the layers: " & Layer_States (Copy));
+      Received.Clear;
+      Copies.Write (One, Two, [Choice (1), (Source => 2, Page => 1, others => <>)], Collect'Access, Result);
+      Assert (Result = Success, "a merged copy " & Result'Image);
+      Documents.Close (Copy);
+      Open (Copy, Bytes_Of (Received));
+      Assert (Layer_States (Copy) = "X:off Y:on P:on Q:off ",
+              "each document's layers start as they did: " & Layer_States (Copy));
+   end Test_Layers;
+
    procedure Test_Blank (T : in out AUnit.Test_Cases.Test_Case'Class) is
       pragma Unreferenced (T);
       Doc, Copy : Documents.Document;
@@ -385,6 +442,7 @@ package body Pdflib.Testing.Test_Page_Copies is
       Register_Routine (T, Test_Navigation'Access, "D48-01 turned pages, labels, outlines and named destinations");
       Register_Routine (T, Test_Crop_And_Outline'Access, "D49-01 crop boxes and a given outline");
       Register_Routine (T, Test_Blank'Access, "D59-01 blank pages");
+      Register_Routine (T, Test_Layers'Access, "D71-01 copies keep each document's layers and their settings");
    end Register_Tests;
 
 end Pdflib.Testing.Test_Page_Copies;

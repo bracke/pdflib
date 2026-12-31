@@ -18,7 +18,8 @@ procedure Compile_Page
    Output_Intent   : access Output_Intents.Cache := null;
    Keep_Tints      : Boolean := False;
    Log             : Redaction_Log.Log_Access := null;
-   Pictures        : Boolean := True)
+   Pictures        : Boolean := True;
+   Layers          : Pdflib.Optional_Content.Layer_Choices := Pdflib.Optional_Content.No_Layer_Choices)
 is
    Op : constant not null access Budgets.Operation := Walk.Op;
    C  : Compiler;
@@ -1000,7 +1001,7 @@ begin
    C.Log := Log;
    Target.Built_Event :=
      (if Intent = Optional_Content.View then Optional_Content_States.View else Optional_Content_States.Print);
-   Optional_Content.Load (Walk, Catalog, C.Visibility, Target.Layers, Result);
+   Optional_Content.Load (Walk, Catalog, C.Visibility, Target.Layers, Result, Layers);
    if Result = Success then
       Reserve (Optional_Content_States.Footprint (Target.Layers));
    end if;

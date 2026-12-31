@@ -3,6 +3,7 @@ private with Ada.Containers.Ordered_Sets;
 with Pdflib.Internal.Objects;
 with Pdflib.Internal.Optional_Content_States;
 with Pdflib.Internal.Resolver;
+with Pdflib.Optional_Content;
 
 --  @summary
 --  Optional-content visibility (ISO 32000-2 8.11; SPECIFICATION D34).
@@ -38,12 +39,15 @@ package Pdflib.Internal.Optional_Content is
    --  @param Config The configuration.
    --  @param Table Receives the managed groups and usage applications.
    --  @param Result Success, Invalid_Document or Resource_Limit_Exceeded.
+   --  @param Choices The user's layer choices: each chosen group takes the
+   --  chosen state and is not managed by usage application (D69).
    procedure Load
      (Walk    : in out Resolver.Traversal;
       Catalog : Objects.Object;
       Config  : out Configuration;
       Table   : in out Optional_Content_States.Table;
-      Result  : out Status);
+      Result  : out Status;
+      Choices : Pdflib.Optional_Content.Layer_Choices := Pdflib.Optional_Content.No_Layer_Choices);
 
    --  Visibility of content.
    --  @value Shown Visible whatever the usage settings.
@@ -102,6 +106,7 @@ private
    --  @field Groups Groups listed in /OCProperties /OCGs.
    --  @field On Groups in /D /ON.
    --  @field Off Groups in /D /OFF.
+   --  @field Chosen Groups the user chose a state for (D69): never managed.
    --  @field Managed Groups listed in /D /AS, by object number: their index in the table.
    --  @field Leaves The table node of each managed group used, by group index.
    --  @field Decided Decisions of indirect /OC items, by object number.
@@ -114,6 +119,7 @@ private
       Groups        : Number_Sets.Set;
       On            : Number_Sets.Set;
       Off           : Number_Sets.Set;
+      Chosen        : Number_Sets.Set;
       Managed       : Index_Maps.Map;
       Leaves        : Leaf_Maps.Map;
       Decided       : Decision_Maps.Map;

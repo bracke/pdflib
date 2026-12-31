@@ -94,7 +94,7 @@ package body Pdflib.Page_Copies is
    function Is_Type (Value : Objects.Object; Name : String) return Boolean is
      (Objects.Kind (Value) = Objects.Dictionary_Object and then Objects.Is_Name (Objects.Get (Value, "Type"), Name));
 
-   --  Write, with the objects of First that Replacing names replaced.
+   --  Write, with the objects of First that Replacing names replaced, and without the form when Drop_Form.
    procedure Write
      (First  : Documents.Document;
       Second : Documents.Document;
@@ -106,7 +106,8 @@ package body Pdflib.Page_Copies is
       Replace_Outline : Boolean;
       Replacing : Replacement_Maps.Map;
       Protect : access constant Security.Protection;
-      Stamp : Stamping) is separate;
+      Stamp : Stamping;
+      Drop_Form : Boolean := False) is separate;
 
    procedure Write
      (First  : Documents.Document;
@@ -132,7 +133,8 @@ package body Pdflib.Page_Copies is
       Emit      : not null access procedure (Data : Byte_Array);
       Result    : out Status;
       Cancel    : Cancellation.Token_Access := null;
-      Protect   : access constant Security.Protection := null)
+      Protect   : access constant Security.Protection := null;
+      Drop_Form : Boolean := False)
    is
    begin
       if (for some C of Pages => C.Source /= 1) then
@@ -140,7 +142,7 @@ package body Pdflib.Page_Copies is
          return;
       end if;
       Write (Doc, Doc, Pages, Emit, Result, Cancel, Outline_Vectors.Empty_Vector, False, Replacing, Protect,
-             (others => <>));
+             (others => <>), Drop_Form);
    end Write_Replacing;
 
    procedure Write

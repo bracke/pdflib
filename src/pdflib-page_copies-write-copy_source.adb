@@ -126,13 +126,51 @@ procedure Copy_Source (Source : Source_Number) is
       if Result = Success then
          Read_Navigation (Walk);
       end if;
-      if Result = Success then
+      if Result = Success and then not Drop_Form then
          Walk.Direct (Objects.Get (State.Catalog, "AcroForm"), Forms (Source), Result);
       end if;
       if Result = Success and then Objects.Kind (Forms (Source)) = Objects.Dictionary_Object then
          Scan (Walk, Forms (Source));
       else
          Forms (Source) := Objects.Null_Value;
+      end if;
+      --  The layers and their settings (ISO 32000-2 8.11.4), resolved to the arrays the catalog combines.
+      if Result = Success then
+         declare
+            Properties, Groups, Default, Item : Objects.Object;
+            Outer, Inner : Objects.Dictionary_Builder;
+            Fresh : Boolean;
+         begin
+            Walk.Direct (Objects.Get (State.Catalog, "OCProperties"), Properties, Result);
+            if Result = Success and then Objects.Kind (Properties) = Objects.Dictionary_Object then
+               Walk.Direct (Objects.Get (Properties, "OCGs"), Groups, Result);
+               if Result = Success then
+                  Walk.Direct (Objects.Get (Properties, "D"), Default, Result);
+               end if;
+               if Result = Success and then Objects.Kind (Groups) = Objects.Array_Object then
+                  Outer.Insert ("OCGs", Groups, Fresh);
+                  if Objects.Kind (Default) = Objects.Dictionary_Object then
+                     for I in 1 .. Objects.Length (Default) loop
+                        exit when Result /= Success;
+                        Walk.Direct (Objects.Value_At (Default, I), Item, Result);
+                        Inner.Insert (Objects.Key_At (Default, I), Item, Fresh);
+                     end loop;
+                  end if;
+                  Inner.Finish (Item);
+                  Outer.Insert ("D", Item, Fresh);
+                  if Objects.Has_Key (Properties, "Configs") then
+                     Outer.Insert ("Configs", Objects.Get (Properties, "Configs"), Fresh);
+                  end if;
+                  Outer.Finish (Layers (Source));
+                  if Result = Success then
+                     Scan (Walk, Layers (Source));
+                  end if;
+               end if;
+            end if;
+            if Result /= Success then
+               Layers (Source) := Objects.Null_Value;
+            end if;
+         end;
       end if;
       while Result = Success and then Done < Natural (Found.Length) loop
          Done := Done + 1;

@@ -305,7 +305,8 @@ package body Pdflib.Internal.Content is
       Output_Intent   : access Output_Intents.Cache := null;
       Keep_Tints      : Boolean := False;
       Log             : Redaction_Log.Log_Access := null;
-      Pictures        : Boolean := True)
+      Pictures        : Boolean := True;
+      Layers          : Pdflib.Optional_Content.Layer_Choices := Pdflib.Optional_Content.No_Layer_Choices)
    is separate;
 
 end Pdflib.Internal.Content;

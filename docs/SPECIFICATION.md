@@ -2106,3 +2106,56 @@ during implementation that refine it.
     the caller reads with `Display_Lists.Element`; 0 when the string lies in a form, pattern or Type 3 glyph
     procedure, for which the list keeps no run.
   - Test D68-01 (flags, weight and names to styles, a subset prefix taken off, a glyph's run).
+- D69 (2026-12-31, at the user's request for a layers panel in the viewer): the document's layers, and the
+  user's choices of which to show.
+  - `Layers.Get_Layers` lists the default configuration's presentation: /D /Order, each group at its nesting
+    level (a sub-array after a group holds its children), and a labelled collection (a sub-array whose first
+    element is a text string) as an entry without a group at the collection's level, its groups one level
+    below. A group may be listed more than once. Without /Order every group of /OCProperties /OCGs is listed
+    at level 0 in that order; groups /Order leaves out, and references that are no group of /OCGs, are not
+    listed (ISO 32000-2 8.11.4.3). Each entry has the group's /Name, its state in /D (BaseState, ON, OFF with
+    OFF winning), whether /D /Locked lists it, and the first /RBGroups entry that lists it. Usage
+    application is not applied to these states. Limits: Most_Layers entries (Resource_Limit_Exceeded) and
+    Max_Order_Depth nested arrays (Invalid_Document).
+  - `Display_Lists.Build` takes `Layers`, an `Optional_Content.Layer_Choices` array of up to
+    Max_Layer_Choices (group, on) pairs. A chosen group of /OCGs takes the chosen state in place of /D's and
+    is left out of every usage application, so no event, zoom, user or language setting changes it; the
+    later of two choices of a group wins, and other ids are ignored. Content is decided while the list is
+    built, so a caller rebuilds a page after a change. Radio groups and locks are the caller's to enforce.
+  - Tests D69-01 (order, labels, states, locks, radio groups, the fallback without /Order, depth and a
+    malformed /D) and D69-02 (choices over /D and usage application, the later choice, printing).
+- D70 (2026-12-31, at the user's request for flattening in the viewer): copies whose annotations and form fields
+  are part of their pages.
+  - `Page_Copies.Flattenings.Write` writes a new document of every page through `Write_Replacing`, so what
+    nothing uses any more (the annotations taken off, their pop-ups, the form's field dictionaries) is left out.
+  - On each page every annotation but a Link is taken off /Annots. One that is not Hidden (flag 2) or NoView
+    (flag 6) and is no pop-up, with a normal appearance (/AP /N, or the stream of /N that /AS names), is drawn:
+    the appearance becomes a form XObject of its own (/Type /XObject /Subtype /Form, its /BBox, /Matrix,
+    /Resources and /Group, its data decoded and compressed again with Flate, since many appearances leave out
+    /Subtype), and the page draws it with the matrix that fits its bounding box, transformed by its /Matrix, to
+    the annotation's /Rect (ISO 32000-2 12.5.5). Annotations without a usable /Rect or /BBox, or of no area, are
+    taken off undrawn. An annotation without an appearance stream is drawn from the appearance pdflib makes from
+    its entries (D18, D21), in default user space; a state dictionary without the /AS state draws nothing, and
+    Invisible (flag 1) hides an annotation of a subtype pdflib does not know, as on screen. An annotation with
+    /OC is drawn inside `/OC /PdflibOCn BDC ... EMC`, its group named in the page's /Properties, so its layer
+    still shows or hides it. NoZoom and NoRotate cannot be kept: the drawing is part of the page.
+  - The page's content becomes [q, its streams, Q and the drawings], so its own content is drawn as before and
+    cannot change the appearances' graphics state; its resources are written on the page with the appearances
+    named PdflibFlat1, PdflibFlat2 and so on.
+  - The catalog's /AcroForm is left out (the private `Drop_Form` of `Write_Replacing`): the fields are part of
+    the pages and can no longer be filled in. A signature's appearance stays drawn, but the copy is a new file,
+    so no signature in it is valid. The report counts the annotations taken off, those drawn, the widgets among
+    them, and whether a form was left out.
+  - Tests D70-01 (an appearance without /Subtype turned by its matrix, a text field, a check box by /AS, a hidden
+    annotation, a pop-up and a link; the form left out), D70-02 (a page without annotations) and D70-03 (a
+    Square drawn from its entries; an annotation in a layer that is off stays hidden).
+- D71 (2026-12-31, found with D70): page copies keep the documents' layers. `Page_Copies.Write` and every writer
+  built on it (merged, split, arranged, redacted, smaller, stamped and flattened copies) left out the catalog's
+  /OCProperties, so a copy showed every layer, those that were off too. Now each source's /OCProperties is read
+  with /OCGs, /D and the arrays of /D resolved, and the groups it names are copied.
+  - One source: its /OCProperties is written as it is, /Configs included.
+  - Several: /OCGs, and /D's /ON, /OFF, /Order, /RBGroups and /Locked, are joined in source order; /D's other
+    entries come from the first source with layers, and /Configs is left out. A later source whose /BaseState
+    differs from the first's lists its groups not named otherwise in /OFF (base OFF) or /ON (base ON), so every
+    group starts as in its own document. A source without /Order has its /OCGs listed in its place.
+  - Test D71-01 (a copy, and two documents of different base states merged).

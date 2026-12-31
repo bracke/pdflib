@@ -113,4 +113,28 @@ package Pdflib.Optional_Content is
    --  matrix (1.0 outside rendering), no user and no language.
    Default_Settings : constant Usage_Settings := (others => <>);
 
+   --  An optional content group, by its object number; 0 is no group
+   --  (Layers.Layer_Info uses it for a label of the document's layer order).
+   type Layer_Id is new Natural;
+
+   --  The most layer choices one build takes.
+   Max_Layer_Choices : constant := 256;
+
+   --  A user's choice for one layer, which replaces its state in the
+   --  default configuration and any usage application of it (D69).
+   --  @field Layer The group; 0 marks an unused entry.
+   --  @field On Whether its content is shown.
+   type Layer_Choice is record
+      Layer : Layer_Id := 0;
+      On    : Boolean := True;
+   end record;
+
+   --  Layer choices for a build; unused entries have Layer 0. A group
+   --  chosen twice takes the later choice; an id that is no group of the
+   --  document's /OCProperties /OCGs is ignored.
+   type Layer_Choices is array (1 .. Max_Layer_Choices) of Layer_Choice;
+
+   --  No choices: every group has its state from the document.
+   No_Layer_Choices : constant Layer_Choices := [others => (others => <>)];
+
 end Pdflib.Optional_Content;

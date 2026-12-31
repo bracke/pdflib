@@ -2,6 +2,15 @@
 
 ## 0.1.0-dev (unreleased; not release-ready, see docs/ROADMAP.md B7 and B8)
 
+- Flattened copies (SPECIFICATION D70): `Page_Copies.Flattenings.Write` writes a copy whose annotations and form
+  fields are drawn into its pages, so they can no longer be changed; links stay and the form is left out.
+  Annotations without appearance streams are drawn as pdflib shows them, and an annotation keeps its layer.
+- Page copies keep layers (SPECIFICATION D71): merged, split, arranged, redacted, smaller, stamped and flattened
+  copies left out the document's optional content settings and showed every layer. They now keep each
+  document's layers and how they start.
+- Layers (SPECIFICATION D69): `Layers.Get_Layers` lists a document's layers as its default configuration
+  presents them, with nesting, labels, initial states, locks and radio groups, and `Display_Lists.Build` takes
+  the user's choices of layers to show or hide.
 - Font styles (SPECIFICATION D68): `Display_Lists.Font_Name` and `Style` tell a page's fonts apart by name,
   weight, slant, serif and fixed pitch, and `Text.Text_Cluster.Run` names the text run a glyph comes from, with
   its colour and size, so text can be written out in the look it had.

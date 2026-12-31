@@ -4,6 +4,7 @@ with Pdflib.Internal.Font_Substitutes;
 with Pdflib.Internal.Image_Cache;
 with Pdflib.Internal.Objects;
 with Pdflib.Internal.Optional_Content;
+with Pdflib.Optional_Content;
 with Pdflib.Internal.Output_Intents;
 with Pdflib.Internal.Redaction_Log;
 with Pdflib.Internal.Resolver;
@@ -66,6 +67,7 @@ package Pdflib.Internal.Content is
    --  @param Log When not null, receives what the page shows where, for redaction (SPECIFICATION D55).
    --  @param Pictures False: image XObjects, sh shadings and soft masks are
    --  left out undecoded (Display_Lists.Build).
+   --  @param Layers The user's layer choices (D69).
    procedure Compile_Page
      (Walk            : in out Resolver.Traversal;
       Page_Dictionary : Objects.Object;
@@ -85,7 +87,8 @@ package Pdflib.Internal.Content is
       Output_Intent   : access Output_Intents.Cache := null;
       Keep_Tints      : Boolean := False;
       Log             : Redaction_Log.Log_Access := null;
-      Pictures        : Boolean := True);
+      Pictures        : Boolean := True;
+      Layers          : Pdflib.Optional_Content.Layer_Choices := Pdflib.Optional_Content.No_Layer_Choices);
 
    --  The operator table, in a fixed order; exposed for the operator
    --  inventory tests.

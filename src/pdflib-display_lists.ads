@@ -85,6 +85,8 @@ package Pdflib.Display_Lists is
    --  pages with pictures: image XObjects, shadings painted by sh and soft
    --  masks are left out without being decoded. That alone does not make
    --  the list incomplete, but drawn it lacks them.
+   --  @param Layers The user's choices of layers to show or hide, which
+   --  replace the document's states for those groups (SPECIFICATION D69).
    procedure Build
      (List     : in out Display_List;
       Doc      : Documents.Document;
@@ -97,7 +99,8 @@ package Pdflib.Display_Lists is
       Annotations : Boolean := True;
       Image_Resolution : Long_Float := 0.0;
       Use_Output_Intent : Boolean := True;
-      Pictures : Boolean := True)
+      Pictures : Boolean := True;
+      Layers   : Optional_Content.Layer_Choices := Optional_Content.No_Layer_Choices)
    with Pre => Doc.Is_Open;
 
    --  Releases the snapshot. Idempotent.

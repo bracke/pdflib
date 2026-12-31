@@ -14,13 +14,16 @@ procedure Write
    Replace_Outline : Boolean;
    Replacing : Replacement_Maps.Map;
    Protect : access constant Security.Protection;
-   Stamp : Stamping)
+   Stamp : Stamping;
+   Drop_Form : Boolean := False)
 is
    States : array (Source_Number) of Internal.Document_State.State_Access := [others => null];
    Choices : Choice_Vectors.Vector := Pages;
    Chosen : Chosen_Table;
    Numbers : Number_Table;
    Forms : Object_Table := [others => Objects.Null_Value];
+   --  The sources' /OCProperties, with /OCGs, /D and the arrays of /D resolved.
+   Layers : Object_Table := [others => Objects.Null_Value];
    --  The sources' /Names /Dests trees and /Dests dictionaries.
    Name_Dests, Old_Dests : Object_Table := [others => Objects.Null_Value];
    --  The label of each choice's page, in the order of Choices, and whether any source has labels.
@@ -176,6 +179,105 @@ is
    --  The catalog's /Outlines, /PageLabels, /Names and /Dests.
    procedure Put_Navigation (Output : in out Writer.Output) is separate;
 
+   --  The catalog's /OCProperties: one source's as it is; several sources' groups, settings, order, radio groups
+   --  and locks joined, the first one's other settings kept and a later source whose base state differs from the
+   --  first's listing its groups on or off, so that every group starts as in its own document.
+   procedure Put_Layers (Output : in out Writer.Output) is
+      Count : Natural := 0;
+      First : Source_Number := 1;
+      function Default_Of (S : Source_Number) return Objects.Object is (Objects.Get (Layers (S), "D"));
+      function Array_Of (S : Source_Number; Key : String) return Objects.Object is
+        (Objects.Get (Default_Of (S), Key));
+      function Base_Off (S : Source_Number) return Boolean is (Objects.Is_Name (Array_Of (S, "BaseState"), "OFF"));
+      --  Whether the array Item holds a reference to object Number.
+      function Holds (Item : Objects.Object; Number : Objects.Object_Number) return Boolean is
+        (Objects.Kind (Item) = Objects.Array_Object
+         and then (for some I in 1 .. Objects.Length (Item) =>
+                     Objects.Kind (Objects.Element (Item, I)) = Objects.Reference_Object
+                     and then Objects.Reference_Value (Objects.Element (Item, I)).Number = Number));
+      --  The elements of Key's array of every source, or of /D's when In_Default; with Extra, a later source's
+      --  groups that its base state sets to the state Key names.
+      procedure Joined
+        (Key : String; In_Default : Boolean; Extra : Boolean := False; Groups_Otherwise : Boolean := False)
+      is
+      begin
+         Output.Put ("[");
+         for S in Source_Number loop
+            if Objects.Kind (Layers (S)) = Objects.Dictionary_Object then
+               declare
+                  Groups : constant Objects.Object := Objects.Get (Layers (S), "OCGs");
+                  Own : constant Objects.Object :=
+                    (if In_Default then Array_Of (S, Key) else Objects.Get (Layers (S), Key));
+                  Item : constant Objects.Object :=
+                    (if Groups_Otherwise and then Objects.Kind (Own) /= Objects.Array_Object then Groups else Own);
+               begin
+                  if Objects.Kind (Item) = Objects.Array_Object then
+                     for I in 1 .. Objects.Length (Item) loop
+                        Output.Put (" ");
+                        Put_Value (Output, Objects.Element (Item, I), S);
+                     end loop;
+                  end if;
+                  --  Groups a later source leaves at a base state the first does not have.
+                  if Extra and then S /= First and then Base_Off (S) /= Base_Off (First)
+                    and then (Key = "OFF") = Base_Off (S)
+                  then
+                     for I in 1 .. Objects.Length (Groups) loop
+                        declare
+                           G : constant Objects.Object := Objects.Element (Groups, I);
+                        begin
+                           if Objects.Kind (G) = Objects.Reference_Object
+                             and then not Holds (Array_Of (S, (if Key = "OFF" then "ON" else "OFF")),
+                                                 Objects.Reference_Value (G).Number)
+                           then
+                              Output.Put (" ");
+                              Put_Value (Output, G, S);
+                           end if;
+                        end;
+                     end loop;
+                  end if;
+               end;
+            end if;
+         end loop;
+         Output.Put ("]");
+      end Joined;
+   begin
+      for S in reverse Source_Number loop
+         if Objects.Kind (Layers (S)) = Objects.Dictionary_Object then
+            First := S;
+            Count := Count + 1;
+         end if;
+      end loop;
+      if Count = 0 then
+         return;
+      elsif Count = 1 then
+         Output.Put ("/OCProperties ");
+         Put_Value (Output, Layers (First), First);
+         return;
+      end if;
+      Output.Put ("/OCProperties<</OCGs");
+      Joined ("OCGs", False);
+      Output.Put ("/D<<");
+      for I in 1 .. Objects.Length (Default_Of (First)) loop
+         if Objects.Key_At (Default_Of (First), I) not in "ON" | "OFF" | "Order" | "RBGroups" | "Locked" then
+            Output.Put_Name (Objects.Key_At (Default_Of (First), I));
+            Output.Put (" ");
+            Put_Value (Output, Objects.Value_At (Default_Of (First), I), First);
+         end if;
+      end loop;
+      Output.Put ("/ON");
+      Joined ("ON", True, Extra => True);
+      Output.Put ("/OFF");
+      Joined ("OFF", True, Extra => True);
+      --  A source without an order shows all its groups, so they are listed in its place.
+      Output.Put ("/Order");
+      Joined ("Order", True, Groups_Otherwise => True);
+      Output.Put ("/RBGroups");
+      Joined ("RBGroups", True);
+      Output.Put ("/Locked");
+      Joined ("Locked", True);
+      Output.Put (">>>>");
+   end Put_Layers;
+
    procedure Put_Catalog (Output : in out Writer.Output) is
       Form : Source_Number := 1;
       Any : Boolean := False;
@@ -192,6 +294,7 @@ is
          Output.Put ("/Extensions<</ADBE<</BaseVersion/1.7/ExtensionLevel 8>>>>");
       end if;
       Put_Navigation (Output);
+      Put_Layers (Output);
       if Any then
          Output.Put ("/AcroForm<<");
          for I in 1 .. Objects.Length (Forms (Form)) loop
