@@ -3,6 +3,7 @@ with Ada.Strings.Unbounded;
 with Pdflib.Cancellation;
 with Pdflib.Documents;
 with Pdflib.Geometry;
+with Pdflib.Optional_Content;
 
 package Pdflib.Annotation_Copies is
 
@@ -276,6 +277,11 @@ package Pdflib.Annotation_Copies is
    --  font file that is missing, larger than Max_Font_File or not a TrueType font.
    --  @param Cancel Optional cooperative cancellation.
    --  @param Font The font new free texts, stamps and filled fields are drawn in.
+   --  @param Layers Layers to start on or off in the copy (SPECIFICATION D72): the update writes the catalog's
+   --  /OCProperties again, its /D listing each chosen group in /ON or /OFF and its /AS usage entries leaving the
+   --  chosen groups out, so a reader, viewing or printing, shows them as chosen. Choices of objects that are no
+   --  group of /OCGs are ignored, and a document without /OCProperties keeps none. With choices, Items, Fills
+   --  and Edits may all be empty.
    procedure Write
      (Doc    : Documents.Document;
       Items  : Markup_Vectors.Vector;
@@ -284,7 +290,8 @@ package Pdflib.Annotation_Copies is
       Emit   : not null access procedure (Data : Byte_Array);
       Result : out Status;
       Cancel : Cancellation.Token_Access := null;
-      Font   : Appearance_Font := No_Font);
+      Font   : Appearance_Font := No_Font;
+      Layers : Optional_Content.Layer_Choices := Optional_Content.No_Layer_Choices);
 
    --  A signature to add to the copy (SPECIFICATION D57).
    --  @field Bundle The signer's PKCS#12 file, its bytes as Latin-1 characters.

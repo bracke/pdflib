@@ -2,6 +2,11 @@
 
 ## 0.1.0-dev (unreleased; not release-ready, see docs/ROADMAP.md B7 and B8)
 
+- Pictures on pages (SPECIFICATION D73): `Page_Copies.Stamping` takes `Pictures`, PNG, JPEG and the other
+  formats Imagelib reads, each drawn in a box on one page or on every page of a copy, fitted with its
+  proportions kept, its transparency kept, faded when asked.
+- Copies with layer choices (SPECIFICATION D72): `Annotation_Copies.Write` takes `Layers`, and the copy starts
+  with the chosen layers on or off when viewed, printed or exported, as `Display_Lists.Build` shows them.
 - Flattened copies (SPECIFICATION D70): `Page_Copies.Flattenings.Write` writes a copy whose annotations and form
   fields are drawn into its pages, so they can no longer be changed; links stay and the form is left out.
   Annotations without appearance streams are drawn as pdflib shows them, and an annotation keeps its layer.

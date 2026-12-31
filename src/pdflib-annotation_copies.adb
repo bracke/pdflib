@@ -26,6 +26,7 @@ package body Pdflib.Annotation_Copies is
    use Ada.Strings.Unbounded;
    use type Internal.Objects.Object_Kind;
    use type Internal.Objects.Object_Number;
+   use type Optional_Content.Layer_Id;
    use type Byte;
 
    package Objects renames Internal.Objects;
@@ -234,7 +235,8 @@ package body Pdflib.Annotation_Copies is
       Emit    : not null access procedure (Data : Byte_Array);
       Result  : out Status;
       Cancel  : Cancellation.Token_Access;
-      Font    : Appearance_Font)
+      Font    : Appearance_Font;
+      Layers  : Optional_Content.Layer_Choices)
    is separate;
 
    procedure Write
@@ -245,10 +247,11 @@ package body Pdflib.Annotation_Copies is
       Emit   : not null access procedure (Data : Byte_Array);
       Result : out Status;
       Cancel : Cancellation.Token_Access := null;
-      Font   : Appearance_Font := No_Font)
+      Font   : Appearance_Font := No_Font;
+      Layers : Optional_Content.Layer_Choices := Optional_Content.No_Layer_Choices)
    is
    begin
-      Write (Doc, Items, Fills, Edits, (others => <>), False, Emit, Result, Cancel, Font);
+      Write (Doc, Items, Fills, Edits, (others => <>), False, Emit, Result, Cancel, Font, Layers);
    end Write;
 
    procedure Write
@@ -263,7 +266,7 @@ package body Pdflib.Annotation_Copies is
       Font    : Appearance_Font := No_Font)
    is
    begin
-      Write (Doc, Items, Fills, Edits, Signing, True, Emit, Result, Cancel, Font);
+      Write (Doc, Items, Fills, Edits, Signing, True, Emit, Result, Cancel, Font, Optional_Content.No_Layer_Choices);
    end Write;
 
 end Pdflib.Annotation_Copies;

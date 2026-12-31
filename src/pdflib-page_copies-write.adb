@@ -1,3 +1,4 @@
+with Pdflib.Internal.Deflate_Output;
 with Pdflib.Internal.Embedded_Fonts;
 with Pdflib.Internal.Field_Text;
 with Pdflib.Pages;
@@ -54,7 +55,7 @@ is
    end record;
    package Frame_Vectors is new Ada.Containers.Vectors (Positive, Page_Frame);
    package Place_Maps is new Ada.Containers.Ordered_Maps (Positive, Positive);
-   Stamping_On : constant Boolean := not Stamp.Stamps.Is_Empty;
+   Stamping_On : constant Boolean := not Stamp.Stamps.Is_Empty or else not Stamp.Pictures.Is_Empty;
    --  Each choice's frame, by its position, and each source's chosen pages' positions.
    Frames : Frame_Vectors.Vector;
    Places : array (Source_Number) of Place_Maps.Map;
@@ -65,6 +66,37 @@ is
    Embedded : constant Boolean := Stamping_On and then Ada.Strings.Unbounded.Length (Stamp.Font_File) > 0;
    Face : Internal.Embedded_Fonts.Face;
    Font_Objects : constant := Internal.Embedded_Fonts.Object_Count - 1;
+
+   --  A picture decoded (D73): its size in pixels and its samples compressed, the colour as RGB and the
+   --  transparency as gray, null when every pixel is opaque.
+   type Prepared_Picture is record
+      Width, Height : Natural := 0;
+      Colour, Alpha : Internal.Byte_Array_Access;
+   end record;
+   type Prepared_Array is array (Positive range <>) of Prepared_Picture;
+   Prepared : Prepared_Array (1 .. Natural (Stamp.Pictures.Length));
+   --  Two numbers each picture keeps after the font's: its image and its soft mask, or a null object.
+   Picture_Objects : constant Natural := 2 * Prepared'Length;
+
+   --  The number of picture K's image; its soft mask's is one more.
+   function Picture_Number (K : Positive) return Objects.Object_Number is
+     (Head_Number + 1 + Objects.Object_Number ((if Embedded then Font_Objects else 0) + 2 * (K - 1)));
+
+   --  Whether picture K goes on the page at Choice.
+   function On_Page (K : Positive; Choice : Positive) return Boolean is
+     (Stamp.Pictures (K).Page in 0 | Choice);
+
+   --  Decodes the pictures and compresses their samples: Invalid_Argument for one that does not decode.
+   procedure Load_Pictures is separate;
+
+   --  Frees what Load_Pictures made.
+   procedure Free_Pictures is
+   begin
+      for P of Prepared loop
+         Internal.Deflate_Output.Free (P.Colour);
+         Internal.Deflate_Output.Free (P.Alpha);
+      end loop;
+   end Free_Pictures;
 
    function Decimal_Image (N : Long_Long_Integer) return String is
       Image : constant String := Long_Long_Integer'Image (N);
@@ -461,13 +493,25 @@ is
       end;
    end Good_Stamp;
 
+   --  Whether a picture keeps the rules of Page_Picture, but for decoding.
+   function Good_Picture (P : Page_Picture) return Boolean is
+     (Ada.Strings.Unbounded.Length (P.Data) in 1 .. Max_Picture_Bytes
+      and then P.Page <= Natural (Choices.Length)
+      and then P.X'Valid and then P.Y'Valid and then P.Width'Valid and then P.Height'Valid and then P.Opacity'Valid
+      and then P.X in -Max_Picture_Point .. Max_Picture_Point and then P.Y in -Max_Picture_Point .. Max_Picture_Point
+      and then P.Width in Long_Float'Model_Small .. 2.0 * Max_Picture_Point
+      and then P.Height in Long_Float'Model_Small .. 2.0 * Max_Picture_Point
+      and then P.Opacity in 0.0 .. 1.0);
+
    function Bad_Arguments return Boolean is
      ((for some C of Choices => C.Cropped and then not C.Blank and then not Good_Crop (C.Crop))
       or else (for some C of Choices => C.Blank and then not (C.Size.X in Min_Blank .. Max_Blank
                                                                and then C.Size.Y in Min_Blank .. Max_Blank))
       or else (Replace_Outline and then not Good_Outline (Outline, Natural (Choices.Length)))
       or else Natural (Stamp.Stamps.Length) > Max_Stamps
-      or else (for some S of Stamp.Stamps => not Good_Stamp (S)));
+      or else (for some S of Stamp.Stamps => not Good_Stamp (S))
+      or else Natural (Stamp.Pictures.Length) > Max_Stamp_Pictures
+      or else (for some P of Stamp.Pictures => not Good_Picture (P)));
 
    --  Takes the sources' states, and refuses choices or sources that cannot be copied.
    procedure Validate is
@@ -598,9 +642,43 @@ is
       end if;
       Font_Number := Next;
       Head_Number := Next + 1;
-      Next := Next + 2 + (if Embedded then Font_Objects else 0);
+      Next := Next + 2 + Objects.Object_Number ((if Embedded then Font_Objects else 0) + Picture_Objects);
       return True;
    end Number_Shared;
+
+   --  Picture K's image, numbered Picture_Number (K), then its soft mask or a null object in the number after.
+   procedure Put_Picture (Op : not null access Internal.Budgets.Operation; K : Positive) is
+      use type Internal.Byte_Array_Access;
+      P : Prepared_Picture renames Prepared (K);
+      procedure Fill_Image (Output : in out Writer.Output) is
+      begin
+         Output.Put (Decimal_Image (Long_Long_Integer (Picture_Number (K))) & " 0 obj" & ASCII.LF
+                     & "<</Type/XObject/Subtype/Image/Width " & Decimal_Image (P.Width) & "/Height "
+                     & Decimal_Image (P.Height) & "/ColorSpace/DeviceRGB/BitsPerComponent 8/Filter/FlateDecode"
+                     & (if P.Alpha = null then "" else "/SMask " & Reference (Picture_Number (K) + 1)));
+         Output.Put_Stream_Data (P.Colour.all);
+         Output.Put (ASCII.LF & "endobj" & ASCII.LF);
+      end Fill_Image;
+      procedure Fill_Mask (Output : in out Writer.Output) is
+      begin
+         Output.Put (Decimal_Image (Long_Long_Integer (Picture_Number (K) + 1)) & " 0 obj" & ASCII.LF);
+         if P.Alpha = null then
+            Output.Put ("null");
+         else
+            Output.Put ("<</Type/XObject/Subtype/Image/Width " & Decimal_Image (P.Width) & "/Height "
+                        & Decimal_Image (P.Height) & "/ColorSpace/DeviceGray/BitsPerComponent 8/Filter/FlateDecode");
+            Output.Put_Stream_Data (P.Alpha.all);
+         end if;
+         Output.Put (ASCII.LF & "endobj" & ASCII.LF);
+      end Fill_Mask;
+   begin
+      Offsets.Append (Written);
+      Put_Object (Op, Fill_Image'Access);
+      if Result = Success then
+         Offsets.Append (Written);
+         Put_Object (Op, Fill_Mask'Access);
+      end if;
+   end Put_Picture;
 
    procedure Put_Shared (Op : not null access Internal.Budgets.Operation) is
       procedure Fill_Font (Output : in out Writer.Output) is
@@ -638,6 +716,10 @@ is
             Put_Object (Op, Fill_Part'Access);
          end;
       end loop;
+      for K in Prepared'Range loop
+         exit when Result /= Success;
+         Put_Picture (Op, K);
+      end loop;
    end Put_Shared;
 
    --  The stamp of the page at Choice as a form numbered Form, then the stream Tail that ends the
@@ -673,7 +755,25 @@ is
                Faded := True;
             end if;
          end loop;
-         Output.Put ((if Faded then ">>" else "") & ">>");
+         for K in Prepared'Range loop
+            if On_Page (K, Choice) and then Stamp.Pictures (K).Opacity < 1.0 then
+               Output.Put ((if Faded then "" else "/ExtGState<<") & "/Q" & Decimal_Image (K) & "<</ca ");
+               Output.Put_Real (Stamp.Pictures (K).Opacity);
+               Output.Put (">>");
+               Faded := True;
+            end if;
+         end loop;
+         Output.Put (if Faded then ">>" else "");
+         if (for some K in Prepared'Range => On_Page (K, Choice)) then
+            Output.Put ("/XObject<<");
+            for K in Prepared'Range loop
+               if On_Page (K, Choice) then
+                  Output.Put ("/PdflibPicture" & Decimal_Image (K) & " " & Reference (Picture_Number (K)));
+               end if;
+            end loop;
+            Output.Put (">>");
+         end if;
+         Output.Put (">>");
          Output.Put_Stream_Data (Stamp_Content (Choice, Width, Height, F.Unit));
          Output.Put (ASCII.LF & "endobj" & ASCII.LF);
       end Fill_Form;
@@ -719,7 +819,7 @@ is
          Output.Put ("]>>" & ASCII.LF & "endobj" & ASCII.LF);
       end Fill;
    begin
-      if Natural (Next) + 4 + Font_Objects >= Objects.Max_Object_Number then
+      if Natural (Next) + 4 + Font_Objects + Picture_Objects >= Objects.Max_Object_Number then
          Result := Resource_Limit_Exceeded;
          return;
       end if;
@@ -793,10 +893,14 @@ begin
    if Result = Success and then Embedded then
       Load_Stamp_Font;
    end if;
+   if Result = Success and then not Stamp.Pictures.Is_Empty then
+      Load_Pictures;
+   end if;
    if Result = Success and then Stamping_On then
       Frame_Pages;
    end if;
    if Result /= Success then
+      Free_Pictures;
       return;
    end if;
    if Protect /= null and then Security.Is_Set (Protect.all) then
@@ -809,6 +913,7 @@ begin
                          Security.Permission_Flags (Security.Allowed (Protect.all)), Entries, Result);
          end if;
          if Result /= Success then
+            Free_Pictures;
             return;
          end if;
          Sealing := True;
@@ -825,4 +930,5 @@ begin
    if Result = Success then
       Finish;
    end if;
+   Free_Pictures;
 end Write;

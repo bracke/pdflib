@@ -679,6 +679,8 @@ procedure Build_And_Emit (State : not null Internal.Document_State.State_Access)
       Sign_Field : Objects.Object_Number := 0;
       --  For the catalog of a form that is not an indirect object, the same, or 0.
       Form_Sign  : Objects.Object_Number := 0;
+      --  For the catalog, its new /OCProperties with the chosen layers (D72), or 0.
+      Layers_At  : Objects.Object_Number := 0;
    end record;
    package Change_Maps is new Ada.Containers.Ordered_Maps (Objects.Object_Number, Change);
    Changes : Change_Maps.Map;
@@ -894,6 +896,148 @@ procedure Build_And_Emit (State : not null Internal.Document_State.State_Access)
       end loop;
    end Sign_Update;
 
+   --  Layers (D72) -----------------------------------------------------------------------------------
+
+   --  The new /OCProperties object, or 0.
+   Layer_Object : Objects.Object_Number := 0;
+
+   --  The catalog names a new /OCProperties when the document has one.
+   procedure Plan_Layers is
+      Catalog : constant Objects.Reference :=
+        (if State.Found_Catalog.Number /= 0 then State.Found_Catalog
+         else Objects.Reference_Value (Objects.Get (Trailer, "Root")));
+      Item : Change := Change_Of (Catalog);
+   begin
+      if Objects.Kind (Objects.Get (State.Catalog, "OCProperties")) /= Objects.Null_Object then
+         Allocate (Layer_Object);
+         Item.Layers_At := Layer_Object;
+         Store (Catalog, Item);
+      end if;
+   end Plan_Layers;
+
+   --  The new /OCProperties: the old one's entries, and its /D with the chosen groups in /ON or /OFF and left
+   --  out of every /AS usage entry.
+   procedure Put_Layer_Object (Walk : in out Internal.Resolver.Traversal) is
+      Properties, Groups, Default : Objects.Object;
+
+      --  Whether Value is a reference to a group of /OCGs that Layers chooses, and the choice.
+      procedure Choice_Of (Value : Objects.Object; Chosen : out Boolean; On : out Boolean) is
+      begin
+         Chosen := False;
+         On := False;
+         if Objects.Kind (Value) = Objects.Reference_Object then
+            for C of Layers loop
+               if C.Layer /= 0 and then Natural (C.Layer) = Natural (Objects.Reference_Value (Value).Number) then
+                  Chosen := True;
+                  On := C.On;
+               end if;
+            end loop;
+         end if;
+      end Choice_Of;
+
+      --  The elements of the array Key of Dict but the chosen groups, and with Add the groups chosen On.
+      procedure Put_Kept (Dict : Objects.Object; Key : String; Add : Boolean; On : Boolean) is
+         List : Objects.Object;
+         Chosen, State_On : Boolean;
+      begin
+         Walk.Direct (Objects.Get (Dict, Key), List, Result);
+         if Result /= Success then
+            return;
+         end if;
+         Output.Put ("[");
+         if Objects.Kind (List) = Objects.Array_Object then
+            for I in 1 .. Objects.Length (List) loop
+               Choice_Of (Objects.Element (List, I), Chosen, State_On);
+               if not Chosen then
+                  Output.Put (" ");
+                  Output.Put_Object (Objects.Element (List, I));
+               end if;
+            end loop;
+         end if;
+         if Add and then Objects.Kind (Groups) = Objects.Array_Object then
+            for I in 1 .. Objects.Length (Groups) loop
+               Choice_Of (Objects.Element (Groups, I), Chosen, State_On);
+               if Chosen and then State_On = On then
+                  Output.Put (" ");
+                  Output.Put_Object (Objects.Element (Groups, I));
+               end if;
+            end loop;
+         end if;
+         Output.Put ("]");
+      end Put_Kept;
+
+      --  /AS with each usage entry's /OCGs leaving out the chosen groups.
+      procedure Put_Usage is
+         List, Entry_Value : Objects.Object;
+      begin
+         Walk.Direct (Objects.Get (Default, "AS"), List, Result);
+         if Result /= Success or else Objects.Kind (List) /= Objects.Array_Object then
+            return;
+         end if;
+         Output.Put ("/AS[");
+         for I in 1 .. Objects.Length (List) loop
+            Walk.Direct (Objects.Element (List, I), Entry_Value, Result);
+            exit when Result /= Success;
+            if Objects.Kind (Entry_Value) = Objects.Dictionary_Object then
+               Output.Put ("<<");
+               for K in 1 .. Objects.Length (Entry_Value) loop
+                  if Objects.Key_At (Entry_Value, K) /= "OCGs" then
+                     Output.Put_Name (Objects.Key_At (Entry_Value, K));
+                     Output.Put (" ");
+                     Output.Put_Object (Objects.Value_At (Entry_Value, K));
+                  end if;
+               end loop;
+               Output.Put ("/OCGs");
+               Put_Kept (Entry_Value, "OCGs", Add => False, On => False);
+               Output.Put (">>");
+            end if;
+         end loop;
+         Output.Put ("]");
+      end Put_Usage;
+   begin
+      Walk.Direct (Objects.Get (State.Catalog, "OCProperties"), Properties, Result);
+      if Result = Success and then Objects.Kind (Properties) /= Objects.Dictionary_Object then
+         Result := Invalid_Document;
+      end if;
+      if Result = Success then
+         Walk.Direct (Objects.Get (Properties, "OCGs"), Groups, Result);
+      end if;
+      if Result = Success then
+         Walk.Direct (Objects.Get (Properties, "D"), Default, Result);
+      end if;
+      if Result /= Success then
+         return;
+      end if;
+      Begin_Object (Layer_Object);
+      Output.Put ("<<");
+      for I in 1 .. Objects.Length (Properties) loop
+         if Objects.Key_At (Properties, I) /= "D" then
+            Output.Put_Name (Objects.Key_At (Properties, I));
+            Output.Put (" ");
+            Output.Put_Object (Objects.Value_At (Properties, I));
+         end if;
+      end loop;
+      Output.Put ("/D<<");
+      if Objects.Kind (Default) = Objects.Dictionary_Object then
+         for I in 1 .. Objects.Length (Default) loop
+            if Objects.Key_At (Default, I) not in "ON" | "OFF" | "AS" then
+               Output.Put_Name (Objects.Key_At (Default, I));
+               Output.Put (" ");
+               Output.Put_Object (Objects.Value_At (Default, I));
+            end if;
+         end loop;
+      end if;
+      Output.Put ("/ON");
+      Put_Kept (Default, "ON", Add => True, On => True);
+      Output.Put ("/OFF");
+      Put_Kept (Default, "OFF", Add => True, On => False);
+      if Objects.Kind (Default) = Objects.Dictionary_Object then
+         Put_Usage;
+      end if;
+      Output.Put (">>>>");
+      End_Object;
+   end Put_Layer_Object;
+
    --  A page list rebuilt from loose pages (D53): the catalog's /Pages names a new tree node.
    procedure Repage is
       Catalog : constant Objects.Reference :=
@@ -963,8 +1107,14 @@ procedure Build_And_Emit (State : not null Internal.Document_State.State_Access)
       if Result = Success and then State.Pages_Rebuilt then
          Repage;
       end if;
+      if Result = Success and then (for some C of Layers => C.Layer /= 0) then
+         Plan_Layers;
+      end if;
       if Result = Success then
          Put_Changes (Walk);
+      end if;
+      if Result = Success and then Layer_Object /= 0 then
+         Put_Layer_Object (Walk);
       end if;
       if Result /= Success then
          return;

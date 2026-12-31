@@ -11,8 +11,11 @@ procedure Write
    Emit    : not null access procedure (Data : Byte_Array);
    Result  : out Status;
    Cancel  : Cancellation.Token_Access;
-   Font    : Appearance_Font)
+   Font    : Appearance_Font;
+   Layers  : Optional_Content.Layer_Choices)
 is
+   --  Whether layers are chosen (D72).
+   Layered : constant Boolean := (for some C of Layers => C.Layer /= 0);
    --  With a font file (D65): its face, and how lines are put in the order they are shown.
    Embedded : constant Boolean := Length (Font.Font_File) > 0;
    Face : aliased Internal.Embedded_Fonts.Face;
@@ -149,7 +152,7 @@ begin
    if not Doc.Is_Open then
       Result := Invalid_State;
       return;
-   elsif (not Signed and then Items.Is_Empty and then Fills.Is_Empty and then Edits.Is_Empty)
+   elsif (not Signed and then not Layered and then Items.Is_Empty and then Fills.Is_Empty and then Edits.Is_Empty)
      or else Natural (Items.Length) > Max_Markups
      or else not (for all M of Items => Valid_Markup (M, Count))
      or else Natural (Fills.Length) > Max_Fills

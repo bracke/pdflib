@@ -2159,3 +2159,34 @@ during implementation that refine it.
     differs from the first's lists its groups not named otherwise in /OFF (base OFF) or /ON (base ON), so every
     group starts as in its own document. A source without /Order has its /OCGs listed in its place.
   - Test D71-01 (a copy, and two documents of different base states merged).
+- D72 (2026-12-31): a copy of a document can start with the user's layer choices (D69). `Annotation_Copies.Write`
+  takes `Layers`; with any choice, and a catalog that has /OCProperties, its update writes the catalog again
+  naming a new /OCProperties object.
+  - The new object keeps the old one's entries but /D. Its /D keeps the old /D's entries but /ON, /OFF and /AS.
+  - /ON is the old /ON without the groups chosen off, then the groups of /OCGs chosen on; /OFF the same the
+    other way round. /AS keeps each usage entry with its /OCGs leaving out the chosen groups, so usage
+    application cannot change them again for viewing, printing or exporting: chosen groups start as chosen in
+    every intent, as `Display_Lists.Build` shows them with the choices.
+  - Choices of objects that are no group of /OCGs are ignored; a document without /OCProperties keeps none,
+    and the copy is still written. With choices, the markups, fills and edits may all be empty. A choice for a
+    group already in the state chosen still writes the new object.
+  - The source's bytes come first, unchanged, as for every copy (D41).
+  - Test D72-01 (a copy with layer choices renders, viewed and printed, as the source with the choices; a
+    document without layers gets no /OCProperties).
+- D73 (2026-12-31): pictures on the pages of a page copy, such as a logo or a scanned signature. `Stamping`
+  takes `Pictures`: each an encoded image Imagelib decodes, a page position (0 for every page), a box on the
+  page as shown in points from its lower left corner, and an opacity.
+  - Each picture is decoded once, turned upright as its orientation says, and scaled down to at most
+    `Max_Picture_Side` pixels a side; its RGB samples are written once as a FlateDecode image XObject, with a
+    DeviceGray /SMask of its alpha when any pixel is not opaque (ISO 32000-2 11.6.5.3). A picture without a
+    mask still keeps the number after its image, written as a null object.
+  - The stamp's form (D61) names each picture of its page among its /XObject resources as PdflibPictureN and
+    draws it after the text stamps, fitted to its box with its proportions kept and centred, faded through an
+    /ExtGState /ca when its opacity is below 1. The form is in the shown page's space, so a box in points is
+    divided by the page's user unit.
+  - Refused with Invalid_Argument: more than `Max_Stamp_Pictures` pictures, data that is empty, larger than
+    `Max_Picture_Bytes` or does not decode, a page position past the pages, a box with a side not above 0 or a
+    coordinate past `Max_Picture_Point`, an opacity outside 0 .. 1. A decode that runs out of memory gives
+    Resource_Limit_Exceeded.
+  - Tests D73-01 (a picture on its page only, fitted and transparent where it is; a faded one on every page,
+    one of them turned by /Rotate) and D73-02 (refusals).

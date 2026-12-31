@@ -14,7 +14,8 @@ procedure Put_Changed (Dict : Objects.Object; Item : Change) is
       or else (Key = "C" and then Item.Recolour)
       or else (Item.Reframe and then (Key = "Rect" or else Is_Mapped (Key))));
    function Replaced (Key : String) return Boolean is
-     (Filled (Key) or else Edited (Key) or else (Key = "Pages" and then Item.Repage /= 0));
+     (Filled (Key) or else Edited (Key) or else (Key = "Pages" and then Item.Repage /= 0)
+      or else (Key = "OCProperties" and then Item.Layers_At /= 0));
    Old_W : constant Long_Float := Geometry.Width (Item.Old_Frame);
    Old_H : constant Long_Float := Geometry.Height (Item.Old_Frame);
    Scale_X : constant Long_Float := Geometry.Width (Item.New_Frame) / Old_W;
@@ -103,6 +104,10 @@ begin
    if Item.Repage /= 0 then
       Output.Put ("/Pages");
       Put_Reference (Item.Repage);
+   end if;
+   if Item.Layers_At /= 0 then
+      Output.Put ("/OCProperties");
+      Put_Reference (Item.Layers_At);
    end if;
    if Item.Sign_Field /= 0 then
       declare

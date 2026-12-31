@@ -1,3 +1,5 @@
+with Ada.Strings.Fixed;
+with Pdflib.Annotation_Copies;
 with Ada.Strings.Unbounded;
 with Ada.Strings.Wide_Wide_Unbounded;
 with Interfaces;
@@ -620,6 +622,69 @@ package body Pdflib.Testing.Test_Optional_Content is
               & Shown (Data, 6, Intent => DL.Print, Layers => Choices));
    end Layer_Choices;
 
+   --  The copy writer's layer choices (D72): a copy without choices shows what the source shows with them.
+   procedure Copied_Choices (T : in out AUnit.Test_Cases.Test_Case'Class) is
+      pragma Unreferenced (T);
+      Data    : constant Byte_Array := Event_File;
+      Choices : OC.Layer_Choices := OC.No_Layer_Choices;
+      Doc     : Documents.Document;
+      Result  : Status;
+      Copy    : Ada.Strings.Unbounded.Unbounded_String;
+      procedure Collect (Part : Byte_Array) is
+      begin
+         for B of Part loop
+            Ada.Strings.Unbounded.Append (Copy, Character'Val (B));
+         end loop;
+      end Collect;
+   begin
+      Choices (1) := (10, True);    --  hidden by its View usage
+      Choices (2) := (15, True);    --  OFF in /D
+      Choices (3) := (11, False);
+      Choices (4) := (99, False);   --  no group of the document: ignored
+      Documents.Open_Memory (Doc, Data, Limits.Default_Profile, Result);
+      Assert (Result = Success, "open: " & Result'Image);
+      Pdflib.Annotation_Copies.Write
+        (Doc, Pdflib.Annotation_Copies.Markup_Vectors.Empty_Vector, Pdflib.Annotation_Copies.Fill_Vectors.Empty_Vector,
+         Pdflib.Annotation_Copies.Edit_Vectors.Empty_Vector, Collect'Access, Result, Layers => Choices);
+      Assert (Result = Success, "a copy with layer choices: " & Result'Image);
+      declare
+         Text : constant String := Ada.Strings.Unbounded.To_String (Copy);
+         Bytes : constant Byte_Array := [for C of Text => Byte (Character'Pos (C))];
+      begin
+         Assert (Bytes (1 .. Data'Length) = Data, "the source's bytes come first, unchanged");
+         for Intent in DL.Render_Intent loop
+            Assert (Shown (Bytes, 6, Intent => Intent) = Shown (Data, 6, Intent => Intent, Layers => Choices),
+                    Intent'Image & ": the copy " & Shown (Bytes, 6, Intent => Intent) & ", the source with the choices "
+                    & Shown (Data, 6, Intent => Intent, Layers => Choices));
+         end loop;
+      end;
+      Received_Nothing :
+      declare
+         function Plain return Byte_Array is
+            W : Writer.Writer;
+         begin
+            W.Header;
+            W.Object (1, "<< /Type /Catalog /Pages 2 0 R >>");
+            W.Object (2, "<< /Type /Pages /Kids [3 0 R] /Count 1 >>");
+            W.Object (3, "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 20 20] >>");
+            W.Classic_Xref ("<< /Size 4 /Root 1 0 R >>");
+            return W.Bytes;
+         end Plain;
+         Other : Documents.Document;
+      begin
+         --  A document without layers keeps none; the copy is still written.
+         Documents.Open_Memory (Other, Plain, Limits.Default_Profile, Result);
+         Copy := Ada.Strings.Unbounded.Null_Unbounded_String;
+         Pdflib.Annotation_Copies.Write
+           (Other, Pdflib.Annotation_Copies.Markup_Vectors.Empty_Vector,
+            Pdflib.Annotation_Copies.Fill_Vectors.Empty_Vector, Pdflib.Annotation_Copies.Edit_Vectors.Empty_Vector,
+            Collect'Access, Result, Layers => Choices);
+         Assert (Result = Success and then Ada.Strings.Fixed.Index (Ada.Strings.Unbounded.To_String (Copy),
+                                                                    "/OCProperties") = 0,
+                 "no layers, none added: " & Result'Image);
+      end Received_Nothing;
+   end Copied_Choices;
+
    overriding procedure Register_Tests (T : in out Test) is
       use AUnit.Test_Cases.Registration;
    begin
@@ -640,6 +705,8 @@ package body Pdflib.Testing.Test_Optional_Content is
                         "D69-01 the layer list: /Order nesting and labels, states, /Locked, /RBGroups, limits");
       Register_Routine (T, Layer_Choices'Access,
                         "D69-02 the user's layer choices replace /D and usage application; the later one wins");
+      Register_Routine (T, Copied_Choices'Access,
+                        "D72-01 a copy with layer choices shows, viewed and printed, what the source shows with them");
    end Register_Tests;
 
 end Pdflib.Testing.Test_Optional_Content;

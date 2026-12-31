@@ -4,6 +4,8 @@ with Ada.Strings.Unbounded;
 with Ada.Strings.Wide_Wide_Fixed;
 with Ada.Strings.Wide_Wide_Unbounded;
 with AUnit.Assertions;
+with Imagelib;
+with Imagelib.Encoding;
 with Pdflib.Diagnostics;
 with Pdflib.Display_Lists;
 with Pdflib.Documents;
@@ -11,6 +13,7 @@ with Pdflib.Geometry;
 with Pdflib.Limits;
 with Pdflib.Page_Copies;
 with Pdflib.Pages;
+with Pdflib.Rendering;
 with Pdflib.Security;
 with Pdflib.Internal.Test_Support;
 with Pdflib.Testing.Font_Builder;
@@ -301,6 +304,99 @@ package body Pdflib.Testing.Test_Stamped_Copies is
       Assert (Has ("/FontFile2") and then not Has ("(Adobe)"), "a protected copy's font strings are encrypted");
    end Test_Own_Font;
 
+   --  A PNG 20 by 10: its left half opaque red, its right half fully transparent.
+   function Half_Red return Ada.Strings.Unbounded.Unbounded_String is
+      Picture : Imagelib.Image := Imagelib.Blank (20, 10);
+      Text : Ada.Strings.Unbounded.Unbounded_String;
+   begin
+      for Y in 0 .. 9 loop
+         for X in 0 .. 9 loop
+            Picture.Pixels.Replace_Element (4 * (Y * 20 + X), 255);
+            Picture.Pixels.Replace_Element (4 * (Y * 20 + X) + 3, 255);
+         end loop;
+      end loop;
+      for B of Imagelib.Encoding.To_PNG (Picture) loop
+         Ada.Strings.Unbounded.Append (Text, Character'Val (B));
+      end loop;
+      return Text;
+   end Half_Red;
+
+   --  The pixel at (X, Y) of a page of Doc as shown, in points from its lower left corner, drawn at 72 DPI.
+   function Pixel_At (Doc : Documents.Document; Page : Positive; X, Y : Natural) return Rendering.Pixel_Value is
+      List     : Display_Lists.Display_List;
+      Messages : Diagnostics.Diagnostic_List;
+      Result   : Status;
+      Surface  : Rendering.Surface;
+   begin
+      Display_Lists.Build (List, Doc, Page, Messages, Result);
+      Assert (Result = Success, "page" & Page'Image & " draws: " & Result'Image);
+      Rendering.Render (List, 72.0, Surface, Messages, Result);
+      Assert (Result = Success, "page" & Page'Image & " renders: " & Result'Image);
+      return Rendering.Pixel (Surface, X, Surface.Height - 1 - Y);
+   end Pixel_At;
+
+   function Red (P : Rendering.Pixel_Value) return Boolean is (P.R > 200 and then P.G < 60 and then P.B < 60);
+   function White (P : Rendering.Pixel_Value) return Boolean is (P.R > 200 and then P.G > 200 and then P.B > 200);
+
+   function Picture
+     (Page : Natural; X, Y, Width, Height : Long_Float; Opacity : Long_Float := 1.0) return Copies.Page_Picture
+   is ((Data => Half_Red, Page => Page, X => X, Y => Y, Width => Width, Height => Height, Opacity => Opacity));
+
+   --  Pictures go in their boxes on the pages as shown, fitted with their proportions kept, transparent
+   --  where the picture is, faded when asked; one on its page only, one on every page.
+   procedure Test_Pictures (T : in out AUnit.Test_Cases.Test_Case'Class) is
+      pragma Unreferenced (T);
+      Doc : Documents.Document;
+      P : Rendering.Pixel_Value;
+   begin
+      --  On page 1 alone: a 40 by 40 box, so the picture is 40 by 20 from (60, 60). On every page, faded: a
+      --  20 by 20 box, the picture 20 by 10 from (10, 5). Page 2 is turned a quarter by /Rotate.
+      Stamped ([Choice (1), Choice (2)],
+               (Pictures => [Picture (1, 60.0, 50.0, 40.0, 40.0), Picture (0, 10.0, 0.0, 20.0, 20.0, 0.5)],
+                others => <>));
+      Assert (Has ("/SMask") and then Has ("/PdflibPicture1") and then Has ("/PdflibPicture2"),
+              "the pictures as images with their transparency");
+      Open (Doc, Bytes_Of (Received));
+      Assert (Pdflib.Pages.Count (Doc) = 2, "two pages");
+      Assert (Red (Pixel_At (Doc, 1, 70, 70)), "red where the picture's left half is");
+      Assert (White (Pixel_At (Doc, 1, 90, 70)), "the page shows where the picture is transparent");
+      for Y in 0 .. 1 loop
+         P := Pixel_At (Doc, 1, 70, 55 + 30 * Y);
+         Assert (White (P), "the picture keeps its proportions: the box's rest is the page's at y" & Y'Image & ":"
+                 & P.R'Image & P.G'Image & P.B'Image);
+      end loop;
+      for Page in 1 .. 2 loop
+         P := Pixel_At (Doc, Page, 15, 10);
+         Assert (P.R > 200 and then P.G in 90 .. 170 and then P.B in 90 .. 170,
+                 "the faded picture on page" & Page'Image & ":" & P.R'Image & P.G'Image & P.B'Image);
+         Assert (White (Pixel_At (Doc, Page, 25, 10)), "its transparent half on page" & Page'Image);
+      end loop;
+      Assert (White (Pixel_At (Doc, 2, 70, 70)), "the first picture on page 1 only");
+      Assert (Holds (Doc, 1, "Body") and then Holds (Doc, 2, "Two"), "each page keeps its text");
+   end Test_Pictures;
+
+   --  Pictures that break the rules are refused.
+   procedure Test_Picture_Refusals (T : in out AUnit.Test_Cases.Test_Case'Class) is
+      pragma Unreferenced (T);
+      Many : Copies.Picture_Vectors.Vector;
+      Bad : Copies.Page_Picture := Picture (0, 10.0, 10.0, 20.0, 20.0);
+   begin
+      for K in 1 .. Copies.Max_Stamp_Pictures + 1 loop
+         Many.Append (Bad);
+      end loop;
+      Stamped ([Choice (1)], (Pictures => Many, others => <>), Invalid_Argument);
+      Stamped ([Choice (1)], (Pictures => [Picture (2, 10.0, 10.0, 20.0, 20.0)], others => <>), Invalid_Argument);
+      Stamped ([Choice (1)], (Pictures => [Picture (0, 10.0, 10.0, 0.0, 20.0)], others => <>), Invalid_Argument);
+      Stamped ([Choice (1)], (Pictures => [Picture (0, 10.0, 10.0, 20.0, 20.0, 1.5)], others => <>),
+               Invalid_Argument);
+      Stamped ([Choice (1)], (Pictures => [Picture (0, 20_000.0, 10.0, 20.0, 20.0)], others => <>),
+               Invalid_Argument);
+      Bad.Data := Ada.Strings.Unbounded.To_Unbounded_String ("not a picture");
+      Stamped ([Choice (1)], (Pictures => [Bad], others => <>), Invalid_Argument);
+      Bad.Data := Ada.Strings.Unbounded.Null_Unbounded_String;
+      Stamped ([Choice (1)], (Pictures => [Bad], others => <>), Invalid_Argument);
+   end Test_Picture_Refusals;
+
    overriding procedure Register_Tests (T : in out Test) is
       use AUnit.Test_Cases.Registration;
    begin
@@ -310,6 +406,8 @@ package body Pdflib.Testing.Test_Stamped_Copies is
       Register_Routine (T, Test_Protected'Access, "D61-04 stamps in a protected copy");
       Register_Routine (T, Test_Refusals'Access, "D61-05 stamps that break the rules are refused");
       Register_Routine (T, Test_Own_Font'Access, "D64-01 stamps in an embedded font of the caller's");
+      Register_Routine (T, Test_Pictures'Access, "D73-01 pictures in their boxes on the pages as shown, fitted, faded");
+      Register_Routine (T, Test_Picture_Refusals'Access, "D73-02 pictures that break the rules are refused");
    end Register_Tests;
 
 end Pdflib.Testing.Test_Stamped_Copies;

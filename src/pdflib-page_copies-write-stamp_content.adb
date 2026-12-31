@@ -107,5 +107,31 @@ begin
          end if;
       end;
    end loop;
+   --  The pictures (D73), each fitted in its box with its proportions kept, centred. The form's space is the
+   --  shown page's in default user space units, so the box's points are divided by the page's user unit.
+   for K in Prepared'Range loop
+      if On_Page (K, Choice) then
+         declare
+            Item : constant Page_Picture := Stamp.Pictures (K);
+            Box_Width : constant Long_Float := Item.Width / Unit;
+            Box_Height : constant Long_Float := Item.Height / Unit;
+            Scale : constant Long_Float :=
+              Long_Float'Min (Box_Width / Long_Float (Prepared (K).Width),
+                              Box_Height / Long_Float (Prepared (K).Height));
+            Drawn_Width : constant Long_Float := Scale * Long_Float (Prepared (K).Width);
+            Drawn_Height : constant Long_Float := Scale * Long_Float (Prepared (K).Height);
+            X : constant Long_Float := Item.X / Unit + (Box_Width - Drawn_Width) / 2.0;
+            Y : constant Long_Float := Item.Y / Unit + (Box_Height - Drawn_Height) / 2.0;
+         begin
+            Ada.Strings.Unbounded.Append (Done, "q" & LF);
+            if Item.Opacity < 1.0 then
+               Ada.Strings.Unbounded.Append (Done, "/Q" & Decimal_Image (K) & " gs" & LF);
+            end if;
+            Ada.Strings.Unbounded.Append
+              (Done, Fixed (Drawn_Width) & " 0 0 " & Fixed (Drawn_Height) & " " & Fixed (X) & " " & Fixed (Y) & " cm /"
+               & "PdflibPicture" & Decimal_Image (K) & " Do" & LF & "Q" & LF);
+         end;
+      end if;
+   end loop;
    return Ada.Strings.Unbounded.To_String (Done);
 end Stamp_Content;

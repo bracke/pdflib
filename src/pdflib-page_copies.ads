@@ -148,6 +148,40 @@ package Pdflib.Page_Copies is
    --  The largest font file a stamping may name.
    Max_Stamp_Font : constant := 32 * 1_048_576;
 
+   --  The most pictures of one stamping.
+   Max_Stamp_Pictures : constant := 16;
+   --  The largest encoded picture.
+   Max_Picture_Bytes : constant := 64 * 1_048_576;
+   --  The longest side a picture is kept at, in pixels: a larger one is scaled down to it.
+   Max_Picture_Side : constant := 4_096;
+   --  The largest coordinate of a picture's box, in points.
+   Max_Picture_Point : constant := 14_400.0;
+
+   --  A picture drawn on pages of the new document over their content (SPECIFICATION D73), such as a logo or
+   --  a scanned signature.
+   --  @field Data The encoded picture, in a format Imagelib decodes (PNG, JPEG, GIF, TIFF, WebP and others), at
+   --  most Max_Picture_Bytes; its transparency is kept.
+   --  @field Page The position in Pages of the one page it goes on, or 0 for every page.
+   --  @field X Its box's left edge on the page as shown (after its rotation and crop box), in points from the
+   --  shown page's lower left corner (with Y, Width and Height).
+   --  @field Y Its box's lower edge.
+   --  @field Width Its box's width, more than 0.0.
+   --  @field Height Its box's height, more than 0.0.
+   --  @field Opacity Its opacity, from 0.0 to 1.0.
+   --  The picture is fitted in its box with its proportions kept, centred.
+   type Page_Picture is record
+      Data    : Ada.Strings.Unbounded.Unbounded_String;
+      Page    : Natural := 0;
+      X       : Long_Float := 0.0;
+      Y       : Long_Float := 0.0;
+      Width   : Long_Float := 100.0;
+      Height  : Long_Float := 100.0;
+      Opacity : Long_Float := 1.0;
+   end record;
+
+   --  The pictures of a new document.
+   package Picture_Vectors is new Ada.Containers.Vectors (Positive, Page_Picture);
+
    --  What is stamped on the pages of a new document (SPECIFICATION D61).
    --  @field Stamps The stamps, none for no stamping.
    --  @field Bates_Start The Bates number of the first page; each page after has one more.
@@ -156,11 +190,14 @@ package Pdflib.Page_Copies is
    --  Helvetica, embedded whole (D64); empty for Helvetica. Its glyphs are drawn one after the other as the
    --  text gives them, without shaping or reordering: a caller stamping right-to-left text passes it in the
    --  order it is shown, its letters in the forms they are shown in.
+   --  @field Pictures The pictures (D73), at most Max_Stamp_Pictures, drawn after the stamps in order; a picture
+   --  that does not decode, or a page position past Pages, makes the write Invalid_Argument.
    type Stamping is record
       Stamps       : Stamp_Vectors.Vector;
       Bates_Start  : Long_Long_Integer range 0 .. Max_Bates := 1;
       Bates_Digits : Bates_Width := 6;
       Font_File    : Ada.Strings.Unbounded.Unbounded_String;
+      Pictures     : Picture_Vectors.Vector;
    end record;
 
    --  Writes a new document of the chosen pages of First and Second.

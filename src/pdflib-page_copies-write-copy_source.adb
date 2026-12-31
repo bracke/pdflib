@@ -489,7 +489,8 @@ begin
    end;
    if Result = Success and then Stamping_On then
       --  The stamps' shared objects and each page's stamp, numbered after the copied objects.
-      if Natural (Next) + 2 + 2 * Natural (Found.Length) >= Objects.Max_Object_Number then
+      if Natural (Next) + 2 + Font_Objects + Picture_Objects + 2 * Natural (Found.Length) >= Objects.Max_Object_Number
+      then
          Result := Resource_Limit_Exceeded;
       else
          Shared := Number_Shared;
