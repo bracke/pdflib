@@ -23,7 +23,9 @@ versions without paths (checked by `check_all` in the release lane, phase 16).
 ## zlib
 
 - Pure Ada, no C sources and no linker options. The only imports are OS file primitives in
-  `src/platform/*/zlib-native_files.adb` (POSIX `utimes`, `fdopen`; Win32 wide-character file calls).
+  `src/platform/*/zlib-native_files.adb` and `src/zlib-archive_unix.adb` (POSIX `utimes`, `fdopen`,
+  the `*at` calls, `statx`, `readlink`, `fchmod`, `lchown`, extended attributes; Win32 wide-character
+  file calls and handle queries) and the Linux CPU feature query `getauxval` of its XZ acceleration.
   These are operating-system primitives, not foreign codecs (§4), and pdflib never calls the archive
   file APIs that use them. The library also compiles native Ada bzip2, zstd, LZMA/XZ, LZ4, PPMd,
   7z/ZIP/CAB/RAR4/ISO/cpio/ar code into the same static library. **Finding (phase 3):** the `Zlib`
@@ -32,8 +34,8 @@ versions without paths (checked by `check_all` in the release lane, phase 16).
   not foreign codecs, so this is not a §4 blocker; `check_all` (lane "dependency link closure")
   fails if any linked unit comes from another hierarchy or if any external entry point outside the
   allowlisted OS file primitives, compiler intrinsics (`__builtin_*`, instructions the compiler emits
-  for zlib's Zstandard codec, with no library behind them) and the macOS clock `clock_gettime_nsec_np`
-  appears in zlib or cryptolib. A possible upstream improvement is a
+  for zlib's Zstandard codec, with no library behind them), `getauxval` and the macOS clock
+  `clock_gettime_nsec_np` appears in zlib or cryptolib. A possible upstream improvement is a
   codec-only zlib library project that leaves archive and file units out of the closure.
 - One-shot `Inflate_With_Header (Input, Zlib_Header, Status)` verifies the strict RFC 1950 header and
   Adler-32 but has **no output limit** and **silently accepts trailing bytes**. pdflib therefore does

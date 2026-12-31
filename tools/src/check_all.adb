@@ -522,8 +522,10 @@ procedure Check_All is
    --  Lane (P03-05, §4): the linked dependency closure is native Ada. Every
    --  unit named in the test binder file comes from an allowed hierarchy, and
    --  the only foreign entry points in the sibling dependencies are the
-   --  allowlisted operating-system file primitives of Zlib.Native_Files, the
-   --  compiler intrinsics of its Zstandard codec (instructions the compiler
+   --  allowlisted operating-system file primitives of Zlib.Native_Files and
+   --  Zlib.Archive_Unix (POSIX *at calls, statx, extended attributes and
+   --  owners; Win32 handle queries), the Linux CPU feature query getauxval
+   --  of its XZ acceleration, the compiler intrinsics of its Zstandard codec (instructions the compiler
    --  emits: no library is linked for them) and the macOS clock it times a
    --  limit by (jpeglib, textrender, imagelib and giflib have none),
    --  which pdflib never calls (see docs/DEPENDENCIES.md).
@@ -541,7 +543,12 @@ procedure Check_All is
          A ("FindNextFileW"), A ("FindClose"), A ("GetFullPathNameW"), A ("_wrename"), A ("_wremove"),
          A ("__builtin_bswap64"), A ("__builtin_clz"), A ("__builtin_clzll"), A ("__builtin_ctzll"),
          A ("__builtin_prefetch"), A ("__builtin_ia32_pmovmskb128"),
-         A ("clock_gettime_nsec_np")];
+         A ("clock_gettime_nsec_np"),
+         A ("open"), A ("read"), A ("openat"), A ("mkdirat"), A ("unlinkat"), A ("renameat"), A ("linkat"),
+         A ("symlinkat"), A ("readlink"), A ("statx"), A ("fchmod"), A ("lchown"), A ("utimensat"),
+         A ("llistxattr"), A ("lgetxattr"), A ("lsetxattr"), A ("getauxval"),
+         A ("_get_osfhandle"), A ("GetFileInformationByHandle"), A ("GetFileInformationByHandleEx"),
+         A ("DeviceIoControl"), A ("CreateSymbolicLinkW")];
       Dependency_Sources : constant array (Positive range <>) of Unbounded_String :=
         [A (Root & "/../zlib/src"), A (Root & "/../cryptolib/src"), A (Root & "/../jpeglib/src"),
          A (Root & "/../textrender/src"), A (Root & "/../imagelib/src"), A (Root & "/../giflib/src")];
